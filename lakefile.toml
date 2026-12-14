@@ -1,6 +1,12 @@
 name = "gamelib"
 version = "0.1.0"
 defaultTargets = ["Gamelib"]
+testDriver = "GamelibTest"
+leanOptions = { warningAsError = true }
 
 [[lean_lib]]
 name = "Gamelib"
+
+[[lean_lib]]
+name = "GamelibTest"
+globs = ["GamelibTest.+"]

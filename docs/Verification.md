@@ -95,11 +95,12 @@ def stuck : Progress Nat := { countdown with next := fun n => [n] }
 
 ## 회귀 테스트
 
-저장소 루트에서 `sh GamelibTest/run.sh`를 실행한다. 한 파일만 다시 검사하려면 라이브러리를 빌드한 뒤 파일 경로를 지정한다.
+저장소 루트에서 `lake test`를 실행한다. [Lake 설정](../lakefile.toml)의 `GamelibTest.+` 패턴으로 하위 폴더의 Lean 파일까지 찾는다. 변경이 없는 모듈은 빌드 캐시를 재사용한다.
+
+경로 탐색 테스트만 검사하려면 모듈 이름을 지정한다.
 
 ```sh
-lake --wfail build
-lake env lean -DwarningAsError=true GamelibTest/Navigation.lean
+lake build GamelibTest.Navigation
 ```
 
 | 확인하려는 동작 | 테스트 |

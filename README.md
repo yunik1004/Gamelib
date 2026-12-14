@@ -48,9 +48,9 @@ def second : Window := ⟨10, 20, by decide⟩
 `lake build`는 [Gamelib](Gamelib.lean)만 빌드한다. 빌드와 [회귀 테스트](GamelibTest/)를 함께 실행하려면 저장소 루트에서 아래 명령을 쓴다.
 
 ```sh
-sh GamelibTest/run.sh
+lake test
 ```
 
-경고나 오류가 발생하면 해당 파일에서 중단한다. 개별 검사와 결과 해석은 [검증 가이드](docs/Verification.md)를 참조한다.
+빌드와 테스트 모두 Lean 경고를 오류로 처리한다. 개별 검사와 결과 해석은 [검증 가이드](docs/Verification.md)를 참조한다.
 
 게임별 명세와 제작 도구는 `gamelib-examples`에서, 원문 대조와 표현력 평가는 `gamelib-benchmarks`에서 관리한다. 라이브러리 빌드와 테스트에는 이 저장소만 있으면 된다.
