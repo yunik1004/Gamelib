@@ -1,0 +1,85 @@
+game	file	line	id	unit	low	initial	high
+Link	SYSTEM/combat.md	18	cp_party_cap	마리	4	4	4
+Link	SYSTEM/combat.md	19	cp_enemy_cap	마리	3	3	3
+Link	SYSTEM/combat.md	20	cp_item_cap	개	6	6	6
+Link	SYSTEM/combat.md	21	cp_resonance_cap	칸	3	3	3
+Link	SYSTEM/combat.md	22	cp_link_actions	회	3	3	3
+Link	SYSTEM/combat.md	23	cp_decision_target	초	20	20	20
+Racing	SYSTEM/player.md	84	pp_vehicle_count	대	1	1	1
+Racing	SYSTEM/player.md	85	pp_grid_slot	슬롯	8	8	8
+Racing	SYSTEM/player.md	86	pp_input_sample	초	166667/10000000	166667/10000000	166667/10000000
+Racing	SYSTEM/race.md	13	rp_forward_max_speed	계획 셀/초	12	12	12
+Racing	SYSTEM/race.md	14	rp_reverse_max_speed	계획 셀/초	3	3	3
+Racing	SYSTEM/race.md	15	rp_acceleration	계획 셀/초²	8	8	8
+Racing	SYSTEM/race.md	16	rp_brake_deceleration	계획 셀/초²	12	12	12
+Racing	SYSTEM/race.md	17	rp_coast_deceleration	계획 셀/초²	2	2	2
+Racing	SYSTEM/race.md	18	rp_reverse_acceleration	계획 셀/초²	4	4	4
+Racing	SYSTEM/race.md	19	rp_grip_turn_rate	도/초	110	110	110
+Racing	SYSTEM/race.md	20	rp_drift_turn_rate	도/초	145	145	145
+Racing	SYSTEM/race.md	21	rp_drift_lateral_factor	속도 비율	19/50	19/50	19/50
+Racing	SYSTEM/race.md	22	rp_vehicle_length	계획 셀	1	1	1
+Racing	SYSTEM/race.md	23	rp_vehicle_width	계획 셀	1/2	1/2	1/2
+Racing	SYSTEM/race.md	24	rp_boost_speed_multiplier	배	3/2	3/2	3/2
+Racing	SYSTEM/race.md	25	rp_boost_charged_duration	초	3/2	3/2	3/2
+Racing	SYSTEM/race.md	26	rp_boost_max_duration	초	3	3	3
+Racing	SYSTEM/race.md	27	rp_boost_max_time_value	초/3랩	137917/100000	137917/100000	137917/100000
+Racing	SYSTEM/race.md	28	rp_collision_speed_factor	속도 비율	1/2	1/2	1/2
+Racing	SYSTEM/race.md	29	rp_collision_recovery_duration	초	3/2	3/2	3/2
+Racing	SYSTEM/race.md	30	rp_countdown_duration	초	3	3	3
+Racing	SYSTEM/race.md	31	rp_finish_settle_duration	초	6/5	6/5	6/5
+Racing	SYSTEM/race.md	32	rp_lap_count	랩	3	3	3
+Racing	SYSTEM/race.md	33	rp_vehicle_total	대	8	8	8
+Racing	SYSTEM/race.md	34	rp_separation_epsilon	계획 셀	1/100	1/100	1/100
+Rhythm	SYSTEM/performance.md	13	PF_WINDOW_HALF	beat	1/5	1/4	1/4
+Rhythm	SYSTEM/performance.md	14	PF_POSE_HOLD	beat	1	1	1
+Rhythm	SYSTEM/performance.md	15	PF_PRACTICE_MAX	attempt	3	3	3
+Rhythm	SYSTEM/performance.md	16	PF_PASS_RATIO	ratio	3/4	3/4	3/4
+Rhythm	SYSTEM/performance.md	17	PF_FOCUS_SLOW	beat/item	2	2	2
+Rhythm	SYSTEM/performance.md	18	PF_FOCUS_NORMAL	beat/item	1	1	1
+Rhythm	SYSTEM/performance.md	19	PF_FOCUS_FAST	beat/item	1/2	1/2	1/2
+Rhythm	SYSTEM/performance.md	20	PF_TEXT_BASE	second	3/2	3/2	3/2
+Rhythm	SYSTEM/performance.md	21	PF_TEXT_PER_CHAR	second/character	1/25	1/25	1/25
+Rhythm	SYSTEM/performance.md	22	PF_TEXT_MAX	second	5	5	5
+Strategy	SYSTEM/match.md	15	MP_OPEN_END	초	300	300	300
+Strategy	SYSTEM/match.md	16	MP_CONTEST_END	초	900	900	900
+Strategy	SYSTEM/match.md	17	MP_SIEGE_END	초	1500	1500	1500
+Strategy	SYSTEM/match.md	18	MP_MATCH_END	초	2100	2100	2100
+Strategy	SYSTEM/match.md	19	MP_FLAG_HOLD	초	300	300	300
+Strategy	SYSTEM/match.md	20	MP_CORE_FLOOR	최대 내구도 비율	1/10	1/10	1/10
+Freight	SYSTEM/PLAYER.md	35	PT-DAY	게임 내 시간	8	8	8
+Freight	SYSTEM/PLAYER.md	36	PT-REAL	실제 분	12	12	15
+Freight	SYSTEM/PLAYER.md	37	PT-SCALE	배	0	1	4
+Freight	SYSTEM/PLAYER.md	45	PST-ZOOM		0	2	4
+Freight	SYSTEM/PLAYER.md	47	PST-PLAN-REV		0	0	2147483647
+Sport	SYSTEM/PLAYER.md	53	pp_body_width	셀	1	1	1
+Sport	SYSTEM/PLAYER.md	54	pp_hit_radius	셀	21/50	21/50	21/50
+Sport	SYSTEM/PLAYER.md	55	pp_move_speed_g1	셀/초	16/5	16/5	16/5
+Sport	SYSTEM/PLAYER.md	56	pp_move_speed_step	셀/초/등급	7/20	7/20	7/20
+Sport	SYSTEM/PLAYER.md	57	pp_dodge_duration	초	6/25	6/25	6/25
+Slime	SYSTEM/ECOLOGY.md	13	ECO-P-SCREEN-WALK	실시간 초, 실수	12	12	12
+Slime	SYSTEM/ECOLOGY.md	14	ECO-P-TRAP-DURATION	실시간 초, 실수	12	12	12
+Slime	SYSTEM/ECONOMY.md	11	ECON-P-TAX-CYCLE	실시간 초, 정수	4500	4500	4500
+Slime	SYSTEM/ECONOMY.md	12	ECON-P-FIRST-TAX	마나, 정수	100	100	100
+Slime	SYSTEM/ECONOMY.md	13	ECON-P-THIRD-MULTIPLIER	TAX-02 대비 배, 유리수	9/4	9/4	9/4
+Slime	SYSTEM/ECONOMY.md	14	ECON-P-MULTIPLIER	직전 단계 대비 배, 정수	2	2	2
+Slime	SYSTEM/ECONOMY.md	15	ECON-P-QUEST-BASE	마나, 정수	50	50	50
+Slime	SYSTEM/ECONOMY.md	16	ECON-P-HARVEST-BASE	마나, 정수	50	50	50
+Slime	SYSTEM/ECONOMY.md	17	ECON-P-CORPSE-BASE	마나, 정수	150	150	150
+Slime	SYSTEM/ECONOMY.md	18	ECON-P-RARE-RATIO	안전 자원 대비 배, 정수	2	2	2
+Slime	SYSTEM/ECONOMY.md	19	ECON-P-DEATH-LOSS	보유 묶음별 내림, 유리수	1/3	1/3	1/3
+Slime	SYSTEM/ECONOMY.md	20	ECON-P-COMMUNAL-CAP	현재 요구량 비율, 유리수	1/3	1/3	1/3
+Slime	SYSTEM/ECONOMY.md	21	ECON-P-AUDIT-COST	현재 요구량 비율, 유리수	1/2	1/2	1/2
+Slime	SYSTEM/ECONOMY.md	22	ECON-P-RELIEF-GOODS	현재 요구량 비율, 유리수	1/2	1/2	1/2
+Slime	SYSTEM/PLAYER.md	57	PR-COHESION	단계, 정수	0	3	3
+Slime	SYSTEM/PLAYER.md	58	PR-SPEED	세계 칸/초, 실수	4	4	4
+Slime	SYSTEM/PLAYER.md	59	PR-LADDER-SPEED	세계 칸/초, 실수	2	2	2
+Slime	SYSTEM/PLAYER.md	60	PR-JUMP	세계 칸, 실수	3	3	3
+Slime	SYSTEM/PLAYER.md	61	PR-JUMP-V	세계 칸/초, 실수	10	10	10
+Slime	SYSTEM/PLAYER.md	62	PR-GRAVITY	세계 칸/초², 실수	50/3	50/3	50/3
+Slime	SYSTEM/PLAYER.md	63	PR-REACH	인접 칸, 정수	1	1	1
+Slime	SYSTEM/PLAYER.md	64	PR-HITBOX-W	세계 칸, 실수	3/2	3/2	3/2
+Slime	SYSTEM/PLAYER.md	65	PR-HITBOX-H	세계 칸, 실수	1	1	1
+Slime	SYSTEM/PLAYER.md	66	PR-INVENTORY	행, 정수	4	4	7
+Slime	SYSTEM/PLAYER.md	67	PR-ELASTICITY	단계, 정수	0	0	3
+Slime	SYSTEM/PLAYER.md	68	PR-VISCOSITY	단계, 정수	0	0	3
+Slime	SYSTEM/PLAYER.md	69	PR-MANA-SENSE	인접 화면, 정수	0	0	3

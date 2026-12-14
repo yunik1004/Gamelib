@@ -1,0 +1,33 @@
+name = "gamelib"
+defaultTargets = ["Gamelib", "Samples", "Benchmarks", "Footprints", "Inspect", "Genres", "Evaluation", "Aquarium"]
+
+[[lean_lib]]
+name = "Gamelib"
+
+[[lean_lib]]
+name = "Samples"
+srcDir = "examples"
+
+[[lean_lib]]
+name = "Benchmarks"
+srcDir = "examples"
+
+[[lean_lib]]
+name = "Footprints"
+srcDir = "examples"
+
+[[lean_lib]]
+name = "Inspect"
+srcDir = "tools"
+
+[[lean_lib]]
+name = "Genres"
+srcDir = "examples"
+
+[[lean_lib]]
+name = "Evaluation"
+srcDir = "examples"
+
+[[lean_lib]]
+name = "Aquarium"
+srcDir = "examples"

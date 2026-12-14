@@ -1,0 +1,16 @@
+# Lean and Lake
+.lake/
+*.olean
+*.ilean
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+
+# Local environment
+.env
+.env.*
+!.env.example
+.DS_Store
