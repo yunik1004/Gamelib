@@ -7,6 +7,18 @@ structure Key (Kind : Type) where
 structure Quantity (UnitTag : Type) (Scalar : Type := Nat) where
   value : Scalar
 
+/-- Closed bounds for ordered quantities, including times and counts. -/
+structure Interval (Time : Type) [LE Time] where
+  first : Time
+  last : Time
+  ordered : first ≤ last
+
+def Interval.contains {T : Type} [LE T] (i : Interval T) (t : T) : Prop :=
+  i.first ≤ t ∧ t ≤ i.last
+
+instance {T : Type} [LE T] [DecidableLE T] (i : Interval T) (t : T) :
+    Decidable (i.contains t) := by unfold Interval.contains; infer_instance
+
 variable {U A : Type}
 
 -- Phantom tags carry no runtime data and need no instances of their own.
@@ -56,5 +68,26 @@ def Requirement.toCheck (r : Requirement A) [DecidablePred r.holds] : Check A :=
 
 theorem Requirement.check_iff (r : Requirement A) [DecidablePred r.holds] (x : A) :
     r.toCheck.test x = true ↔ r.holds x := by simp [toCheck]
+
+namespace Check
+variable {S T : Type}
+
+/-- Lift a check on one subsystem to a shared model. -/
+def on (rule : Check S) (read : T → S) : Check T :=
+  ⟨rule.message, fun x => rule.test (read x)⟩
+
+def when (rule : Check S) (guard : S → Bool) : Check S :=
+  ⟨rule.message, fun x => !guard x || rule.test x⟩
+
+def failures (rules : List (Check S)) (s : S) :=
+  (rules.filter fun r => !r.test s).map Check.message
+
+theorem failures_iff (rules : List (Check S)) (s : S) :
+    failures rules s = [] ↔ ∀ r ∈ rules, r.test s = true := by
+  simp [failures, List.filter_eq_nil_iff]
+
+def toRequirement (rule : Check S) : Requirement S := ⟨rule.message,fun s => rule.test s⟩
+
+end Check
 
 end Gamelib

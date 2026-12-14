@@ -214,3 +214,87 @@ def domino := Cover.placements board board [.identity,.left] [(0,0),(1,0)]
 Supply the target cells, candidate pivots, allowed quarter turns and local shape offsets. `placements` removes duplicate footprints after sorting cells. Supply custom footprints directly for other geometries.
 
 `Cover.exactFit_iff` characterizes exact coverage by cell membership and absence of duplicates. `Cover.solve_iff` proves that a solution appears exactly when each item has an allowed nonempty footprint in input order and the footprints cover the board exactly. The example counts both orders of the two labeled pieces. Search prunes occupied cells but enumerates all solutions, so the cost can grow exponentially.
+
+## Find an exposed input area
+
+```lean
+import Gamelib.Interaction.Access
+open Gamelib
+
+def overlay : Panel Nat Bool Unit Unit := ⟨⟨0,0,100,100⟩,[
+  {id := 0, frame := ⟨0,0,100,100⟩, handle := fun _ _ => some ()},
+  {id := 1, frame := ⟨24,0,52,100⟩, visible := id,
+    enabled := fun _ => false, handle := fun _ _ => none}]⟩
+
+#guard overlay.smallTargets true (40,40) == []
+#guard (overlay.exposed true 0 (40,40)).isNone
+#guard (overlay.exposed true 0 (24,100)).isSome
+```
+
+The center overlay leaves two strips 24 pixels wide. The underlying button passes the frame-size check but cannot expose a 40 by 40 rectangle. Disabled overlays still intercept input. Check `Panel.valid` first. A hidden or disabled target, an invalid panel and insufficient room all yield `none`.
+
+`Panel.exposed_sound` proves that every point in a returned rectangle reaches the named enabled widget. Use `Panel.diagnose` to test the actual action at a point. For arbitrary blockers, `Rect.findSpace_iff` proves that searching only the container origin and blocker edges suffices. Work depends on the number of blockers rather than the screen resolution.
+
+## Limit overlapping sounds and effects
+
+```lean
+import Gamelib.Time.Capacity
+open Gamelib
+
+def bus : Capacity Nat := { limit := 2 }
+def sounds : List (Booking Unit Nat) :=
+  [⟨(),8,⟨0,5,by decide⟩⟩,⟨(),4,⟨3,10,by decide⟩⟩,⟨(),3,⟨4,5,by decide⟩⟩]
+#guard bus.overloads () sounds == [4]
+#guard bus.select (Capacity.activeAt () sounds 4) [ascending id] == [3,4]
+```
+
+The owner identifies the resource pool. Each task costs one unit unless you supply a cost function. Windows include their start and exclude their stop. `overloads` returns each distinct boundary where the load exceeds the limit, in time order. It may include several boundaries in one continuous overload. `overloads_iff` proves that an empty result covers all ticks.
+
+Use `select` at each scheduling decision. Equal ranks retain input order. Tasks that exceed the remaining budget leave room for later tasks. The caller decides whether a skipped effect can resume. Use `Timeline.debounce` before booking if repeated triggers should merge.
+
+## Check a complete feedback recording
+
+```lean
+import Gamelib.Presentation.Feedback
+open Gamelib
+
+def bell : CueRule Nat Unit Nat :=
+  ⟨⟨100,7⟩,(),[1],⟨0,5,by decide⟩,⟨1,1,by decide⟩⟩
+def plan : CuePlan Nat Unit Nat := ⟨⟨[(1,[()])]⟩,[bell]⟩
+def sounds : Timeline Nat (Cue Nat Unit Nat) := [⟨101,7,(),1⟩,⟨106,7,(),1⟩]
+#guard bell.satisfied sounds
+#guard plan.issues 106 sounds == [.unexpected 1]
+```
+
+The first bell meets the count. The second falls outside the allowed window. A closed plan requires each output to match at least one rule and every declared variant to resolve in the catalog. Multiple rules may count the same output. Use distinct trigger IDs to separate occurrences. Record through the last inclusive deadline, including for rules that forbid a cue. Error indices start at zero and refer to the original lists.
+
+`CuePlan.issues_iff` connects the detailed report to `accepts`. For accepted recordings, `CuePlan.bound` proves that every emitted asset resolves on its channel.
+
+## Require exactly one matching accessory
+
+```lean
+import Gamelib.Logic.Basic
+open Gamelib
+
+inductive Tag where
+  | avatar | blue
+
+def look : LinkRule Tag Unit :=
+  ⟨.has .avatar,⟨1,1,by decide⟩,(),⟨1,1,by decide⟩,.has .blue⟩
+
+def scene (ids : List Nat) : Graph Nat Tag Unit where
+  nodes := ids
+  has i tag := match tag with
+    | .avatar => i == 0
+    | .blue => i == 1
+  link i _ j := i == 0 && j != 0
+
+#guard (scene [0,1]).accepts look
+#guard !(scene [0,1,2]).accepts look
+#guard (scene [0,1,2]).wrongCounts look == [0]
+#guard (scene [0,1,2]).wrongTargets look 0 == [2]
+```
+
+`Rule.needs` asks for at least one matching target. `Graph.accepts` also rejects duplicate node IDs, checks both inclusive count ranges and tests every target. Both operations inspect only registered nodes. Set the minimum source count to one when a missing source must fail.
+
+Use `Assembly.mount` when the relation has a specific slot path. Unlike the first-match lookup in `resolve`, it rejects any assembly issue, including an unrelated cycle. A successful `Mounted` value carries evidence of the path, structural validity and the payload check.

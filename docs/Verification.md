@@ -116,3 +116,44 @@ In `stuck`, each state can only transition to itself. Starting at 2, you cannot 
 ## Document model assumptions
 
 If you model a successful chase as a single transition, state in the proof that you assume the player can complete the chase. To verify that the player can reach the exit, include movement speed and collision rules in the model.
+
+## Compose design requirements
+
+```lean
+import Gamelib.Tactic
+open Gamelib
+
+def stock : Specification Nat :=
+  .ofChecks "stock" [⟨"positive",fun n => 0 < n⟩] ["review opening quantity"]
+def price : Specification Nat := .ofChecks "price" [⟨"cap",fun n => n ≤ 10⟩]
+def offer : Specification (Nat × Nat) :=
+  (stock.on Prod.fst).combine (price.on Prod.snd)
+
+example : offer.Valid (1,10) := by
+  simp only [offer,stock,price,game_simps]
+  decide
+```
+
+Use `Specification.on` to read a subsystem from shared state. `combine` keeps the requirements and review notes of both components. A validity proof covers formal requirements only. `Specification.ofChecks_iff` connects executable checks to the proof through `Check.failures`. The default diagnostic labels for `objective` and `invariant` are now `reachable objective` and `state invariant`.
+
+## Distinguish sampled histories from exhaustive checks
+
+```lean
+import Gamelib.Logic.Specification
+open Gamelib
+
+def allowed (limit spent : Nat) := decide (spent ≤ limit)
+def checks : List (Check (Nat × Nat)) := [⟨"reserve",fun x => x.2 < x.1⟩]
+#guard (Rulebook.audit allowed checks 1 [0,2]).passed
+#guard (Rulebook.audit allowed checks 1 [0,1,2]).violations == [(1,["reserve"])]
+
+example : ¬(Rulebook.ofChecks allowed checks).Valid 1 := by
+  rw [← Rulebook.exhaustive_iff allowed checks 1 [0,1] [] (by
+    intro n h
+    simp [allowed] at h
+    simp
+    omega)]
+  decide
+```
+
+The first sample omits the only failing history. Spending two units is impossible, so it contributes neither a violation nor a witness. An audit passes only if at least one sampled history is possible and every possible sampled history satisfies every check. To conclude `Rulebook.Valid`, supply evidence that the sample includes every possible history for this design.

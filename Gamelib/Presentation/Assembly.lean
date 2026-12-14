@@ -65,3 +65,35 @@ def issues : List (AssetIssue I S) :=
 
 end Assembly
 end Gamelib
+
+namespace Gamelib
+
+/-- A resolved path with a globally consistent assembly and a checked payload. -/
+structure Mounted {I S D : Type} [DecidableEq I] [DecidableEq S]
+    (parts : Assembly I S D) (root : I) (path : List S) (rule : Check D) where
+  asset : Asset I D
+  valid : parts.issues = []
+  resolved : parts.resolve root path = some asset
+  accepted : rule.test asset.content = true
+
+namespace Assembly
+variable {I S D : Type} [DecidableEq I] [DecidableEq S] (parts : Assembly I S D)
+
+def mount (root : I) (path : List S) (rule : Check D) :
+    Option (Mounted parts root path rule) :=
+  if h : parts.issues = [] then
+    match e : parts.resolve root path with
+    | none => none
+    | some a => if ok : rule.test a.content then some ⟨a,h,e,ok⟩ else none
+  else none
+
+theorem mount_iff (root : I) (path : List S) (rule : Check D) :
+    (parts.mount root path rule).isSome ↔
+      parts.issues = [] ∧ parts.needs root path rule.test := by
+  unfold mount needs
+  split
+  · split <;> simp_all
+  · simp_all
+
+end Assembly
+end Gamelib

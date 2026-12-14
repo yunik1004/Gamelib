@@ -3,21 +3,7 @@ import Gamelib.Logic.Contract
 namespace Gamelib
 
 namespace Check
-variable {S T : Type}
-
-/-- Lift a check on one subsystem to a shared model. -/
-def on (rule : Check S) (read : T → S) : Check T :=
-  ⟨rule.message, fun x => rule.test (read x)⟩
-
-def when (rule : Check S) (guard : S → Bool) : Check S :=
-  ⟨rule.message, fun x => !guard x || rule.test x⟩
-
-def failures (rules : List (Check S)) (s : S) :=
-  (rules.filter fun r => !r.test s).map Check.message
-
-theorem failures_iff (rules : List (Check S)) (s : S) :
-    failures rules s = [] ↔ ∀ r ∈ rules, r.test s = true := by
-  simp [failures, List.filter_eq_nil_iff]
+variable {S : Type}
 
 /-- Find a joint solution, even when every pair of rules has a different witness. -/
 def solution (rules : List (Check S)) (domain : List S) :=

@@ -8,6 +8,10 @@ To derive an import from a file path, drop `.lean` and replace each `/` with `.`
 
 | Task | API |
 |---|---|
+| Find an infinite run violating an LTL formula | `Model.countertrace` |
+| Distinguish an unreachable goal from a run that postpones it forever | `Model.softlock`, `Model.avoiding` |
+| Compare successful runs with all attempts | `Chain.passage`, `Chain.hitting`, `Chain.byStep` |
+| Find mixed strategy profiles and check deviations | `Contest.equilibria`, `Contest.nash` |
 | Check requirements on an object | `Requirement`, `Specification.Valid` |
 | Check properties of related objects | `Graph`, `Rule.needs`, `violations` |
 | Find inputs that match multiple rows | `Decision.labels`, `Decision.audit` |
@@ -26,25 +30,28 @@ See [Checking interacting systems](Systems.md) for examples of replaying counter
 | Area | Module | Features |
 |---|---|---|
 | AI | [Planning](../Gamelib/AI/Planning.lean) | Behavior trees, utility scores, shadowed branches and unit-cost plans |
+| Core | [Linear](../Gamelib/Core/Linear.lean) | Rational linear systems with one or more right-hand sides and residual checks |
 | Core | [Probability](../Gamelib/Core/Probability.lean) | Conditional distributions, variance, weighted composition and repeated transitions |
 | Core | [Checked](../Gamelib/Core/Checked.lean) | Validated values, scoped references and capacity bounds |
-| Core | [Foundation](../Gamelib/Core/Foundation.lean) | Distinct `Key` and `Quantity` types, properties, requirements and executable checks |
+| Core | [Foundation](../Gamelib/Core/Foundation.lean) | Distinct `Key` and `Quantity` types, closed intervals, properties, requirements and executable checks |
 | Core | [Structure](../Gamelib/Core/Structure.lean) | Composition of entities, components and relations |
 | Core | [Resources](../Gamelib/Core/Resources.lean) | Resource spending, balance conservation, minimum reserves and distributions with integer weights |
 | Core | [Scale](../Gamelib/Core/Scale.lean) | Rates with units, ramps, geometric growth, rounding, clamping, expected values and probabilities |
 | Core | [History](../Gamelib/Core/History.lean) | First-value retention, recovery candidates, sequence numbers, threshold crossings and percentiles |
 | Logic | [Unlock](../Gamelib/Logic/Unlock.lean) | Permanent prerequisites, blocked producers and unreachable facts |
 | Logic | [Bands](../Gamelib/Logic/Bands.lean) | Natural-number decision tables with a proof of exact coverage |
-| Logic | [Basic](../Gamelib/Logic/Basic.lean) | Property and relation rules for registered nodes, with violation reports |
-| Logic | [Specification](../Gamelib/Logic/Specification.lean) | Static requirements, reachability goals, invariants and obligations per trace |
+| Logic | [Basic](../Gamelib/Logic/Basic.lean) | Property rules, source and target counts, and checks on every linked node |
+| Logic | [Specification](../Gamelib/Logic/Specification.lean) | Composable specifications, reachability goals, invariants and sampled or exhaustive histories |
 | Logic | [Decision](../Gamelib/Logic/Decision.lean) | Ordered decision tables with checks for gaps, overlaps and unused rows |
 | Logic | [Ranking](../Gamelib/Logic/Ranking.lean) | Comparators with ordered tie breakers |
 | Logic | [Contract](../Gamelib/Logic/Contract.lean) | Checks on states before and after a transition, event checks and first-failure reports |
+| Space | [Clearance](../Gamelib/Space/Clearance.lean) | Find an unobstructed rectangle and prove whether one exists |
 | Space | [Basic](../Gamelib/Space/Basic.lean) | Rectangles, grids, region selection and alignment |
 | Space | [Space3](../Gamelib/Space/Space3.lean) | 3D boxes, intersections, contact, penetration and attachment points |
 | Space | [Navigation](../Gamelib/Space/Navigation.lean) | Depth-limited pathfinding, stimuli, memory, unlock conditions and transition tables |
+| Time | [Capacity](../Gamelib/Time/Capacity.lean) | Per-owner load, overload boundaries and priority admission |
 | Time | [Clock](../Gamelib/Time/Clock.lean) | Independent cursors, pause and resume, loop phase and fades |
-| Time | [Spacetime](../Gamelib/Time/Spacetime.lean) | Closed time intervals, timestamped events and coordinate transforms |
+| Time | [Spacetime](../Gamelib/Time/Spacetime.lean) | Timestamped events and coordinate transforms |
 | Time | [Schedule](../Gamelib/Time/Schedule.lean) | Half-open windows, periods, scheduling conflicts, rolling quotas, cooldowns and continuous durations |
 | Physics | [Drag](../Gamelib/Physics/Drag.lean) | Rational bounds and tolerance checks for exponential damping |
 | Physics | [Contact](../Gamelib/Physics/Contact.lean) | 2D box normals, overlap depth and axial separation |
@@ -52,15 +59,16 @@ See [Checking interacting systems](Systems.md) for examples of replaying counter
 | Physics | [Sweep](../Gamelib/Physics/Sweep.lean) | Quarter turns, continuous box overlap, indexed queries and reachable positions |
 | Physics | [Motion](../Gamelib/Physics/Motion.lean) | Box overlap on integer coordinates and axis-aligned movement between waypoints |
 | Interaction | [Consumption](../Gamelib/Interaction/Consumption.lean) | Fresh presses, exclusive input ownership and quiet intervals |
-| Interaction | [Access](../Gamelib/Interaction/Access.lean) | Input routing, focus navigation and accessible names |
+| Interaction | [Access](../Gamelib/Interaction/Access.lean) | Input routing, exposed hit regions, focus navigation and accessible names |
 | Interaction | [Basic](../Gamelib/Interaction/Basic.lean) | Input mappings, responses and timing checks |
 | Interaction | [Interface](../Gamelib/Interaction/Interface.lean) | Widget visibility, focus, overlapping hit areas and minimum sizes |
 | Presentation | [Template](../Gamelib/Presentation/Template.lean) | Channel-specific references, inherited edits and parameter sampling |
 | Presentation | [Lifecycle](../Gamelib/Presentation/Lifecycle.lean) | Material and color checks, persistent tracks and transition cues |
-| Presentation | [Feedback](../Gamelib/Presentation/Feedback.lean) | Asset channels, cue counts and delays, audio loops, animation pulses and display budgets |
+| Presentation | [Feedback](../Gamelib/Presentation/Feedback.lean) | Asset channels, closed cue recordings, counts and delays, audio loops, animation pulses and display budgets |
 | Presentation | [Representation](../Gamelib/Presentation/Representation.lean) | Assets, colors, visuals, audio, animation, cameras and layout |
-| Presentation | [Assembly](../Gamelib/Presentation/Assembly.lean) | Part paths, mounting slots and checks for duplicate IDs, missing parts and cycles |
+| Presentation | [Assembly](../Gamelib/Presentation/Assembly.lean) | Part paths, checked mounts and checks for duplicate IDs, missing parts and cycles |
 | Presentation | [Sequence](../Gamelib/Presentation/Sequence.lean) | Expansion and ordering of cues with relative timing |
+| Simulation | [Equilibrium](../Gamelib/Simulation/Equilibrium.lean) | Best-response vertices for finite two-player games and payoff checks at equilibrium |
 | Simulation | [Strategy](../Gamelib/Simulation/Strategy.lean) | Nash checks, pure equilibria, interior mixtures and private observations |
 | Simulation | [Reaction](../Gamelib/Simulation/Reaction.lean) | Ordered event delivery, exclusive writes and bounded cascades |
 | Simulation | [Session](../Gamelib/Simulation/Session.lean) | Simultaneous orders, authority checks, replay and reconnection |
@@ -69,8 +77,10 @@ See [Checking interacting systems](Systems.md) for examples of replaying counter
 | Simulation | [Workflow](../Gamelib/Simulation/Workflow.lean) | Route selection, retry limits and atomic batches of effects |
 | Simulation | [Exchange](../Gamelib/Simulation/Exchange.lean) | Transactions that combine repeated costs and check each participant's submission |
 | Tactic | [Tactic](../Gamelib/Tactic.lean), [Attr](../Gamelib/Tactic/Attr.lean) | Named simplification rules for `simp only [game_simps]` |
+| Verification | [LinearTime](../Gamelib/Verification/LinearTime.lean) | LTL counterexamples over finite models with optional fairness assumptions |
+| Verification | [Witness](../Gamelib/Verification/Witness.lean) | Shortest paths, closed traps and infinite goal avoidance |
 | Verification | [Generation](../Gamelib/Verification/Generation.lean) | Playable starting states, rejected outcomes and conditional diversity |
-| Verification | [Markov](../Gamelib/Verification/Markov.lean) | First-hit probabilities, expected hitting times and unique stationary distributions |
+| Verification | [Markov](../Gamelib/Verification/Markov.lean) | First-hit probabilities by deadline, conditional and unconditional hitting times, stationary distributions |
 | Verification | [Model](../Gamelib/Verification/Model.lean) | CTL on finite graphs, LTL and fairness on repeating traces, inductive safety certificates |
 | Verification | [Cover](../Gamelib/Verification/Cover.lean) | Exact cell coverage, rotated footprints and exhaustive placement search |
 | Verification | [Reachability](../Gamelib/Verification/Reachability.lean) | State deduplication, shortest routes and closure checks |
@@ -84,6 +94,8 @@ See [Checking interacting systems](Systems.md) for examples of replaying counter
 | Verification | [Rig](../Gamelib/Verification/Rig.lean) | Skeleton, skin, animation clip and keyframe checks |
 
 ## API behavior and limits
+
+`Core.Foundation` now defines `Interval` and the shared check operations `on`, `when` and `failures`. Existing imports of `Time.Spacetime` and `Verification.Search` still expose them.
 
 ### Units and identifiers
 
@@ -115,6 +127,7 @@ For consecutive turns, use adjacent windows such as `[0, 10)` and `[10, 20)`. At
 | `Motion.overlaps` | Requires positive overlap area. Edge contact and boxes with zero half-width or half-height do not count. |
 | `Walker.step` (`Gamelib.Motion`) | Keeps the previous direction if the position stays the same. Drops waypoints the walker has reached. |
 | `Box3.touches` / `Box3.penetrates` | Surface contact suffices for `touches`. For `penetrates`, the boxes must overlap by a positive length on all three axes. |
+| `Panel.exposed` | Requires a valid panel. Returns a visible enabled hit area of the requested size after accounting for overlays. |
 | `Panel.binding` | A disabled widget blocks input to the widgets below it when it is the topmost visible widget at the input position. |
 
 ### Search and transitions
@@ -132,6 +145,8 @@ For consecutive turns, use adjacent windows such as `[0, 10)` and `[10, 20)`. At
 
 ### Feedback and presentation
 
+For a closed recording, `CuePlan.issues` reports unfinished observation windows, invalid variants, count errors and unexpected outputs. See [presentation checks](Modeling.md#check-a-complete-feedback-recording).
+
 Use a distinct trigger ID for each occurrence. `CueRule.satisfied` counts events that match the trigger, channel, asset list and inclusive delay range. Check the full response window before interpreting a missing cue. Other events do not affect the count. Use `Catalog.issue` to catch missing IDs, duplicate IDs and unsupported channels.
 
 `CueRule.conflicts` detects a minimum count above the cap of a rule covering the same trigger and channel, a superset of the variants and a containing delay range. The theorem `incompatible` proves that such a pair cannot share a satisfying trace. A negative result leaves other causes of inconsistency open.
@@ -139,6 +154,8 @@ Use a distinct trigger ID for each occurrence. `CueRule.satisfied` counts events
 Use one time unit for `Audio.loopFits` and supply an exclusive loop end. For a full clip, `Animation.fits` requires a first key at zero and strictly increasing times below the duration. `Animation.pulses` counts entries into a pose condition in frame order. For `textFits`, choose a measurement function that matches the budget. `String.length` counts Unicode code points.
 
 ### Asset checks
+
+Use `LinkRule` to constrain the number of sources and targets and check every linked target. Use `Assembly.mount` to bind a path to a checked payload after validating the entire assembly. See [link checks](Modeling.md#require-exactly-one-matching-accessory).
 
 Read asset files in your project and pass measurements to `Inspection`. The results apply only to the values you supply.
 

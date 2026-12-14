@@ -40,11 +40,11 @@ def RGB.near (a b : RGB) (tolerance : Nat) : Bool :=
 
 abbrev Inspection (Facts : Type) := List (Check Facts)
 def Inspection.errors {F : Type} (rules : Inspection F) (f : F) :=
-  (rules.filter fun r => !r.test f).map Check.message
+  Check.failures rules f
 
 theorem Inspection.passed {F : Type} (rules : Inspection F) (f : F) :
     rules.errors f = [] ↔ ∀ r ∈ rules, r.test f = true := by
-  simp [errors,List.filter_eq_nil_iff]
+  exact Check.failures_iff rules f
 
 namespace ImageFacts
 def dimensions (w h : Nat) : Check ImageFacts :=

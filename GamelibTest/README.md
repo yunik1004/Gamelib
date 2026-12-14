@@ -12,10 +12,19 @@ lake build GamelibTest.Navigation
 
 | Coverage | Test module |
 |---|---|
+| Link counts, universal target checks and checked mounts in malformed assemblies | [Relations](Relations.lean) |
+| Composed requirements, empty history samples and coverage proofs | [Specification](Specification.lean) |
+| Partially hidden controls and all 512 unit-blocker arrangements on a three-by-three grid | [Clearance](Clearance.lean) |
+| Simultaneous bookings, boundary changes, priority ties and weighted admission | [Capacity](Capacity.lean) |
+| Incomplete recordings, late duplicates and invalid cue bindings | [CuePlan](CuePlan.lean) |
+| Pivoting, multiple right-hand sides, malformed matrices and singular systems | [Linear](Linear.lean) |
+| Unequal supports, three-way cycles and 4,096 binary-payoff games | [Equilibrium](Equilibrium.lean) |
+| Shortest trap paths, invalid witnesses and goal avoidance on 512 graphs | [Witness](Witness.lean) |
+| Fairness, budgets, nested formulas, all three-state graphs and deterministic paths | [LinearTime](LinearTime.lean) |
 | Cascades, write conflicts, rollback, repeated completion and event limits | [Reaction](Reaction.lean) |
 | CTL against forward expansion on 512 graphs, infinite traces, fairness and safety | [Model](Model.lean) |
 | Pure and mixed equilibria, payoff gaps and observation-dependent choices | [Strategy](Strategy.lean) |
-| Repeated attempts, absorbing traps, invalid successors and periodic chains | [Markov](Markov.lean) |
+| Deadline probabilities, conditional times, absorbing traps, invalid successors and periodic chains | [Markov](Markov.lean) |
 | Softlocks, rejection reasons and diversity with repeated signatures | [Generation](Generation.lean) |
 | Selective pause, loop wraparound, resume and fade timing | [Clocks](Clocks.lean) |
 | Equal timestamps, key repeats, early and late presses, held keys and single use | [Consumption](Consumption.lean) |

@@ -1,0 +1,80 @@
+import Gamelib.Verification.LinearTime
+
+namespace GamelibTest.LinearTime
+open Gamelib
+
+private def waiting : Model Bool := ⟨[false,true],fun b => if b then [] else [false,true]⟩
+private def eventual : LTL Bool := .eventually (.atom id)
+private def forever : LTL Bool := .always (.atom id)
+private def valid {S : Type} (r : Except TemporalError (Option (Lasso S))) :=
+  match r with
+  | .ok none => true
+  | _ => false
+private def refuted {S : Type} (r : Except TemporalError (Option (Lasso S))) :=
+  match r with
+  | .ok (some _) => true
+  | _ => false
+
+#guard refuted (waiting.countertrace false eventual)
+#guard valid (waiting.countertrace true forever)
+#guard valid (waiting.countertrace false (.implies (.weakFair (!·) id) eventual))
+#guard valid (waiting.countertrace false (.next (.implies (.atom id) forever)))
+#guard refuted (waiting.countertrace false (.next (.atom id)))
+#guard valid (waiting.countertrace true (.next (.atom id)))
+#guard valid (waiting.countertrace true (.atom id))
+#guard refuted (waiting.countertrace false (.atom id))
+#guard match waiting.countertrace false eventual 9 with
+  | .error (.budget 10) => true
+  | _ => false
+#guard refuted (waiting.countertrace false eventual 10)
+#guard match ({waiting with states := [true]}).countertrace false eventual with
+  | .error .unknownStart => true
+  | _ => false
+#guard match ({waiting with states := [false]}).countertrace false eventual with
+  | .error .invalidModel => true
+  | _ => false
+
+private def hub : Model Nat := ⟨[0,1,2],fun s => if s == 0 then [1,2] else [0]⟩
+private def recur (i : Nat) : LTL Nat := .always (.eventually (.atom (· == i)))
+-- The witness must visit both branches, so no simple cycle suffices.
+#guard match hub.countertrace 0 (.neg (.both (recur 1) (recur 2))) with
+  | .ok (some l) => l.loop.contains 1 && l.loop.contains 2
+  | _ => false
+#guard valid (hub.countertrace 0 (.implies (.strongFair (· == 0) (· == 1)) (recur 1)))
+#guard refuted (hub.countertrace 0 (.implies (.weakFair (· == 0) (· == 1)) (recur 1)))
+#guard valid (hub.countertrace 0 (.untilOp (.atom (· == 0)) (.atom (· != 0))))
+#guard refuted (hub.countertrace 0 (.untilOp (.atom (· == 0)) (.atom (· == 1))))
+
+private def agrees (mask : Nat) :=
+  let nodes := [0,1,2]
+  let m : Model Nat := ⟨nodes,fun i => nodes.filter fun j => mask.testBit (i*3+j)⟩
+  let goal := fun i : Nat => i == 2
+  let stay := fun i : Nat => i == 0
+  let result := m.countertrace 0 (.untilOp (.atom stay) (.atom goal))
+  match m.holds 0 (.au (.atom stay) (.atom goal)) with
+  | some true => valid result
+  | some false => refuted result
+  | none => false
+#guard (List.range 512).all agrees
+
+end GamelibTest.LinearTime
+
+namespace GamelibTest.Deterministic
+open Gamelib
+private def onePath (n : Nat) (back : Nat) :=
+  let xs := List.range n
+  let m : Model Nat := ⟨xs,fun i => [if i+1 < n then i+1 else back]⟩
+  let run : Lasso Nat := ⟨xs.take back,back,xs.drop (back+1)⟩
+  let p : LTL Nat := .atom (· == 0)
+  let q : LTL Nat := .atom (fun i => i % 2 == 1)
+  let formulas := [LTL.next (.next q), .eventually (.always q),
+    .always (.eventually p), .untilOp (.next q) (.both (.neg p) q),
+    .neg (.untilOp (.eventually q) (.always p)),
+    .always (.implies p (.next (.eventually q)))]
+  run.follows m && formulas.all fun f =>
+    match m.countertrace 0 f with
+    | .error _ => false
+    | .ok witness => witness.isNone == run.holds f
+
+#guard (List.range 6).all fun i => (List.range (i+1)).all (onePath (i+1))
+end GamelibTest.Deterministic

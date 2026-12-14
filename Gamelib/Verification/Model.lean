@@ -1,6 +1,7 @@
 import Gamelib.Simulation.Dynamics
 import Gamelib.Verification.Progress
 import Std.Data.HashMap
+import Std.Data.HashSet
 
 namespace Gamelib
 
@@ -56,6 +57,27 @@ theorem invariant (ok : m.valid) {s t : S} (start : s ∈ m.states) (path : Path
 
 variable [Hashable S]
 
+private def distinct (seen : Std.HashSet S) : List S → Bool
+  | [] => true
+  | s::rest => if seen.contains s then false else distinct (seen.insert s) rest
+
+private theorem distinct_iff (seen : Std.HashSet S) (states : List S) :
+    distinct seen states ↔ states.Nodup ∧ ∀ s ∈ states, s ∉ seen := by
+  induction states generalizing seen with
+  | nil => simp [distinct]
+  | cons s rest ih =>
+    simp [distinct,ih,Std.HashSet.mem_insert]
+    grind
+
+/-- Validate large state spaces with hashed membership. -/
+def indexedValid :=
+  let index := Std.HashSet.ofList m.states
+  distinct ∅ m.states && m.states.all fun s => (m.next s).all index.contains
+
+theorem indexedValid_eq : m.indexedValid = m.valid := by
+  apply Bool.eq_iff_iff.mpr
+  simp [indexedValid,valid,distinct_iff,Std.HashSet.contains_ofList]
+
 /-- Reverse propagation. Existential predecessors need one successor and universal
 predecessors need them all. Every reached vertex enters the queue once. -/
 private def untilSet (allPaths : Bool) (stay goal : List S) : List S := Id.run do
@@ -80,14 +102,14 @@ private def untilSet (allPaths : Bool) (stay goal : List S) : List S := Id.run d
 
 private def eval : CTL S → List S
   | .atom p => m.states.filter p
-  | .neg p => let yes := eval p; m.states.filter fun s => !yes.contains s
-  | .both p q => let yes := eval q; (eval p).filter yes.contains
-  | .ex p => let yes := eval p; m.states.filter fun s => (m.successors s).any yes.contains
+  | .neg p => let yes := Std.HashSet.ofList (eval p); m.states.filter fun s => !yes.contains s
+  | .both p q => let yes := Std.HashSet.ofList (eval q); (eval p).filter yes.contains
+  | .ex p => let yes := Std.HashSet.ofList (eval p); m.states.filter fun s => (m.successors s).any yes.contains
   | .eu p q => m.untilSet false (eval p) (eval q)
   | .au p q => m.untilSet true (eval p) (eval q)
 
 def satisfying (formula : CTL S) : Option (List S) :=
-  if m.valid then some (m.eval formula) else none
+  if m.indexedValid then some (m.eval formula) else none
 
 def holds (s : S) (formula : CTL S) : Option Bool := do
   guard (m.states.contains s)
@@ -96,7 +118,7 @@ def holds (s : S) (formula : CTL S) : Option Bool := do
 theorem atom_iff (s : S) (p : S → Bool) :
     m.holds s (.atom p) = some true ↔ m.valid ∧ s ∈ m.states ∧ p s := by
   by_cases h : m.valid <;> by_cases hs : s ∈ m.states <;>
-    simp [holds,satisfying,eval,guard,h,hs] <;> decide
+    simp [holds,satisfying,indexedValid_eq,eval,guard,h,hs] <;> decide
 
 end Model
 
@@ -149,13 +171,23 @@ private def graph : Model Nat :=
   let back := l.stem.length
   ⟨List.range n,fun i => [if i+1 < n then i+1 else back]⟩
 
-def follows [DecidableEq S] (m : Model S) :=
+private def edgesFollow [DecidableEq S] (m : Model S) (known : S → Bool) :=
   let xs := l.positions
   let states := l.graph
-  m.valid && states.states.all fun i =>
+  states.states.all fun i =>
     let s := xs[i]?.getD l.first
-    m.states.contains s && (states.next i).all fun j =>
+    known s && (states.next i).all fun j =>
       (m.successors s).contains (xs[j]?.getD l.first)
+
+def follows [DecidableEq S] (m : Model S) :=
+  m.valid && l.edgesFollow m m.states.contains
+
+def followsIndexed [DecidableEq S] [Hashable S] (m : Model S) :=
+  m.indexedValid && l.edgesFollow m (Std.HashSet.ofList m.states).contains
+
+theorem followsIndexed_eq [DecidableEq S] [Hashable S] (m : Model S) :
+    l.followsIndexed m = l.follows m := by
+  simp [followsIndexed,follows,edgesFollow,Model.indexedValid_eq,Std.HashSet.contains_ofList]
 
 def holds (p : LTL S) : Bool :=
   let xs := l.positions

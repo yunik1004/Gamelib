@@ -1,3 +1,4 @@
+import Gamelib.Core.History
 import Gamelib.Logic.Decision
 
 namespace Gamelib
@@ -29,19 +30,8 @@ def partitioned : Bool :=
 
 theorem representative (x : Nat) : ∃ y ∈ boundaries rows,
     (table rows).labels x = (table rows).labels y := by
-  let prior := (boundaries rows).filter (· ≤ x)
-  have zero : 0 ∈ prior := by simp [prior, boundaries]
-  have nonempty := List.ne_nil_of_mem zero
-  let y := prior.max nonempty
-  have hy : y ∈ prior := List.max_mem nonempty
-  obtain ⟨mem, le⟩ := List.mem_filter.mp hy
-  have yx : y ≤ x := of_decide_eq_true le
-  have stable (n : Nat) (hn : n ∈ boundaries rows) : n ≤ x ↔ n ≤ y := by
-    constructor
-    · intro nx
-      have hp : n ∈ prior := List.mem_filter.mpr ⟨hn,decide_eq_true nx⟩
-      exact List.le_max_of_mem hp
-    · omega
+  obtain ⟨y,mem,_,stable⟩ := boundaryRepresentative (boundaries rows) x
+    ⟨0,by simp [boundaries],Nat.zero_le _⟩
   refine ⟨y,mem,?_⟩
   unfold Decision.labels
   congr 1

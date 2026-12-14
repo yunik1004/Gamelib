@@ -121,3 +121,91 @@ Use `Chain.hitting` for a fixed transition law. It identifies states with no rou
 `Chain.stationary` returns a unique stationary law when the normalized balance equations have a unique solution. A periodic chain can alternate forever. A chain with several absorbing classes can have many stationary laws. Use `Chain.invariantLaw` to check a proposed law. The dense solver uses quadratic storage and cubic arithmetic operations. Rational numerators and denominators can grow.
 
 For generated content, feed the checks a finite weighted table. `Distribution.audit` lists failing positive-weight entries, passing probability, distinct passing signatures and the probability that two independent passing draws have different signatures. With no passing draws, diversity is zero and `passing` returns `none`. Use a check built from `Model.playable` to reject softlocks. The result covers only the supplied distribution.
+
+## Replay a progress failure
+
+```lean
+import Gamelib.Verification.Witness
+open Gamelib
+
+def fork : Model Nat := ⟨[0,1,2,3],fun s => match s with
+  | 0 => [1,3]
+  | 1 => [2]
+  | 2 => [1]
+  | _ => []⟩
+def finish (s : Nat) := s == 3
+
+#guard fork.shortest 0 finish == some [3]
+#guard (fork.softlock 0 finish).any fun w => w.path == [1] && fork.trapped 0 finish w
+#guard (fork.avoiding 0 finish).any fun l => l.stem == [0] && l.loop == [1,2]
+```
+
+Use `shortest` to find a path to a predicate. The path omits the start and includes the endpoint. Ties follow successor order. Use `follow` to replay the steps.
+
+A softlock witness gives a shortest path into a closed region without goals. Its region can include states outside the path. `Model.softlock_sound` proves that some reachable state has no path to a goal. An avoidance witness gives one infinite run that skips the goal, even if the player could choose an exit. `Model.avoiding_never` covers every position in that run. These searches return `none` for invalid inputs as well as absent witnesses. Check `indexedValid` and start membership first. `indexedValid_eq` proves agreement with `valid`.
+
+## Search for an LTL violation
+
+```lean
+import Gamelib.Verification.LinearTime
+open Gamelib
+
+def queue : Model Bool := ⟨[false,true],fun done => if done then [] else [false,true]⟩
+def eventuallyServed : LTL Bool := .eventually (.atom id)
+def fair : LTL Bool := .weakFair (· == false) id
+
+#guard match queue.countertrace false eventuallyServed with
+  | .ok (some l) => l.loop == [false]
+  | _ => false
+#guard match queue.countertrace false (.implies fair eventuallyServed) with
+  | .ok none => true
+  | _ => false
+```
+
+Without a fairness assumption, waiting forever violates the requirement. To search only fair runs, use an implication whose premise describes fairness. Weak fairness covers continuous enablement. Strong fairness covers repeated enablement. Record the relevant action in the state when a state alone cannot show whether it occurred.
+
+| Result | Interpretation |
+|---|---|
+| `.ok (some l)` | Replay the finite stem and repeat the loop. `countertrace_sound` proves the start, transition checks and failure under `Lasso.holds`. |
+| `.ok none` | The search found no violating run. The library has no completeness theorem for this search. |
+| `.error .unknownStart` or `.error .invalidModel` | Fix the state list or transition table. |
+| `.error (.budget n)` | The product requires a budget of at least `n`. |
+| `.error .invalidWitness` | The internal search or replay check failed. Treat the result as inconclusive. |
+
+The algorithm assigns one truth bit to each occurrence of next or until after expanding operators. It computes predecessor bits from successor bits, then searches for a recurrent region that can revisit each until obligation's acceptance set. This excludes runs that leave an until obligation pending forever. With `k` bits, the product contains `2^k` copies of each state and edge, including stuttering edges. The default budget of 100,000 counts product states plus edges. It does not bound elapsed time. Use CTL for branching properties that it can express directly.
+
+## Find mixtures beyond two choices
+
+```lean
+import Gamelib.Simulation.Equilibrium
+open Gamelib
+
+def cycleGame : Contest Nat Nat := ⟨[0,1,2],[0,1,2],fun a b =>
+  if a == b then (0,0) else if (a+1)%3 == b then (1,-1) else (-1,1)⟩
+#guard cycleGame.equilibria.any fun (x,y) =>
+  cycleGame.balancedNash x y 0 && x.probability (· == 0) == 1/3
+```
+
+`equilibria` enumerates best-response vertices for each player independently. It accepts unequal support sizes and includes pure equilibria. The search grows exponentially with the number of actions. A degenerate game can have infinitely many equilibria between vertices. Use `nash` to check a particular mixture. `equilibria_sound` guarantees that each returned pair passes that check. `balancedNash` also checks the expected payoff gap.
+
+The equilibrium and Markov solvers use `Linear.solve`. For an input with n rows, the first n columns contain the coefficient matrix and each remaining column supplies a right-hand side. The output has one row per variable and one column per right-hand side. The solver checks the result against the original equations using exact rationals. It returns `none` for singular systems or invalid dimensions and accepts the empty system.
+
+## Separate successful runs from abandoned attempts
+
+```lean
+import Gamelib.Verification.Markov
+open Gamelib
+
+def attempt : Chain Nat := ⟨[0,1,2,3],fun s => match s with
+  | 0 => .percent [(1,50),(3,50)]
+  | 1 => .certain 2
+  | _ => .certain s⟩
+def won (s : Nat) := s == 2
+#guard attempt.byStep 0 won 3 == some #[0,0,1/2,1/2]
+#guard ((attempt.passage won).bind (·.lookup 0)) == some ⟨1/2,3/2,some 2⟩
+#guard ((attempt.hitting won).bind (·.lookup 0)) == some ⟨1/2,none⟩
+```
+
+Half the attempts enter a permanent failure state after one step. The rest succeed after two. The mean time to a decision is 1.5 steps. Successful runs take two steps. The unconditional time to success has infinite expectation.
+
+`byStep` includes step zero and records cumulative first hits even if the process leaves the goal later. `passage` stops the decision clock at the first goal or first state with no route to a goal. Its `onSuccess` field is absent when the success probability is zero.

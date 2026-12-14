@@ -1,17 +1,6 @@
 import Gamelib.Core.Foundation
 namespace Gamelib
 
-structure Interval (Time : Type) [LE Time] where
-  first : Time
-  last : Time
-  ordered : first ≤ last
-
-def Interval.contains {T : Type} [LE T] (i : Interval T) (t : T) : Prop :=
-  i.first ≤ t ∧ t ≤ i.last
-
-instance {T : Type} [LE T] [DecidableLE T] (i : Interval T) (t : T) :
-    Decidable (i.contains t) := by unfold Interval.contains; infer_instance
-
 structure Timed (Time Event : Type) where
   atTime : Time
   event : Event
