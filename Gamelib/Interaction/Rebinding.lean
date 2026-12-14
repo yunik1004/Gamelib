@@ -1,3 +1,4 @@
+import Gamelib.Core.Foundation
 import Gamelib.Interaction.Basic
 import Gamelib.Verification.Repair
 
@@ -219,21 +220,6 @@ private theorem avoiding_spec (slots : List (Slot C K A)) (locks : List (Request
     have yes := (Assignment.solveWith_iff compatible request rs locks).mpr ⟨es,(iff es).mpr ok⟩
     simp [h] at yes
 
-omit [DecidableEq C] in
-private theorem unique_keys (keys : List K) : keys.eraseDups.Nodup := by
-  suffices ∀ seen : List K, seen.Nodup →
-      (List.eraseDupsBy.loop (· == ·) keys seen).Nodup from this [] (by simp)
-  induction keys with
-  | nil => intro seen nd; exact List.pairwise_reverse.mpr (nd.imp fun h => Ne.symm h)
-  | cons k ks ih =>
-    intro seen unique
-    rw [List.eraseDupsBy.loop]
-    cases h : seen.any (k == ·)
-    · apply ih
-      simp at h
-      exact List.nodup_cons.mpr ⟨fun mem => h k mem rfl,unique⟩
-    · exact ih seen unique
-
 /-- Count each physical key once, in the order supplied by the caller. -/
 def used (available : List K) (es : List (Entry C K A)) :=
   available.eraseDups.filter fun k => (es.map Entry.key).contains k
@@ -241,7 +227,7 @@ def used (available : List K) (es : List (Entry C K A)) :=
 omit [DecidableEq C] in
 theorem used_nodup (available : List K) (es : List (Entry C K A)) :
     (used available es).Nodup :=
-  (unique_keys available).filter _
+  (eraseDups_nodup available).filter _
 
 private def relevant (slots : List (Slot C K A)) (available : List K) :=
   available.eraseDups.filter fun k => slots.any fun s => s.choices.contains k

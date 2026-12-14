@@ -21,6 +21,13 @@ To derive an import from a file path, drop `.lean` and replace each `/` with `.`
 | Assign one recorded output to one trigger | [`CuePlan.assign`](Modeling.md#assign-each-cue-to-one-trigger) |
 | Synchronize UI, sound and effects | [`CuePlan.synchronize`, `CuePlan.minimumSlack`, `CuePlan.explainSync`, `Matching.solvePairs`](Modeling.md#synchronize-ui-sound-and-effects) |
 | Preserve cue order while adjusting timing | [`CuePlan.OffsetBudget`, `CuePlan.minimumSlackWithin`](Modeling.md#synchronize-ui-sound-and-effects) |
+| Find the fastest route or the fewest actions within a deadline | [`Exchange.leastCost`, `Exchange.planWithin`](Systems.md#compare-crafting-time-with-recipe-count) |
+| Compare crafting actions with inventory grants | [`Exchange.supplyFrontier`](Systems.md#trade-off-grants-against-crafting-steps) |
+| Check opaque sRGB colors | [`SRGB.contrast`](Systems.md#check-opaque-srgb-colors) |
+| Repair shared theme colors with the fewest edits | [`Palette.repair`](Systems.md#repair-a-shared-ui-palette) |
+| Separate palette conflicts from uncertain comparisons | [`Palette.diagnose`](Systems.md#isolate-conflicting-palette-requirements) |
+| Check text over changing backgrounds | [`Contrast.passes`, `Panel.readable`](Systems.md#check-hud-contrast-over-a-changing-scene) |
+| Find grants that fit an inventory budget | [`Exchange.supplies`](Systems.md#find-the-smallest-grants-that-unlock-crafting) |
 | Check whether crafting can produce unlimited resources | [`Exchange.audit`](Systems.md#check-crafting-and-exchanges-across-several-resources) |
 | Find the maximum cash balance or a repeatable gain | [`System.auditCash`](Systems.md#bound-cash-over-any-number-of-trades) |
 | Find the first outcome when restarts are possible | `Chain.firstOutcome`, `Chain.absorb` |
@@ -54,6 +61,8 @@ To derive an import from a file path, drop `.lean` and replace each `/` with `.`
 | Find the highest transition cost and a shortest input sequence | [`System.stepPeak`, `Presentation.explainLoad`](Systems.md#find-the-heaviest-reachable-transition) |
 | Measure transient load in a playback log | [`Playback.peak`](Systems.md#measure-peak-load-during-playback) |
 | Size an audio bus and identify overlapping clips | [`Capacity.peak`, `Capacity.overloadWindows`](Modeling.md#limit-overlapping-sounds-and-effects) |
+| Size a voice pool and identify the first dropped clip | [`VoicePool.required`, `VoicePool.firstLoss`, `VoicePool.prepare`, `VoicePool.frames`](Modeling.md#simulate-voice-stealing-on-an-audio-bus) |
+| Guarantee minimum playback for selected sounds | [`VoicePool.minimumFor`, `VoicePool.shortfalls`](Modeling.md#guarantee-a-minimum-playback-time) |
 | Maximize total value under a shared budget | [`Capacity.allocate`, `Capacity.frontier`](Modeling.md#choose-effects-under-a-shared-budget) |
 | Schedule whole clips on one channel | [`Booking.schedule`](Modeling.md#schedule-uninterrupted-clips-on-one-channel) |
 | Pack every clip into the fewest channels | [`Booking.channels`](Modeling.md#play-every-clip-with-the-fewest-channels) |
@@ -84,6 +93,7 @@ See [Checking interacting systems](Systems.md) for examples of replaying counter
 |---|---|---|
 | AI | [Planning](../Gamelib/AI/Planning.lean) | Behavior trees, utility scores, shadowed branches and unit-cost plans |
 | Core | [Linear](../Gamelib/Core/Linear.lean) | Rational linear systems with one or more right-hand sides and residual checks |
+| Core | [Pareto](../Gamelib/Core/Pareto.lean) | Incomparable choices, tie handling and coverage under a preorder |
 | Core | [Probability](../Gamelib/Core/Probability.lean) | Conditional distributions, variance, weighted composition and repeated transitions |
 | Core | [Checked](../Gamelib/Core/Checked.lean) | Validated values, scoped references and capacity bounds |
 | Core | [Foundation](../Gamelib/Core/Foundation.lean) | Distinct `Key` and `Quantity` types, closed intervals, properties, requirements and executable checks |
@@ -113,6 +123,7 @@ See [Checking interacting systems](Systems.md) for examples of replaying counter
 | Time | [Routing](../Gamelib/Time/Routing.lean) | Eligible channels, fixed pins, conflicts and minimum-cost routing |
 | Time | [Clock](../Gamelib/Time/Clock.lean) | Independent cursors, pause and resume, loop phase and fades |
 | Time | [Spacetime](../Gamelib/Time/Spacetime.lean) | Timestamped events and coordinate transforms |
+| Time | [Voices](../Gamelib/Time/Voices.lean) | Priority admission, interruption, playback durations and snapshots on a shared bus |
 | Time | [Schedule](../Gamelib/Time/Schedule.lean) | Half-open windows, periods, scheduling conflicts, rolling quotas, cooldowns and continuous durations |
 | Physics | [Drag](../Gamelib/Physics/Drag.lean) | Rational bounds and tolerance checks for exponential damping |
 | Physics | [Contact](../Gamelib/Physics/Contact.lean) | 2D box normals, overlap depth and axial separation |
@@ -123,6 +134,9 @@ See [Checking interacting systems](Systems.md) for examples of replaying counter
 | Interaction | [Consumption](../Gamelib/Interaction/Consumption.lean) | Fresh presses, exclusive input ownership and quiet intervals |
 | Interaction | [Labels](../Gamelib/Interaction/Labels.lean) | Localized control names, rendering failures and shortest paths to ambiguous labels |
 | Interaction | [Access](../Gamelib/Interaction/Access.lean) | Input routing, exposed hit regions, focus navigation and accessible names |
+| Interaction | [Contrast](../Gamelib/Interaction/Contrast.lean) | Luminance ranges, panel opacity and visible widget diagnostics |
+| Interaction | [SRGB](../Gamelib/Interaction/SRGB.lean) | Byte decoding, rational luminance bounds and contrast verdicts |
+| Interaction | [Palette](../Gamelib/Interaction/Palette.lean) | Shared color roles, per-pair contrast audits and minimum changes |
 | Interaction | [Rebinding](../Gamelib/Interaction/Rebinding.lean) | Shared controls, conflicts, missing actions, weighted key changes and minimum distinct key cost |
 | Interaction | [Remap](../Gamelib/Interaction/Remap.lean) | Replay conversion with state-dependent bindings and transition costs |
 | Interaction | [Policy](../Gamelib/Interaction/Policy.lean) | Online key selection, shortest replay gaps and cumulative effort budgets |
@@ -170,7 +184,8 @@ See [Checking interacting systems](Systems.md) for examples of replaying counter
 | Verification | [Recovery](../Gamelib/Verification/Recovery.lean) | Closed traps, minimum escape distances and recovery inputs |
 | Verification | [Reachability](../Gamelib/Verification/Reachability.lean) | Shortest routes, maximum state values, depth certificates and unreachability proofs |
 | Verification | [Branch](../Gamelib/Verification/Branch.lean) | Peak transition scores, shortest paths and priority checks for reachable decision rows |
-| Verification | [Production](../Gamelib/Verification/Production.lean) | Shortest crafting plans, production cycles and inventory bounds |
+| Verification | [Production](../Gamelib/Verification/Production.lean) | Minimal grants, shortest crafting plans, production cycles and inventory bounds |
+| Verification | [RecipeCost](../Gamelib/Verification/RecipeCost.lean) | Sequential recipe costs, inclusive budgets and global cost bounds |
 | Verification | [Economy](../Gamelib/Verification/Economy.lean) | Funded setup paths, unbounded gains and attainable balance ceilings |
 | Verification | [Balance](../Gamelib/Verification/Balance.lean) | Repeatable gains, startup costs, growth limits and payoff comparisons |
 | Verification | [Temporal](../Gamelib/Verification/Temporal.lean) | Response deadlines and progress on every path |

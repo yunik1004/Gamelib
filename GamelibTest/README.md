@@ -14,13 +14,15 @@ lake build GamelibTest.Navigation
 |---|---|
 | All 32,768 line acceptance patterns on five tokens, 6,144 width comparisons and shared box limits | [Wrapping](Wrapping.lean) |
 | Translation coverage on 81 tables, reordered slots, empty samples, substitution and display limits | [Localization](Localization.lean) |
-| Shared tools, setup recipes, 1,024 production audits and 4,096 crafting goals checked against forward execution | [Production](Production.lean) |
+| Shared tools, setup recipes, 1,024 production audits, 4,096 crafting goals, 16,384 grant budgets and 49,152 budget and step limit combinations, and 64 price tables checked across seven deadlines | [Production](Production.lean) |
 | Settlement order, unlock fees, maximum balances and 1,875 two-state cash audits | [Economy](Economy.lean) |
 | Finite and unbounded nesting, shortest overflows, stack-clearing and balanced loops, and 100 repetitions of a growing loop | [Modal](Modal.lean) |
 | Conflicts, locks and minimum changes on 1,728 slot combinations, plus 6,912 restricted key sets | [Rebinding](Rebinding.lean) |
 | Context changes, unmapped inputs, replay extension, 4,096 transition and eligibility combinations and a 10,000-step translation | [Remap](Remap.lean) |
 | 10,000-step replay migration and shortest lost actions across 81 games and 16 layouts | [Keymap](Keymap.lean) |
 | Shortest blocked recordings, online responses and forcing inputs over 729 policies, 2,916 controller synthesis cases, repeated presses and cumulative budgets | [InputPolicy](InputPolicy.lean) |
+| All 256 sRGB channel codes, contrast thresholds, opacity choices, 2,916 luminance grid cases and a state-dependent HUD failure | [Contrast](Contrast.lean) |
+| Shared roles, self-comparisons, missing choices, unresolved colors and 1,728 theme repairs and conflict diagnoses checked by enumeration | [Palette](Palette.lean) |
 | Controller replay, nested dialogs, caller restoration, blocked moves, lost focus and required keys | [Focus](Focus.lean) |
 | Nested asset instances, changed source data, incorrect links, 128 subsets of a binary tree, a reversed chain of depth 32 and 100 weighted rebuilds | [Hierarchy](Hierarchy.lean) |
 | Weighted rule repair across 8,192 cases, conflicts across 64 request sets in both slot orders, catalog selection, directed relations, viable IDs, conflicts, least-cost choices and mounted paths across all 512 three-slot eligibility masks | [Selection](Selection.lean) |
@@ -31,6 +33,7 @@ lake build GamelibTest.Navigation
 | Door timing, pressure plates and all 512 three-turn layouts of a three-cell corridor | [PhasePlan](PhasePlan.lean) |
 | Mid-turn crossings, safe detours and 6,561 pairs of linear translations | [Traffic](Traffic.lean) |
 | Load profiles on 256 calendars, peak ties, split window reports and weighted admission | [Capacity](Capacity.lean) |
+| Simultaneous starts, repeated clips, playback durations, first loss, peak demand, 4,096 reverse-ordered bookings, 6,912 tick-by-tick checks and 13,824 minimum playback scenarios | [Voices](Voices.lean) |
 | Optimal selections, lower budgets and exact ties across 9,072 exhaustive comparisons | [Allocation](Allocation.lean) |
 | Chronological playback, adjacent clips and exhaustive subsets on 1,296 schedules | [Playback](Playback.lean) |
 | Minimum channel counts, duplicate bookings, dense overlaps and channel reuse | [Channels](Channels.lean) |
@@ -60,7 +63,7 @@ lake build GamelibTest.Navigation
 | Track transitions and weighted peaks on 31,104 five-command cases | [Tracks](Tracks.lean) |
 | Localized control names, substitution errors, hidden controls, collisions and 10,000 distinct names | [Labels](Labels.lean) |
 | Occlusion, disabled controls, focus routes and labels | [Access](Access.lean) |
-| Units, rounding, weights, history, reserves, ramps, growth and 4,290 threshold searches | [Core](Core.lean) |
+| Units, Pareto ties, rounding, weights, history, reserves, ramps, growth and 4,290 threshold searches | [Core](Core.lean) |
 | Natural-number ranges, duplicate row names, decision priority and specification validity | [Logic](Logic.lean) |
 | Retries, repeated costs, participant order, batch failures and the first contract violation | [Contracts](Contracts.lean) |
 | Asset channels, clip and loop boundaries, text limits, cue conflicts, rolling quotas and cooldowns | [Feedback](Feedback.lean) |

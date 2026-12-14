@@ -328,6 +328,90 @@ Use `Exchange.requiredFor goal steps` when the player must keep specific items a
 
 `Exchange.plan_spec` proves that a returned plan uses the fewest recipes. The search works backwards from the combined goal, adding duplicate quantities. At each depth it can discard a sequence if another needs no more opening stock of any kind. If no new requirements survive and no plan fits the stock, `.unreachable` rules out every length. A `.cutoff` rules out plans up to and including the recipe limit. The limit counts recipe applications, so a single depth can still contain many competing inventories.
 
+### Find the smallest grants that unlock crafting
+
+A player has two ore. Smelting a bar costs three ore and requires a reusable tool. The designer can grant one ore and one tool, or give the player a bar directly.
+
+```lean
+import Gamelib.Verification.Production
+open Gamelib
+
+def smelt : Exchange String :=
+  ⟨[("ore",3),("tool",1)],[("bar",1),("tool",1)]⟩
+
+def grants := Exchange.supplies [smelt] (Exchange.amount [("ore",2)]) [("bar",1)] 1
+#guard grants.length == 2
+#guard grants.any fun x => x.extra == [("bar",1)] && x.steps.isEmpty
+
+def budget := Exchange.amount [("ore",1),("tool",1)]
+#guard (grants.filter (·.fits budget)).map (·.steps) == [[smelt]]
+#guard !(grants.any (·.fits (Exchange.amount [("ore",10)])))
+```
+
+`Exchange.supplies` returns one recipe sequence per minimal grant. A grant is minimal if reducing any quantity makes the goal impossible within the step limit unless another quantity increases. The sequence can be longer than the shortest one. When the player already has a feasible route, the only grant is empty.
+
+`supplies_sound` proves that each sequence works. `supplies_cover` proves that every feasible grant covers a returned grant, and `supplies_pairwise` rules out duplicates and dominated grants. `supplies_minimal` proves that a feasible grant bounded by a returned grant must equal it in every kind. `supplies_fit_iff` lets you test many budgets against the same list. Set a kind's budget to zero to exclude it.
+
+For other design tradeoffs, pass a reflexive, transitive comparison to `Pareto.frontier`. It keeps incomparable choices in input order and retains the last of several equivalent choices.
+
+### Trade off grants against crafting steps
+
+Use `Exchange.supplyFrontier` when a faster route can justify a larger grant. A player can gather one token per action and spend two tokens on a pass. With no starting inventory, granting one token saves one action.
+
+```lean
+import Gamelib.Verification.Production
+open Gamelib
+
+def gather : Exchange String := ⟨[],[("token",1)]⟩
+def redeem : Exchange String := ⟨[("token",2)],[("pass",1)]⟩
+def routes := Exchange.supplyFrontier [gather,redeem] (fun _ => 0) [("pass",1)] 3
+
+def fits (tokens actions : Nat) :=
+  routes.any fun x =>
+    x.fits (Exchange.amount [("token",tokens)]) && x.steps.length ≤ actions
+
+#guard !fits 0 2
+#guard fits 0 3
+#guard fits 1 2
+#guard fits 2 1
+#guard routes.any fun x => x.extra == [("token",1)] && x.steps == [gather,redeem]
+```
+
+The list also includes the zero-action grant of a pass. The token-only budget in `fits` excludes it. Each retained sequence is shortest for its grant. Reducing any quantity or the step count requires increasing another quantity or the step count (`supplyFrontier_minimal`).
+
+`supplyFrontier_fit_iff` proves the budget check for any action limit up to the original search limit. Each recipe counts as one action, even when recipes have different durations. Use `supplies` if only the grant matters. It can discard earlier routes as soon as a later route needs fewer resources.
+
+### Compare crafting time with recipe count
+
+A workshop can turn a log into a chair in nine ticks. Cutting the log into boards and assembling them takes two ticks per step. With a nine-tick deadline the direct recipe takes the fewest actions. The two-step route finishes first.
+
+```lean
+import Gamelib.Verification.RecipeCost
+open Gamelib
+
+def direct : Exchange String := ⟨[("log",1)],[("chair",1)]⟩
+def cut : Exchange String := ⟨[("log",1)],[("boards",1)]⟩
+def assemble : Exchange String := ⟨[("boards",1)],[("chair",1)]⟩
+def recipes := [direct,cut,assemble]
+def stock := Exchange.amount [("log",1)]
+def goal := [("chair",1)]
+def ticks (e : Exchange String) := if e == direct then 9 else 2
+
+#guard Exchange.planWithin recipes stock goal ticks 9 2 == .found [direct]
+#guard Exchange.planWithin recipes stock goal ticks 4 2 == .found [cut,assemble]
+#guard Exchange.planWithin recipes stock goal ticks 4 1 == .cutoff
+#guard Exchange.leastCost recipes stock goal ticks 2 == some [cut,assemble]
+#guard Exchange.totalCost ticks [cut,assemble] == 4
+```
+
+Use a fixed natural number per recipe for time, stamina or fees. Zero is allowed. Costs add across sequential actions. Identical exchanges share a price. Model a resource that recipes can replenish as an inventory kind.
+
+- `planWithin` minimizes actions under an inclusive cost budget. The last argument limits the number of actions searched. Under the given budget, `.unreachable` rules out every length and `.cutoff` rules out lengths through the limit (`planWithin_spec`).
+- `leastCost` minimizes cost through the action limit. Equal costs can yield different lengths. `none` excludes all routes within the limit (`leastCost_spec`).
+- `leastCost_global` extends the cost guarantee to every length when the returned cost is at most `(limit + 1) * minimum` and each recipe costs at least `minimum`. Here, every route with three or more actions costs at least six ticks, so four is the global minimum.
+
+### Check for unlimited production
+
 `Exchange.audit` assumes every recipe remains available whenever its costs are affordable. Model one-use rights and limited stock as additional resources. Include the initial inventory in the search budget. The search skips inventories covered by an earlier one with at least as much of every relevant kind.
 
 - `.growth kind setup cycle` gives a funded sequence. `grows_sound` gives the quantities after any number of repetitions. `audit_unbounded` proves that the chosen kind can exceed any proposed cap.
@@ -340,6 +424,119 @@ Use `Exchange.requiredFor goal steps` when the player must keep specific items a
 - Define persistent music and effects in `Presentation.active` and one-shot animations in `cues`. The contract expects stops in old list order, starts in new list order, then one-shot events. Shared tracks continue. It checks asset and channel bindings on both sides. Use `Presentation.missingCues` to check required channels across declared transitions, including edges outside a test run. Use `System.breach` to locate the first missing stop or cue.
 - Supply a widget ID, control, point and action to `Panel.diagnose`. A disabled overlay can block another widget. `diagnose_sound` connects a passing probe to the real input binding. Use `Panel.accessible` to search for a state where a required target fails.
 - Use `Panel.unnamed` for blank labels and `Panel.focusAudit` for keyboard or controller routes. The audit respects first-match priority before excluding edges through hidden or disabled widgets. These checks cover the supplied probes, labels and focus graph. They leave screen reader behavior and rendered contrast for separate tests.
+
+## Check opaque sRGB colors
+
+Use `SRGB.contrast` for two opaque 8-bit sRGB colors. At a minimum ratio of 4.5, changing all three channels by one can change the result.
+
+```lean
+import Gamelib.Interaction.SRGB
+open Gamelib
+
+def white : RGB := ⟨255,255,255⟩
+def gray (v : UInt8) : RGB := ⟨v,v,v⟩
+
+#guard SRGB.contrast (gray 118) white (9/2) == .pass
+#guard SRGB.contrast (gray 119) white (9/2) == .fail
+#guard SRGB.contrast (gray 118) white (9/2) 2 == .uncertain
+```
+
+The last argument controls precision and defaults to 24 bisections. The [sRGB conversion in the W3C contrast definition](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html) raises a normalized value to the power 2.4. `SRGB.channel` bounds that result by comparing fifth powers against a twelfth power. `channel_spec` proves both bounds, and `luminance_width` bounds the width of the weighted interval by `1 / 2^iterations`.
+
+`SRGB.contrast_spec` proves that a pass or failure holds for every pair of rational luminances inside the computed intervals. Increase the iteration count if the result is `.uncertain`. An exact boundary may remain unresolved. A threshold below one returns `.invalid`. For a translucent backplate, use the linear-light model below.
+
+## Repair a shared UI palette
+
+A menu uses the same text color on idle and focused buttons. The existing gray fails on both white backgrounds. Recoloring the text once fixes both states. Changing both backgrounds would take two edits.
+
+```lean
+import Gamelib.Interaction.Palette
+open Gamelib
+
+inductive Role where
+  | text | idle | focused
+  deriving DecidableEq, Repr
+
+open Role
+
+def white : RGB := ⟨255,255,255⟩
+def black : RGB := ⟨0,0,0⟩
+def gray : RGB := ⟨119,119,119⟩
+
+def menu : Palette Role where
+  pairs := [(text,idle,9/2),(text,focused,9/2)]
+  original := fun role => if role == text then gray else white
+  choices := fun role => if role == text then [gray,black] else [white,black]
+
+#guard (menu.issues menu.original).length == 2
+#guard match menu.repair with
+  | some xs => menu.changed xs == [text] && menu.resolve xs text == black &&
+      (menu.issues (menu.resolve xs)).isEmpty
+  | none => false
+```
+
+Each requirement gives two roles and an inclusive minimum contrast ratio. Reuse a role to share one color across widgets or states. Include the original color in its choices to allow keeping it, or supply only that color to lock it. Roles absent from all pairs keep their original colors.
+
+`Palette.issues` reports each failed, unresolved or invalid comparison in declaration order. `repair` selects only definite passes at the configured precision. A result of `none` excludes every assignment with definite passes among the supplied choices. Increasing `iterations` can resolve uncertain comparisons. Empty candidate lists for referenced roles and invalid thresholds also prevent a solution.
+
+`repair_spec` proves that the chosen assignment minimizes the number of changed roles. Equal-cost assignments can differ in hue. `repair_contrast` proves that the resolved colors satisfy each declared comparison throughout their computed luminance bounds. The search can grow exponentially with the number of roles.
+
+### Isolate conflicting palette requirements
+
+Three roles must contrast with one another, but only black and white are available. Each pair works alone. All three pairs together require a third color. A separate caption requirement plays no part in the conflict.
+
+```lean
+import Gamelib.Interaction.Palette
+open Gamelib
+
+def triangle : Palette String where
+  pairs := [("caption","sky",3),("text","fill",3),
+            ("fill","outline",3),("outline","text",3)]
+  original := fun _ => ⟨0,0,0⟩
+  choices := fun _ => [⟨0,0,0⟩,⟨255,255,255⟩]
+
+#guard triangle.diagnose == .conflict
+  [("text","fill",3),("fill","outline",3),("outline","text",3)]
+```
+
+`Palette.diagnose` checks for an invalid ratio first, then an empty candidate list for a referenced role. It returns the first such pair or role in declaration order. Otherwise it reports one of three outcomes.
+
+- `.ready xs` gives a minimum-edit selection with definite passes.
+- `.uncertain xs` gives a provisional assignment. No selection has definite passes for every pair. Inspect `p.issues (p.resolve xs)` and increase `iterations` before using it.
+- `.conflict core` gives a subsequence that remains impossible even if every uncertain comparison is allowed. Removing any one requirement from the core admits an assignment under that same assumption. Other independent conflicts may remain in the full palette.
+
+`Palette.diagnose_spec` proves these assignment and conflict properties. Input order can affect which conflict appears. The core is minimal under deletion and may be longer than another conflict.
+
+## Check HUD contrast over a changing scene
+
+A caption can disappear during a fade even if it passes at both ends. For opaque text, the worst background in a closed luminance interval is the point closest to the text luminance. `Contrast.passes_iff` proves that checking this point covers every rational luminance in the interval.
+
+```lean
+import Gamelib.Interaction.Contrast
+open Gamelib
+
+def caption : Contrast := ⟨1,0,1,9/2⟩
+#guard !caption.passes
+#guard caption.firstOpacity 0 [0,4/5,49/60,1] == some (49/60)
+
+def hud : Panel String Bool Unit Unit where
+  viewport := ⟨0,0,800,600⟩
+  widgets := [{id := "caption",frame := ⟨100,480,600,80⟩,handle := fun _ _ => none}]
+
+def style (backplate : Bool) (_ : String) :=
+  if backplate then caption.overlay 0 (49/60) else some caption
+
+#guard hud.contrastIssues style false == [.low "caption" 1 1 (9/2)]
+#guard (hud.readable style).test true
+```
+
+The four inputs are foreground luminance, darkest scene, brightest scene and minimum ratio. White text over a black backplate at opacity `49/60` reaches exactly `4.5` against the brightest scene. `firstOpacity` tries the supplied choices in order and skips invalid values. Supply ascending choices for the smallest passing value on that list.
+
+`Contrast.ratio` and `RGB.relativeLuminance` use the [W3C contrast and luminance formulas](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html). Supply a decoder from bytes to linear-light channels in the sRGB primaries. Dividing by 255 works only for bytes already in linear light. The ratio comparison uses exact fractions without rounding. Choose a threshold for each control.
+
+`Panel.contrastIssues` reports missing styles, invalid ranges and low ratios for all visible widgets, including disabled ones. A low-ratio issue carries the widget ID, worst background, actual ratio and threshold. Use `Panel.readable` with `System.violation` to find actions that expose a failing state.
+
+`Contrast.overlay_passes` covers a uniform panel composited in linear light over the declared scene range. Check the range against rendered frames, especially with post-processing, translucent text or a different blending space.
 
 ## Find ambiguous controls after translation
 

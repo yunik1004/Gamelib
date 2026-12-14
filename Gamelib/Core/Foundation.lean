@@ -90,4 +90,18 @@ def toRequirement (rule : Check S) : Requirement S := ⟨rule.message,fun s => r
 
 end Check
 
+theorem eraseDups_nodup {K : Type} [DecidableEq K] (keys : List K) : keys.eraseDups.Nodup := by
+  suffices ∀ seen : List K, seen.Nodup →
+      (List.eraseDupsBy.loop (· == ·) keys seen).Nodup from this [] (by simp)
+  induction keys with
+  | nil => intro seen nd; exact List.pairwise_reverse.mpr (nd.imp fun h => Ne.symm h)
+  | cons k ks ih =>
+    intro seen unique
+    rw [List.eraseDupsBy.loop]
+    cases h : seen.any (k == ·)
+    · apply ih
+      simp at h
+      exact List.nodup_cons.mpr ⟨fun mem => h k mem rfl,unique⟩
+    · exact ih seen unique
+
 end Gamelib

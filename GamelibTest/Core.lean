@@ -1,3 +1,4 @@
+import Gamelib.Core.Pareto
 import Gamelib.Core.Threshold
 import Gamelib.Core.Scale
 import Gamelib.Core.History
@@ -67,5 +68,12 @@ private def rewardsByRound : Gamelib.Growth Nat := ⟨[1,4],10,3⟩
   let test := fun n => decide (target ≤ n)
   Threshold.find? test limit == (List.range (limit+1)).find? test &&
     (target > limit || Threshold.least test limit == target)
+
+private def dominates (a b : Nat × Nat × String) : Bool :=
+  a.1 ≤ b.1 && a.2.1 ≤ b.2.1
+
+#guard Pareto.frontier dominates
+  [(3,3,"costly"),(1,2,"first"),(2,1,"other"),(1,2,"last"),(1,3,"slow")] ==
+  [(2,1,"other"),(1,2,"last")]
 
 end GamelibTest.Core

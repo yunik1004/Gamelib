@@ -486,6 +486,89 @@ Request `overloadWindows` when you also need the active tasks in booking order, 
 
 Use `select` at each scheduling decision. Equal ranks retain input order. Tasks that exceed the remaining budget leave room for later tasks. The caller decides whether a skipped effect can resume. Use `Timeline.debounce` before booking if repeated triggers should merge.
 
+## Simulate voice stealing on an audio bus
+
+A warning interrupts a long ambient sound on a bus with one voice. A second ambient request arrives while the warning plays. The bus falls silent when the warning ends because neither ambient request resumes.
+
+```lean
+import Gamelib.Time.Voices
+open Gamelib
+
+def bus : VoicePool String :=
+  ⟨1,fun clip => if clip == "warning" then 10 else 1⟩
+
+def sounds : List (Booking String String) := [
+  ⟨"effects","wind",⟨0,10,by decide⟩⟩,
+  ⟨"effects","warning",⟨3,5,by decide⟩⟩,
+  ⟨"effects","wind",⟨4,8,by decide⟩⟩]
+
+#guard VoicePool.required "effects" sounds == 3
+#guard (bus.firstLoss "effects" sounds).map (·.tick) == some 3
+#guard bus.capacity.peakTime "effects" sounds == 4
+
+def schedule := VoicePool.prepare "effects" sounds
+#guard (schedule.firstLoss {bus with limit := 2}).map (·.tick) == some 4
+#guard (schedule.firstLoss {bus with limit := 3}).isNone
+
+def trace := schedule.frames bus
+#guard trace.map (·.tick) == [0,3,4]
+#guard trace.map (fun f => f.interrupted.map (·.index)) == [[],[0],[]]
+#guard trace.map (fun f => f.rejected.map (·.index)) == [[],[],[2]]
+#guard (VoicePool.snapshot trace 4).map (·.task) == ["warning"]
+#guard (VoicePool.snapshot trace 5).isEmpty
+#guard (bus.durations "effects" sounds).map (fun (v,n) => (v.index,n)) ==
+  [(0,3),(1,2),(2,0)]
+```
+
+Use `VoicePool.required` to size the bus before choosing priorities. All three original windows overlap at tick 4, so preserving every sound takes three voices. `required_iff` proves that this minimum works for any priority function.
+
+Use `bus.firstLoss` to inspect the earliest interruption or rejection without processing later batches. Here the first loss happens at tick 3, before peak demand. `firstLoss_spec` proves that the original demand first exceeds the limit at this tick. Later demand still counts interrupted clips until their scheduled stops, so a later overload need not cause another loss.
+
+Use `VoicePool.prepare` once when testing several limits or priority functions on the same bus. It indexes bookings by start tick and preserves input order within each batch. `schedule.frames bus` returns the same trace as `bus.frames "effects" sounds`. The theorem `prepared_firstLoss` proves that both ways of finding the first loss agree.
+
+Each booking takes one voice. `VoicePool.frames` groups starts on the selected bus by tick. It releases expired voices before ranking the remaining voices and new requests together. Higher scores win. Equal scores preserve the incumbent first, then the earlier input occurrence. Indices start at zero in the original booking list across all buses.
+
+Each frame lists the voices still playing after the decision. `started` selects new admissions. `lost` combines interrupted voices and rejected arrivals. Natural endings never appear in `lost`. Reuse a trace with `snapshot` for repeated queries, including ticks without a frame. `playingAt` builds the trace for a single query.
+
+Use `durations` to check how much of each sound plays. The first wind plays for three ticks, the warning plays for two and the rejected wind plays for zero. The result follows booking order on the selected bus. `duration_iff` proves that an occurrence with duration `n` appears in `playingAt` exactly from its scheduled start up to, but excluding, `start + n`. The calculation visits start batches and indexes losses by booking number, so it does not need to sample every tick.
+
+`frames_valid` proves that every arrival appears once, a loss requires a full pool, and no lost voice outranks a survivor. `no_resumption` excludes lost occurrences from all later frames. A new booking of the same clip can play again. The model assumes fixed priority and immediate cuts. It does not model fades or virtual playback.
+
+### Guarantee a minimum playback time
+
+A wind loop starts at tick 0. A higher-priority warning arrives at tick 3 and lasts two ticks. A second wind request arrives at tick 4. Keeping every clip requires three voices, but one voice can play the first two ticks of wind and the entire warning.
+
+```lean
+import Gamelib.Time.Voices
+open Gamelib
+
+def sounds : List (Booking Unit String) := [
+  ⟨(),"wind",⟨0,10,by decide⟩⟩,
+  ⟨(),"warning",⟨3,5,by decide⟩⟩,
+  ⟨(),"wind",⟨4,8,by decide⟩⟩]
+
+def priority (clip : String) := if clip == "warning" then 10 else 1
+
+def need (v : VoicePool.Voice String) :=
+  if v.task == "warning" then v.slot.stop - v.slot.start
+  else if v.index == 0 then 2 else 0
+
+#guard VoicePool.required () sounds == 3
+#guard match VoicePool.minimumFor () sounds need priority with
+  | .ok n => n == 1
+  | .error _ => false
+
+def bus : VoicePool String := ⟨1,priority⟩
+#guard (bus.shortfalls () sounds need).isEmpty
+#guard (bus.shortfalls () sounds (fun _ => 1)).map (fun (v,n) => (v.index,n)) == [(2,0)]
+```
+
+The minimum counts consecutive ticks from the scheduled start. Zero allows a request to be rejected. All requests still compete for voices until their scheduled end or interruption. A minimum changes the check without changing playback.
+
+`shortfalls` returns the missed occurrences and their actual durations in booking order. `shortfalls_empty_iff` connects an empty report to playback at every required tick. `minimumFor_spec` proves the smallest passing pool size for the supplied priorities. An `.error` identifies a request whose minimum exceeds its entire booking, which no pool size can fix.
+
+The search reuses the start batches while testing sizes below peak demand. If every clip must finish, the answer follows directly from peak demand.
+
 ## Choose effects under a shared budget
 
 Use `Capacity.select` when the first effect in priority order must play if it fits. Use `Capacity.allocate` when you want the greatest total value across the effects you play together.

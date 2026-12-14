@@ -1,0 +1,93 @@
+import Gamelib.Interaction.Contrast
+import Gamelib.Interaction.SRGB
+import Gamelib.Verification.Search
+
+namespace GamelibTest.Contrast
+open Gamelib
+private def linearByte (v : UInt8) : Rat := (v.toNat : Rat) / 255
+#guard (RGB.mk 255 255 255).relativeLuminance linearByte == some 1
+#guard (RGB.mk 0 255 0).relativeLuminance linearByte == some (7152/10000)
+#guard (RGB.mk 255 0 0).relativeLuminance (fun v => if v == 255 then 2 else 0) == none
+
+
+#guard Contrast.ratio 0 1 == 21
+#guard Contrast.ratio 1 0 == 21
+#guard (Contrast.mk 0 (7/40) 1 (9/2)).passes
+#guard !(Contrast.mk 0 (17499/100000) 1 (9/2)).passes
+#guard !(Contrast.mk 0 1 0 1).passes
+#guard !(Contrast.mk 0 0 1 (1/2)).passes
+#guard !(Contrast.mk (-1) 0 1 1).passes
+#guard !(Contrast.mk 1 0 2 1).passes
+
+-- Endpoints alone miss the failure at an intermediate scene luminance.
+private def middle : Gamelib.Contrast := ⟨1/5,0,1,4⟩
+#guard Contrast.ratio middle.ink 0 ≥ 4
+#guard Contrast.ratio middle.ink 1 ≥ 4
+#guard !middle.passes && middle.worst == 1/5
+
+private def caption : Gamelib.Contrast := ⟨1,0,1,9/2⟩
+#guard caption.firstOpacity 0 [0,4/5,49/60,1] == some (49/60)
+#guard caption.firstOpacity 0 [1,49/60] == some 1
+#guard caption.firstOpacity 1 [0,1/2,1] == none
+#guard caption.firstOpacity 0 [-1,2,1] == some 1
+#guard caption.overlay 0 0 == some caption
+#guard caption.overlay 0 1 == some ⟨1,0,0,9/2⟩
+#guard (caption.overlay 2 1).isNone
+#guard ((Contrast.mk 1 1 0 2).overlay 0 1).isNone
+
+private def panel : Panel Nat Bool Unit Unit where
+  viewport := ⟨0,0,100,100⟩
+  widgets := [
+    {id := 0, frame := ⟨0,0,20,20⟩, handle := fun _ _ => some ()},
+    {id := 1, frame := ⟨20,0,20,20⟩, handle := fun _ _ => none, enabled := fun _ => false},
+    {id := 2, frame := ⟨40,0,20,20⟩, handle := fun _ _ => none},
+    {id := 3, frame := ⟨60,0,20,20⟩, handle := fun _ _ => none, visible := fun _ => false}]
+
+private def style (bright : Bool) (id : Nat) : Option Gamelib.Contrast :=
+  if !bright then caption.overlay 0 1 else
+  match id with
+  | 0 => some middle
+  | 1 => some ⟨1,1,0,2⟩
+  | _ => none
+
+private def game : Gamelib.System Bool Bool Unit := ⟨false,fun _ a => some ⟨a,[]⟩⟩
+
+#guard (panel.readable style).test false
+#guard panel.contrastIssues style true == [.low 0 (1/5) 1 4,.invalid 1,.missing 2]
+#guard ((game.violation [false,true] 1 [panel.readable style]).map (·.actions)) == some [true]
+
+-- Check every interval on a nine-point grid by integer cross multiplication.
+private def compareGrid (ink lo hi : Nat) : Bool :=
+  [(2,2),(6,2),(9,2),(14,2)].all fun (n,d) =>
+    let c := Gamelib.Contrast.mk (ink/8 : Rat) (lo/8 : Rat) (hi/8 : Rat) ((n : Rat)/d)
+    c.passes == (lo ≤ hi && (List.range 9).all fun b =>
+      b < lo || hi < b || n * (20 * min ink b + 8) ≤ d * (20 * max ink b + 8))
+
+#guard (List.range 9).all fun i => (List.range 9).all fun lo => (List.range 9).all (compareGrid i lo)
+
+private def gray (v : UInt8) : RGB := ⟨v,v,v⟩
+
+#guard SRGB.contrast (gray 255) (gray 0) 21 == .pass
+#guard SRGB.contrast (gray 255) (gray 0) (21001/1000) == .fail
+#guard SRGB.contrast (gray 0) (gray 0) 1 == .pass
+#guard SRGB.contrast (gray 255) (gray 255) 0 == .invalid
+#guard SRGB.contrast (gray 255) (gray 118) (9/2) 2 == .uncertain
+#guard SRGB.contrast (gray 255) (gray 118) (9/2) == .pass
+#guard SRGB.contrast (gray 119) (gray 255) (9/2) == .fail
+#guard SRGB.contrast ⟨255,0,0⟩ (gray 255) 4 == .fail
+#guard SRGB.contrast ⟨0,255,0⟩ (gray 0) 15 == .pass
+#guard SRGB.contrast ⟨0,0,255⟩ (gray 0) 3 == .fail
+
+-- Cross-check all byte codes with the integer form of the transfer function.
+private def channelCheck (v : Nat) : Bool :=
+  let b := SRGB.channel v.toUInt8
+  if v ≤ 10 then b.low == b.high && b.low * 255 * 1292 == v * (100 : Rat)
+  else
+    let num := v * 1000 + 55 * 255
+    let den := 1055 * 255
+    b.low^5 * (den : Rat)^12 ≤ (num : Rat)^12 &&
+      (num : Rat)^12 ≤ b.high^5 * (den : Rat)^12 && (b.high - b.low) * 2^24 ≤ 1
+
+#guard (List.range 256).all channelCheck
+
+end GamelibTest.Contrast
