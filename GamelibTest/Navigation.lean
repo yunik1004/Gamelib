@@ -1,4 +1,5 @@
 import Gamelib.Verification.Allocation
+import Gamelib.Verification.Flow
 
 namespace GamelibTest.Navigation
 open Gamelib
@@ -48,4 +49,24 @@ private def edges : Transitions Nat Nat := [⟨0,1,2⟩, ⟨0,1,3⟩]
 #guard !edges.deterministic && edges.step 0 1 == some 2
 #guard edges.network.neighbors 0 == [2,3]
 
+private def fork : Transitions Nat Nat :=
+  [⟨0,1,1⟩,⟨0,1,2⟩,⟨1,2,1⟩,⟨2,3,3⟩]
+#guard fork.audit [0,1,2,3] 0 [3] == ⟨[(0,1)],[],[2,3],[0,1]⟩
+#guard (fork.audit [0,1] 0 [3]).undeclared == [3,2]
+#guard ((fork ++ [Edge.mk 1 1 3]).audit nodes 0 [3]).stranded == []
+#guard (Transitions.audit ([] : Transitions Nat Nat) [0] 0 []).stranded == [0]
+
+private def flowMatchesWalks (mask start goal : Nat) : Bool :=
+  let net := graph mask
+  let edges : Transitions Nat Nat := nodes.flatMap fun u =>
+    (net.neighbors u).map fun v => ⟨u,v,v⟩
+  let report := edges.audit nodes start [goal]
+  let reaches := fun a b => (List.range 3).any fun n => (walks net a n).contains b
+  nodes.all fun s =>
+    (report.unreachable.contains s == !reaches start s) &&
+    (report.stranded.contains s == (reaches start s && !reaches s goal))
+
+example : (List.range 512).all (fun mask =>
+    nodes.all fun start => nodes.all (flowMatchesWalks mask start)) = true := by
+  native_decide
 end GamelibTest.Navigation

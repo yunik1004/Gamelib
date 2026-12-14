@@ -2,15 +2,9 @@
 
 ## Package boundaries
 
-Keep `Gamelib` as the sole default Lake target. Build and test from this checkout alone.
+Keep `Gamelib` as the sole default Lake target. Put reusable definitions and proofs in `Gamelib/` and regression tests in `GamelibTest/`. Keep builds and tests self-contained.
 
-| Repository | Contents |
-|---|---|
-| `gamelib` | Reusable definitions and proofs in `Gamelib/`, regression tests in `GamelibTest/` |
-| `gamelib-examples` | Game specifications, assets, file readers and report generators |
-| `gamelib-benchmarks` | Corpus data and evaluation fixtures |
-
-Both downstream projects import Gamelib. Keep their imports, paths and dependencies out of this package. Add GitHub Actions workflows only at the user's request.
+Add GitHub Actions workflows only at the user's request.
 
 ## Lean changes
 

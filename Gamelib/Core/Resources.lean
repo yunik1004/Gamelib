@@ -35,3 +35,25 @@ def draw (d : Distribution O) (ticket : Fin (d.entries.map Prod.snd).sum) : O :=
   select d.entries ticket
 end Distribution
 end Gamelib
+
+namespace Gamelib.Budget
+
+/-- Signed changes in settlement order. No borrowing between settlements. -/
+def required : List Int → Int
+  | [] => 0
+  | delta :: rest => max 0 (required rest - delta)
+
+def solvent (initial : Int) : List Int → Prop
+  | [] => 0 ≤ initial
+  | delta :: rest => 0 ≤ initial ∧ solvent (initial + delta) rest
+
+/-- The reserve is both necessary and sufficient, including the opening balance. -/
+theorem solvent_iff (initial : Int) (changes : List Int) :
+    solvent initial changes ↔ required changes ≤ initial := by
+  induction changes generalizing initial with
+  | nil => simp [solvent, required]
+  | cons d ds ih =>
+    rw [solvent, required, ih]
+    omega
+
+end Gamelib.Budget

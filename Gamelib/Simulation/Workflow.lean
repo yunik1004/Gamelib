@@ -48,4 +48,28 @@ def dispatch (s : S) (a : A) : Option (String × Option (Change S E)) := do
 def step (s : S) (a : A) := (dispatch flow s a).bind Prod.snd
 def system (initial : S) : System S A E := ⟨initial,step flow⟩
 end Workflow
+
+/-- Advance after success or exhaustion. Attempts start at one for each stage. -/
+structure Retry where
+  limit : Nat
+  positive : 0 < limit := by decide
+
+namespace Retry
+variable {S : Type} (policy : Retry)
+
+def next (stage : S) (attempt : Nat) (success : Bool) (following : Option S) :
+    Option (S × Nat) :=
+  if !success && attempt < policy.limit then some (stage,attempt+1)
+  else following.map (·,1)
+
+theorem bounded (s : S) (attempt : Nat) (ok : Bool) (following : Option S)
+    {t : S} {n : Nat} (h : policy.next s attempt ok following = some (t,n)) :
+    1 ≤ n ∧ n ≤ policy.limit := by
+  have := policy.positive
+  unfold next at h
+  split at h
+  · simp_all
+    omega
+  · cases following <;> simp_all <;> omega
+end Retry
 end Gamelib

@@ -39,4 +39,11 @@ private def same : Contract Nat Nat Nat := Contract.preserves "same" id
   | .error f => f.index == 2 && f.outcome.isSome && f.violations == ["same"]
   | _ => false
 
+
+private def retries : Gamelib.Retry := ⟨2,by decide⟩
+#guard retries.next 0 1 false (some 1) == some (0,2)
+#guard retries.next 0 1 true (some 1) == some (1,1)
+#guard retries.next 0 2 false (some 1) == some (1,1)
+#guard (retries.next 0 2 false none).isNone
+
 end GamelibTest.Contracts

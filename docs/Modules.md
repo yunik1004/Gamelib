@@ -14,6 +14,10 @@ To derive an import from a file path, drop `.lean` and replace each `/` with `.`
 | Find the first failure in an input trace | `System.monitor`, `Failure` |
 | Prove that every reachable state has a path to a goal | `Progress.faults`, `Progress.safe` |
 | Prove that at least one trace exists and each trace meets its obligations | `Rulebook.Valid` |
+| Prove exact coverage of all natural numbers | `Band.partitioned_iff`, `Band.resolve` |
+| Find reachable states without a route back | `Transitions.audit` |
+| Check timing and repetition of feedback | `CueRule.satisfied`, `Quota.violations` |
+| Compute the starting reserve for a plan | `Budget.required`, `Budget.solvent_iff` |
 
 ## Module index
 
@@ -21,9 +25,10 @@ To derive an import from a file path, drop `.lean` and replace each `/` with `.`
 |---|---|---|
 | Core | [Foundation](../Gamelib/Core/Foundation.lean) | Distinct `Key` and `Quantity` types, properties, requirements and executable checks |
 | Core | [Structure](../Gamelib/Core/Structure.lean) | Composition of entities, components and relations |
-| Core | [Resources](../Gamelib/Core/Resources.lean) | Resource spending, balance conservation and distributions with integer weights |
-| Core | [Scale](../Gamelib/Core/Scale.lean) | Rates with units, rounding, clamping, expected values and probabilities |
+| Core | [Resources](../Gamelib/Core/Resources.lean) | Resource spending, balance conservation, minimum reserves and distributions with integer weights |
+| Core | [Scale](../Gamelib/Core/Scale.lean) | Rates with units, ramps, geometric growth, rounding, clamping, expected values and probabilities |
 | Core | [History](../Gamelib/Core/History.lean) | First-value retention, recovery candidates, sequence numbers, threshold crossings and percentiles |
+| Logic | [Bands](../Gamelib/Logic/Bands.lean) | Natural-number decision tables with a proof of exact coverage |
 | Logic | [Basic](../Gamelib/Logic/Basic.lean) | Property and relation rules for registered nodes, with violation reports |
 | Logic | [Specification](../Gamelib/Logic/Specification.lean) | Static requirements, reachability goals, invariants and obligations per trace |
 | Logic | [Decision](../Gamelib/Logic/Decision.lean) | Ordered decision tables with checks for gaps, overlaps and unused rows |
@@ -33,16 +38,18 @@ To derive an import from a file path, drop `.lean` and replace each `/` with `.`
 | Space | [Space3](../Gamelib/Space/Space3.lean) | 3D boxes, intersections, contact, penetration and attachment points |
 | Space | [Navigation](../Gamelib/Space/Navigation.lean) | Depth-limited pathfinding, stimuli, memory, unlock conditions and transition tables |
 | Time | [Spacetime](../Gamelib/Time/Spacetime.lean) | Closed time intervals, timestamped events and coordinate transforms |
-| Time | [Schedule](../Gamelib/Time/Schedule.lean) | Half-open windows, periods, scheduling conflicts and continuous durations |
+| Time | [Schedule](../Gamelib/Time/Schedule.lean) | Half-open windows, periods, scheduling conflicts, rolling quotas, cooldowns and continuous durations |
 | Physics | [Motion](../Gamelib/Physics/Motion.lean) | Box overlap on integer coordinates and axis-aligned movement between waypoints |
 | Interaction | [Basic](../Gamelib/Interaction/Basic.lean) | Input mappings, responses and timing checks |
 | Interaction | [Interface](../Gamelib/Interaction/Interface.lean) | Widget visibility, focus, overlapping hit areas and minimum sizes |
+| Presentation | [Feedback](../Gamelib/Presentation/Feedback.lean) | Asset channels, cue counts and delays, audio loops, animation pulses and display budgets |
 | Presentation | [Representation](../Gamelib/Presentation/Representation.lean) | Assets, colors, visuals, audio, animation, cameras and layout |
 | Presentation | [Assembly](../Gamelib/Presentation/Assembly.lean) | Part paths, mounting slots and checks for duplicate IDs, missing parts and cycles |
 | Presentation | [Sequence](../Gamelib/Presentation/Sequence.lean) | Expansion and ordering of cues with relative timing |
 | Simulation | [Dynamics](../Gamelib/Simulation/Dynamics.lean) | State transitions, events, input replay and reachability |
-| Simulation | [Workflow](../Gamelib/Simulation/Workflow.lean) | Route selection and atomic batches of effects |
+| Simulation | [Workflow](../Gamelib/Simulation/Workflow.lean) | Route selection, retry limits and atomic batches of effects |
 | Simulation | [Exchange](../Gamelib/Simulation/Exchange.lean) | Transactions that combine repeated costs and check each participant's submission |
+| Verification | [Flow](../Gamelib/Verification/Flow.lean) | First-match transitions, duplicate actions, undeclared states, unreachable states and paths to goals |
 | Verification | [Progress](../Gamelib/Verification/Progress.lean) | Proofs of finite paths from reachable states to a goal |
 | Verification | [Allocation](../Gamelib/Verification/Allocation.lean) | Enumeration of conflict-free assignments and backward rank calculation from a goal |
 | Verification | [Inspection](../Gamelib/Verification/Inspection.lean) | Checks on image and mesh measurements |
@@ -85,8 +92,23 @@ For consecutive turns, use adjacent windows such as `[0, 10)` and `[10, 20)`. At
 ### Search and transitions
 
 - `Network.distance` includes paths whose length equals the limit. A result of `none` rules out paths within that limit. For multiple destinations, `Network.unreachable` runs one breadth-first search and returns the destinations it missed in input order, including duplicates.
-- `Transitions.network` includes every declared edge. If several rows match the same state and action, `Transitions.step` executes the first. Check `deterministic` before using graph reachability to infer which transitions can run.
+- `Transitions.network` includes every declared edge. If several rows match the same state and action, `Transitions.step` executes the first. Use `Transitions.effective` to follow the first matching row for each action. The theorem `mem_effective` connects each edge to a successful `step`. In `Transitions.audit`, undeclared nodes still participate in the search. A stranded node must be reachable from the start and have no path to any goal.
 - If any operation in `Effect.batch` fails, the batch discards all changes and events. If the selected route's effect fails, `Workflow.dispatch` stops without trying the next route.
+
+### Economy and timing
+
+- Pass signed changes to `Budget.required` in settlement order. The opening balance and every intermediate balance must stay nonnegative. The model assumes no overdraft, interest or storage cap.
+- `Growth.value` starts at index zero. After the opening list, the first value is the base, followed by the base times successive powers of the factor. `Ramp.sample` uses exact rational time and holds the endpoints outside the interpolation interval.
+- Start `Retry.next` at attempt one. A failure below the limit repeats the stage. Success or exhaustion advances to the next stage at attempt one, or returns `none` at the end.
+- `Quota.violations` reports zero-based starts of overlapping blocks of a fixed number of observations. Use `Quota.blocks` for disjoint blocks starting at index zero. A short trace has no complete block. `Timeline.debounce` sorts by time and keeps the first event per key. The next event qualifies at the exact cooldown boundary. Suppressed events leave the boundary unchanged.
+
+### Feedback and presentation
+
+Use a distinct trigger ID for each occurrence. `CueRule.satisfied` counts events that match the trigger, channel, asset list and inclusive delay range. Check the full response window before interpreting a missing cue. Other events do not affect the count. Use `Catalog.issue` to catch missing IDs, duplicate IDs and unsupported channels.
+
+`CueRule.conflicts` detects a minimum count above the cap of a rule covering the same trigger and channel, a superset of the variants and a containing delay range. The theorem `incompatible` proves that such a pair cannot share a satisfying trace. A negative result leaves other causes of inconsistency open.
+
+Use one time unit for `Audio.loopFits` and supply an exclusive loop end. For a full clip, `Animation.fits` requires a first key at zero and strictly increasing times below the duration. `Animation.pulses` counts entries into a pose condition in frame order. For `textFits`, choose a measurement function that matches the budget. `String.length` counts Unicode code points.
 
 ### Asset checks
 

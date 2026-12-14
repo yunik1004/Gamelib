@@ -50,4 +50,41 @@ def prioritize {E : Type} (priority : E → Nat) (events : Timeline Nat E) :=
   events.mergeSort fun a b => if a.atTime == b.atTime then priority a.event ≤ priority b.event
     else a.atTime < b.atTime
 
+
+/-- Constrain event counts in every complete block of consecutive observations. -/
+structure Quota where
+  width : Nat
+  allowed : Interval Nat
+  positive : 0 < width := by decide
+
+namespace Quota
+variable {A : Type} (q : Quota) (hit : A → Bool) (xs : List A)
+
+/-- Zero-based starts of violating blocks. A shorter trace has no complete block. -/
+def violations : List Nat :=
+  (List.range (xs.length + 1 - q.width)).filter fun i =>
+    !decide (q.allowed.contains (((xs.drop i).take q.width).countP hit))
+
+/-- Reset the counter after each complete block, starting at index zero. -/
+def blocks : List Nat :=
+  (q.violations hit xs).filter (fun i => i % q.width == 0)
+
+theorem violation_iff (i : Nat) : i ∈ q.violations hit xs ↔
+    i + q.width ≤ xs.length ∧
+    ¬ q.allowed.contains (((xs.drop i).take q.width).countP hit) := by
+  simp only [violations, List.mem_filter, List.mem_range, Bool.not_eq_true',
+    decide_eq_false_iff_not]
+  exact and_congr (by omega) Iff.rfl
+end Quota
+
+/-- Keep the first event per key during a cooldown. Suppressed events do not reset the clock. -/
+def Timeline.debounce {E K : Type} [DecidableEq K] (key : E → K) (gap : Nat)
+    (xs : Timeline Nat E) : Timeline Nat E :=
+  let sorted := xs.mergeSort fun a b => a.atTime ≤ b.atTime
+  let step := fun (acc : List (K × Nat) × Timeline Nat E) (e : Timed Nat E) =>
+    let k := key e.event
+    if acc.1.any (fun (other,t) => other == k && e.atTime < t + gap) then acc
+    else ((k,e.atTime) :: acc.1.filter (·.1 != k),e :: acc.2)
+  (sorted.foldl step ([],[])).2.reverse
+
 end Gamelib

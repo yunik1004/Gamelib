@@ -30,6 +30,26 @@ def disjoint : Decision Nat Bool := [
 
 A result of `unique = true` means each input in the sample matches exactly one row and all row names are distinct. This example covers 9, 10 and 11. Check `unused` for rows the sample never selects.
 
+### Check every natural number
+
+For rules with constant outputs on half-open ranges, use [Band](../Gamelib/Logic/Bands.lean). Membership can change at a start or an exclusive stop. `Band.representative` proves that every input has the same matching labels as one of those boundaries or zero.
+
+```lean
+import Gamelib.Logic.Bands
+open Gamelib
+
+def prices : List (Band Nat) :=
+  [⟨"free", 0, some 5, 0⟩, ⟨"paid", 5, none, 10⟩]
+
+def charge := Band.resolve prices (by decide)
+#guard charge 4 == 0 && charge 5 == 10
+
+def gap := [Band.mk "free" 0 (some 4) 0, Band.mk "paid" 5 none 10]
+#guard (Band.audit gap).gaps == [4]
+```
+
+`Band.partitioned_iff` covers the unbounded tail as well. Each input must match exactly one row. Check `Band.audit` separately for duplicate labels or unused rows, including empty ranges.
+
 ## 2. Find the first violation in a trace
 
 Add 1, 2 and 3 to a counter that may increase by at most 2 per step. [System.monitor](../Gamelib/Logic/Contract.lean) reports that the third input violates the `step` contract. The counter held 3 before that input.

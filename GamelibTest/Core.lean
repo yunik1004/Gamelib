@@ -42,4 +42,21 @@ private def positive : Requirement Nat := ⟨"positive", fun n => n > 0⟩
 example : (link.among [1] positive).holds 0 := ⟨1, by simp, rfl, Nat.zero_lt_succ 0⟩
 example : ¬(link.among [] positive).holds 0 := by simp [Relation.among]
 
+
+open Gamelib.Budget in
+example : solvent 4 [-4, 9, -8] ∧ ¬ solvent 3 [-4, 9, -8] := by
+  simp only [solvent_iff]
+  decide
+
+#guard Gamelib.Budget.required [] == 0
+#guard Gamelib.Budget.required [4, -4] == 0
+#guard Gamelib.Budget.required [-3, 1, -4, 8] == 6
+
+private def fade : Gamelib.Ramp := ⟨1,0,3/2,by decide +kernel⟩
+#guard ([-1,0,3/4,3/2,2].map fade.sample) == [1,1,1/2,0,0]
+
+private def rewardsByRound : Gamelib.Growth Nat := ⟨[1,4],10,3⟩
+#guard (List.range 6).map rewardsByRound.value == [1,4,10,30,90,270]
+#guard (Gamelib.Growth.mk ([] : List Nat) 7 1).value 0 == 7
+
 end GamelibTest.Core
