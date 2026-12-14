@@ -1,0 +1,45 @@
+import Gamelib.Core.Scale
+import Gamelib.Core.History
+import Gamelib.Core.Structure
+
+namespace GamelibTest.Core
+open Gamelib
+
+private def rewards : Distribution Nat := ⟨[(0,1), (10,3), (99,0)], by decide⟩
+#guard rewards.expectation (fun n => n) == 15/2
+#guard rewards.probability (· > 0) == 3/4
+#guard rewards.draw ⟨0, by decide⟩ == 0
+#guard rewards.draw ⟨3, by decide⟩ == 10
+#guard rewards.probability (· == 99) == 0
+
+private inductive Meter
+private inductive Second
+private def rate : Rate Meter Second := ⟨3/2⟩
+#guard (⟨"id"⟩ : Key Meter) != ⟨"other"⟩
+#guard rate == ⟨3/2⟩
+#guard (reprStr (⟨"id"⟩ : Key Meter)).contains "id"
+#guard (reprStr rate).contains "value"
+#guard (reprStr (rate.apply ⟨3⟩)).contains "value"
+#guard rate.apply ⟨3⟩ == ⟨9/2⟩
+#guard Rounding.down.scale (-1/3) 5 == -2
+#guard Rounding.up.scale (-1/3) 5 == -1
+#guard approach 10 3 8 == 3 && approach 3 10 (-1) == 3
+#guard (Scale.mk (-3) 4 (by decide)).adjust 0 (-5) == -3
+#guard !(Tuning.mk "t" "s" 1 0 2).valid
+
+#guard nearestRank 0 [1] == none && nearestRank 101 [1] == none
+#guard nearestRank 90 [] == none && nearestRank 100 [5,1,3] == some 5
+#guard Crossing.reach.fires 2 1 2 && !Crossing.exceed.fires 2 1 2
+#guard Crossing.exceed.fires 2 2 3 && !Crossing.reach.fires 2 2 3
+#guard countTime [(0,99),(2,3),(3,1)] == 9
+#guard recoverValid (· > 0) 0 2 == some 2
+#guard recoverValid (· > 0) 0 0 == none
+#guard latch (some 7) 11 == 7
+#guard (issueSerial (fun _ => 2) 1).2 0 == 2
+
+private def link : Relation Nat Nat := ⟨"next", fun x y => x + 1 = y⟩
+private def positive : Requirement Nat := ⟨"positive", fun n => n > 0⟩
+example : (link.among [1] positive).holds 0 := ⟨1, by simp, rfl, Nat.zero_lt_succ 0⟩
+example : ¬(link.among [] positive).holds 0 := by simp [Relation.among]
+
+end GamelibTest.Core

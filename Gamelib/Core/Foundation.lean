@@ -3,13 +3,24 @@ namespace Gamelib
 /-- A phantom type distinguishes references or units. -/
 structure Key (Kind : Type) where
   name : String
-  deriving DecidableEq, Repr
 
 structure Quantity (UnitTag : Type) (Scalar : Type := Nat) where
   value : Scalar
-  deriving DecidableEq, Repr
 
 variable {U A : Type}
+
+-- Phantom tags carry no runtime data and need no instances of their own.
+instance : DecidableEq (Key U)
+  | ⟨a⟩, ⟨b⟩ => decidable_of_iff (a = b) (by simp)
+
+instance [DecidableEq A] : DecidableEq (Quantity U A)
+  | ⟨a⟩, ⟨b⟩ => decidable_of_iff (a = b) (by simp)
+
+instance : Repr (Key U) where
+  reprPrec k _ := "{ name := " ++ repr k.name ++ " }"
+
+instance [Repr A] : Repr (Quantity U A) where
+  reprPrec q _ := "{ value := " ++ repr q.value ++ " }"
 
 instance [Add A] : Add (Quantity U A) := ⟨fun a b => ⟨a.value + b.value⟩⟩
 instance [LE A] : LE (Quantity U A) := ⟨fun a b => a.value ≤ b.value⟩

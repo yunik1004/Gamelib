@@ -49,13 +49,28 @@ theorem Inspection.passed {F : Type} (rules : Inspection F) (f : F) :
 namespace ImageFacts
 def dimensions (w h : Nat) : Check ImageFacts :=
   ⟨s!"expected {w}x{h}",fun i => i.width == w && i.height == h⟩
+
+/-- Counts and optional measurements must describe the same raster. -/
+def consistent (i : ImageFacts) : Bool :=
+  let canvas : Rect := ⟨0, 0, i.width, i.height⟩
+  let extent := match i.ink with
+    | none => i.visible == 0
+    | some box =>
+      let area := box.width * box.height
+      let minimum := if area == 1 then 1 else 2
+      canvas.fits box && minimum ≤ i.visible && i.visible ≤ area
+  let colorCounts := match i.dominant with
+    | none => i.opaqueCount == 0 && i.dominantCount == 0
+    | some _ => 0 < i.dominantCount && i.dominantCount ≤ i.opaqueCount
+  extent && colorCounts && i.opaqueCount ≤ i.visible
+
 def transparentMargin (pixels : Nat) : Check ImageFacts :=
-  ⟨s!"expected transparent margin >= {pixels}px",fun i => i.ink.any fun box =>
+  ⟨s!"expected transparent margin >= {pixels}px",fun i => i.consistent && i.ink.any fun box =>
     box.x ≥ pixels && box.y ≥ pixels && box.x + box.width + pixels ≤ i.width &&
       box.y + box.height + pixels ≤ i.height⟩
 def color (rgb : RGB) (tolerance minPixels : Nat) : Check ImageFacts :=
   ⟨s!"expected dominant opaque color {repr rgb} +/- {tolerance} on >= {minPixels} pixels",
-    fun i => i.dominantCount ≥ minPixels && i.dominant.any (·.near rgb tolerance)⟩
+    fun i => i.consistent && i.dominantCount ≥ minPixels && i.dominant.any (·.near rgb tolerance)⟩
 end ImageFacts
 
 namespace MeshFacts

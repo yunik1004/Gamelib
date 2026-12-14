@@ -7,7 +7,11 @@ structure Box where
   halfY : Nat
   deriving Repr
 
+def Box.hasArea (b : Box) : Bool := b.halfX > 0 && b.halfY > 0
+
+/-- Contact requires positive intersection area. Edges and empty boxes do not collide. -/
 def overlaps (a : Box) (p : Point) (b : Box) (q : Point) : Bool :=
+  a.hasArea && b.hasArea &&
   (p.1-q.1).natAbs < a.halfX+b.halfX && (p.2-q.2).natAbs < a.halfY+b.halfY
 
 def approach (x goal : Int) (stride : Nat) :=
@@ -32,5 +36,16 @@ def Walker.step (w : Walker) (stride : Nat) : Walker :=
     let alongX := w.pos.1 != q.1
     let p := if alongX then (approach w.pos.1 q.1 stride,w.pos.2)
              else (w.pos.1,approach w.pos.2 q.2 stride)
-    ⟨p, if p == q then qs else q::qs, alongX⟩
+    let facing := if p == w.pos then w.horizontal else alongX
+    ⟨p, if p == q then qs else q::qs, facing⟩
+
+theorem Walker.stationary_facing (w : Walker) (stride : Nat)
+    (h : (w.step stride).pos = w.pos) : (w.step stride).horizontal = w.horizontal := by
+  cases w with
+  | mk p remaining facing =>
+    cases remaining with
+    | nil => rfl
+    | cons q qs =>
+      simp only [step] at h ⊢
+      simp only [h, beq_self_eq_true, ite_true]
 end Gamelib.Motion

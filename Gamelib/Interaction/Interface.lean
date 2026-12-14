@@ -23,7 +23,7 @@ def focusOrder (ctx : C) :=
 /-- Later widgets appear above earlier ones. Disabled widgets block input to lower layers. -/
 def top (ctx : C) (point : Point2) :=
   if p.viewport.contains point then
-    (p.shown ctx).reverse.find? fun w => w.frame.contains point
+    p.widgets.findRev? fun w => w.visible ctx && w.frame.contains point
   else none
 
 def forGesture (accept : I → Bool) : Panel I C K A :=
@@ -44,14 +44,10 @@ def conflicts (ctx : C) : List (I × I) :=
 def valid [DecidableEq I] : Bool :=
   (p.widgets.map Widget.id).Nodup && p.widgets.all fun w => p.viewport.fits w.frame
 
-end Panel
-end Gamelib
-
-namespace Gamelib.Panel
-
 /-- Report visible, enabled targets below either minimum dimension. -/
-def smallTargets {I C K A : Type} (p : Panel I C K A) (ctx : C) (minimum : Point2) :=
+def smallTargets (ctx : C) (minimum : Point2) :=
   ((p.shown ctx).filter fun w =>
     w.enabled ctx && (w.frame.width < minimum.1 || w.frame.height < minimum.2)).map Widget.id
 
-end Gamelib.Panel
+end Panel
+end Gamelib

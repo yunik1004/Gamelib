@@ -82,6 +82,8 @@ def stuck : Progress Nat := { countdown with next := fun n => [n] }
 #guard stuck.faults == [1, 2]
 ```
 
+`Progress.faults_iff`는 검사 결과가 빈 목록일 때, 그리고 그때만 `Progress.valid`가 성립함을 증명한다. `checked`로 이 정리의 한 방향을 사용하고 `safe`에 시작 상태가 목록에 있다는 증명을 전달한다.
+
 `canFinish`는 2에서 도달할 수 있는 어느 상태에서도 0으로 가는 유한 경로가 존재한다는 뜻이다. 2에 계속 머무르는 실행도 가능하다.
 
 `stuck`에서는 값을 유지하는 선택만 남겨 두었다. 2에서 출발하면 1에 도달할 수 없는데도 `faults`에 1과 2가 모두 나온다. 검사 범위가 `states`에 열거한 전체 상태이기 때문이다.
@@ -90,6 +92,30 @@ def stuck : Progress Nat := { countdown with next := fun n => [n] }
 
 1. 각 상태의 후속 상태가 모두 `states`에 들어 있는지 확인한다.
 2. 목표가 아닌 각 상태에서 순위가 더 작은 후속 상태를 찾는다. 실제 경로가 있어도 순위를 잘못 정하면 이 검사에 실패한다. [progressTo](../Gamelib/Verification/Allocation.lean)를 쓰면 목표에서 경로를 거꾸로 따라가며 순위를 계산할 수 있다.
+
+## 회귀 테스트
+
+저장소 루트에서 `sh GamelibTest/run.sh`를 실행한다. 한 파일만 다시 검사하려면 라이브러리를 빌드한 뒤 파일 경로를 지정한다.
+
+```sh
+lake --wfail build
+lake env lean -DwarningAsError=true GamelibTest/Navigation.lean
+```
+
+| 확인하려는 동작 | 테스트 |
+|---|---|
+| 단위 태그, 음수 반올림, 가중치와 이력 | [Core](../GamelibTest/Core.lean) |
+| 판정표의 중복 이름과 우선순위, 명세의 유효성 | [Logic](../GamelibTest/Logic.lean) |
+| 중복 비용, 참가자 순서, 일괄 처리 실패와 첫 계약 위반 | [Contracts](../GamelibTest/Contracts.lean) |
+| 시간 경계, 위젯 겹침과 비활성 입력 | [Interaction](../GamelibTest/Interaction.lean) |
+| 격자 간격, 3차원 상자와 부착점 | [Space](../GamelibTest/Space.lean) |
+| 충돌 면적, 경유점과 정지 방향 | [Motion](../GamelibTest/Motion.lean) |
+| 부품 공유와 순환, 같은 시각의 연출 순서 | [Presentation](../GamelibTest/Presentation.lean) |
+| 이미지·메시 측정값, 뼈대와 키프레임 | [Inspection](../GamelibTest/Inspection.lean) |
+| 탐색 한도, 목적지 중복과 최단 거리 | [Navigation](../GamelibTest/Navigation.lean) |
+| 진행 순위, 누락된 상태와 배치 제약 | [Progress](../GamelibTest/Progress.lean) |
+
+경로 검사는 자기 자신으로 향하는 간선을 포함해 노드 3개의 방향 그래프 512개를 열거한다. 각 출발점에서 탐색 한도를 0부터 3까지 바꾸며, 방문한 노드를 다시 지날 수 있는 경로를 직접 열거해 최단 거리와 미도달 목록을 대조한다. 목표별로 `progressTo`의 실패 목록도 비교한다. 이 전수 검사의 범위는 노드 3개다.
 
 ## 모델의 가정 기록하기
 

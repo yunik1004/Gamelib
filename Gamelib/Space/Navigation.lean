@@ -9,24 +9,29 @@ structure Network (Node : Type) where
 namespace Network
 variable {N : Type} [DecidableEq N] (g : Network N)
 
-private def search (goal : N) (seen frontier : List N) (depth : Nat) : Nat → Option Nat
-  | 0 => if frontier.contains goal then some depth else none
+/-- Search one frontier per depth. Keep the original order and multiplicity of missed targets. -/
+private def search (targets seen frontier : List N) (depth : Nat) : Nat → Nat × List N
+  | 0 => (depth, targets.filter (!frontier.contains ·))
   | fuel+1 =>
-    if frontier.contains goal then some depth
-    else if frontier.isEmpty then none
+    let pending := targets.filter (!frontier.contains ·)
+    if pending.isEmpty || frontier.isEmpty then (depth, pending)
     else
       let visited := frontier ++ seen
-      let next := ((frontier.flatMap g.neighbors).filter fun n => !visited.contains n).eraseDups
-      search goal visited next (depth+1) fuel
+      let next := ((frontier.flatMap g.neighbors).filter (!visited.contains ·)).eraseDups
+      search pending visited next (depth+1) fuel
 
+/-- Shortest path length in edges, including paths of exactly the supplied limit. -/
 def distance (src dst : N) (limit : Nat) : Option Nat :=
-  g.search dst [] [src] 0 limit
+  let (depth, pending) := g.search [dst] [] [src] 0 limit
+  if pending.isEmpty then some depth else none
 
 theorem zero (src dst : N) : g.distance src dst 0 = some 0 ↔ src = dst := by
-  simp [distance,search,eq_comm]
+  by_cases h : src = dst
+  · subst dst; simp [distance, search]
+  · simp [distance, search, h, Ne.symm h]
 
 def unreachable (start : N) (targets : List N) (limit : Nat) :=
-  targets.filter fun n => (g.distance start n limit).isNone
+  (g.search targets [] [start] 0 limit).2
 
 end Network
 
@@ -68,6 +73,7 @@ abbrev Transitions (S A : Type) := List (Edge S A)
 namespace Transitions
 variable {S A : Type} [DecidableEq S] (edges : Transitions S A)
 
+/-- All declared edges. Check determinism before using this graph to reason about step. -/
 def network : Network S := ⟨fun s => (edges.filter (·.source == s)).map Edge.target⟩
 
 def step [DecidableEq A] (s : S) (a : A) : Option S :=

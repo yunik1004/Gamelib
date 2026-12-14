@@ -5,8 +5,13 @@ namespace Gamelib
 def allocations {I S : Type} [DecidableEq S] (allowed : I → List S) :
     List I → List (List (I × S))
   | [] => [[]]
-  | x :: xs => (allocations allowed xs).flatMap fun a =>
-    ((allowed x).eraseDups.filter fun s => !(a.map Prod.snd).contains s).map fun s => (x,s)::a
+  | x :: xs =>
+    let slots := (allowed x).eraseDups
+    if slots.isEmpty then [] else
+    (allocations allowed xs).flatMap fun a =>
+      let occupied := a.map Prod.snd
+      slots.filterMap fun s =>
+        if occupied.contains s then none else some ((x,s)::a)
 
 /-- Grow backwards from the goal set. The index of the first layer is an escape rank. -/
 def layersTo {S : Type} [DecidableEq S] (states : List S) (next : S → List S)

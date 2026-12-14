@@ -43,7 +43,9 @@ private def visit (path : List I) (id : I) : Nat → List I → Except (List I) 
   | 0, _ => .error (path.reverse ++ [id])
   | fuel+1, seen => do
     if seen.contains id then return seen
-    if path.contains id then throw (path.reverse ++ [id])
+    if path.contains id then
+      let cycle := path.takeWhile (· != id)
+      throw (id :: cycle.reverse ++ [id])
     let some p := a.findPart id | return seen
     let done ← p.children.foldlM (fun acc m => visit (id::path) m.child fuel acc) seen
     return id :: done

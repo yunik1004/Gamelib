@@ -30,13 +30,6 @@ Run each Lean snippet in a separate file. Check relative links and test dependen
 
 ## Local checks
 
-Run these commands from the repository root. The default build skips the test files.
-
-```sh
-lake build
-for file in GamelibTest/*.lean; do
-  lake env lean "$file" || exit 1
-done
-```
+Run `sh GamelibTest/run.sh` from the repository root. This builds the library and checks each top-level `GamelibTest/*.lean` file with warnings treated as errors. Keep each test file self-contained. The default `lake build` skips tests.
 
 Check `git status --short` before editing and `git diff --check` before committing. Preserve unrelated changes. Keep the Lake manifest and toolchain consistent with the package configuration. Exclude build artifacts and temporary projects from commits.

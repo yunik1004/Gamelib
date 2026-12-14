@@ -28,20 +28,19 @@ namespace Progress
 variable {S : Type} [DecidableEq S] (m : Progress S)
 
 def faults := m.states.filter fun s =>
-  !(m.next s).all m.states.contains ||
-  !(m.goal s || (m.next s).any (fun t => m.rank t < m.rank s))
+  let successors := m.next s
+  let rank := m.rank s
+  !successors.all m.states.contains ||
+  !(m.goal s || successors.any (fun t => m.rank t < rank))
 
 def valid : Prop := ∀ s ∈ m.states, (∀ t ∈ m.next s, t ∈ m.states) ∧
   (m.goal s = true ∨ ∃ t ∈ m.next s, m.rank t < m.rank s)
 
-theorem checked (ok : m.faults = []) : m.valid := by
-  intro s hs
-  have h : s ∉ m.faults := by rw [ok]; simp
-  simp [faults, hs] at h
-  refine ⟨h.1, ?_⟩
-  cases e : m.goal s with
-  | true => exact .inl rfl
-  | false => exact .inr (h.2 e)
+theorem faults_iff : m.faults = [] ↔ m.valid := by
+  have branch (b : Bool) (p : Prop) : (b = false → p) ↔ b = true ∨ p := by cases b <;> simp
+  simp [faults, List.filter_eq_nil_iff, valid, branch]
+
+theorem checked (ok : m.faults = []) : m.valid := m.faults_iff.mp ok
 
 def SoftlockFree (start : S) : Prop := ∀ s, PathTo m.next start s →
   ∃ t, PathTo m.next s t ∧ m.goal t = true

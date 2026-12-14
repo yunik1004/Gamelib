@@ -37,12 +37,16 @@ structure Audit (I : Type) where
 
 /-- An unused row never wins priority on the supplied inputs. -/
 def audit (rows : Decision I O) (inputs : List I) : Audit I :=
-  let cases := inputs.map fun x => (x,labels rows x)
+  let indexed := rows.zipIdx
+  let cases := inputs.map fun x =>
+    (x, indexed.filterMap fun (row,i) =>
+      if row.accepts x then some (i,row.label) else none)
   let names := rows.map Clause.label
-  let chosen := inputs.filterMap fun x => rows.findIdx? (fun r => r.accepts x)
-  { gaps := cases.filterMap fun (x,ls) => if ls.isEmpty then some x else none
-    overlaps := cases.filter fun (_,ls) => ls.length > 1
-    unused := rows.zipIdx.filterMap fun (r,i) => if chosen.contains i then none else some r.label
+  let chosen := cases.filterMap fun (_,hits) => hits.head?.map Prod.fst
+  { gaps := cases.filterMap fun (x,hits) => if hits.isEmpty then some x else none
+    overlaps := cases.filterMap fun (x,hits) =>
+      if hits.length > 1 then some (x,hits.map Prod.snd) else none
+    unused := indexed.filterMap fun (r,i) => if chosen.contains i then none else some r.label
     duplicates := names.eraseDups.filter fun n => names.count n > 1 }
 
 def Audit.unique (a : Audit I) : Bool :=

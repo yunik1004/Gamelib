@@ -1,4 +1,5 @@
 import Gamelib.Verification.Inspection
+import Gamelib.Presentation.Assembly
 namespace Gamelib
 
 structure Bone where
@@ -27,13 +28,25 @@ structure RigFacts where
   clips : List MotionClip
   deriving Repr
 
+/-- Distinct source times can round to the same millisecond. -/
+def KeyTrack.validMotion (track : KeyTrack) (durationMs : Nat) : Bool :=
+  track.varying && track.timesMs.length ≥ 2 &&
+    track.timesMs.all (· ≤ durationMs) &&
+    (track.timesMs.zip track.timesMs.tail).all (fun (a,b) => a ≤ b)
+
 namespace RigFacts
+
+/-- Each bone can reference one parent. Validate all links regardless of input order. -/
+def validHierarchy (r : RigFacts) : Bool :=
+  let links : Assembly String Unit Unit := r.bones.map fun b =>
+    ⟨⟨b.name, "", ()⟩, (b.parent.map fun name => ⟨(), name⟩).toList⟩
+  !links.isEmpty && links.issues.isEmpty
 
 def geometry : Check RigFacts :=
   ⟨"expected nonempty polygon mesh",fun r => r.vertices > 0 && r.triangles > 0⟩
 def skin : Check RigFacts :=
-  ⟨"missing bones or non-normalized skin weights",fun r =>
-    !r.bones.isEmpty && r.invalidWeights == 0⟩
+  ⟨"invalid bone hierarchy or non-normalized skin weights",fun r =>
+    r.invalidWeights == 0 && r.validHierarchy⟩
 def joint (name : String) (parent : Option String) : Check RigFacts :=
   ⟨s!"expected joint {name} under {repr parent}",fun r => r.bones.contains ⟨name,parent⟩⟩
 def clip (name : String) (durationMs : Nat) : Check RigFacts :=
@@ -42,7 +55,7 @@ def clip (name : String) (durationMs : Nat) : Check RigFacts :=
 def motion (clipName node kind : String) (times : List Nat) : Check RigFacts :=
   ⟨s!"expected varying {kind} keys on {node} in {clipName} at {times}ms",fun r =>
     r.clips.any fun c => c.name == clipName && c.tracks.any fun t =>
-      t.node == node && t.kind == kind && t.varying && t.timesMs == times⟩
+      t.node == node && t.kind == kind && t.timesMs == times && t.validMotion c.durationMs⟩
 
 end RigFacts
 end Gamelib
