@@ -1,6 +1,6 @@
 # Module guide
 
-[README](../README.md) · [Verification guide](Verification.md) · [Public imports](../Gamelib.lean) · [Modeling guide](Modeling.md)
+[README](../README.md) · [Verification guide](Verification.md) · [Public imports](../Gamelib.lean) · [Modeling guide](Modeling.md) · [Finite models](Finite.md)
 
 To derive an import from a file path, drop `.lean` and replace each `/` with `.`. For `Gamelib/Time/Schedule.lean`, write `import Gamelib.Time.Schedule`. Add `open Gamelib` to refer to `Gamelib.Window` as `Window`.
 
@@ -61,12 +61,17 @@ See [Checking interacting systems](Systems.md) for examples of replaying counter
 | Presentation | [Representation](../Gamelib/Presentation/Representation.lean) | Assets, colors, visuals, audio, animation, cameras and layout |
 | Presentation | [Assembly](../Gamelib/Presentation/Assembly.lean) | Part paths, mounting slots and checks for duplicate IDs, missing parts and cycles |
 | Presentation | [Sequence](../Gamelib/Presentation/Sequence.lean) | Expansion and ordering of cues with relative timing |
+| Simulation | [Strategy](../Gamelib/Simulation/Strategy.lean) | Nash checks, pure equilibria, interior mixtures and private observations |
+| Simulation | [Reaction](../Gamelib/Simulation/Reaction.lean) | Ordered event delivery, exclusive writes and bounded cascades |
 | Simulation | [Session](../Gamelib/Simulation/Session.lean) | Simultaneous orders, authority checks, replay and reconnection |
 | Simulation | [Policy](../Gamelib/Simulation/Policy.lean) | Finite-horizon optimization, clear rates and balance histories |
 | Simulation | [Dynamics](../Gamelib/Simulation/Dynamics.lean) | State transitions, events, input replay and reachability |
 | Simulation | [Workflow](../Gamelib/Simulation/Workflow.lean) | Route selection, retry limits and atomic batches of effects |
 | Simulation | [Exchange](../Gamelib/Simulation/Exchange.lean) | Transactions that combine repeated costs and check each participant's submission |
 | Tactic | [Tactic](../Gamelib/Tactic.lean), [Attr](../Gamelib/Tactic/Attr.lean) | Named simplification rules for `simp only [game_simps]` |
+| Verification | [Generation](../Gamelib/Verification/Generation.lean) | Playable starting states, rejected outcomes and conditional diversity |
+| Verification | [Markov](../Gamelib/Verification/Markov.lean) | First-hit probabilities, expected hitting times and unique stationary distributions |
+| Verification | [Model](../Gamelib/Verification/Model.lean) | CTL on finite graphs, LTL and fairness on repeating traces, inductive safety certificates |
 | Verification | [Cover](../Gamelib/Verification/Cover.lean) | Exact cell coverage, rotated footprints and exhaustive placement search |
 | Verification | [Reachability](../Gamelib/Verification/Reachability.lean) | State deduplication, shortest routes and closure checks |
 | Verification | [Balance](../Gamelib/Verification/Balance.lean) | Repeatable gains, startup costs, growth limits and payoff comparisons |

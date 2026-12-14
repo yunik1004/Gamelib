@@ -1,6 +1,6 @@
 # Checking interacting systems
 
-[Module guide](Modules.md) · [Verification guide](Verification.md)
+[Module guide](Modules.md) · [Verification guide](Verification.md) · [Finite models](Finite.md)
 
 Run each example in its own file with `lake env lean Check.lean`.
 

@@ -28,29 +28,32 @@ private theorem scale_sum (k : Nat) (xs : List (B × Nat)) :
     simp [scale,Nat.left_distrib] at ih ⊢
     exact ih
 
-/-- Clear denominators independently so branches with more tickets do not get extra mass. -/
-private def combine (f : A → Distribution B) : List (A × Nat) → Nat × List (B × Nat)
+/-- Track the product before and after each branch. Scale each outcome once,
+preserving the original ticket order and denominator. -/
+private def combine (f : A → Distribution B) (prior : Nat) :
+    List (A × Nat) → Nat × List (B × Nat)
   | [] => (1,[])
   | (a,n) :: xs =>
     let branch := f a
     let total := (branch.entries.map Prod.snd).sum
-    let (den,rest) := combine f xs
-    (total * den, scale (n * den) branch.entries ++ scale total rest)
+    let (den,rest) := combine f (prior * total) xs
+    (total * den, scale (n * prior * den) branch.entries ++ rest)
 
-private theorem mass (f : A → Distribution B) (xs : List (A × Nat)) :
-    0 < (combine f xs).1 ∧ ((combine f xs).2.map Prod.snd).sum =
-      (xs.map Prod.snd).sum * (combine f xs).1 := by
-  induction xs with
+private theorem mass (f : A → Distribution B) (prior : Nat) (xs : List (A × Nat)) :
+    0 < (combine f prior xs).1 ∧ ((combine f prior xs).2.map Prod.snd).sum =
+      (xs.map Prod.snd).sum * prior * (combine f prior xs).1 := by
+  induction xs generalizing prior with
   | nil => simp [combine]
   | cons x xs ih =>
     obtain ⟨a,n⟩ := x
+    specialize ih (prior * ((f a).entries.map Prod.snd).sum)
     simp only [combine,List.map_append,List.sum_append,scale_sum,ih.2,List.map_cons,List.sum_cons]
-    exact ⟨Nat.mul_pos (f a).positive ih.1,by rw [Nat.add_mul]; ac_rfl⟩
+    exact ⟨Nat.mul_pos (f a).positive ih.1,by rw [Nat.add_mul,Nat.add_mul]; ac_rfl⟩
 
 def bind (d : Distribution A) (f : A → Distribution B) : Distribution B :=
-  ⟨(combine f d.entries).2,by
-    rw [(mass f d.entries).2]
-    exact Nat.mul_pos d.positive (mass f d.entries).1⟩
+  ⟨(combine f 1 d.entries).2,by
+    rw [(mass f 1 d.entries).2,Nat.mul_one]
+    exact Nat.mul_pos d.positive (mass f 1 d.entries).1⟩
 
 def map (d : Distribution A) (f : A → B) : Distribution B :=
   ⟨d.entries.map (fun (a,n) => (f a,n)),by simpa [List.map_map,Function.comp_def] using d.positive⟩

@@ -12,6 +12,11 @@ lake build GamelibTest.Navigation
 
 | Coverage | Test module |
 |---|---|
+| Cascades, write conflicts, rollback, repeated completion and event limits | [Reaction](Reaction.lean) |
+| CTL against forward expansion on 512 graphs, infinite traces, fairness and safety | [Model](Model.lean) |
+| Pure and mixed equilibria, payoff gaps and observation-dependent choices | [Strategy](Strategy.lean) |
+| Repeated attempts, absorbing traps, invalid successors and periodic chains | [Markov](Markov.lean) |
+| Softlocks, rejection reasons and diversity with repeated signatures | [Generation](Generation.lean) |
 | Selective pause, loop wraparound, resume and fade timing | [Clocks](Clocks.lean) |
 | Equal timestamps, key repeats, early and late presses, held keys and single use | [Consumption](Consumption.lean) |
 | Box separation, translating capsules, grazing contact and damping tolerances | [Contact](Contact.lean) |

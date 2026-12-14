@@ -29,7 +29,9 @@ import Gamelib.Presentation.Sequence
 import Gamelib.Presentation.Template
 import Gamelib.Simulation.Exchange
 import Gamelib.Simulation.Policy
+import Gamelib.Simulation.Reaction
 import Gamelib.Simulation.Session
+import Gamelib.Simulation.Strategy
 import Gamelib.Simulation.Workflow
 import Gamelib.Space.Basic
 import Gamelib.Space.Navigation
@@ -40,7 +42,10 @@ import Gamelib.Verification.Allocation
 import Gamelib.Verification.Balance
 import Gamelib.Verification.Cover
 import Gamelib.Verification.Flow
+import Gamelib.Verification.Generation
 import Gamelib.Verification.Inspection
+import Gamelib.Verification.Markov
+import Gamelib.Verification.Model
 import Gamelib.Verification.Progress
 import Gamelib.Verification.Reachability
 import Gamelib.Verification.Rig
