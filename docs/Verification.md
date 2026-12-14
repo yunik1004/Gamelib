@@ -1,6 +1,6 @@
 # Verification guide
 
-[README](../README.md) · [Module guide](Modules.md)
+[README](../README.md) · [Module guide](Modules.md) · [Checking interacting systems](Systems.md) · [Modeling guide](Modeling.md)
 
 Build the package, then save one example at a time as `Check.lean` and run `lake env lean Check.lean`. Each example stands on its own.
 

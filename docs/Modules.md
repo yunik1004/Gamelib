@@ -1,6 +1,6 @@
 # Module guide
 
-[README](../README.md) · [Verification guide](Verification.md) · [Public imports](../Gamelib.lean)
+[README](../README.md) · [Verification guide](Verification.md) · [Public imports](../Gamelib.lean) · [Modeling guide](Modeling.md)
 
 To derive an import from a file path, drop `.lean` and replace each `/` with `.`. For `Gamelib/Time/Schedule.lean`, write `import Gamelib.Time.Schedule`. Add `open Gamelib` to refer to `Gamelib.Window` as `Window`.
 
@@ -19,15 +19,21 @@ To derive an import from a file path, drop `.lean` and replace each `/` with `.`
 | Check timing and repetition of feedback | `CueRule.satisfied`, `Quota.violations` |
 | Compute the starting reserve for a plan | `Budget.required`, `Budget.solvent_iff` |
 
+See [Checking interacting systems](Systems.md) for examples of replaying counterexamples and certifying progress.
+
 ## Module index
 
 | Area | Module | Features |
 |---|---|---|
+| AI | [Planning](../Gamelib/AI/Planning.lean) | Behavior trees, utility scores, shadowed branches and unit-cost plans |
+| Core | [Probability](../Gamelib/Core/Probability.lean) | Conditional distributions, variance, weighted composition and repeated transitions |
+| Core | [Checked](../Gamelib/Core/Checked.lean) | Validated values, scoped references and capacity bounds |
 | Core | [Foundation](../Gamelib/Core/Foundation.lean) | Distinct `Key` and `Quantity` types, properties, requirements and executable checks |
 | Core | [Structure](../Gamelib/Core/Structure.lean) | Composition of entities, components and relations |
 | Core | [Resources](../Gamelib/Core/Resources.lean) | Resource spending, balance conservation, minimum reserves and distributions with integer weights |
 | Core | [Scale](../Gamelib/Core/Scale.lean) | Rates with units, ramps, geometric growth, rounding, clamping, expected values and probabilities |
 | Core | [History](../Gamelib/Core/History.lean) | First-value retention, recovery candidates, sequence numbers, threshold crossings and percentiles |
+| Logic | [Unlock](../Gamelib/Logic/Unlock.lean) | Permanent prerequisites, blocked producers and unreachable facts |
 | Logic | [Bands](../Gamelib/Logic/Bands.lean) | Natural-number decision tables with a proof of exact coverage |
 | Logic | [Basic](../Gamelib/Logic/Basic.lean) | Property and relation rules for registered nodes, with violation reports |
 | Logic | [Specification](../Gamelib/Logic/Specification.lean) | Static requirements, reachability goals, invariants and obligations per trace |
@@ -39,16 +45,27 @@ To derive an import from a file path, drop `.lean` and replace each `/` with `.`
 | Space | [Navigation](../Gamelib/Space/Navigation.lean) | Depth-limited pathfinding, stimuli, memory, unlock conditions and transition tables |
 | Time | [Spacetime](../Gamelib/Time/Spacetime.lean) | Closed time intervals, timestamped events and coordinate transforms |
 | Time | [Schedule](../Gamelib/Time/Schedule.lean) | Half-open windows, periods, scheduling conflicts, rolling quotas, cooldowns and continuous durations |
+| Physics | [Sweep](../Gamelib/Physics/Sweep.lean) | Quarter turns, continuous box overlap, indexed queries and reachable positions |
 | Physics | [Motion](../Gamelib/Physics/Motion.lean) | Box overlap on integer coordinates and axis-aligned movement between waypoints |
+| Interaction | [Access](../Gamelib/Interaction/Access.lean) | Input routing, focus navigation and accessible names |
 | Interaction | [Basic](../Gamelib/Interaction/Basic.lean) | Input mappings, responses and timing checks |
 | Interaction | [Interface](../Gamelib/Interaction/Interface.lean) | Widget visibility, focus, overlapping hit areas and minimum sizes |
+| Presentation | [Template](../Gamelib/Presentation/Template.lean) | Channel-specific references, inherited edits and parameter sampling |
+| Presentation | [Lifecycle](../Gamelib/Presentation/Lifecycle.lean) | Material and color checks, persistent tracks and transition cues |
 | Presentation | [Feedback](../Gamelib/Presentation/Feedback.lean) | Asset channels, cue counts and delays, audio loops, animation pulses and display budgets |
 | Presentation | [Representation](../Gamelib/Presentation/Representation.lean) | Assets, colors, visuals, audio, animation, cameras and layout |
 | Presentation | [Assembly](../Gamelib/Presentation/Assembly.lean) | Part paths, mounting slots and checks for duplicate IDs, missing parts and cycles |
 | Presentation | [Sequence](../Gamelib/Presentation/Sequence.lean) | Expansion and ordering of cues with relative timing |
+| Simulation | [Session](../Gamelib/Simulation/Session.lean) | Simultaneous orders, authority checks, replay and reconnection |
+| Simulation | [Policy](../Gamelib/Simulation/Policy.lean) | Finite-horizon optimization, clear rates and balance histories |
 | Simulation | [Dynamics](../Gamelib/Simulation/Dynamics.lean) | State transitions, events, input replay and reachability |
 | Simulation | [Workflow](../Gamelib/Simulation/Workflow.lean) | Route selection, retry limits and atomic batches of effects |
 | Simulation | [Exchange](../Gamelib/Simulation/Exchange.lean) | Transactions that combine repeated costs and check each participant's submission |
+| Tactic | [Tactic](../Gamelib/Tactic.lean), [Attr](../Gamelib/Tactic/Attr.lean) | Named simplification rules for `simp only [game_simps]` |
+| Verification | [Reachability](../Gamelib/Verification/Reachability.lean) | State deduplication, shortest routes and closure checks |
+| Verification | [Balance](../Gamelib/Verification/Balance.lean) | Repeatable gains, startup costs, growth limits and payoff comparisons |
+| Verification | [Temporal](../Gamelib/Verification/Temporal.lean) | Response deadlines and progress on every path |
+| Verification | [Search](../Gamelib/Verification/Search.lean) | Shared inputs, bounded counterexamples, state checks and contract failures |
 | Verification | [Flow](../Gamelib/Verification/Flow.lean) | First-match transitions, duplicate actions, undeclared states, unreachable states and paths to goals |
 | Verification | [Progress](../Gamelib/Verification/Progress.lean) | Proofs of finite paths from reachable states to a goal |
 | Verification | [Allocation](../Gamelib/Verification/Allocation.lean) | Enumeration of conflict-free assignments and backward rank calculation from a goal |

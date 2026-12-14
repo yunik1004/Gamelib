@@ -10,6 +10,9 @@ structure Quantity (UnitTag : Type) (Scalar : Type := Nat) where
 variable {U A : Type}
 
 -- Phantom tags carry no runtime data and need no instances of their own.
+instance : Hashable (Key U) := ⟨fun k => hash k.name⟩
+instance [Hashable A] : Hashable (Quantity U A) := ⟨fun q => hash q.value⟩
+
 instance : DecidableEq (Key U)
   | ⟨a⟩, ⟨b⟩ => decidable_of_iff (a = b) (by simp)
 

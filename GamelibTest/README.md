@@ -12,6 +12,11 @@ lake build GamelibTest.Navigation
 
 | Coverage | Test module |
 |---|---|
+| Shared actions, blocked prerequisites, replay order and conflicting checks | [Search](Search.lean) |
+| Deadlines, pending responses, dead ends and optional loops | [Temporal](Temporal.lean) |
+| Profit after setup, liquidity, dominance and growth | [Balance](Balance.lean) |
+| Material paths, track changes and missing animation cues | [Lifecycle](Lifecycle.lean) |
+| Occlusion, disabled controls, focus routes and labels | [Access](Access.lean) |
 | Units, rounding, weights, history, reserves, ramps and growth | [Core](Core.lean) |
 | Natural-number ranges, duplicate row names, decision priority and specification validity | [Logic](Logic.lean) |
 | Retries, repeated costs, participant order, batch failures and the first contract violation | [Contracts](Contracts.lean) |
@@ -23,5 +28,11 @@ lake build GamelibTest.Navigation
 | Image and mesh measurements, skeletons and keyframes | [Inspection](Inspection.lean) |
 | Search limits, shortest distances, shadowed transitions and stranded states | [Navigation](Navigation.lean) |
 | Progress ranks, missing states and allocation constraints | [Progress](Progress.lean) |
+| Invalid declarations, content generation and named simplification rules | [Checked](Checked.lean) |
+| Unequal branch weights, variance, conditioning and repeated draws | [Probability](Probability.lean) |
+| Crossing, tangency, reachable positions and indexed queries against a full scan | [Sweep](Sweep.lean) |
+| Behavior priority, duplicate paths, 10,001 states and comparison with trace search on 512 graphs | [Planning](Planning.lean) |
+| Horizon and discount changes, missing targets, difficulty bands and 10,000 settlements with two cash flows each | [Policy](Policy.lean) |
+| Reordered, unauthorized, duplicate and stale orders, checkpoint recovery and divergent histories | [Session](Session.lean) |
 
 The navigation tests enumerate all 512 directed graphs on three nodes, including graphs with self-loops. For each starting node and each search limit from 0 through 3, the tests enumerate walks that may revisit nodes. They compare shortest distances and lists of unreachable destinations against those walks. They also compare the `progressTo` fault list for each goal. For each start and goal, they also compare unreachable and stranded states against the walks. These exhaustive checks cover three-node graphs.
