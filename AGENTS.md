@@ -1,25 +1,36 @@
 # Working on Gamelib
 
-## Repository scope
+## Package boundaries
 
-This repository contains the reusable Lean package `gamelib`. Its public entry point is `Gamelib.lean`. Keep `Gamelib` as the sole default Lake target. Library builds and tests must work from this repository alone.
+Keep `Gamelib` as the sole default Lake target. Build and test from this checkout alone.
 
-- Keep reusable definitions and proofs under `Gamelib/` and package regression tests under `GamelibTest/`.
-- Game specifications, production assets, file readers and report generators belong in the separate `gamelib-examples` repository. Corpus data and evaluation fixtures belong in `gamelib-benchmarks`.
-- Both consumers depend on Gamelib. Keep their imports, paths and dependencies out of the package. A sibling checkout is optional for testing a downstream migration.
-- Keep the package free of GitHub Actions workflows unless the user explicitly requests one.
+| Repository | Contents |
+|---|---|
+| `gamelib` | Reusable definitions and proofs in `Gamelib/`, regression tests in `GamelibTest/` |
+| `gamelib-examples` | Game specifications, assets, file readers and report generators |
+| `gamelib-benchmarks` | Corpus data and evaluation fixtures |
+
+Both downstream projects import Gamelib. Keep their imports, paths and dependencies out of this package. Add GitHub Actions workflows only at the user's request.
 
 ## Lean changes
 
-1. Read the affected modules and [module guide](docs/Modules.md). Use the toolchain in `lean-toolchain`.
-2. Use ordinary Lean declarations. Let callers supply project-specific types, identifiers, units and parameters. Prefer a small extension to an existing abstraction when it fits.
-3. Place a module under the corresponding domain directory. Import only its dependencies inside the library. Keep the import graph acyclic and expose intended public functionality through `Gamelib.lean`.
-4. Preserve existing public names and semantics when possible. Document changes to import paths, units, interval endpoints, ordering or failure behavior.
-5. Write code comments and docstrings in English. Keep the README and user guides in Korean. Update the relevant guide when a public API or its guarantees change.
+- Use the version in `lean-toolchain`. Read the [module guide](docs/Modules.md) and the affected code.
+- Use ordinary Lean declarations. Let callers choose project-specific types, identifiers, units and parameters.
+- Extend an existing module when the definition fits its scope. Import dependencies directly, avoid cycles and expose public modules through `Gamelib.lean`.
+- Preserve public names and behavior. Document any changes to imports, units, endpoints, ordering or failure conditions.
+- Use `#guard` for concrete cases and theorems for quantified claims. Test boundaries and include a failing input when changing a rule. Complete proofs without placeholders or new axioms.
 
-## Verification
+## Documentation
 
-Run the following commands from the repository root. A successful default build does not run the test files.
+Write code comments and docstrings in English. Write the README and user guides in Korean. Update the relevant guide when you change an API or its guarantees.
+
+Apply `stop-slop` when editing prose. Lead with the task or result. Replace vague claims with the input, observed behavior and limits of the check. Cut repeated introductions and rhetorical questions. Keep technical qualifications. Distinguish a single trace from a finite sample or a proof about all reachable states. See the [verification guide](docs/Verification.md).
+
+Run each Lean snippet in a separate file. Check relative links and test dependency instructions in a temporary consumer project.
+
+## Local checks
+
+Run these commands from the repository root. The default build skips the test files.
 
 ```sh
 lake build
@@ -28,11 +39,4 @@ for file in GamelibTest/*.lean; do
 done
 ```
 
-- Add boundary cases and a failing input for changed rules where applicable. Use `#guard` for concrete computations and theorems for quantified guarantees.
-- Name the assumptions behind a proof. State whether a result covers a trace, an enumerated domain or all reachable states. See [verification](docs/Verification.md).
-- Do not leave proof placeholders or introduce axioms to bypass proofs.
-- For documentation changes, run each Lean snippet as a separate file and check relative links. For dependency instructions, verify them in a temporary consumer project.
-
-## Git hygiene
-
-Review `git status --short` before editing and `git diff --check` before committing. Preserve unrelated changes. Keep the tracked Lake manifest and toolchain file consistent with the package configuration. Leave build artifacts and temporary consumers outside version control.
+Check `git status --short` before editing and `git diff --check` before committing. Preserve unrelated changes. Keep the Lake manifest and toolchain consistent with the package configuration. Exclude build artifacts and temporary projects from commits.

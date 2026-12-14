@@ -2,22 +2,20 @@
 
 [README](../README.md) · [검증 가이드](Verification.md) · [공개 진입점](../Gamelib.lean)
 
-모듈 경로는 파일의 위치를 나타낸다. 예를 들어 `import Gamelib.Time.Schedule`을 쓰면 `Gamelib.Window`를 사용할 수 있다. `open Gamelib`을 추가하면 `Window`로 줄여 쓸 수 있다.
+파일 경로에서 `.lean`을 빼고 `/`를 `.`으로 바꾸면 모듈 이름이 된다. 예를 들어 `Gamelib/Time/Schedule.lean`은 `import Gamelib.Time.Schedule`로 불러온다. 이 모듈의 `Gamelib.Window`는 `open Gamelib`을 쓰면 `Window`로 줄여 쓸 수 있다.
 
-## 규칙을 선택하는 기준
+## 작업별 API
 
-| 설계 질문 | 시작할 API |
+| 작업 | API |
 |---|---|
-| 대상이 요구 조건을 모두 만족하는가? | `Requirement`, `Specification.Valid` |
-| 관계를 따라가면 필요한 속성을 가진 대상이 있는가? | `Graph`, `Rule.needs`, `violations` |
-| 입력 하나에 판정이 두 개 이상 적용되는가? | `Decision.labels`, `Decision.audit` |
-| 특정 기록에서 처음 실패한 입력은 무엇인가? | `System.monitor`, `Failure` |
-| 모든 도달 상태에서 목표로 가는 경로가 남는가? | `Progress.faults`, `Progress.safe` |
-| 여러 결과가 허용될 때 모든 기록이 조건을 지키는가? | `Rulebook.Valid` |
+| 대상의 요구 조건 검사 | `Requirement`, `Specification.Valid` |
+| 연결된 대상의 속성 검사 | `Graph`, `Rule.needs`, `violations` |
+| 한 입력에 여러 판정이 겹치는 지점 찾기 | `Decision.labels`, `Decision.audit` |
+| 입력 기록에서 첫 실패 찾기 | `System.monitor`, `Failure` |
+| 모든 도달 상태에서 목표로 가는 경로 증명 | `Progress.faults`, `Progress.safe` |
+| 가능한 기록의 존재와 각 기록의 의무 이행 증명 | `Rulebook.Valid` |
 
 ## 파일별 API
-
-각 행의 파일 이름은 해당 분야의 모듈 경로 마지막 부분이다. 예를 들어 Core의 Scale은 `Gamelib.Core.Scale`이다.
 
 | 분야 | 모듈 | 제공 기능 |
 |---|---|---|
@@ -55,4 +53,4 @@
 - `Interval.contains`는 양 끝을 포함한다. `Window.active`는 종료 시점을 제외한다. `Rect.contains`는 왼쪽과 위쪽 경계만 포함한다.
 - `Network.distance`가 `none`을 반환하면 주어진 탐색 깊이에서 경로를 찾지 못했다는 뜻이다. 탐색 한도를 늘리면 결과가 달라질 수 있다.
 - `Effect.batch`는 하나라도 실패하면 전체 변경과 이벤트를 폐기한다. `Workflow.dispatch`는 선택한 경로의 효과가 실패해도 다음 경로를 시도하지 않는다.
-- `Inspection`은 전달받은 측정값을 판정한다. 파일 읽기와 측정은 호출하는 프로젝트가 맡는다.
+- 호출하는 프로젝트에서 파일을 읽고 측정값을 `Inspection`에 전달한다. 검사 결과는 이 측정값에만 적용된다.
