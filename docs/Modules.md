@@ -78,6 +78,8 @@ See [Checking interacting systems](Systems.md) for examples of replaying counter
 | Simulation | [Exchange](../Gamelib/Simulation/Exchange.lean) | Transactions that combine repeated costs and check each participant's submission |
 | Tactic | [Tactic](../Gamelib/Tactic.lean), [Attr](../Gamelib/Tactic/Attr.lean) | Named simplification rules for `simp only [game_simps]` |
 | Verification | [LinearTime](../Gamelib/Verification/LinearTime.lean) | LTL counterexamples over finite models with optional fairness assumptions |
+| Verification | [Stream](../Gamelib/Verification/Stream.lean) | LTL semantics on infinite runs and consistent temporal annotations |
+| Verification | [Recurrence](../Gamelib/Verification/Recurrence.lean) | Rank certificates that exclude infinite counterexamples |
 | Verification | [Witness](../Gamelib/Verification/Witness.lean) | Shortest paths, closed traps and infinite goal avoidance |
 | Verification | [Generation](../Gamelib/Verification/Generation.lean) | Playable starting states, rejected outcomes and conditional diversity |
 | Verification | [Markov](../Gamelib/Verification/Markov.lean) | First-hit probabilities by deadline, conditional and unconditional hitting times, stationary distributions |

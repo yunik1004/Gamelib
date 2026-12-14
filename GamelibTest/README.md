@@ -20,7 +20,7 @@ lake build GamelibTest.Navigation
 | Pivoting, multiple right-hand sides, malformed matrices and singular systems | [Linear](Linear.lean) |
 | Unequal supports, three-way cycles and 4,096 binary-payoff games | [Equilibrium](Equilibrium.lean) |
 | Shortest trap paths, invalid witnesses and goal avoidance on 512 graphs | [Witness](Witness.lean) |
-| Fairness, budgets, nested formulas, all three-state graphs and deterministic paths | [LinearTime](LinearTime.lean) |
+| Fairness, invalid rank certificates, budgets, nested formulas, all three-state graphs and deterministic paths | [LinearTime](LinearTime.lean) |
 | Cascades, write conflicts, rollback, repeated completion and event limits | [Reaction](Reaction.lean) |
 | CTL against forward expansion on 512 graphs, infinite traces, fairness and safety | [Model](Model.lean) |
 | Pure and mixed equilibria, payoff gaps and observation-dependent choices | [Strategy](Strategy.lean) |

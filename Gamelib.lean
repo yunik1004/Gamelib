@@ -53,7 +53,9 @@ import Gamelib.Verification.Markov
 import Gamelib.Verification.Model
 import Gamelib.Verification.Progress
 import Gamelib.Verification.Reachability
+import Gamelib.Verification.Recurrence
 import Gamelib.Verification.Rig
 import Gamelib.Verification.Search
+import Gamelib.Verification.Stream
 import Gamelib.Verification.Temporal
 import Gamelib.Verification.Witness

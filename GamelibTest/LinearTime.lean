@@ -78,3 +78,29 @@ private def onePath (n : Nat) (back : Nat) :=
 
 #guard (List.range 6).all fun i => (List.range (i+1)).all (onePath (i+1))
 end GamelibTest.Deterministic
+
+namespace GamelibTest.Ranking
+open Gamelib Gamelib.LTL.Tableau
+
+private def chain : Model Nat := ⟨[0,1],fun i => if i == 0 then [1] else []⟩
+private def goal : LTL Nat := .atom (· == 1)
+
+example (run : Nat → Nat) (hr : chain.Run 0 run)
+    (checked : chain.countertrace 0 goal.eventually = .ok none) :
+    ∃ j ≥ 0, run j = 1 := by
+  simpa [LTL.eventually_iff,goal,LTL.Holds] using chain.countertrace_complete checked run hr
+
+-- Reject unranked roots, missing successors and a spurious constant rank.
+#guard !(Certificate.mk (fun _ => none) id).verifies (compile goal) chain 0
+#guard !(Certificate.mk (fun x => if x.1 == 0 then some 1 else none) id).verifies
+  (compile goal) chain 0
+#guard !(Certificate.mk (fun _ => some 0) id).verifies (compile goal) chain 0
+#guard !(Certificate.mk (fun _ => some 0) (fun _ => 1)).verifies (compile goal) chain 0
+
+-- Only the reachable component matters. State 2 can loop forever.
+#guard match (Model.mk [0,1,2] (fun i => if i == 0 then [1,1] else [])).countertrace
+    0 goal.eventually with
+  | .ok none => true
+  | _ => false
+
+end GamelibTest.Ranking

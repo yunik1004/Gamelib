@@ -160,6 +160,11 @@ def fair : LTL Bool := .weakFair (· == false) id
 #guard match queue.countertrace false (.implies fair eventuallyServed) with
   | .ok none => true
   | _ => false
+
+example (run : Nat → Bool) (hr : queue.Run false run)
+    (checked : queue.countertrace false (.implies fair eventuallyServed) = .ok none) :
+    (fair.implies eventuallyServed).Holds run 0 :=
+  queue.countertrace_complete checked run hr
 ```
 
 Without a fairness assumption, waiting forever violates the requirement. To search only fair runs, use an implication whose premise describes fairness. Weak fairness covers continuous enablement. Strong fairness covers repeated enablement. Record the relevant action in the state when a state alone cannot show whether it occurred.
@@ -167,12 +172,16 @@ Without a fairness assumption, waiting forever violates the requirement. To sear
 | Result | Interpretation |
 |---|---|
 | `.ok (some l)` | Replay the finite stem and repeat the loop. `countertrace_sound` proves the start, transition checks and failure under `Lasso.holds`. |
-| `.ok none` | The search found no violating run. The library has no completeness theorem for this search. |
+| `.ok none` | `Model.countertrace_complete` proves `p.Holds run 0` for every `Model.Run` from the start, including runs that never repeat a fixed loop. |
 | `.error .unknownStart` or `.error .invalidModel` | Fix the state list or transition table. |
 | `.error (.budget n)` | The product requires a budget of at least `n`. |
 | `.error .invalidWitness` | The internal search or replay check failed. Treat the result as inconclusive. |
 
-The algorithm assigns one truth bit to each occurrence of next or until after expanding operators. It computes predecessor bits from successor bits, then searches for a recurrent region that can revisit each until obligation's acceptance set. This excludes runs that leave an until obligation pending forever. With `k` bits, the product contains `2^k` copies of each state and edge, including stuttering edges. The default budget of 100,000 counts product states plus edges. It does not bound elapsed time. Use CTL for branching properties that it can express directly.
+The algorithm assigns one truth bit to each occurrence of next or until after expanding operators. It computes predecessor bits from successor bits, then searches reachable strongly connected components for a cycle that can revisit every acceptance set. Each until obligation must either become false or reach its right operand.
+
+Before returning `.ok none`, the checker verifies a rank for each reachable product node. Ranks cannot increase along edges. At a fixed rank, every edge must skip the same acceptance set. An infinite counterexample would eventually stay at one rank and still visit all acceptance sets, which contradicts that check. The theorem assumes a successful result. It does not rule out errors.
+
+With `k` bits, the product contains `2^k` copies of each state and edge, including stuttering edges. The default budget of 100,000 counts product states plus edges. It does not bound elapsed time. Use CTL for branching properties that it can express directly.
 
 ## Find mixtures beyond two choices
 
