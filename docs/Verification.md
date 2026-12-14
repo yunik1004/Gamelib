@@ -93,31 +93,6 @@ In `stuck`, each state can only transition to itself. Starting at 2, you cannot 
 1. Check that `states` includes every successor of each listed state.
 2. For each state outside the goal, find a successor with a lower rank. A poor choice of rank can fail this check even when a path exists. Use [progressTo](../Gamelib/Verification/Allocation.lean) to compute ranks by following edges backward from the goal.
 
-## Regression tests
-
-Run `lake test` from the repository root. The `GamelibTest.+` pattern in the [Lake configuration](../lakefile.toml) includes Lean files in subdirectories. Lake reuses cached builds for unchanged modules.
-
-To check just the navigation tests, specify the module name.
-
-```sh
-lake build GamelibTest.Navigation
-```
-
-| Coverage | Test module |
-|---|---|
-| Unit tags, rounding negative values, weights and history | [Core](../GamelibTest/Core.lean) |
-| Duplicate row names, decision priority and specification validity | [Logic](../GamelibTest/Logic.lean) |
-| Repeated costs, participant order, batch failures and the first contract violation | [Contracts](../GamelibTest/Contracts.lean) |
-| Time boundaries, overlapping widgets and disabled controls | [Interaction](../GamelibTest/Interaction.lean) |
-| Grid spacing, 3D boxes and attachment points | [Space](../GamelibTest/Space.lean) |
-| Collision area, waypoints and direction at rest | [Motion](../GamelibTest/Motion.lean) |
-| Shared parts, cycles and cue order at equal timestamps | [Presentation](../GamelibTest/Presentation.lean) |
-| Image and mesh measurements, skeletons and keyframes | [Inspection](../GamelibTest/Inspection.lean) |
-| Search limits, duplicate destinations and shortest distances | [Navigation](../GamelibTest/Navigation.lean) |
-| Progress ranks, missing states and allocation constraints | [Progress](../GamelibTest/Progress.lean) |
-
-The navigation tests enumerate all 512 directed graphs on three nodes, including graphs with self-loops. For each starting node and each search limit from 0 through 3, the tests enumerate walks that may revisit nodes. They compare shortest distances and lists of unreachable destinations against those walks. They also compare the `progressTo` fault list for each goal. This exhaustive check covers three-node graphs.
-
 ## Document model assumptions
 
 If you model a successful chase as a single transition, state in the proof that you assume the player can complete the chase. To verify that the player can reach the exit, include movement speed and collision rules in the model.

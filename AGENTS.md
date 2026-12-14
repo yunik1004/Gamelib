@@ -22,7 +22,9 @@ Both downstream projects import Gamelib. Keep their imports, paths and dependenc
 
 ## Documentation
 
-Write the README, AGENTS.md, user guides, code comments and docstrings in English. Update the relevant guide when you change an API or its guarantees.
+Write all documentation, code comments and docstrings in English. Update the relevant guide when you change an API or its guarantees.
+
+Keep the [README](README.md) focused on installation and one runnable example. Put API behavior and verification examples in `docs/`. Keep repository policies here and test coverage in the [test guide](GamelibTest/README.md).
 
 Apply `stop-slop` when editing prose. Lead with the task or result. Replace vague claims with the input, observed behavior and limits of the check. Cut repeated introductions and rhetorical questions. Keep technical qualifications. Distinguish a single trace from a finite sample or a proof about all reachable states. See the [verification guide](docs/Verification.md).
 
@@ -30,6 +32,6 @@ Use the repository URL in installation examples. Avoid assumptions about local c
 
 ## Local checks
 
-Run `lake test` from the repository root. Lake discovers Lean modules under `GamelibTest/` and treats Lean warnings as errors. Keep each test file self-contained. The default `lake build` skips tests.
+Run `lake test` from the repository root. Keep each test file self-contained.
 
 Check `git status --short` before editing and `git diff --check` before committing. Preserve unrelated changes. Keep the Lake manifest and toolchain consistent with the package configuration. Exclude build artifacts and temporary projects from commits.
