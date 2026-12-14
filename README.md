@@ -1,19 +1,14 @@
 # Gamelib
 
-게임 디자인의 조건과 상태 변화, 시간, 공간을 Lean으로 명세하고 검증하는 라이브러리다. Lean 버전은 [lean-toolchain](lean-toolchain)에 고정한다.
+Gamelib은 게임 디자인 규칙을 Lean 4로 명세하고 검증하는 라이브러리다. 프로젝트에서 정의한 상태와 입력 타입으로 판정표를 작성하고, 입력 기록을 재생하거나 도달 가능한 상태에 관한 성질을 증명할 수 있다.
 
-## 빌드와 테스트
+[모듈 안내](docs/Modules.md) · [검증 가이드](docs/Verification.md) · [개발 지침](AGENTS.md)
 
-```sh
-lake build
-for file in GamelibTest/*.lean; do lake env lean "$file" || exit 1; done
-```
+## 설치
 
-기본 빌드 대상은 `Gamelib` 하나다. 이 저장소만으로 빌드와 테스트를 실행할 수 있다.
+패키지 이름은 `gamelib`, Lean에서 불러오는 모듈 이름은 `Gamelib`이다. [lean-toolchain](lean-toolchain)에 지정된 Lean 4.36.0을 사용한다. [Lake 설정](lakefile.toml)에 외부 패키지 의존성은 없다.
 
-## 다른 프로젝트에서 사용하기
-
-소비 프로젝트의 `lakefile.toml`에 로컬 의존성을 추가한다. 아래 경로는 이 저장소의 폴더 이름이 `gdl`이고 두 프로젝트가 같은 상위 폴더에 있을 때 적용된다.
+다른 Lean 프로젝트의 `lakefile.toml`에 아래 항목을 추가한다. `path`는 해당 설정 파일에서 Gamelib 저장소까지의 상대 경로다. 두 저장소가 같은 상위 폴더에 있고 Gamelib을 `gdl`에 내려받았다면 다음 설정을 사용한다.
 
 ```toml
 [[require]]
@@ -21,18 +16,35 @@ name = "gamelib"
 path = "../gdl"
 ```
 
-소비 프로젝트에서 `lake update`와 `lake build`를 실행한 뒤 Lean 파일에서 `import Gamelib`을 사용한다. 필요한 모듈만 가져오려면 `import Gamelib.Time.Schedule`처럼 경로를 지정한다.
+해당 프로젝트에서 `lake update gamelib`과 `lake build Gamelib`을 실행한다. 전체 API는 `import Gamelib`으로, 일정 기능만 필요하면 `import Gamelib.Time.Schedule`로 불러온다.
 
-## 모듈 구성
+## 첫 검증
 
-| 모듈 | 범위 |
-|---|---|
-| [Core](Gamelib/Core/) | 식별자, 단위, 자원, 수치, 이력 |
-| [Logic](Gamelib/Logic/) | 조건, 규칙, 우선순위, 명세와 계약 |
-| [Space](Gamelib/Space/) | 2D·3D 공간, 탐색과 경로 |
-| [Time](Gamelib/Time/) | 시간 구간, 일정과 점유 |
-| [Physics](Gamelib/Physics/) | 이동과 충돌 |
-| [Interaction](Gamelib/Interaction/) | 입력, 조작과 화면 |
-| [Presentation](Gamelib/Presentation/) | 표현, 구성 요소와 연출 |
-| [Simulation](Gamelib/Simulation/) | 상태 전이, 실행과 자원 교환 |
-| [Verification](Gamelib/Verification/) | 도달 가능성, 배치, 측정값 검증 |
+연속된 시간 구간이 경계에서 겹치는지 확인해 보자. `Window`는 시작을 포함하고 종료를 제외한다. 아래 코드를 `Check.lean`에 저장하고 `lake env lean Check.lean`을 실행하면 Lean이 세 조건을 확인한다.
+
+```lean
+import Gamelib
+open Gamelib
+
+def first : Window := ⟨0, 10, by decide⟩
+def second : Window := ⟨10, 20, by decide⟩
+
+#guard !first.active 10
+#guard second.active 10
+#guard !first.overlap second
+```
+
+종료 시점까지 입력을 받으려면 양 끝을 포함하는 [Interval](Gamelib/Time/Spacetime.lean)을 사용한다. [검증 가이드](docs/Verification.md)에서는 구체적인 입력 검사에서 모든 도달 상태에 대한 증명까지 다룬다.
+
+## 패키지 빌드와 테스트
+
+저장소 루트에서 실행한다. `lake build`의 기본 대상은 [Gamelib](Gamelib.lean) 하나다. [GamelibTest](GamelibTest/)의 테스트는 별도로 실행한다.
+
+```sh
+lake build
+for file in GamelibTest/*.lean; do
+  lake env lean "$file" || exit 1
+done
+```
+
+게임별 명세와 제작 도구는 `gamelib-examples`, 원문 대조와 표현력 평가는 `gamelib-benchmarks`에서 관리한다. 두 저장소는 각각 Gamelib을 의존성으로 사용한다. 이 패키지의 빌드와 테스트에는 두 저장소 모두 필요하지 않다.
