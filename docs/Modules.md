@@ -10,11 +10,30 @@ To derive an import from a file path, drop `.lean` and replace each `/` with `.`
 |---|---|
 | Find an infinite run violating an LTL formula | `Model.countertrace` |
 | Distinguish an unreachable goal from a run that postpones it forever | `Model.softlock`, `Model.avoiding` |
+| Assign one recorded output to one trigger | [`CuePlan.assign`](Modeling.md#assign-each-cue-to-one-trigger) |
+| Check whether crafting can produce unlimited resources | [`Exchange.audit`](Systems.md#check-crafting-and-exchanges-across-several-resources) |
+| Find the maximum cash balance or a repeatable gain | [`System.auditCash`](Systems.md#bound-cash-over-any-number-of-trades) |
+| Find the first outcome when restarts are possible | `Chain.firstOutcome`, `Chain.absorb` |
 | Compare successful runs with all attempts | `Chain.passage`, `Chain.hitting`, `Chain.byStep` |
 | Find mixed strategy profiles and check deviations | `Contest.equilibria`, `Contest.nash` |
 | Check requirements on an object | `Requirement`, `Specification.Valid` |
 | Check properties of related objects | `Graph`, `Rule.needs`, `violations` |
 | Find inputs that match multiple rows | `Decision.labels`, `Decision.audit` |
+| Find a path that selects a row or explain why it never wins | `Decision.branch`, `Decision.blocker`, `System.findTransition` |
+| Check whether an actor fits through a doorway | [`FloorPlan.route`, `FloorPlan.follow`](Modeling.md#test-a-doorway-with-different-footprints) |
+| Plan around timed doors and pressure plates | [`PhasePlan.route`, `PhasePlan.follow`](Modeling.md#wait-for-a-timed-door) |
+| Avoid obstacles that move during the turn | [`Traffic.route`, `Traffic.conflicts`](Modeling.md#route-past-moving-obstacles) |
+| Separate a search cutoff from an unreachable goal | [`System.findRoute`](Modeling.md#find-a-reachable-goal) |
+| Locate the first rejected multiplayer turn | [`Session.replayChecked`](Modeling.md#recover-a-session) |
+| Check controller input across screens | [`Panel.controller`, `Panel.requiredKeys`](Systems.md#follow-controller-focus-across-screens) |
+| Size an audio bus and identify overlapping clips | [`Capacity.peak`, `Capacity.overloadWindows`](Modeling.md#limit-overlapping-sounds-and-effects) |
+| Maximize total value under a shared budget | [`Capacity.allocate`, `Capacity.frontier`](Modeling.md#choose-effects-under-a-shared-budget) |
+| Schedule whole clips on one channel | [`Booking.schedule`](Modeling.md#schedule-uninterrupted-clips-on-one-channel) |
+| Pack every clip into the fewest channels | [`Booking.channels`](Modeling.md#play-every-clip-with-the-fewest-channels) |
+| Diagnose a combination of design requests | [`Assignment.diagnose`, `Booking.routePinned`](Modeling.md#isolate-conflicting-design-requests) |
+| Check for forced choices or find two distinct solutions | [`Assignment.support`, `Assignment.classifyBy`](Modeling.md#check-whether-a-design-choice-is-forced) |
+| Assign eligible channels or isolate a conflict | [`Booking.routeChannels`, `Booking.channelConflict`](Modeling.md#route-clips-to-eligible-channels) |
+| Check translations and substituted UI text | [`Localization.audit`](Modeling.md#check-translations-and-display-budgets) |
 | Find the first failure in an input trace | `System.monitor`, `Failure` |
 | Prove that every reachable state has a path to a goal | `Progress.faults`, `Progress.safe` |
 | Prove that at least one trace exists and each trace meets its obligations | `Rulebook.Valid` |
@@ -49,7 +68,14 @@ See [Checking interacting systems](Systems.md) for examples of replaying counter
 | Space | [Basic](../Gamelib/Space/Basic.lean) | Rectangles, grids, region selection and alignment |
 | Space | [Space3](../Gamelib/Space/Space3.lean) | 3D boxes, intersections, contact, penetration and attachment points |
 | Space | [Navigation](../Gamelib/Space/Navigation.lean) | Depth-limited pathfinding, stimuli, memory, unlock conditions and transition tables |
-| Time | [Capacity](../Gamelib/Time/Capacity.lean) | Per-owner load, overload boundaries and priority admission |
+| Space | [Passage](../Gamelib/Space/Passage.lean) | Shortest routes for rectangular footprints with clearance checks along each move |
+| Space | [PhasePlan](../Gamelib/Space/PhasePlan.lean) | Grid routes with waiting, periodic layouts and player-triggered changes |
+| Space | [Traffic](../Gamelib/Space/Traffic.lean) | Linear obstacle motion, collision times and shortest safe routes |
+| Time | [Capacity](../Gamelib/Time/Capacity.lean) | Load profiles, peak demand, overload windows and priority admission per resource pool |
+| Time | [Allocation](../Gamelib/Time/Allocation.lean) | Optimal task selection and reusable cost and value tradeoffs |
+| Time | [Playback](../Gamelib/Time/Playback.lean) | Maximum-value schedules for fixed windows on one resource |
+| Time | [Channels](../Gamelib/Time/Channels.lean) | Minimum channel assignments for all fixed bookings in a pool |
+| Time | [Routing](../Gamelib/Time/Routing.lean) | Eligible channels, forced choices, alternative routings and conflicts |
 | Time | [Clock](../Gamelib/Time/Clock.lean) | Independent cursors, pause and resume, loop phase and fades |
 | Time | [Spacetime](../Gamelib/Time/Spacetime.lean) | Timestamped events and coordinate transforms |
 | Time | [Schedule](../Gamelib/Time/Schedule.lean) | Half-open windows, periods, scheduling conflicts, rolling quotas, cooldowns and continuous durations |
@@ -58,12 +84,15 @@ See [Checking interacting systems](Systems.md) for examples of replaying counter
 | Physics | [Capsule](../Gamelib/Physics/Capsule.lean) | Closest-axis direction and continuous contact for translating 3D capsules |
 | Physics | [Sweep](../Gamelib/Physics/Sweep.lean) | Quarter turns, continuous box overlap, indexed queries and reachable positions |
 | Physics | [Motion](../Gamelib/Physics/Motion.lean) | Box overlap on integer coordinates and axis-aligned movement between waypoints |
+| Interaction | [Focus](../Gamelib/Interaction/Focus.lean) | Controller replay, modal focus scopes, required keys and focus restoration |
 | Interaction | [Consumption](../Gamelib/Interaction/Consumption.lean) | Fresh presses, exclusive input ownership and quiet intervals |
 | Interaction | [Access](../Gamelib/Interaction/Access.lean) | Input routing, exposed hit regions, focus navigation and accessible names |
 | Interaction | [Basic](../Gamelib/Interaction/Basic.lean) | Input mappings, responses and timing checks |
 | Interaction | [Interface](../Gamelib/Interaction/Interface.lean) | Widget visibility, focus, overlapping hit areas and minimum sizes |
 | Presentation | [Template](../Gamelib/Presentation/Template.lean) | Channel-specific references, inherited edits and parameter sampling |
 | Presentation | [Lifecycle](../Gamelib/Presentation/Lifecycle.lean) | Material and color checks, persistent tracks and transition cues |
+| Presentation | [Localization](../Gamelib/Presentation/Localization.lean) | Translation coverage, slot counts and bounds on formatted text |
+| Presentation | [Attribution](../Gamelib/Presentation/Attribution.lean) | Exclusive cue counts across overlapping response windows |
 | Presentation | [Feedback](../Gamelib/Presentation/Feedback.lean) | Asset channels, closed cue recordings, counts and delays, audio loops, animation pulses and display budgets |
 | Presentation | [Representation](../Gamelib/Presentation/Representation.lean) | Assets, colors, visuals, audio, animation, cameras and layout |
 | Presentation | [Assembly](../Gamelib/Presentation/Assembly.lean) | Part paths, checked mounts and checks for duplicate IDs, missing parts and cycles |
@@ -71,21 +100,27 @@ See [Checking interacting systems](Systems.md) for examples of replaying counter
 | Simulation | [Equilibrium](../Gamelib/Simulation/Equilibrium.lean) | Best-response vertices for finite two-player games and payoff checks at equilibrium |
 | Simulation | [Strategy](../Gamelib/Simulation/Strategy.lean) | Nash checks, pure equilibria, interior mixtures and private observations |
 | Simulation | [Reaction](../Gamelib/Simulation/Reaction.lean) | Ordered event delivery, exclusive writes and bounded cascades |
-| Simulation | [Session](../Gamelib/Simulation/Session.lean) | Simultaneous orders, authority checks, replay and reconnection |
+| Simulation | [Session](../Gamelib/Simulation/Session.lean) | Packet order invariance, rejected turns, replay and checkpoint recovery |
 | Simulation | [Policy](../Gamelib/Simulation/Policy.lean) | Finite-horizon optimization, clear rates and balance histories |
 | Simulation | [Dynamics](../Gamelib/Simulation/Dynamics.lean) | State transitions, events, input replay and reachability |
 | Simulation | [Workflow](../Gamelib/Simulation/Workflow.lean) | Route selection, retry limits and atomic batches of effects |
-| Simulation | [Exchange](../Gamelib/Simulation/Exchange.lean) | Transactions that combine repeated costs and check each participant's submission |
+| Simulation | [Exchange](../Gamelib/Simulation/Exchange.lean) | Sequential exchanges, minimum opening stock and participant submission checks |
 | Tactic | [Tactic](../Gamelib/Tactic.lean), [Attr](../Gamelib/Tactic/Attr.lean) | Named simplification rules for `simp only [game_simps]` |
 | Verification | [LinearTime](../Gamelib/Verification/LinearTime.lean) | LTL counterexamples over finite models with optional fairness assumptions |
+| Verification | [Replay](../Gamelib/Verification/Replay.lean) | Proofs that finite loop evaluation agrees with infinite runs at every time |
 | Verification | [Stream](../Gamelib/Verification/Stream.lean) | LTL semantics on infinite runs and consistent temporal annotations |
 | Verification | [Recurrence](../Gamelib/Verification/Recurrence.lean) | Rank certificates that exclude infinite counterexamples |
 | Verification | [Witness](../Gamelib/Verification/Witness.lean) | Shortest paths, closed traps and infinite goal avoidance |
 | Verification | [Generation](../Gamelib/Verification/Generation.lean) | Playable starting states, rejected outcomes and conditional diversity |
-| Verification | [Markov](../Gamelib/Verification/Markov.lean) | First-hit probabilities by deadline, conditional and unconditional hitting times, stationary distributions |
+| Verification | [Matching](../Gamelib/Verification/Matching.lean) | Assignments with minimum and maximum counts and proofs of infeasibility |
+| Verification | [Assignment](../Gamelib/Verification/Assignment.lean) | Pairwise compatibility, uniqueness by key and conflicts among rows or requests |
+| Verification | [Markov](../Gamelib/Verification/Markov.lean) | Competing outcomes, first-hit probabilities by deadline, hitting times and stationary distributions |
 | Verification | [Model](../Gamelib/Verification/Model.lean) | CTL on finite graphs, LTL and fairness on repeating traces, inductive safety certificates |
 | Verification | [Cover](../Gamelib/Verification/Cover.lean) | Exact cell coverage, rotated footprints and exhaustive placement search |
-| Verification | [Reachability](../Gamelib/Verification/Reachability.lean) | State deduplication, shortest routes and closure checks |
+| Verification | [Reachability](../Gamelib/Verification/Reachability.lean) | State deduplication, shortest route certificates, depth limits and unreachability proofs |
+| Verification | [Branch](../Gamelib/Verification/Branch.lean) | Shortest paths to transitions and priority checks for reachable decision rows |
+| Verification | [Production](../Gamelib/Verification/Production.lean) | Multi-resource production cycles and inventory bounds |
+| Verification | [Economy](../Gamelib/Verification/Economy.lean) | Funded setup paths, unbounded gains and attainable balance ceilings |
 | Verification | [Balance](../Gamelib/Verification/Balance.lean) | Repeatable gains, startup costs, growth limits and payoff comparisons |
 | Verification | [Temporal](../Gamelib/Verification/Temporal.lean) | Response deadlines and progress on every path |
 | Verification | [Search](../Gamelib/Verification/Search.lean) | Shared inputs, bounded counterexamples, state checks and contract failures |

@@ -33,6 +33,10 @@ theorem until_iff (p q : LTL S) (run : Nat → S) (i : Nat) :
       · exact e.symm ▸ hp
       · exact h k (by omega) b
 
+theorem implies_iff (p q : LTL S) (run : Nat → S) (i : Nat) :
+    (p.implies q).Holds run i ↔ (p.Holds run i → q.Holds run i) := by
+  simp [implies,Holds]
+
 theorem eventually_iff (p : LTL S) (run : Nat → S) (i : Nat) :
     p.eventually.Holds run i ↔ ∃ j ≥ i, p.Holds run j := by
   simp [eventually,Holds]

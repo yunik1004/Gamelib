@@ -31,6 +31,33 @@ def runFrom (s : S) : List A → Option (Change S E)
 
 def replay := m.runFrom m.initial
 
+theorem runFrom_initial (base s : S) (xs : List A) :
+    ({m with initial := base}).runFrom s xs = m.runFrom s xs := by
+  induction xs generalizing s with
+  | nil => rfl
+  | cons a xs ih => simp [runFrom,ih]
+
+theorem replay_from (s : S) (xs : List A) :
+    ({m with initial := s}).replay xs = m.runFrom s xs :=
+  m.runFrom_initial s s xs
+
+theorem run_append (s : S) (xs ys : List A) :
+    m.runFrom s (xs ++ ys) = (do
+      let left ← m.runFrom s xs
+      let right ← m.runFrom left.state ys
+      return ⟨right.state,left.signals ++ right.signals⟩) := by
+  induction xs generalizing s with
+  | nil => cases h : m.runFrom s ys <;> simp [runFrom,h]
+  | cons a xs ih =>
+    cases h : m.step s a with
+    | none => simp [runFrom,h]
+    | some c =>
+      simp [List.cons_append,runFrom,h,ih]
+      cases ht : m.runFrom c.state xs with
+      | none => simp
+      | some d =>
+        cases hu : m.runFrom d.state ys <;> simp [hu,List.append_assoc]
+
 inductive Reachable : S → Prop where
   | start : Reachable m.initial
   | next {s : S} {a : A} {c : Change S E} :

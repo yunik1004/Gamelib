@@ -24,4 +24,67 @@ private def budget : Gamelib.Capacity Nat := ⟨10,id⟩
 #guard budget.overloads true tasks == [3,4,5]
 #guard budget.overloads false [⟨false,11,⟨500000000,900000000,by decide⟩⟩] == [500000000]
 
+private def report (c : Gamelib.Capacity Nat) (xs : List (Booking Bool Nat)) :=
+  (c.overloadWindows true xs).map fun (w,ts) => (w.start,w.stop,ts)
+
+#guard voices.peakTime true tasks == 4
+#guard voices.peak true tasks == 3
+#guard budget.peak true tasks == 15
+#guard budget.peakTime true tasks == 4
+#guard budget.peak false tasks == 9
+#guard report budget tasks == [(3,4,[8,4]),(4,5,[8,4,3]),(5,10,[4,7])]
+#guard voices.peakTime true [] == 0
+#guard voices.peak true [] == 0
+#guard report voices [] == []
+
+private def swaps : List (Booking Bool Nat) :=
+  [⟨true,6,⟨8,10,by decide⟩⟩,⟨true,6,⟨2,8,by decide⟩⟩,
+   ⟨true,5,⟨1,12,by decide⟩⟩,⟨true,0,⟨10,11,by decide⟩⟩]
+#guard budget.peakTime true swaps == 2
+#guard report budget swaps == [(2,8,[6,5]),(8,10,[6,5])]
+#guard budget.peakTime true [⟨true,0,⟨8,10,by decide⟩⟩] == 0
+#guard report budget [⟨true,6,⟨3,8,by decide⟩⟩,⟨true,6,⟨4,12,by decide⟩⟩] ==
+  [(4,8,[6,6])]
+#guard report budget [⟨true,12,⟨500000000,900000000,by decide⟩⟩] ==
+  [(500000000,900000000,[12])]
+
+-- Independently scan every tick of each small calendar, including its final stop.
+private def sample : List (Booking Bool Nat) :=
+  [⟨true,3,⟨3,6,by decide⟩⟩,⟨true,2,⟨1,4,by decide⟩⟩,⟨true,0,⟨0,4,by decide⟩⟩,
+   ⟨true,1,⟨0,2,by decide⟩⟩,⟨true,2,⟨2,6,by decide⟩⟩,⟨false,9,⟨1,5,by decide⟩⟩,
+   ⟨true,3,⟨3,6,by decide⟩⟩,⟨true,3,⟨6,7,by decide⟩⟩]
+
+private def check (mask : Nat) : Bool :=
+  let xs := (sample.zipIdx.filter fun (_,i) => mask.testBit i).map Prod.fst
+  let ticks := List.range 8
+  let tasksAt := fun t => xs.filterMap fun b =>
+    if b.owner && b.slot.start ≤ t && t < b.slot.stop then some b.task else none
+  let loads := ticks.map fun t => (tasksAt t).sum
+  let maximum := loads.foldl max 0
+  let cuts := ticks.filter fun t =>
+    xs.any fun b => b.owner && (b.slot.start == t || b.slot.stop == t)
+  budget.profile true xs == cuts.map (fun t => (t,(tasksAt t).sum)) &&
+    budget.peak true xs == maximum && budget.peakTime true xs == loads.idxOf maximum &&
+    [0,2,5,10].all fun limit =>
+      let c := { budget with limit }
+      let windows := c.overloadWindows true xs
+      c.overloads true xs == cuts.filter (fun t => (tasksAt t).sum > limit) &&
+      ticks.all fun t =>
+        let here := (windows.filter (·.1.active t)).map Prod.snd
+        here == (if (tasksAt t).sum > limit then [tasksAt t] else [])
+
+#guard (List.range 256).all check
+
+-- Split several times, with a booking spanning every split and inputs in reverse order.
+private def longCalendar : List (Booking Bool Nat) :=
+  ⟨true,99,⟨0,405,by decide⟩⟩ :: ((List.range 200).reverse.map fun i =>
+    ⟨true,i,⟨2*i,2*i+7,by omega⟩⟩)
+
+#guard (voices.overloadSpans true longCalendar).map (fun w => (w.start,w.stop)) ==
+  [(2,4),(4,6)] ++ ((List.range 393).map fun k => (k+6,k+7)) ++ [(399,401),(401,403)]
+#guard (report voices longCalendar).all fun (start,_,ids) =>
+  ids == Gamelib.Capacity.activeAt true longCalendar start
+#guard budget.profile true swaps == [(1,5),(2,11),(8,11),(10,5),(11,5),(12,0)]
+#guard budget.profile false swaps == []
+
 end GamelibTest.Capacity

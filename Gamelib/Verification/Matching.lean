@@ -1,0 +1,245 @@
+import Gamelib.Core.Foundation
+import Std.Data.HashSet
+
+namespace Gamelib
+
+/-- One list of eligible bin indices per item and one inclusive count range per bin. -/
+structure Matching where
+  choices : List (List Nat)
+  bounds : List (Interval Nat)
+
+inductive MatchResult where
+  | assigned (owners : List Nat)
+  | shortage (bins : List Nat)
+  | overload (bins : List Nat)
+  | invalidInput
+  | invalidCertificate
+  deriving Repr, DecidableEq
+
+namespace Matching
+variable (m : Matching)
+
+def valid := m.choices.all fun row => row.all (· < m.bounds.length)
+
+def eligible : List (List Nat) → List Nat → Bool
+  | [], [] => true
+  | row::rows, x::xs => row.contains x && eligible rows xs
+  | _, _ => false
+
+def minimum (i : Nat) := (m.bounds[i]?.map Interval.first).getD 0
+def maximum (i : Nat) := (m.bounds[i]?.map Interval.last).getD 0
+
+def accepts (owners : List Nat) :=
+  m.valid && eligible m.choices owners && (List.range m.bounds.length).all fun i =>
+    m.minimum i ≤ owners.count i && owners.count i ≤ m.maximum i
+
+theorem eligible_length {rows : List (List Nat)} {owners : List Nat} (h : eligible rows owners) :
+    owners.length = rows.length := by
+  induction rows generalizing owners with
+  | nil => cases owners <;> simp_all [eligible]
+  | cons row rows ih =>
+    cases owners <;> simp [eligible] at h ⊢
+    exact ih h.2
+
+theorem eligible_at {rows : List (List Nat)} {owners : List Nat} (h : eligible rows owners)
+    {i : Nat} {row : List Nat} (atRow : rows[i]? = some row) :
+    ∃ b ∈ row, owners[i]? = some b := by
+  induction rows generalizing i owners with
+  | nil => simp at atRow
+  | cons r rs ih =>
+    cases owners with
+    | nil => simp [eligible] at h
+    | cons x xs =>
+      simp [eligible] at h
+      cases i with
+      | zero =>
+        simp at atRow
+        exact ⟨x,atRow ▸ h.1,rfl⟩
+      | succ i => exact ih h.2 atRow
+
+theorem count_bounds {owners : List Nat} (h : m.accepts owners)
+    {i : Nat} {bound : Interval Nat} (atBin : m.bounds[i]? = some bound) :
+    bound.contains (owners.count i) := by
+  have lt := (List.getElem?_eq_some_iff.mp atBin).choose
+  simp [accepts] at h
+  simpa [Interval.contains,minimum,maximum,atBin] using h.2 i lt
+
+private def subset (bins : List Nat) :=
+  decide bins.Nodup && bins.all (· < m.bounds.length)
+
+/-- Fewer eligible items than the combined minimum. -/
+def shortage (bins : List Nat) :=
+  m.subset bins && m.choices.countP (fun row => row.any bins.contains) < (bins.map m.minimum).sum
+
+/-- More items confined to these bins than their combined capacity. -/
+def overload (bins : List Nat) :=
+  m.subset bins && (bins.map m.maximum).sum < m.choices.countP (fun row => row.all bins.contains)
+
+private theorem tally (bins owners : List Nat) (nd : bins.Nodup) :
+    (bins.map fun i => owners.count i).sum = owners.countP bins.contains := by
+  induction bins with
+  | nil => simp; exact (List.countP_eq_zero.mpr (by simp)).symm
+  | cons b bs ih =>
+    obtain ⟨fresh,tail⟩ := List.nodup_cons.mp nd
+    rw [List.map_cons,List.sum_cons,ih tail]
+    clear ih
+    induction owners with
+    | nil => simp
+    | cons x xs step =>
+      simp only [List.count_cons,List.countP_cons,List.contains_iff_mem,List.mem_cons,
+        beq_iff_eq] at step ⊢
+      by_cases e : x = b
+      · subst x
+        simp [fresh] at step ⊢
+        omega
+      · simp [e] at step ⊢
+        omega
+
+private theorem coverage (bins : List Nat) {rows : List (List Nat)} {xs : List Nat}
+    (h : eligible rows xs) :
+    rows.countP (fun row => row.all bins.contains) ≤ xs.countP bins.contains ∧
+    xs.countP bins.contains ≤ rows.countP (fun row => row.any bins.contains) := by
+  induction rows generalizing xs with
+  | nil => cases xs <;> simp_all [eligible]
+  | cons r rs ih =>
+    cases xs with
+    | nil => simp [eligible] at h
+    | cons x xs =>
+      simp [eligible] at h
+      obtain ⟨low,high⟩ := ih h.2
+      have forced : r.all bins.contains → bins.contains x :=
+        fun all => List.all_eq_true.mp all x h.1
+      have possible : bins.contains x → r.any bins.contains :=
+        fun yes => List.any_eq_true.mpr ⟨_,h.1,yes⟩
+      simp only [List.countP_cons]
+      grind
+
+private theorem bounds_sum (bins owners : List Nat) (good : m.accepts owners)
+    (sub : m.subset bins) :
+    (bins.map m.minimum).sum ≤ owners.countP bins.contains ∧
+    owners.countP bins.contains ≤ (bins.map m.maximum).sum := by
+  simp [subset] at sub
+  rw [← tally bins owners sub.1]
+  simp [accepts] at good
+  induction bins with
+  | nil => simp
+  | cons b bs ih =>
+    simp at sub
+    have one := good.2 b sub.2.1
+    obtain ⟨lo,hi⟩ := ih ⟨sub.1.2,sub.2.2⟩
+    simp only [List.map_cons,List.sum_cons]
+    omega
+
+theorem impossible {bins : List Nat} (bad : m.shortage bins ∨ m.overload bins)
+    (owners : List Nat) : m.accepts owners = false := by
+  apply Bool.eq_false_iff.mpr
+  intro good
+  obtain ⟨forced,possible⟩ := coverage bins (Bool.and_eq_true_iff.mp
+    (Bool.and_eq_true_iff.mp good).1).2
+  simp only [shortage,overload,Bool.and_eq_true,decide_eq_true_eq] at bad
+  rcases bad with h | h <;> have := m.bounds_sum bins owners good h.1 <;> omega
+
+private abbrev Path := List (Nat × Nat)
+
+/-- Search alternating edges. On failure return both sides of the exhausted
+region so the caller can check the capacity inequality. -/
+private def augment (edges : Array (List Nat)) (root : Nat) (free : Nat → Bool)
+    (occupants : Nat → List Nat) : Except (List Nat × List Nat) Path := Id.run do
+  let mut queue : Array (Nat × Path) := #[(root,[])]
+  let mut left := (∅ : Std.HashSet Nat).insert root
+  let mut right : Std.HashSet Nat := ∅
+  for i in [:edges.size] do
+    let some (u,path) := queue[i]? | break
+    for v in edges[u]?.getD [] do
+      if right.contains v then continue
+      right := right.insert v
+      let longer := (u,v)::path
+      if free v then return .ok longer
+      for next in occupants v do
+        if left.contains next then continue
+        left := left.insert next
+        queue := queue.push (next,longer)
+  return .error (left.toList.mergeSort,right.toList.mergeSort)
+
+private def reverseEdges (edges : Array (List Nat)) (size : Nat) : Array (List Nat) := Id.run do
+  let mut rev := Array.replicate size []
+  for i in [:edges.size] do
+    for b in edges[i]?.getD [] do
+      rev := rev.modify b (i :: ·)
+  return rev.map List.reverse
+
+private def candidate : MatchResult := Id.run do
+  let edges := m.choices.toArray
+  let bounds := m.bounds.toArray
+  let items := reverseEdges edges bounds.size
+  let mut owners : Array (Option Nat) := Array.replicate edges.size none
+  -- Fill minima first, moving existing assignments along alternating paths.
+  for hb : b in [:bounds.size] do
+    for _ in [:bounds[b].first] do
+      match augment items b (fun i => owners[i]?.join.isNone)
+          (fun i => owners[i]?.join.toList) with
+      | .error (bins,_) => return .shortage bins
+      | .ok path =>
+        for (bin,i) in path do owners := owners.setIfInBounds i (some bin)
+  -- Each intermediate bin exchanges one item. Only the final bin grows.
+  let mut used := reverseEdges (owners.map Option.toList) bounds.size
+  let mut counts := used.map List.length
+  for i in [:edges.size] do
+    if owners[i]?.join.isSome then continue
+    let free := fun b => counts[b]?.getD 0 < (bounds[b]?.map Interval.last).getD 0
+    match augment edges i (fun b => decide (free b)) (fun b => used[b]?.getD []) with
+    | .error (_,bins) => return .overload bins
+    | .ok path =>
+      for (j,bin) in path do
+        if let some old := owners[j]?.join then
+          used := used.modify old (·.erase j)
+          counts := counts.modify old (· - 1)
+        owners := owners.setIfInBounds j (some bin)
+        used := used.modify bin (j :: ·)
+        counts := counts.modify bin (· + 1)
+  return .assigned (owners.toList.filterMap id)
+
+/-- Return one owner per item, or the bins that prove the requirements impossible. -/
+def solve : MatchResult :=
+  if !m.valid then .invalidInput else
+    match m.candidate with
+    | .assigned xs => if m.accepts xs then .assigned xs else .invalidCertificate
+    | .shortage bs => if m.shortage bs then .shortage bs else .invalidCertificate
+    | .overload bs => if m.overload bs then .overload bs else .invalidCertificate
+    | _ => .invalidCertificate
+
+def ResultSpec : MatchResult → Prop
+  | .assigned xs => m.accepts xs
+  | .shortage bs => m.shortage bs
+  | .overload bs => m.overload bs
+  | .invalidInput => m.valid = false
+  | .invalidCertificate => True
+
+theorem solve_spec : m.ResultSpec m.solve := by
+  unfold solve
+  split
+  · simpa [ResultSpec] using ‹(!m.valid) = true›
+  split
+  · split <;> simp_all [ResultSpec]
+  · split <;> simp_all [ResultSpec]
+  · split <;> simp_all [ResultSpec]
+  · trivial
+
+theorem solve_sound {owners : List Nat} (h : m.solve = .assigned owners) :
+    m.accepts owners := by
+  have ok := m.solve_spec
+  rwa [h,ResultSpec] at ok
+
+theorem solve_impossible {bins : List Nat}
+    (h : m.solve = .shortage bins ∨ m.solve = .overload bins) (owners : List Nat) :
+    m.accepts owners = false := by
+  have ok := m.solve_spec
+  apply m.impossible (bins := bins)
+  rcases h with h | h
+  · left
+    rwa [h,ResultSpec] at ok
+  · right
+    rwa [h,ResultSpec] at ok
+
+end Matching
+end Gamelib

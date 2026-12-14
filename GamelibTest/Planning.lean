@@ -31,4 +31,41 @@ private def graph (mask : Nat) : Gamelib.System Nat Nat Unit :=
     let path := (m.counterexample actions 2 (fun t => t.outcome.state != g)).map Trace.actions
     reached.route g == path && m.plan actions g 2 == path
 
+#guard line.findRoute [] 0 (· == 0) == .found []
+#guard line.findRoute [] 0 (· == 1) == .unreachable
+#guard line.findRoute [0] 0 (· == 1) == .unreachable
+#guard line.findRoute [1] 0 (· == 1) == .cutoff
+#guard line.findRoute [2,1,2] 2 (· == 3) == .found [2,1]
+#guard line.findRoute [1,2] 2 (· == 3) == .found [1,2]
+#guard line.findRoute [1] 10000 (· == 10000) == .found (List.replicate 10000 1)
+#guard line.findRoute [1] 10000 (· == 10001) == .unreachable
+
+-- Incomplete closure, inflated distance, wrong initial rank and a goal inside the region.
+#guard !line.excludes [1] (· == 5) none (Std.HashMap.ofList [(0,0)])
+#guard !line.excludes [1] (· == 1) (some 2) (Std.HashMap.ofList [(0,0),(1,2)])
+#guard !line.excludes [] (· == 1) none (Std.HashMap.ofList [(0,1)])
+#guard !line.excludes [1] (· == 1) (some 2) (Std.HashMap.ofList [(0,0),(1,1)])
+#guard line.excludes [1] (· == 1) (some 1) (Std.HashMap.ofList [(0,0)])
+
+-- Compare all depth limits up to the diameter with explicit history enumeration.
+private def checkDepths (mask : Nat) : Bool := Id.run do
+  let m := graph mask
+  let actions : List Nat := [0,1,2]
+  let paths := [[]] ++ (actions.map fun a => [a]) ++ (actions.flatMap fun a => actions.map fun b => [a,b])
+  let pathsTo := actions.map fun g => paths.find? fun path => (m.replay path).any fun out => out.state == g
+  for limit in actions do
+    let more := pathsTo.any fun path => path.any fun p => p.length > limit
+    for g in actions do
+      let expected := match pathsTo[g]?.join with
+        | some path => if path.length ≤ limit then RouteResult.found path else .cutoff
+        | none => if more then .cutoff else .unreachable
+      if m.findRoute actions limit (· == g) != expected then return false
+  return true
+#guard (List.range 512).all checkDepths
+
+example (path : List Nat) (h : line.findRoute [1,2] 3 (· == 5) = .found path) :
+    line.Reaches [1,2] (· == 5) path ∧ path.length ≤ 3 ∧
+      ∀ other, line.Reaches [1,2] (· == 5) other → path.length ≤ other.length :=
+  line.findRoute_sound h
+
 end GamelibTest.Planning

@@ -63,6 +63,23 @@ Temporal evaluation repeats the last state at dead ends. Call `deadlocks` separa
 
 For LTL, supply a finite stem and a nonempty loop. `Lasso.follows` checks the edges, including the return to the loop start. `Lasso.holds` evaluates one infinite trace. `weakFair` requires recurring execution when continuously enabled on the loop. `strongFair` requires recurring execution when enabled anywhere on the loop. Encode execution in state labels. Fairness checks do not filter CTL paths.
 
+Use `Lasso.evaluate` to check a formula at a specific tick. Here the run starts at 0 and repeats 1, 2, 3. At tick 3, the next state is 1. The until condition fails at tick 2 because neither operand holds there.
+
+```lean
+import Gamelib.Verification.Replay
+open Gamelib
+
+def route : Lasso Nat := ⟨[0],1,[2,3]⟩
+def returnToOne : LTL Nat := .untilOp (.atom (· == 3)) (.atom (· == 1))
+
+#guard !route.evaluate returnToOne 2
+#guard route.evaluate returnToOne 3
+example : returnToOne.Holds route.read 3 :=
+  (route.evaluate_iff returnToOne 3).mp (by decide)
+```
+
+For each until expression, the evaluator scans backward over the stem and two copies of the loop. A later witness can move back one loop at a time until it fits in that window. `Lasso.evaluate_iff` covers arbitrary ticks, and `Lasso.holds_iff` specializes it to tick zero.
+
 ## Prove a bound for unbounded play
 
 ```lean
@@ -171,11 +188,13 @@ Without a fairness assumption, waiting forever violates the requirement. To sear
 
 | Result | Interpretation |
 |---|---|
-| `.ok (some l)` | Replay the finite stem and repeat the loop. `countertrace_sound` proves the start, transition checks and failure under `Lasso.holds`. |
+| `.ok (some l)` | `Model.countertrace_run` proves that `l.read` is a legal infinite run from the start and that `p.Holds l.read 0` is false. |
 | `.ok none` | `Model.countertrace_complete` proves `p.Holds run 0` for every `Model.Run` from the start, including runs that never repeat a fixed loop. |
 | `.error .unknownStart` or `.error .invalidModel` | Fix the state list or transition table. |
 | `.error (.budget n)` | The product requires a budget of at least `n`. |
 | `.error .invalidWitness` | The internal search or replay check failed. Treat the result as inconclusive. |
+
+For any successful result, `Model.countertrace_iff` relates the absence of a witness to validity on all runs. On a single trace, `Lasso.weakFair_iff_holds` and `Lasso.strongFair_iff_holds` connect the loop checks to the corresponding LTL formulas at any tick.
 
 The algorithm assigns one truth bit to each occurrence of next or until after expanding operators. It computes predecessor bits from successor bits, then searches reachable strongly connected components for a cycle that can revisit every acceptance set. Each until obligation must either become false or reach its right operand.
 
@@ -218,3 +237,38 @@ def won (s : Nat) := s == 2
 Half the attempts enter a permanent failure state after one step. The rest succeed after two. The mean time to a decision is 1.5 steps. Successful runs take two steps. The unconditional time to success has infinite expectation.
 
 `byStep` includes step zero and records cumulative first hits even if the process leaves the goal later. `passage` stops the decision clock at the first goal or first state with no route to a goal. Its `onSuccess` field is absent when the success probability is zero.
+
+Use `Chain.byStep_get` to rewrite entry `i` of a successful result as `Chain.within goal i start`. The recurrence returns 1 at a goal, 0 at any other state with no steps left, and the expected value for one fewer step otherwise. `byStep_iff` also proves that the array contains exactly the entries from zero through the deadline. Use `byStep` for computation. Evaluating `within` directly can expand the full tree of paths.
+
+## Which outcome comes first?
+
+A match starts at state 0. A win ends play at 1. A loss at 2 allows a restart. State 3 loops forever without a result.
+
+```lean
+import Gamelib.Verification.Markov
+open Gamelib
+
+def matchPlay : Chain Nat := ⟨[0,1,2,3],fun s => match s with
+  | 0 => .percent [(1,30),(2,30),(3,40)]
+  | 2 => .certain 0
+  | _ => .certain s⟩
+
+def result : Nat → Option Bool
+  | 1 => some true
+  | 2 => some false
+  | _ => none
+
+def win (s : Nat) := result s == some true
+#guard (matchPlay.firstOutcome result).bind (·.lookup 0) ==
+  some [(none,2/5),(some true,3/10),(some false,3/10)]
+#guard (matchPlay.hitting win).bind (·.lookup 0) == some ⟨3/7,none⟩
+
+def firstMatch := matchPlay.absorb (fun s => (result s).isSome)
+#guard firstMatch.byStep 0 win 3 == some #[0,3/10,3/10,3/10]
+```
+
+The first match has a 30% chance of a win. With restarts the chance of ever winning rises to 3/7. Use `absorb` to freeze the first terminal state before asking for a deadline or a conditional time.
+
+Choose any label type with decidable equality. In the input, `none` means play continues at that state. In each output row, the `none` column measures the probability of never reaching any label. The remaining columns follow the order in which labels first appear in the state list. States with the same label contribute to one column. An outer `none` means validation or the linear solve failed.
+
+`firstOutcome_total` proves that each row sums to one. `firstOutcome_terminal` gives the starting label probability one for a terminal state. Use `outcomeLaw_iff` to inspect the bounds, boundary values and one-step equations that `firstOutcome_sound` certifies.

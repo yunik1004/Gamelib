@@ -189,9 +189,56 @@ theorem followsIndexed_eq [DecidableEq S] [Hashable S] (m : Model S) :
     l.followsIndexed m = l.follows m := by
   simp [followsIndexed,follows,edgesFollow,Model.indexedValid_eq,Std.HashSet.contains_ofList]
 
-def holds (p : LTL S) : Bool :=
-  let xs := l.positions
-  l.graph.holds 0 (p.onPositions fun i => xs[i]?.getD l.first) == some true
+private def wrap (stem period i : Nat) :=
+  if i < stem then i else stem + (i-stem) % period
+
+/-- The position in the stored prefix and loop at time i. -/
+def position (i : Nat) := wrap l.stem.length l.loop.length i
+
+/-- Scan backward. The last entry describes the next instant. -/
+def fillUntil (stay goal : Nat → Bool) : Nat → Array Bool → Array Bool
+  | 0, a => a
+  | k+1, a => fillUntil stay goal k
+      (a.push (goal k || (stay k && a.back?.getD false)))
+
+private inductive Series where
+  | pointwise (f : Nat → Bool)
+  | table (stem period : Nat) (values : Array Bool)
+
+private def Series.get (s : Series) (i : Nat) : Bool :=
+  match s with
+  | .pointwise f => f i
+  | .table stem period a => a[stem + 2*period - wrap stem period i]?.getD false
+
+/-- Materialize each until table once before its parent reads any entries. -/
+private def series (xs : Array S) (stem period : Nat) : LTL S → Series
+  | .atom p => .pointwise fun i => p (xs[wrap stem period i]?.getD l.first)
+  | .neg p =>
+    let a := series xs stem period p
+    .pointwise fun i => !a.get i
+  | .both p q =>
+    let a := series xs stem period p
+    let b := series xs stem period q
+    .pointwise fun i => a.get i && b.get i
+  | .next p =>
+    let a := series xs stem period p
+    .pointwise fun i => a.get (i+1)
+  | .untilOp p q =>
+    let a := series xs stem period p
+    let b := series xs stem period q
+    .table stem period (fillUntil a.get b.get (stem + 2*period) #[false])
+
+/-- Evaluate at any time, including after the first loop. -/
+def evaluate (p : LTL S) :=
+  (l.series l.positions l.stem.length l.loop.length p).get
+
+theorem evaluate_atom (p : S → Bool) (i : Nat) :
+    l.evaluate (.atom p) i = p (l.positions[l.position i]?.getD l.first) := rfl
+
+theorem position_eq (i : Nat) : l.position i =
+    if i < l.stem.length then i else l.stem.length + (i-l.stem.length) % l.loop.length := rfl
+
+def holds (p : LTL S) : Bool := l.evaluate p 0
 
 def weakFair (enabled taken : S → Bool) := !(l.loop.all enabled) || l.loop.any taken
 def strongFair (enabled taken : S → Bool) := !(l.loop.any enabled) || l.loop.any taken

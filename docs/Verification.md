@@ -30,6 +30,41 @@ def disjoint : Decision Nat Bool := [
 
 A result of `unique = true` means each input in the sample matches exactly one row and all row names are distinct. This example covers 9, 10 and 11. Check `unused` for rows the sample never selects.
 
+### Find a playable route to a choice
+
+Use [`Decision.branch`](../Gamelib/Verification/Branch.lean) to check a row from the initial state. Pass the allowed inputs, the maximum number of inputs and the zero-based row index. Labels may repeat.
+
+```lean
+import Gamelib.Verification.Branch
+open Gamelib
+
+def dialogue : Decision (Nat × String) (Change Nat String) := [
+  onValue "read" (· == (0,"read")) ⟨1,["clue"]⟩,
+  onValue "ask" (· == (1,"ask")) ⟨1,["answer"]⟩,
+  onValue "ask" (· == (1,"ask")) ⟨2,["secret"]⟩,
+  onValue "leave" (· == (2,"leave")) ⟨3,["exit"]⟩
+]
+
+def inputs := ["read","ask","leave"]
+#guard dialogue.branch 0 inputs 1 1 == .cutoff
+#guard dialogue.branch 0 inputs 2 1 == .selected ["read","ask"]
+#guard dialogue.branch 0 inputs 2 2 == .shadowed ["read","ask"]
+#guard dialogue.branch 0 inputs 2 3 == .disabled
+#guard dialogue.blocker 0 2 ["read","ask"] == some 1
+#guard (dialogue.system 0).findTransition (dialogue.blocks 2 1) inputs 2 ==
+  .found ["read","ask"]
+```
+
+After `read`, both `ask` rows accept the same input. Row 1 wins. Row 2 can never win, so the player cannot enter state 2 to leave.
+
+Use `blocker start i path` to identify the earlier row that won over row `i` on the last input. Both rows here have the label `ask`. The index identifies the winner even when labels repeat. You get `none` for an empty or rejected path, a missing row, a false guard or a win by row `i`.
+
+One loss can coexist with a win on another path. Use `branch` to check whether the row ever wins. For a `shadowed` result, `shadowed_blocker` proves that an earlier row won on the returned path. Different rows may win elsewhere. Search with `rows.blocks i j` to find a shortest path where row `j` takes priority over row `i` while both accept.
+
+`branch_sound` proves that `selected` gives a shortest winning path and `shadowed` gives a shortest path satisfying the guard while ruling out a win at any depth. Both paths include the final input. For `disabled`, `disabled_guard` proves the guard stays false after every playable sequence. All guarantees use the supplied inputs. A `cutoff` rules out wins only through the bound. Check the index for `unknownRow`. Treat `invalidCertificate` as inconclusive.
+
+For any `System`, use `findTransition` with a predicate on the prior state, input and resulting change. It can find a signal even when the action leaves the state unchanged. Rejected actions never trigger the predicate.
+
 ### Check every natural number
 
 For rules with constant outputs on half-open ranges, use [Band](../Gamelib/Logic/Bands.lean). Membership can change at a start or an exclusive stop. `Band.representative` proves that every input has the same matching labels as one of those boundaries or zero.

@@ -104,3 +104,39 @@ example (run : Nat → Nat) (hr : chain.Run 0 run)
   | _ => false
 
 end GamelibTest.Ranking
+
+namespace GamelibTest.Replay
+open Gamelib
+
+private def cycle : Lasso Nat := ⟨[0],1,[2,3]⟩
+private def across : LTL Nat := .untilOp (.atom (· == 3)) (.atom (· == 1))
+#guard cycle.evaluate across 3
+#guard cycle.evaluate across 3000000
+#guard !cycle.evaluate across 2
+#guard !cycle.evaluate (.eventually (.atom (· == 0))) 1
+#guard cycle.evaluate (.next (.atom (· == 1))) 3
+#guard !cycle.follows (Model.mk [0,1,2,3] fun i => if i == 3 then [0] else [i+1])
+#guard cycle.weakFair (· == 1) (· == 0)
+#guard !cycle.strongFair (· == 1) (· == 0)
+
+-- Compare the backward scan with branching-time evaluation on one-successor graphs.
+private def agrees (n back : Nat) : Bool :=
+  let xs := List.range n
+  let m : Model Nat := ⟨xs,fun i => [if i+1 < n then i+1 else back]⟩
+  let l : Lasso Nat := ⟨xs.take back,back,xs.drop (back+1)⟩
+  let p : LTL Nat := .atom (· == back)
+  let q : LTL Nat := .atom (fun i => i % 2 == 1)
+  let formulas := [p.next, q.always.eventually, p.eventually.always,
+    q.untilOp p, (p.next.untilOp q).untilOp (p.both q), q.implies p.next]
+  formulas.all fun f =>
+    match m.satisfying (f.onPositions id) with
+    | none => false
+    | some yes => xs.all fun i => yes.contains i == l.evaluate f i
+
+#guard (List.range 6).all fun i => (List.range (i+1)).all (agrees (i+1))
+
+example (m : Model Nat) (s : Nat) (p : LTL Nat) (l : Lasso Nat)
+    (h : m.countertrace s p = .ok (some l)) : ∃ run, m.Run s run ∧ ¬p.Holds run 0 :=
+  ⟨l.read,m.countertrace_run h⟩
+
+end GamelibTest.Replay

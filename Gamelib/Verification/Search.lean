@@ -32,23 +32,6 @@ def frontier (choices : List A) : Nat → List (Trace S A E)
   | 0 => [⟨[],⟨m.initial,[]⟩⟩]
   | n+1 => (frontier choices n).flatMap (m.extend choices)
 
-theorem run_append (s : S) (xs ys : List A) :
-    m.runFrom s (xs ++ ys) = (do
-      let left ← m.runFrom s xs
-      let right ← m.runFrom left.state ys
-      return ⟨right.state,left.signals ++ right.signals⟩) := by
-  induction xs generalizing s with
-  | nil => cases h : m.runFrom s ys <;> simp [runFrom,h]
-  | cons a xs ih =>
-    cases h : m.step s a with
-    | none => simp [runFrom,h]
-    | some c =>
-      simp [List.cons_append,runFrom,h,ih]
-      cases ht : m.runFrom c.state xs with
-      | none => simp
-      | some d =>
-        cases hu : m.runFrom d.state ys <;> simp [hu,List.append_assoc]
-
 theorem replay_frontier (choices : List A) (n : Nat) (t : Trace S A E)
     (h : t ∈ m.frontier choices n) : m.replay t.actions = some t.outcome := by
   induction n generalizing t with

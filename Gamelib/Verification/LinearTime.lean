@@ -1,3 +1,4 @@
+import Gamelib.Verification.Replay
 import Gamelib.Verification.Recurrence
 import Gamelib.Verification.Witness
 
@@ -145,6 +146,13 @@ theorem countertrace_sound {start : S} {p : LTL S} {budget : Nat} {l : Lasso S}
       simpa [and_assoc,Lasso.followsIndexed_eq] using checked
     · contradiction
 
+/-- Repeating the returned loop gives a legal infinite run that violates p. -/
+theorem countertrace_run {start : S} {p : LTL S} {budget : Nat} {l : Lasso S}
+    (h : m.countertrace start p budget = .ok (some l)) :
+    m.Run start l.read ∧ ¬ p.Holds l.read 0 := by
+  obtain ⟨rfl,edges,bad⟩ := m.countertrace_sound h
+  exact ⟨l.run_of_follows edges,fun hp => by simp [(l.holds_iff p).mpr hp] at bad⟩
+
 /-- A checked absence of counterexamples covers arbitrary infinite runs. -/
 theorem countertrace_complete {start : S} {p : LTL S} {budget : Nat}
     (h : m.countertrace start p budget = .ok none)
@@ -159,5 +167,37 @@ theorem countertrace_complete {start : S} {p : LTL S} {budget : Nat}
     · contradiction
   · split at h <;> cases h
 
+/-- For a successful search, absence of a witness is equivalent to validity
+on every run. Errors carry no verdict. -/
+theorem countertrace_iff {start : S} {p : LTL S} {budget : Nat} {result : Option (Lasso S)}
+    (h : m.countertrace start p budget = .ok result) :
+    result = none ↔ ∀ run, m.Run start run → p.Holds run 0 := by
+  constructor
+  · rintro rfl
+    exact m.countertrace_complete h
+  · intro valid
+    cases result with
+    | none => rfl
+    | some l =>
+      obtain ⟨hr,bad⟩ := m.countertrace_run h
+      exact (bad (valid l.read hr)).elim
+
 end Model
 end Gamelib
+
+namespace Gamelib.Lasso
+variable {S : Type} (l : Lasso S) (enabled taken : S → Bool)
+
+theorem weakFair_iff_holds (i : Nat) :
+    l.weakFair enabled taken = true ↔ (LTL.weakFair enabled taken).Holds l.read i := by
+  simp only [weakFair,LTL.weakFair,LTL.implies_iff,
+    infinitely_often_iff,eventually_always_iff]
+  cases l.loop.all enabled <;> cases l.loop.any taken <;> decide
+
+theorem strongFair_iff_holds (i : Nat) :
+    l.strongFair enabled taken = true ↔ (LTL.strongFair enabled taken).Holds l.read i := by
+  simp only [strongFair,LTL.strongFair,LTL.implies_iff,
+    infinitely_often_iff]
+  cases l.loop.any enabled <;> cases l.loop.any taken <;> decide
+
+end Gamelib.Lasso

@@ -36,4 +36,61 @@ private def fork : Chain Nat := ⟨[0,1,2,3],fun s => match s with
 #guard ({fork with states := [0,1,2]}).passage (· == 2) == none
 #guard (retry.passage id).any fun xs => xs.lookup false == some ⟨1,4,some 4⟩
 
+-- The game can restart after a loss. Two terminal states share a label.
+private def play : Chain Nat := ⟨[0,1,2,3,4],fun s => match s with
+  | 0 => .percent [(0,50),(1,10),(2,15),(3,5),(4,20),(5,0)]
+  | 2 => .certain 0
+  | _ => .certain s⟩
+private def finish : Nat → Option Bool
+  | 1 | 3 => some true
+  | 2 => some false
+  | _ => none
+private def win (s : Nat) := finish s == some true
+private def stopped := play.absorb (fun s => (finish s).isSome)
+
+#guard play.labels finish == [none,some true,some false]
+#guard (play.firstOutcome finish).bind (·.lookup 0) ==
+  some [(none,2/5),(some true,3/10),(some false,3/10)]
+#guard (play.firstOutcome finish).bind (·.lookup 2) ==
+  some [(none,0),(some true,0),(some false,1)]
+#guard (play.firstOutcome finish).bind (·.lookup 4) ==
+  some [(none,1),(some true,0),(some false,0)]
+#guard (play.hitting win).bind (·.lookup 0) == some ⟨3/7,none⟩
+#guard (stopped.passage win).bind (·.lookup 0) == some ⟨3/10,2,some 2⟩
+#guard stopped.byStep 0 win 2 == some #[0,3/20,9/40]
+#guard !play.outcomeLaw finish (fun _ a => if a.isNone then 1 else 0)
+#guard !play.outcomeLaw finish (fun s a => if finish s == a then 1 else 0)
+#guard !play.outcomeLaw finish (fun _ _ => 0)
+#guard ({play with states := [0,1,2,3]}).firstOutcome finish == none
+#guard ({play with states := [0,1,2,3,4,4]}).firstOutcome finish == none
+#guard alternating.firstOutcome (fun _ => (none : Option Bool)) ==
+  some [(true,[(none,1)]),(false,[(none,1)])]
+#guard alternating.firstOutcome some ==
+  some [(true,[(none,0),(some true,1),(some false,0)]),
+    (false,[(none,0),(some true,0),(some false,1)])]
+
+-- Every nonempty subset of successors on three states with equal ticket weights.
+private def checks (mask : Nat) : Bool := Id.run do
+  let nodes := [0,1,2]
+  let chain : Chain Nat := ⟨nodes,fun s =>
+    let bits := (mask / 7^s) % 7 + 1
+    let xs := nodes.map fun t => (t,if bits.testBit t then 1 else 0)
+    if h : 0 < (xs.map Prod.snd).sum then ⟨xs,h⟩ else .certain s⟩
+  let some table := chain.firstOutcome finish | return false
+  let frozen := chain.absorb (fun s => (finish s).isSome)
+  for a in [true,false] do
+    let some hits := frozen.hitting (fun s => finish s == some a) | return false
+    for (s,answer) in hits do
+      if Chain.outcomeAt table s (some a) != answer.probability then return false
+  return true
+
+#guard (List.range 343).all checks
+#guard trap.byStep 0 (· == 1) 3 == some #[0,1/10,3/20,7/40]
+#guard ({trap with states := [0,1]}).byStep 0 (· == 1) 0 == none
+#guard retry.within id 3 false == 37/64
+#guard ((alternating.byStep false id 10000).map (·.size)) == some 10001
+
+example (goal : Nat → Bool) (out : Array Rat) (h : play.byStep 0 goal 5 = some out) :
+    out[5]? = some (play.within goal 5 0) := play.byStep_get h (Nat.le_refl _)
+
 end GamelibTest.Markov

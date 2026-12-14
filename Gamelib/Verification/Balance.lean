@@ -27,18 +27,20 @@ def repeatInputs (xs : List A) : Nat → List A
   | 0 => []
   | n+1 => xs ++ repeatInputs xs n
 
+theorem repeat_exact {s : S} {cycle : List A} {deltas : List Int}
+    (loop : m.runFrom s cycle = some ⟨s,deltas⟩) (n : Nat) :
+    m.runFrom s (repeatInputs cycle n) = some ⟨s,repeatInputs deltas n⟩ ∧
+      (repeatInputs deltas n).sum = (n : Int) * deltas.sum := by
+  induction n with
+  | zero => exact ⟨rfl,by simp [repeatInputs]⟩
+  | succ n ih =>
+    simp [repeatInputs,run_append,loop,ih.1,ih.2,Int.add_mul,Int.add_comm]
+
 theorem repeat_gain (xs : List A) (deltas : List Int)
     (loop : m.replay xs = some ⟨m.initial,deltas⟩) (n : Nat) :
     ∃ ds, m.replay (repeatInputs xs n) = some ⟨m.initial,ds⟩ ∧
       ds.sum = (n : Int) * deltas.sum := by
-  induction n with
-  | zero => exact ⟨[],rfl,by simp⟩
-  | succ n ih =>
-    obtain ⟨ds,run,total⟩ := ih
-    refine ⟨deltas ++ ds,?_,?_⟩
-    · unfold replay at *
-      simp [repeatInputs,run_append,loop,run]
-    · simp [total,Int.add_mul,Int.add_comm]
+  exact ⟨repeatInputs deltas n,m.repeat_exact loop n⟩
 
 theorem profitable_sound [DecidableEq S] {choices : List A} {limit : Nat} {capital : Int}
     {t : Trace S A Int} (h : m.profitable choices limit capital = some t) :
