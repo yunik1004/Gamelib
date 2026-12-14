@@ -116,3 +116,101 @@ example (f : Motion.Frame) (p : Motion.Point) (rule : Check Motion.Point) :
 ```
 
 Use `decide` for closed, decidable goals. The [simp set](../Gamelib/Tactic.lean) also includes inventory capacity, template edits, rate composition, solvency, growth and reconnection.
+
+## Check what a composition guarantees
+
+Use the [composition tests](../GamelibTest/Composition.lean) to compare these cases. Each test supplies the relevant state, inputs or measurements.
+
+| Design question | Operation | Limit |
+|---|---|---|
+| Which offered route meets a deadline at minimum cost? | Filter by arrival time, then use `preferBy` with cost, arrival, stops and ID in that order. | The caller supplies routes. `System.plan` minimizes action count, so it can prefer one expensive step to two cheap steps. |
+| Does a sprite sheet contain all required frames? | Map each state to a cell with `Zones.grid` and check the sheet bounds and anchors with `Zones.valid`. | Supply the mapping and pivot. Bounds alone cannot identify the artwork in a cell. |
+| Does a choice require several facts and one of two alternatives? | Put the shared facts in `Gate.required` and each alternative in its own list. | Compute facts such as level thresholds from the current state before calling `opened`. |
+| Can a player pay from a specific account? | Give each account a separate key and call `Exchange.settle`. | The caller decides who may spend from each account. |
+| Did each prompt receive a response? | Use `Response.answered` for independent deadlines. | One input can satisfy two overlapping prompts. Use `Prompt.judge` for exclusive presses. |
+| Did music pause while menu sounds continued? | Check track membership with `Presentation.expected`. | A shared track emits no start or stop. Use `Clocks` to track each playback position across pause and resume. |
+| Do objects touch at a boundary? | Use `Box3.touches` for closed contact and `Box3.penetrates` for positive volume. | Use `Motion.Body.contact` for penetration and `Motion.Capsule.sweep` for translating capsules. |
+| Do pieces cover a board exactly? | Use `Cover.exactFit` for occupied cells or `Cover.solve` to enumerate placements. | Distinct origins from `allocations` alone allow overlapping pieces. |
+
+Keep story interpretations, authored mappings and design priorities in the project. When a requirement depends on player understanding or perceived quality, supply observations and specify the acceptance criterion separately.
+
+## Pause gameplay while a menu fade continues
+
+```lean
+import Gamelib.Time.Clock
+open Gamelib
+
+inductive Bus where
+  | world | soundtrack | menu
+  deriving DecidableEq
+
+def live : Clocks Bus := fun _ => ⟨175,false⟩
+def stopped := (live.setPaused (· != .menu) true).advance 50
+def nextFrame := (stopped.setPaused (fun _ => true) false).advance 1
+def fade : Ramp := { start := 1, finish := 0, duration := 50 }
+#guard (stopped .menu).sample fade 175 == 0
+#guard ((stopped .soundtrack).phase 100).val == 75
+#guard (nextFrame .world).ticks == 176
+```
+
+Supply elapsed ticks per update. Paused cursors discard elapsed time. Resuming preserves the cursor position. Use the menu clock for the gain envelope if the sound cursor must stay frozen. The ramp duration and start tick use the sampling clock's units. The caller stores the previous game mode and applies playback commands.
+
+## Give each press to one prompt
+
+```lean
+import Gamelib.Interaction.Consumption
+open Gamelib
+
+def cue : Prompt Nat := { key := 1, start := 2, target := ⟨4,6,by decide⟩, stop := 8 }
+def traceKeys : Timeline Nat (KeyChange Nat) := [⟨4,1,true⟩,⟨5,1,true⟩]
+#guard (Prompt.judge [cue,cue] traceKeys 8).results == [(.hit,some 0),(.missed,none)]
+```
+
+Pass the full trace and the keys held before it started. Event IDs are zero-based positions in this trace. Presses follow timestamp order with source order breaking ties. A repeated down event needs an intervening release to count again.
+
+Prompts claim presses in list order. Each takes the earliest unused press of its key between start and stop, including both endpoints. An early or late press consumes the attempt. The target includes both endpoints. A prompt without a press stays pending until its stop tick. The result lists unused fresh presses observed by the supplied tick. `Judgments.unique` proves that assigned IDs never repeat.
+
+Use `KeyChange.quiet` for a rest. A key held on entry fails the rest even if the first event at the boundary releases it. Check the complete interval before awarding a rest.
+
+## Resolve contact and bound damping
+
+```lean
+import Gamelib.Physics.Capsule
+import Gamelib.Physics.Contact
+import Gamelib.Physics.Drag
+open Gamelib.Motion
+
+def player : Body := ⟨⟨2,2⟩,(0,0)⟩
+def wall : Body := ⟨⟨2,2⟩,(3,0)⟩
+#guard (player.separate wall 1).center == (-2,0)
+
+def mover : Capsule := ⟨⟨0,0,0⟩,⟨0,4,0⟩,1⟩
+def obstacle : Capsule := ⟨⟨5,2,-2⟩,⟨5,2,2⟩,1⟩
+#guard (mover.sweep ⟨10,0,0⟩ obstacle ⟨0,0,0⟩ 12).any fun (lo,hi) =>
+  lo ≤ 3/10 && 3/10 ≤ hi && hi-lo ≤ 1/4096
+#guard (damp 10 1 1 (1/1000000) 10).isSome
+```
+
+For positive-area 2D box overlap, `contact` gives the minimum axial displacement of the first box away from the second. Equal depths favor x. Equal centers on the chosen axis favor the positive direction. `Body.separated` proves separation for any nonnegative margin against that box. Check other obstacles again after moving.
+
+Capsules use integer endpoints and radii in one fixed-point unit. Endpoints may coincide to form a sphere. Both capsules translate at constant velocities with fixed orientations. Supply each displacement over the full step. The sweep minimizes squared centerline distance over both segments and the time interval using rational arithmetic. It includes tangency. An initial contact returns `(0,0)`. Bisection brackets the first contact within 2 to the power of minus the requested bit count, as a fraction of the step.
+
+Use `enters` to exclude grazing. At existing contact it checks inward motion. The static `normal` points from the second centerline toward the first without normalization. Coincident closest points give no direction.
+
+For drag, use reciprocal time units for the rate and matching units for elapsed time. `dragBounds x n` bounds the multiplier for nonnegative exposure `x = rate × elapsed`. It splits the exposure into equal parts of at most one, sums the positive exponential series through order `n`, bounds the remaining terms by a geometric series and takes reciprocals. `damp` uses the midpoint and rejects negative parameters other than velocity or a bracket wider than twice the multiplier tolerance. Increase the order if necessary. Large exposures can produce large rational denominators.
+
+## Cover a board with multi-cell pieces
+
+```lean
+import Gamelib.Verification.Cover
+open Gamelib Gamelib.Motion
+
+def board : List Point := [(0,0),(1,0),(0,1),(1,1)]
+def domino := Cover.placements board board [.identity,.left] [(0,0),(1,0)]
+#guard (Cover.solve (fun _ => domino) board [0,1]).length == 4
+#guard !Cover.exactFit [0,1,2] [[0,1],[1,2]]
+```
+
+Supply the target cells, candidate pivots, allowed quarter turns and local shape offsets. `placements` removes duplicate footprints after sorting cells. Supply custom footprints directly for other geometries.
+
+`Cover.exactFit_iff` characterizes exact coverage by cell membership and absence of duplicates. `Cover.solve_iff` proves that a solution appears exactly when each item has an allowed nonempty footprint in input order and the footprints cover the board exactly. The example counts both orders of the two labeled pieces. Search prunes occupied cells but enumerates all solutions, so the cost can grow exponentially.

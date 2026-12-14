@@ -12,6 +12,11 @@ lake build GamelibTest.Navigation
 
 | Coverage | Test module |
 |---|---|
+| Selective pause, loop wraparound, resume and fade timing | [Clocks](Clocks.lean) |
+| Equal timestamps, key repeats, early and late presses, held keys and single use | [Consumption](Consumption.lean) |
+| Box separation, translating capsules, grazing contact and damping tolerances | [Contact](Contact.lean) |
+| Rotated pieces, duplicate cells, illegal placements and incomplete boards | [Cover](Cover.lean) |
+| Route ranking, frame anchors, payment, timing, contact and assignment limits | [Composition](Composition.lean) |
 | Shared actions, blocked prerequisites, replay order and conflicting checks | [Search](Search.lean) |
 | Deadlines, pending responses, dead ends and optional loops | [Temporal](Temporal.lean) |
 | Profit after setup, liquidity, dominance and growth | [Balance](Balance.lean) |

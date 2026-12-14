@@ -43,10 +43,15 @@ See [Checking interacting systems](Systems.md) for examples of replaying counter
 | Space | [Basic](../Gamelib/Space/Basic.lean) | Rectangles, grids, region selection and alignment |
 | Space | [Space3](../Gamelib/Space/Space3.lean) | 3D boxes, intersections, contact, penetration and attachment points |
 | Space | [Navigation](../Gamelib/Space/Navigation.lean) | Depth-limited pathfinding, stimuli, memory, unlock conditions and transition tables |
+| Time | [Clock](../Gamelib/Time/Clock.lean) | Independent cursors, pause and resume, loop phase and fades |
 | Time | [Spacetime](../Gamelib/Time/Spacetime.lean) | Closed time intervals, timestamped events and coordinate transforms |
 | Time | [Schedule](../Gamelib/Time/Schedule.lean) | Half-open windows, periods, scheduling conflicts, rolling quotas, cooldowns and continuous durations |
+| Physics | [Drag](../Gamelib/Physics/Drag.lean) | Rational bounds and tolerance checks for exponential damping |
+| Physics | [Contact](../Gamelib/Physics/Contact.lean) | 2D box normals, overlap depth and axial separation |
+| Physics | [Capsule](../Gamelib/Physics/Capsule.lean) | Closest-axis direction and continuous contact for translating 3D capsules |
 | Physics | [Sweep](../Gamelib/Physics/Sweep.lean) | Quarter turns, continuous box overlap, indexed queries and reachable positions |
 | Physics | [Motion](../Gamelib/Physics/Motion.lean) | Box overlap on integer coordinates and axis-aligned movement between waypoints |
+| Interaction | [Consumption](../Gamelib/Interaction/Consumption.lean) | Fresh presses, exclusive input ownership and quiet intervals |
 | Interaction | [Access](../Gamelib/Interaction/Access.lean) | Input routing, focus navigation and accessible names |
 | Interaction | [Basic](../Gamelib/Interaction/Basic.lean) | Input mappings, responses and timing checks |
 | Interaction | [Interface](../Gamelib/Interaction/Interface.lean) | Widget visibility, focus, overlapping hit areas and minimum sizes |
@@ -62,6 +67,7 @@ See [Checking interacting systems](Systems.md) for examples of replaying counter
 | Simulation | [Workflow](../Gamelib/Simulation/Workflow.lean) | Route selection, retry limits and atomic batches of effects |
 | Simulation | [Exchange](../Gamelib/Simulation/Exchange.lean) | Transactions that combine repeated costs and check each participant's submission |
 | Tactic | [Tactic](../Gamelib/Tactic.lean), [Attr](../Gamelib/Tactic/Attr.lean) | Named simplification rules for `simp only [game_simps]` |
+| Verification | [Cover](../Gamelib/Verification/Cover.lean) | Exact cell coverage, rotated footprints and exhaustive placement search |
 | Verification | [Reachability](../Gamelib/Verification/Reachability.lean) | State deduplication, shortest routes and closure checks |
 | Verification | [Balance](../Gamelib/Verification/Balance.lean) | Repeatable gains, startup costs, growth limits and payoff comparisons |
 | Verification | [Temporal](../Gamelib/Verification/Temporal.lean) | Response deadlines and progress on every path |
