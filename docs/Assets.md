@@ -133,6 +133,46 @@ The report gives the actual count, shortage below the minimum, excess above the 
 
 `auditQuotas_iff` characterizes an empty report. `mem_matchingMounts` and `mountCount_pos` prove that each match resolves to one asset that meets every rule.
 
+### Check details under every matching mount
+
+The courier can carry a lantern in either hand. Require exactly one lantern, a brass frame and a blue glass pane. The bag in the other hand needs no pane.
+
+```lean
+import Gamelib.Presentation.Assembly
+open Gamelib
+
+abbrev Look := Visual String String RGB
+abbrev RuleForPart := VisualRule String String String RGB
+def blue : RGB := ⟨0,100,220⟩
+def amber : RGB := ⟨230,160,50⟩
+
+def outfit (hand : String) (tint : RGB) : Assembly String String Look :=
+  [⟨⟨"body","",⟨"body","cloth",blue⟩⟩,
+    [⟨hand,"lamp"⟩,⟨if hand == "left" then "right" else "left","bag"⟩]⟩,
+   ⟨⟨"bag","",⟨"bag","cloth",blue⟩⟩,[]⟩,
+   ⟨⟨"lamp","",⟨"lantern","brass",amber⟩⟩,[⟨"window","pane"⟩]⟩,
+   ⟨⟨"pane","",⟨"pane","glass",tint⟩⟩,[]⟩]
+
+def lamp : MountGroup String String RuleForPart where
+  quota := {
+    paths := [⟨"body",["left"]⟩,⟨"body",["right"]⟩]
+    rules := [.geometry "lantern"]
+    count := ⟨1,1,by decide⟩ }
+  each := [⟨[],[.material "brass"],some ["window"]⟩,
+           ⟨["window"],[.material "glass",.color blue],some []⟩]
+
+#guard (outfit "left" blue).auditGroups VisualRule.accepts [lamp] == []
+#guard (outfit "right" blue).auditGroups VisualRule.accepts [lamp] == []
+#guard (outfit "right" amber).auditGroups VisualRule.accepts [lamp] ==
+  [.detail 0 ⟨"body",["right"]⟩ "lamp" ["window"] (.rejected "pane" (.color blue))]
+```
+
+Use `quota.rules` to select the parts to count. Put properties that every selected part must have in `each`. This separation lets a lantern with the wrong frame count as a lantern and produce a material error. A detail with path `[]` checks the selected part itself. Longer paths start there. To make lanterns optional, set the minimum count to zero.
+
+`auditGroups` checks the assembly structure first. On a valid assembly, each group reports its count failure, if any, followed by all detail failures. The report keeps the zero-based group index, original path, selected ID and relative path. Repeated paths count once. With `unit := .asset`, a shared lantern counts once but each distinct hand still receives its own detail checks.
+
+`auditGroups_iff` characterizes an empty report. `auditGroups_resolves` proves that every required detail resolves under the selected asset and satisfies all its rules.
+
 ### Compare mounted assets
 
 Three costume badges must use distinct asset IDs and the same enamel color. The designer can change the color without editing the rule. A shared asset fails the ID check even when the slots differ.
@@ -367,9 +407,15 @@ def memory : Assignment.Objective Clip := .shared Prod.snd size
 #guard (Assignment.minimizeWith (fun _ _ => true) clips [] memory).any fun (chosen,total) =>
   chosen.map Prod.fst == ["confirm-alt","cancel-alt"] &&
     Assignment.sharedKeys Prod.snd chosen == ["mixer","bank"] && total == 7
+
+def threeKeys : Assignment.Limit Clip := .distinct Prod.snd ⟨3,3,by decide⟩
+#guard (Assignment.minimizeWithin (fun _ _ => true) clips [] [threeKeys] memory).any
+  fun (chosen,total) => Assignment.sharedKeys Prod.snd chosen == ["mixer","a","b"] && total == 9
 ```
 
 `Objective.shared` charges each resource key once across the whole selection, including keys repeated within an item. Supply a stable key and one price per resource. The example assumes that the two sounds stay loaded together. If each occurrence also needs its own buffer, add an `Objective.additive` charge for that buffer.
+
+`Limit.distinct` sets an inclusive range for the number of keys. Requiring three keys excludes the two clips that share the bank. The solver drops a branch if selected and forced keys exceed the maximum or if all remaining candidates together cannot supply enough keys. Each row contributes at most the largest number of new keys offered by one candidate. The solver also checks this upper bound. Both bounds can still overestimate the number of keys when choices in different rows conflict.
 
 `sharedKeys` lists the selected keys in order of first use. `forcedKeys` finds keys common to every candidate of at least one nonempty row. With nonempty rows, `mem_forcedKeys_iff` proves that these are exactly the keys used by every independent selection. Extra constraints can force more keys. The search combines forced keys with those already selected to bound the cost of each branch.
 
@@ -653,6 +699,141 @@ def inStock := noAmberLens.feasibleLayouts [[left,lens]] [[right,lens]]
 Include the root `[]` and every intermediate path exactly once. Paths can appear in any order. The search checks for a missing root first, then missing parents in input order, duplicate catalog IDs and duplicate paths. A `.conflict` lists incompatible selection requirements. That sublist can omit parents because it describes a conflict among choices.
 
 `assembleTree_iff` proves that a tree exists exactly when the paths are complete, both sets of identifiers are unique and the selection is feasible. `assembleTree_sound` proves structural validity, preservation of the path list and recovery of every chosen source asset. Use `parts.source path` to retrieve the original ID and payload. In the underlying assembly the instance ID is the full path and the content is the original asset. For example, `Assembly.resolve parts [] [left]` returns the left instance.
+
+### Select catalog parts with relative mount rules
+
+Both hands use the same lantern model. Each instance needs a blue pane. The catalog offers a cheaper amber pane, so cost alone would choose the wrong color.
+
+```lean
+import Gamelib.Presentation.Hierarchy
+open Gamelib
+
+abbrev Look := Visual String String RGB
+abbrev RuleForPart := VisualRule String String String RGB
+def blue : RGB := ⟨0,100,220⟩
+def amber : RGB := ⟨230,160,50⟩
+
+def plan : AssetPlan String (List String) Look where
+  catalog := [
+    ⟨"courier","",⟨"body","cloth",blue⟩⟩,
+    ⟨"lamp","",⟨"lantern","brass",amber⟩⟩,
+    ⟨"warm","",⟨"pane","glass",amber⟩⟩,
+    ⟨"cool","",⟨"pane","glass",blue⟩⟩]
+  eligible path a := a.content.geometry == match path.length with
+    | 0 => "body"
+    | 1 => "lantern"
+    | _ => "pane"
+
+def lamps : MountGroup (List String) String RuleForPart where
+  quota := {
+    paths := [⟨[],["left"]⟩,⟨[],["right"]⟩]
+    rules := [.geometry "lantern"]
+    count := ⟨1,1,by decide⟩
+    unit := .asset }
+  each := [⟨[],[.id "lamp",.material "brass"],none⟩,
+           ⟨["window"],[.color blue],some []⟩]
+
+def paths := [[],["left"],["right"],["left","window"],["right","window"]]
+def price : Assignment.Objective (List String × Asset String Look) :=
+  .additive fun b => if b.2.id == "cool" then 2 else 1
+
+def missingPane := paths.erase ["right","window"]
+#guard (plan.screenLayout VisualRule.accepts [lamps] missingPane).candidates ["right"] |>.isEmpty
+#guard (plan.minimizeTree paths price).map Prod.snd == some 5
+#guard (plan.minimizeGroupedTree VisualRule.accepts [lamps] paths price).any fun (parts,total) =>
+  total == 7 && (parts.auditSourceGroups VisualRule.accepts [lamps]).isEmpty &&
+    (parts.source ["left","window"]).map Asset.id == some "cool" &&
+    (parts.source ["right","window"]).map Asset.id == some "cool"
+```
+
+Use `[]` for the root instance. In `Hierarchy.acceptsGroups`, rules inspect the source asset, so `.id "lamp"` refers to the catalog ID. The quota counts distinct source IDs with `.asset` and distinct matching paths with `.path`. A path is a pair of a root and a relative path. For example, `⟨[],["left","window"]⟩` and `⟨["left"],["window"]⟩` count as two paths and one asset when both resolve to the same pane. Repeating either pair adds nothing. Both choices check the details at every matched position. Here the layout and eligibility rules require both hands to carry lanterns. The quota alone would also allow a single lantern.
+
+`minimizeGroupedTree` first checks the layout. A missing window or a child attached to a pane excludes the lantern at that position. Other assets can still fill the position if their own rules allow it. The solver checks brass when it considers a lantern and checks blue when it pairs the lantern with a pane. During search, `groupLimits` applies a distinct-key limit for each quota. The solver checks the full group again on the finished assembly. `minimizeGroupedTree_spec` proves minimum cost against the original plan with all group rules and any extra `accept` predicate.
+
+For a fixed layout, use `plan.screenLayout VisualRule.accepts [lamps] paths` with `rebuildWithin`. For multiple layouts, use `plan.screenGroups VisualRule.accepts [lamps]` with `minimizeTrees` or `rebuildLayouts`. A missing path in one layout may exist in another. In both cases add `AssetPlan.groupLimits VisualRule.accepts [lamps]` to `limits` for early quota checks and pass `AssetPlan.Hierarchy.acceptsGroups VisualRule.accepts [lamps]` as `accept`. Screening alone skips the final group check.
+
+To diagnose a supplied hierarchy, use `auditSourceGroups` for group failures and `auditTree` for catalog and layout consistency. Failure IDs in the group report are instance paths.
+
+For other assembly types, `Assembly.auditGroupsBy` takes a key function on instance IDs. Only distinct-asset counts use that key. `auditGroupsBy_iff` characterizes a clean report and `auditGroupsBy_resolves` proves detail resolution for each match.
+
+### Isolate conflicting assembly rules
+
+Two lights share a memory budget. The left light must be blue, at least one must be amber, and the budget covers only one distinct color. Any two of these requirements can hold together.
+
+```lean
+import Gamelib.Presentation.Hierarchy.Repair
+open Gamelib
+
+inductive Request where
+  | leftBlue | amber | memory | bothLights
+  deriving DecidableEq
+open Request
+
+def plan : AssetPlan String (List Nat) Unit where
+  catalog := [⟨"base","",()⟩,⟨"blue","",()⟩,⟨"amber","",()⟩]
+  eligible p a := p.isEmpty == (a.id == "base")
+
+def rules : Request → AssetPlan.TreeRules String Nat Unit String
+  | leftBlue => { groups := [{
+      quota := { paths := [⟨[],[0]⟩], rules := ["blue"], count := ⟨1,1,by decide⟩ }
+      each := [] }] }
+  | amber => { counts := [⟨fun b => b.2.id == "amber",⟨1,2,by decide⟩⟩] }
+  | memory => { limits := [⟨.shared (fun b => [b.2.id]) (fun _ => 1),2⟩] }
+  | bothLights => { counts := [⟨fun b => !b.1.isEmpty,⟨2,2,by decide⟩⟩] }
+
+def check (color : String) (a : Asset String Unit) := a.id == color
+def paths := [[],[0],[1]]
+#guard match plan.diagnoseTree check paths rules [bothLights,leftBlue,amber,memory] with
+  | .conflict labels => labels == [leftBlue,amber,memory]
+  | _ => false
+#guard match plan.diagnoseTree check paths rules [leftBlue,amber] with
+  | .built parts => (parts.source [1]).map Asset.id == some "amber"
+  | _ => false
+
+def penalty : Request → Nat
+  | leftBlue => 5
+  | amber => 2
+  | _ => 1
+
+#guard (plan.repairTree check paths rules penalty [memory] [leftBlue,amber]).any
+  fun (parts,missed,total) =>
+    missed == [amber] && total == 2 &&
+    (parts.source [0]).map Asset.id == some "blue" &&
+    (parts.source [1]).map Asset.id == some "blue"
+
+def old := (plan.repairTree check paths rules penalty [memory,amber] []).map Prod.fst
+#guard old.any fun parts =>
+  (plan.repairRebuild check [[[],[0]],paths] rules (fun _ => 1) [memory]
+    [leftBlue,amber] parts (fun _ => 3) (fun _ => 1)).any fun (edit,missed,total) =>
+      missed == [leftBlue] && total == 1 && edit.paths == paths &&
+      edit.changed.isEmpty && edit.removed.isEmpty && edit.total == 0
+```
+
+The base consumes one of the two memory units. Sharing a color costs one more unit. The two different colors required together cost two more. The layout already requires both lights, so the solver drops `bothLights` from the conflict.
+
+Each label can bundle several groups, counts and limits. `diagnoseTree` holds the catalog, layout, eligibility, relations and optional `accept` predicate fixed. It reports missing parents or a missing root before duplicate catalog IDs and duplicate paths. For valid inputs, `.built` gives a feasible assembly and `.impossible` means the fixed constraints fail even without labels.
+
+`diagnoseTree_spec` proves that the reported conflict fails on its own and every proper sublist succeeds. Input order can change which conflict the solver reports. Other conflicts may contain fewer labels or persist after a label is removed from the full request.
+
+### Minimize penalties for unmet assembly rules
+
+In the [two-light example](#isolate-conflicting-assembly-rules), `repairTree` keeps the memory budget fixed. Two blue lights miss the amber preference at a cost of 2. Two amber lights miss the left blue preference at a cost of 5. The solver returns the two blue lights, the list `[amber]` and the penalty `2`.
+
+Pass required labels first, then preferences. The optional `accept` predicate always applies. A preference incurs its cost once per occurrence if any rule in its bundle fails. The returned list preserves input order, duplicates and missed preferences with zero cost. To charge once for each label, supply unique preferences.
+
+`repairTree_spec` proves that no feasible assembly has a lower penalty. A tie can yield multiple optimal assemblies. If the result is `none`, run `diagnoseTree` with the required labels and the same final predicate to check the layout, catalog and required rules.
+
+`TreeRules.accepts` evaluates one bundle on an assembly. `Hierarchy.bindings` reads its path and source pairs in storage order. Generated assemblies follow the supplied path order. For imported assemblies, check that order before applying an order-sensitive limit.
+
+### Break preference ties across layouts
+
+The [two-light example](#isolate-conflicting-assembly-rules) starts the rebuild with two amber lights. Both color preferences now have weight 1. Keeping both lights, removing one or switching both to blue each misses one preference. Keeping both amber lights costs nothing to edit, so the solver keeps them.
+
+Use `repairLayouts` with a secondary `Assignment.Objective` such as memory use. The solver finds the lowest penalty for each feasible layout. It revisits all layouts tied for the lowest penalty and considers every way to attain that penalty, including different sets of missed labels. Ties on both scores favor the first layout. `LayoutRepair.penalty` records the preference cost and `LayoutRepair.score` records the secondary cost.
+
+Use `repairRebuild` to minimize edit cost after preference cost. Supply separate prices for changing or adding a path and for removing one. The result contains a `RebuildResult`, the missed labels and the preference penalty. `RebuildResult.total` covers edits alone. A cheaper edit cannot justify a higher preference penalty. Use a single layout in the list to keep the paths fixed.
+
+`repairLayouts_spec` and `repairRebuild_spec` prove both minima. Both solvers skip invalid or infeasible target layouts and return `none` if none qualify. `repairRebuild` also returns `none` if the old assembly has structural errors. Inspect those with `Assembly.issues`.
 
 ### Optimize nested assets under a budget
 

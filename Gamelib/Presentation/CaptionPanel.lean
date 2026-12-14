@@ -55,7 +55,8 @@ def Fits (width : Nat) : Prop :=
   ∃ layout, (∀ r ∈ rows, LineWrap.Valid (p.accepts width) (p.tokens r.content) (layout r)) ∧
     ∀ t, demand rows layout t ≤ p.limit
 
-private theorem load_eq (width t : Nat) :
+/-- The line count in the capacity profile equals the demand from active rows. -/
+theorem load_eq (width t : Nat) :
     p.capacity.load (Capacity.activeAt () (p.schedule rows width) t) =
       demand rows (fun r => (p.render width r).getD []) t := by
   induction rows with

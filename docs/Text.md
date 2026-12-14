@@ -304,7 +304,11 @@ def speech : List (Caption String) :=
 
 Pass the maximum lead, maximum linger, panel width and mandatory intervals to `Panel.retime`. For intervals from playback, call `Caption.timeRows` with zero lead and linger first. This applies the allowances once. `Panel.Retimed.auditGain` proves that a zero-margin timing audit still passes after adjustment with the supplied margins.
 
-Each output keeps the booking, content and input order. The search tries the latest possible starts first and drops a partial selection when the panel cannot fit it. It tests only the shortest windows that meet each reading time and cover the mandatory interval. Every longer valid window contains such a window. The number of combinations can still grow exponentially with the number of captions.
+Each output keeps the booking, content and input order. The search first tries all captions together at their latest possible starts, using linger before lead. If that fails, each panel checks whether the text can wrap, whether enough reading time exists and whether the intervals that every valid schedule must cover exceed its line limit.
+
+If those checks pass, the search reserves lines for scheduled captions and for the intervals that the remaining captions must cover to meet their reading times. The current cue must end by the first boundary at or after its mandatory end where any panel lacks space for it. For example, if another cue fills the panel starting at tick 12, a cue whose mandatory interval ends at tick 10 can linger for at most two ticks. This works even if the input lists the later cue first.
+
+The search then tries alternative starts and drops partial schedules that already exceed a panel limit. It considers only the shortest windows that meet each reading time and cover the mandatory interval. Every longer valid window contains such a window. The search generates one start at a time and stops at the first complete schedule. A wider timing range can increase the number of attempts. The number of combinations can still grow exponentially with the number of captions.
 
 `Panel.retime_spec` proves that a result satisfies the timing and panel requirements. A result of `none` rules out every permitted timing and line break combination at that width. Splitting a caption, changing its text or moving its mandatory interval falls outside this search.
 
@@ -430,10 +434,51 @@ def panels (lines : Nat) :=
   width == 3 && rows.map (fun r => (r.slot.start,r.slot.stop)) == [(0,2),(1,4)]
 ```
 
-The example assigns reading times per phrase. Use one cue list and a panel per language. `onContent` applies the panel's reading and wrapping rules through a total lookup function. Resolve missing translations before this step. Give repeated keys distinct occurrence data if the wording changes between uses. `check_onContent` proves that checking keys this way gives the same result as checking the rendered text.
+The example assigns reading times per phrase. Use one cue list and a panel per language. `onContent` applies the panel's reading and wrapping rules through a total lookup function. For fallible lookups, use [synchronize](#check-substitutions-and-synchronize-translated-tracks) below. Give repeated keys distinct occurrence data if the wording changes between uses. `check_onContent` proves that checking keys this way gives the same result as checking the rendered text.
 
 Pass the lead and linger limits, panels, width and cues to `retimeTogether`. To find the least width, pass the cues and then the inclusive screen limit to `minimumTogether`. Each panel may use different line breaks. The output keeps the original cue keys and gives them a single set of timestamps. With no panels there are no display constraints, so the minimum is zero and the original times remain valid.
 
-`minimumTogether_spec` proves that the returned width is minimal and the schedule works on every panel. A result of `none` rules out a shared schedule within the supplied limits. Use `sharedRetime` when the timestamps may vary by language.
+`minimumTogether_spec` proves that the returned width is minimal and the schedule works on every panel. A result of `none` rules out a shared schedule within the supplied limits.
+
+Use the longest reading time across all panels when reasoning about a shared schedule. Suppose a cue must cover ticks 12 through 14, with two ticks of lead and one of linger. If one language needs six ticks to read it, the cue occupies ticks 10 through 15 on every panel. Even a language that needs only three ticks must reserve its lines for all six. On a one-line panel, the preceding cue must end by tick 10.
+
+Use `sharedRetime` when the timestamps may vary by language.
+
+### Check substitutions and synchronize translated tracks
+
+Use `Caption.synchronize` when the input contains message keys and each occurrence supplies its own values. In this example, French needs one extra tick to display “!Ada”. Both tracks end at tick 4.
+
+```lean
+import Gamelib.Presentation.CaptionSync
+open Gamelib
+
+def messages : Localization String Nat Bool where
+  locales := ["en","fr"]
+  keys := [0]
+  parameters _ := [true]
+  entries := [(("en",0),[.slot true]), (("fr",0),[.literal "!",.slot true])]
+
+def panel (_ : String) : Caption.Panel String Char where
+  tokens := String.toList
+  limit := 1
+  measure := List.length
+  ticks := String.length
+
+def cues : List (Caption Nat) := [⟨8,0,⟨0,3,by decide⟩⟩]
+
+#guard match Caption.synchronize messages.prepare
+    (fun _ r _ => if r.booking == 8 then some "Ada" else none)
+    panel ["en","fr"] cues 0 1 10 with
+  | .sized 4 [("en",[a]),("fr",[b])] =>
+    a.content == "Ada" && b.content == "!Ada" && a.slot.stop == 4 && b.slot.stop == 4
+  | _ => false
+```
+
+The last three arguments give the maximum lead, maximum linger and inclusive screen width. Substitutions use the original cue times. The search reuses the resulting strings as it tries new times.
+
+* With no locales, you get `.empty`.
+* For each failed substitution, `.errors` gives the locale, original cue and first text error. The list follows locale order and then cue order, including repeats. Fix these errors before checking layout.
+* With complete translations, `.infeasible` rules out a common schedule within the limits.
+* A `.sized` result gives the minimum width and one track per requested locale in order. `synchronize_spec` proves that the tracks share one schedule, preserve the translated content and fit their respective panels.
 
 See [voice stealing](Audio.md#simulate-voice-stealing-on-an-audio-bus) to inspect rejected and interrupted sounds.

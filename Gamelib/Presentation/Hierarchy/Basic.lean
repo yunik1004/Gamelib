@@ -154,6 +154,46 @@ private theorem resolve_node {paths : List (List S)} (closed : ClosedPaths paths
 def Hierarchy.source (parts : Hierarchy I S D) (path : List S) : Option (Asset I D) :=
   (Assembly.resolve parts [] path).map Asset.content
 
+namespace Hierarchy
+variable {R : Type} (parts : Hierarchy I S D)
+
+/-- Read the catalog ID of an instance, even when a group uses a non-root anchor. -/
+def sourceId (instanceId : List S) : Option I :=
+  (Assembly.findPart parts instanceId).map fun p => p.asset.content.id
+
+theorem sourceId_of_resolve {root path : List S} {a : Asset (List S) (Asset I D)}
+    (hit : Assembly.resolve parts root path = some a) :
+    parts.sourceId a.id = some a.content.id := by
+  have eq := Assembly.resolve_append parts hit []
+  rw [List.append_nil,hit] at eq
+  unfold sourceId
+  unfold Assembly.resolve at eq
+  cases h : Assembly.findPart parts a.id with
+  | none => simp [h] at eq
+  | some p =>
+    simp [h] at eq
+    simp [eq]
+
+variable [DecidableEq I] (test : R → Asset I D → Bool)
+    (groups : List (MountGroup (List S) S R))
+
+/-- Test source assets while reporting paths of individual instances.
+An asset quota counts a shared catalog ID once across all matching paths. -/
+def auditSourceGroups :=
+  Assembly.auditGroupsBy parts (fun r a => test r a.content) parts.sourceId groups
+
+/-- Final acceptance predicate for selection, optimization and rebuilding. -/
+def acceptsGroups (test : R → Asset I D → Bool) (groups : List (MountGroup (List S) S R))
+    (tree : Hierarchy I S D) : Bool :=
+  (tree.auditSourceGroups test groups).isEmpty
+
+theorem acceptsGroups_iff :
+    acceptsGroups test groups parts ↔ Assembly.issues parts = [] ∧
+      ∀ g ∈ groups, Assembly.MeetsGroupBy parts (fun r a => test r a.content) parts.sourceId g := by
+  rw [acceptsGroups,List.isEmpty_iff,auditSourceGroups,Assembly.auditGroupsBy_iff]
+
+end Hierarchy
+
 variable [DecidableEq I] (plan : AssetPlan I (List S) D)
 
 /-- Select assets for all paths including the root. Each direct parent must be
@@ -411,6 +451,91 @@ theorem assembleTree_audit {paths : List (List S)} {parts : Hierarchy I S D}
 def Hierarchy.ofBindings (paths : List (List S)) (bs : List (List S × Asset I D)) :
     Hierarchy I S D :=
   bs.map (node paths)
+
+omit [DecidableEq I] [DecidableEq D] in
+private theorem lookup_binding {paths : List (List S)} {bs : List (List S × Asset I D)}
+    {p : List S} {part : Part (List S) S (Asset I D)}
+    (hit : Assembly.findPart (Hierarchy.ofBindings paths bs) p = some part) :
+    ∃ b ∈ bs, b.1 = p ∧ node paths b = part := by
+  obtain ⟨b,m,rfl⟩ := List.mem_map.mp (List.mem_of_find?_eq_some hit)
+  have same := List.find?_some hit
+  exact ⟨b,m,eq_of_beq same,rfl⟩
+
+omit [DecidableEq I] [DecidableEq D] in
+private theorem walk_binding {paths : List (List S)} {bs : List (List S × Asset I D)}
+    {root tail target : List S}
+    (walk : tail.foldlM (Assembly.child (Hierarchy.ofBindings paths bs)) root = some target) :
+    root ++ tail = target := by
+  induction tail generalizing root with
+  | nil => simpa using walk
+  | cons s rest ih =>
+    simp only [List.foldlM_cons,Option.bind_eq_bind,Assembly.child,Option.bind_eq_some_iff,
+      Option.pure_def,Option.some.injEq] at walk
+    obtain ⟨next,⟨part,found,m,hit,rfl⟩,more⟩ := walk
+    obtain ⟨b,_,rfl,rfl⟩ := lookup_binding found
+    have child := ((mem_children paths b.1 m).mp (List.mem_of_find?_eq_some hit)).2
+    have same := List.find?_some hit
+    have slot : m.slot = s := eq_of_beq same
+    rw [← ih more,child,slot,List.append_assoc]
+    rfl
+
+omit [DecidableEq I] [DecidableEq D] in
+theorem Hierarchy.binding_of_resolve {paths : List (List S)} {bs : List (List S × Asset I D)}
+    {root tail : List S} {a : Asset (List S) (Asset I D)}
+    (hit : Assembly.resolve (Hierarchy.ofBindings paths bs) root tail = some a) :
+    ∃ b ∈ bs, root ++ tail = b.1 ∧ a = ⟨b.1,b.2.intent,b.2⟩ := by
+  simp only [Assembly.resolve,Option.bind_eq_bind,Option.bind_eq_some_iff,
+    Option.pure_def,Option.some.injEq] at hit
+  obtain ⟨target,walk,part,found,rfl⟩ := hit
+  obtain ⟨b,m,rfl,rfl⟩ := lookup_binding found
+  exact ⟨b,m,walk_binding walk,rfl⟩
+
+/-- Check that a path exists and all its direct child slots are permitted. -/
+def Hierarchy.fitsMount (paths : List (List S)) (p : List S) (allowed : Option (List S)) :=
+  paths.contains p && match allowed with
+    | none => true
+    | some slots => (children paths p).all fun m => slots.contains m.slot
+
+omit [DecidableEq I] [DecidableEq D] in
+theorem Hierarchy.fitsMount_of_meets {R : Type} {paths : List (List S)}
+    {bs : List (List S × Asset I D)} (keys : bs.map Prod.fst = paths)
+    {test : R → Asset (List S) (Asset I D) → Bool} {spec : MountSpec (List S) S R}
+    (ok : Assembly.Meets (Hierarchy.ofBindings paths bs) test spec) :
+    Hierarchy.fitsMount paths (spec.root ++ spec.path) spec.allowedSlots := by
+  obtain ⟨part,found,_,allowed⟩ := ok
+  obtain ⟨target,walk,hit⟩ := Option.bind_eq_some_iff.mp found
+  rw [walk_binding walk]
+  obtain ⟨b,m,rfl,rfl⟩ := lookup_binding hit
+  have mem : b.1 ∈ paths := by rw [← keys]; exact List.mem_map_of_mem m
+  unfold Hierarchy.fitsMount
+  simp only [List.contains_iff_mem,mem,Bool.and_eq_true,true_and]
+  cases h : spec.allowedSlots with
+  | none => rfl
+  | some slots => exact List.all_eq_true.mpr fun c mc =>
+      List.contains_iff_mem.mpr (allowed slots h c mc)
+
+omit [DecidableEq I] [DecidableEq D] in
+/-- In a closed layout, a binding resolves from any ancestor on its path. -/
+theorem Hierarchy.resolve_binding {paths : List (List S)} (closed : ClosedPaths paths)
+    (unique : paths.Nodup) {bs : List (List S × Asset I D)} (keys : bs.map Prod.fst = paths)
+    {b : List S × Asset I D} (mem : b ∈ bs) {root tail : List S} (eq : root ++ tail = b.1) :
+    Assembly.resolve (Hierarchy.ofBindings paths bs) root tail =
+      some ⟨b.1,b.2.intent,b.2⟩ := by
+  have target : b.1 ∈ paths := by rw [← keys]; exact List.mem_map_of_mem mem
+  have parent : root ∈ paths := by
+    rw [← eq] at target
+    cases tail with
+    | nil => simpa using target
+    | cons s rest =>
+      have h := closed.2 _ target root.length (by simp)
+      simpa using h
+  rw [← keys] at parent
+  obtain ⟨a,ha,rfl⟩ := List.mem_map.mp parent
+  have found : Assembly.resolve (Hierarchy.ofBindings paths bs) [] a.1 =
+      some (node paths a).asset := resolve_node closed unique keys ha
+  have full := Assembly.resolve_append _ found tail
+  rw [eq] at full
+  exact full.symm.trans (resolve_node closed unique keys mem)
 
 omit [DecidableEq I] [DecidableEq D] in
 theorem bindings_conform {paths : List (List S)} {bs : List (List S × Asset I D)}

@@ -8,6 +8,346 @@ Run each example in its own file with `lake env lean Check.lean`.
 
 ## Bindings and replay
 
+### Turn analog readings into button presses
+
+A stick rests at 10. Its left and right travel differ. Calibrate each direction separately, then use a higher threshold to start scrolling than to stop. Small oscillations around the press threshold keep the current direction active.
+
+```lean
+import Gamelib.Interaction.Analog
+open Gamelib Gamelib.Analog
+
+def stick : Axis where
+  center := 10
+  negative := {dead := 2, full := 12, peak := 20}
+  positive := {dead := 3, full := 23, peak := 20}
+
+#guard [7,8,10,13,14,33].map stick.read == [-2,0,0,0,1,20]
+
+def buttons := Analog.system [.negative,.positive]
+  (fun _ => {release := 2, press := 5})
+  (fun raw => Direction.level (stick.read raw))
+
+def scroll := buttons.pipe (Hold.system fun _ => {delay := 3, period := some ⟨2,by decide⟩})
+
+#guard (scroll.replay [⟨0,some 18⟩,⟨3,some 16⟩,⟨5,some 16⟩,⟨6,some 15⟩]).any fun out =>
+  out.state.1.held.isEmpty &&
+    out.signals.map (fun e => (e.atTime,e.event)) ==
+      [(3,.positive,.hold),(5,.positive,.again)]
+```
+
+`Curve.level` takes a nonnegative distance from neutral. Distances through `dead` give zero. The remaining travel scales linearly to `peak` at `full`, rounding positive fractions up. Values beyond full travel saturate. For a trigger, use one curve directly. For a signed axis, `Axis.read` combines two curves. Here the neutral range includes every raw value from 8 through 13. Each axis has its own dead zone.
+
+`Gate.active` presses an idle button at or above `press` and releases a held button at or below `release`. Between them, it keeps the previous state. The example presses at 5, stays active at 3 and releases at 2. `opposite_exclusive` proves that the two directions of one signed reading cannot both be active.
+
+Give `Analog.system` a list of buttons, a gate per button and a function that reads one button's level from a complete device sample. Repeated button IDs count once. Each `some sample` releases old buttons before pressing new ones, then sends a tick to process holds and repeats. `repeat_sample` proves that an identical sample produces only the tick. Use `none` on focus loss to clear the held buttons and send a cancellation. Backward timestamps reject the step.
+
+### Read a stick with a circular dead zone
+
+Give both axes the same units. Positive X points east and positive Y points north. Set `center` to the resting sample. It defaults to `(0,0)`.
+
+```lean
+import Gamelib.Interaction.Stick
+open Gamelib Gamelib.Analog
+
+def stick : Stick := {center := (10,-10),curve := {dead := 5,full := 15,peak := 10}}
+
+#guard stick.read (13,-6) == 0
+#guard stick.read (15,-9) == 1
+#guard stick.read (16,-2) == stick.read (20,-10)
+#guard stick.heading Heading.compass (16,-2) == some .northEast
+
+def menu := Analog.system Heading.compass (fun _ => {release := 1,press := 3})
+  (stick.level Heading.compass)
+
+#guard (menu.replay [⟨0,some (16,-2)⟩]).any fun out => out.state.held == [.northEast]
+```
+
+The offset `(3,4)` lies exactly on the dead zone boundary. The offset `(5,1)` lies just outside it. `Curve.radial` takes the squared distance and rounds the output up, so the second sample registers even though its radius is less than six. Rounding can reach `peak` before `full`. At and beyond `full`, the output stays at `peak`.
+
+Use `Heading.cardinal` for four directions or `Heading.compass` for eight. Supply a shorter list to restrict the choices. The closest heading wins, with ties going to the first entry. Inside the dead zone or when all listed headings point sideways or backward, `heading` returns `none`. Pass the same list to `Analog.system` and `Stick.level`. Gates apply to strength. Crossing a sector boundary can switch directions immediately.
+
+### Keep a menu direction near a sector boundary
+
+Use `Stick.system` to prevent small movements near a boundary from restarting a held button's repeat timer. The margin runs from 0 to 100. It measures the allowed percentage drop from the highest direction score. Each score is twice the squared length of the positive projection onto that direction.
+
+```lean
+import Gamelib.Interaction.Stick
+open Gamelib Gamelib.Analog
+
+def stick : Stick := {curve := {dead := 5,full := 15,peak := 10}}
+def gate (_ : Heading) : Gate := {release := 1,press := 3}
+def scroll := stick.system Heading.cardinal gate 19
+
+#guard (scroll.replay [⟨0,some (10,0)⟩,⟨1,some (9,10)⟩,⟨2,some (8,10)⟩]).any
+  fun out => out.signals.map (·.event) ==
+    [.key ⟨.east,true⟩,.tick,.tick,.key ⟨.east,false⟩,.key ⟨.north,true⟩,.tick]
+```
+
+At `(9,10)`, east scores 162 and north scores 200. East trails by exactly 19%, so it stays held. At `(8,10)`, east scores 128 and the menu switches to north. Doubling both offsets preserves the ratio. The release and press thresholds still depend on distance.
+
+A zero margin follows the ordinary list order even on ties. `Stick.next_zero` proves that the resulting buttons agree with `Analog.update` for any previous direction. A positive margin favors the held direction on ties. Even at 100, it must still point forward, remain enabled and exceed its release threshold. After release, the nearest direction must meet its own press threshold. Entering the dead zone or losing focus clears the preference.
+
+### Fit a direction margin to recorded inputs
+
+Record the raw coordinates and the button that should remain down after each reading. Give each reading a unique ID. In this sequence, the menu should keep scrolling east at `(9,10)` and switch to north at `(8,10)`.
+
+```lean
+import Gamelib.Interaction.StickTuning
+open Gamelib Gamelib.Analog Heading
+
+def stick : Stick := {curve := {dead := 5,full := 15,peak := 10}}
+def gate (_ : Heading) : Gate := {release := 1,press := 3}
+def path : List (Stick.Observation Nat) :=
+  [⟨0,(10,0),some east⟩,⟨1,(9,10),some east⟩,⟨2,(8,10),some north⟩]
+
+def rows := stick.limits cardinal gate none path
+#guard (Stick.tune rows).any fun r => r.first == 19 && r.stop == some 36
+#guard Stick.closest rows 40 == some 35
+
+def early := stick.limits cardinal gate (some east) [⟨3,(9,10),some north⟩]
+#guard (Stick.tune (rows ++ early)).isNone
+#guard (Band.conflict (rows ++ early)).any fun (a,b) => a.output == 1 && b.output == 3
+```
+
+The stop is exclusive, so margins from 19 through 35 work. `Stick.closest` returns a `Fin 101` you can pass directly to `Stick.system`. The second recording starts with east held and requires a switch at the same point where the first recording keeps east. IDs 1 and 3 identify the incompatible transitions. An impossible transition, such as pressing east inside the dead zone, can conflict with itself.
+
+Start a new recording with `none` after focus loss. Concatenate the resulting rows to fit one margin across recordings. `Stick.limits_iff` proves that a margin satisfies every row exactly when replaying the raw readings from the given initial button produces every requested button state. This check covers button states in order. Use `Stick.system` with timestamps to test the timing of holds and repeats.
+
+### Distinguish a tap from a held button
+
+A short press opens an item preview. Holding the button scrolls after three ticks and repeats every two ticks. The menu receives each gesture at its scheduled time, even when the next update arrives late.
+
+```lean
+import Gamelib.Interaction.Hold
+open Gamelib
+
+def buttons := Hold.system fun (_ : Unit) =>
+  { delay := 3, period := some ⟨2,by decide⟩ }
+
+def menu : System Nat (Timed Nat (Unit × Hold.Gesture)) (Nat × String) where
+  initial := 0
+  step index e := match e.event.2 with
+    | .tap => some ⟨index,[(e.atTime,"preview")]⟩
+    | .hold | .again => some ⟨index+1,[(e.atTime,"scroll")]⟩
+
+def controls := buttons.pipe menu
+def press (t : Nat) : Timed Nat (Hold.Input Unit) := ⟨t,.key ⟨(),true⟩⟩
+def release (t : Nat) : Timed Nat (Hold.Input Unit) := ⟨t,.key ⟨(),false⟩⟩
+
+#guard (controls.replay [press 1,release 3,press 4,⟨8,.tick⟩,release 11]).any fun out =>
+  out.state.2 == 3 &&
+  out.signals == [(3,"preview"),(7,"scroll"),(9,"scroll"),(11,"scroll")]
+#guard (controls.replay [press 4,release 7]).any fun out => out.signals == [(7,"scroll")]
+#guard (controls.replay [press 4,⟨10,.cancel⟩,release 11]).any fun out => out.signals.isEmpty
+```
+
+Supply a `Hold` per physical control. For multiple players, use a pair of player and button IDs as the key. The delay and optional repeat period must be positive. Omit the period for a single hold. Send `.key` with a `KeyChange` on press and release. Use `.tick` to process deadlines while keys remain down. Replaying a recording stops at its final timestamp.
+
+- A release before the deadline emits a tap. At the deadline the hold wins. A release on a repeat tick includes that repeat.
+- Repeated down messages preserve the original start. A release without a matching press has no effect on that button.
+- Timestamps may coincide. Earlier inputs at the same time run first. A backward timestamp rejects the step.
+- Each key change processes scheduled events first, in time order. Tied deadlines follow press order. A tap at that tick follows the scheduled events.
+- Use `.cancel` on focus loss to clear all held keys and discard pending gestures. Earlier outputs remain in the recording. To deliver events through the cancellation time, send a tick first.
+
+`Hold.mem_between` characterizes the deadlines in each update. `Hold.due_ordered` proves chronological order and `Hold.due_append` proves that splitting the interval between key changes preserves the entire output sequence. Cancellation deliberately discards any events since the last update.
+
+`System.pipe` passes the first system's signals to the second system as inputs. If either system rejects a step, the combined step fails. `System.pipe_replay` proves equivalence with running both recordings in succession. Use `buttons.replay` separately to inspect the gestures when a menu rejects one.
+
+### Fit hold delays and repeat periods
+
+A menu should preview an item on a three-tick press and start scrolling on a four-tick press. Each `Hold.Trial` describes one press from rest through release. Count the first hold and each repeat, including events due at release. A tap counts as zero. Both count bounds are inclusive. Omit `maximum` to allow any count at or above `minimum`.
+
+```lean
+import Gamelib.Interaction.HoldTuning
+open Gamelib
+
+def initial (_ : String) : Hold := {delay := 2,period := some ⟨2,by decide⟩}
+def quick : Hold.Trial String String :=
+  {id := "preview",key := "down",duration := 3,minimum := 0,maximum := some 0}
+def long : Hold.Trial String String :=
+  {id := "scroll",key := "down",duration := 4,minimum := 1}
+
+#guard (Hold.tune initial .delay [quick,long]).toOption.any fun config =>
+  (config "down").delay == 4 && config "up" == initial "up"
+
+def three : Hold.Trial String String :=
+  {id := "three steps",key := "down",duration := 9,minimum := 3,maximum := some 3}
+
+#guard (Hold.tune initial .period [three]).toOption.any fun config =>
+  (config "down").period.map Subtype.val == some 3 &&
+    Hold.observed config "down" 20 9 == some 3
+
+#guard match Hold.tune initial .delay [quick,{long with duration := 3}] with
+  | .ok _ => false
+  | .error (key,a,b) => key == "down" && a.output == "preview" && b.output == "scroll"
+```
+
+Each call starts from `initial`. The delay example keeps the period fixed. The period example keeps the two-tick delay and schedules events at ticks 22, 25 and 28 for a press starting at 20. Tuning the period preserves disabled repeats. A request for multiple events on such a key fails.
+
+`Hold.tune` chooses the closest valid setting for each key. On failure it returns the key and two incompatible constraints. A single impossible trial may appear twice. `Trial.limit` calculates each range directly from the deadlines without generating the events. `Hold.tune_spec` connects a successful fit to `Hold.system` replay at any start time. For overlapping presses or cancellation, replay the full timeline separately.
+
+### Fit a shared delay and period together
+
+Two menu buttons should behave alike. A press lasting three ticks should tap. At four ticks the first hold must fire. The first repeat must wait until tick seven. Starting from a delay and period of two ticks, changing either setting alone cannot meet all four requirements with one shared rule.
+
+```lean
+import Gamelib.Interaction.HoldTuning
+open Gamelib
+
+def trials : List (Hold.Trial String String) :=
+  [⟨"tap","up",3,0,some 0⟩,⟨"hold","up",4,1,some 1⟩,
+   ⟨"wait","down",6,1,some 1⟩,⟨"repeat","down",7,2,some 2⟩]
+
+#guard Hold.tuneRepeating trials 2 2 == some (Hold.repeating 4 3)
+#guard (Hold.schedule trials).periods.accepts 3
+#guard ((Hold.schedule trials).delays 3).accepts 4
+#guard Hold.tuneRepeating (trials ++ [⟨"late","down",7,1,some 1⟩]) 2 2 == none
+```
+
+`Hold.tuneRepeating` returns one repeating rule shared by every key in the list. It chooses the feasible period closest to the requested period, then the closest delay for that period. Use separate calls for groups that need different settings. Use `Hold.tune` to preserve disabled repeats.
+
+### Constrain a repeating event by its deadlines
+
+Use `Cadence.Schedule` for any sequence with a positive initial delay and a fixed positive period. Event zero occurs at the delay. Event `i` occurs at `delay + i * period`. Each bound specifies an ID, an event index and a tick. Here the first pulse must occur after tick 2 and by tick 4. The third must occur by tick 10.
+
+```lean
+import Gamelib.Time.Cadence
+open Gamelib
+
+def pulses : Cadence.Schedule String where
+  after := [⟨"intro",0,2⟩]
+  byTick := [⟨"start",0,4⟩,⟨"finish",2,10⟩]
+
+#guard pulses.fit 4 5 == some (4,3)
+#guard !pulses.periods.accepts 4
+#guard (pulses.delays 3).accepts 3
+```
+
+`Schedule.periods_iff` proves that a period belongs to the computed range exactly when some delay satisfies every bound. `Schedule.delays_iff` gives the corresponding guarantee for a fixed period. The calculation pairs each lower bound, including the positive delay requirement, with each upper bound. It needs no search horizon.
+
+If no pair of settings works, use `Band.conflict pulses.periodLimits` to identify incompatible ranges. Each row carries a lower and an upper bound ID. A missing lower ID denotes the positive delay requirement. The two rows can involve up to four bounds.
+
+### Wait for a second tap
+
+A single tap selects an item. A double tap opens it without first selecting it. Give the item button three ticks to receive a second tap. Let the back button respond immediately.
+
+```lean
+import Gamelib.Interaction.DoubleTap
+open Gamelib
+
+def controls := DoubleTap.system (fun (_ : String) => {delay := 5})
+  (fun k => if k == "item" then some 3 else none)
+
+def tap (t : Nat) (k : String) : Timeline Nat (Hold.Input String) :=
+  [⟨t,.key ⟨k,true⟩⟩,⟨t,.key ⟨k,false⟩⟩]
+
+def gestures (xs : Timeline Nat (Hold.Input String)) :=
+  (controls.replay xs).map fun out =>
+    out.signals.map fun e => (e.atTime,e.event)
+
+#guard gestures (tap 1 "item" ++ tap 4 "item") == some [(4,"item",.double)]
+#guard gestures (tap 1 "item" ++ tap 2 "back" ++ [⟨9,.tick⟩]) ==
+  some [(2,"back",.single),(5,"item",.single)]
+#guard gestures (tap 1 "item" ++ [⟨4,.cancel⟩]) == some []
+```
+
+`DoubleTap.system` takes the same raw input as `Hold.system`. The first argument sets each key's hold and repeat timing. The second sets the inclusive gap between **release** times for two short presses on the same key. Use `none` for immediate singles or `some 0` to pair only releases on the same tick. Holds and repeats pass through without consuming a pending tap.
+
+After a first release at tick `t` with gap `n`, the single becomes due at `t + n + 1`. A second tap before that deadline consumes both taps and emits one double. A third starts a new pair. Send a tick through the final deadline to flush pending singles. Until then, the second component of the state lists pending deadlines and keys in first-release order.
+
+A late update delivers singles at their original deadlines. Tied singles follow first-release order and precede other gestures due at the same time in that update. Cancellation clears pending singles and held keys, including events due since the last update. A backward timestamp rejects the step.
+
+`DoubleTap.replay_count` proves the tap count for any accepted recording without cancellation. Count one per pending or emitted single and two per double to recover the number of taps recognized by `Hold.system`.
+
+### Buffer an action until it becomes available
+
+A player presses jump two ticks before landing. The action can wait for two ticks. At the landing tick the game accepts it, starts the next jump and emits the execution time.
+
+```lean
+import Gamelib.Interaction.Buffer
+open Gamelib
+
+def movement : System Nat (Timed Nat String) Nat where
+  initial := 10
+  step landing input :=
+    if input.event == "jump" && landing ≤ input.atTime then
+      some ⟨input.atTime + 5,[input.atTime]⟩
+    else none
+
+def controls := InputBuffer.system movement (fun _ => 2) 1
+
+#guard (controls.replay [⟨8,.submit "jump"⟩,⟨10,.tick⟩]).any fun out =>
+  out.state.game == 15 && out.state.pending.isEmpty &&
+    out.signals.map (·.outcome) == [.executed [10]]
+#guard (controls.replay [⟨8,.submit "jump"⟩,⟨11,.tick⟩]).any fun out =>
+  out.state.game == 10 && out.signals.map (·.outcome) == [.expired]
+```
+
+The game receives the time of each attempt. Returning `none` leaves the action blocked. Supply an inclusive lifetime per action and a maximum number of waiting requests. Each `.submit` or `.tick` does three things in order.
+
+1. Report requests past their deadlines as `.expired`. The deadline is the submission time plus the action's lifetime.
+2. Try requests in arrival order, including the new submission. Execute the first one the game accepts. Older blocked requests stay in the queue.
+3. Keep the oldest remaining requests up to capacity. Report the excess as `.overflow`. Capacity zero still allows immediate execution.
+
+Each input allows at most one execution. Equal timestamps follow input order. A backward timestamp rejects the step. Send ticks when the game should retry blocked actions. Skipping directly from tick 8 to tick 11 in the example misses the opportunity at tick 10. Use `.cancel` on a context change to report all pending requests as `.cancelled` without attempting them.
+
+Each report contains the original timed request, the decision time and the outcome. `InputBuffer.select_spec` proves that all requests skipped before the chosen action were blocked. `dispatch_timing` checks the capacity and deadlines. `replay_correct` accounts for all request occurrences, including duplicates, across reports and the final queue. It also proves that replaying `out.signals.filterMap InputBuffer.Report.action?` reproduces the game state and the events in `out.signals.flatMap InputBuffer.Report.signals`.
+
+### Tune a buffer without changing a replay
+
+A jump request waits from tick 0 through tick 2. At tick 4 the game reports that the request expired. The recording establishes a minimum lifetime of 2 and an exclusive upper bound of 4. A second request overflowed at tick 1, so capacity must stay at one.
+
+```lean
+import Gamelib.Interaction.BufferTuning
+open Gamelib
+
+def movement : System Unit (Timed Nat String) Unit where
+  initial := ()
+  step _ input := if input.atTime ≥ 4 then some ⟨(),[]⟩ else none
+
+def sample : Timeline Nat (InputBuffer.Input String) :=
+  [⟨0,.submit "jump"⟩,⟨1,.submit "dash"⟩,⟨2,.tick⟩,⟨4,.tick⟩]
+
+#guard (InputBuffer.profile movement (fun _ => 2) 1 sample).any fun b =>
+  let jump := b.forAction "jump"
+  let dash := b.forAction "dash"
+  jump.first == 2 && jump.stop == some 4 && jump.closest? 8 == some 3 &&
+  dash.first == 0 && dash.stop.isNone &&
+  b.capacity.first == 1 && b.capacity.stop == some 2 &&
+  b.accepts (fun a => if a == "jump" then 3 else 0) 1
+
+def baseline := InputBuffer.profile movement (fun _ => 2) 1 sample
+def dashWait := InputBuffer.profile movement (fun _ => 2) 1
+  [⟨0,.submit "dash"⟩,⟨2,.tick⟩]
+def lateJump := InputBuffer.profile movement (fun _ => 4) 1 sample
+
+#guard baseline.any fun b => dashWait.any fun d =>
+  let target := fun a => if a == "jump" then 8 else 0
+  match InputBuffer.Bounds.tune [("base",b),("dash",d)] target 4 with
+  | .ok (times,size) => times "jump" == 3 && times "dash" == 2 && size == 1
+  | _ => false
+
+#guard baseline.any fun b => lateJump.any fun j =>
+  match InputBuffer.Bounds.tune [("base",b),("late",j)] (fun _ => 2) 1 with
+  | .error (.lifetime "jump",a,c) =>
+    a.output == "late" && a.first == 4 && c.output == "base" && c.stop == some 4
+  | _ => false
+```
+
+`profile` processes the reference inputs once. It returns `none` for a backward timestamp. For valid recordings, `Bounds.accepts` checks a candidate lifetime function and capacity together. Use `forAction` to inspect one action. An action that never appeared has the full range. A cancellation clears pending requests without testing their age.
+
+`profile_spec` characterizes equality of the entire `recordFrom` trace. It includes the queue, game state and reports after every input. Two settings can reach the same final game state while producing different intermediate queues. `profile_replay` proves that accepted settings also preserve the final replay result. These guarantees apply to the supplied recording.
+
+Use `Bounds.combine` to intersect profiles for several recordings. For each range, `first` is inclusive and `stop` is exclusive. Check a proposed configuration with `accepts` because profiles from different settings can conflict. If any configuration works, `Bounds.minimum` proves that the smallest capacity and all smallest lifetimes work together.
+
+### Resolve conflicts between buffer recordings
+
+Pass labeled profiles to `InputBuffer.Bounds.tune` with the current lifetime function and capacity. In the [buffer example](#tune-a-buffer-without-changing-a-replay), the base recording permits a jump lifetime of 2 or 3 ticks. The dash recording requires at least 2 ticks for a dash. Starting at 8 and 0 respectively gives 3 and 2. Capacity drops from 4 to 1 to preserve the overflow.
+
+The late jump recording requires at least 4 ticks, while the base recording requires fewer than 4. The error contains the affected setting and both incompatible ranges. Read each range's `output` for the recording label. Use distinct labels to tell the sources apart. A capacity conflict returns `.capacity` in place of `.lifetime action`.
+
+`Bounds.tune_spec` proves that a successful result satisfies every supplied profile and minimizes the absolute change to each setting independently. Unconstrained actions keep their current lifetimes. A conflict rules out every configuration. For other independent natural-number settings, `Band.fit` takes a list of key and range pairs and a function giving the current value for each key.
+
 ### Rebind controls across contexts
 
 A game can share a button between jump and menu confirmation because the two actions run in different contexts. Pause needs one button that works in both. Give each required control a `Keymap.Slot` with its contexts, action and allowed keys. For a second binding to the same action, add another slot.

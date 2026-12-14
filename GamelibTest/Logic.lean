@@ -59,4 +59,29 @@ private def bracket (stop : Nat) : List (Band Bool) :=
 #guard Band.partitioned [⟨"empty",9,some 9,0⟩,⟨"all",0,none,1⟩]
 #guard (Band.audit [⟨"empty",9,some 9,0⟩,⟨"all",0,none,1⟩]).unused == ["empty"]
 
+private def base : Band Bool := ⟨"base",2,none,true⟩
+private def constraints : List (Band Nat) := [⟨"a",3,none,0⟩,⟨"b",1,some 4,1⟩]
+#guard (base.common constraints).any fun b =>
+  b.label == "base" && b.output && b.first == 3 && b.stop == some 4
+#guard (base.common (bracket 1000000)).isNone
+#guard (Band.conflict constraints).isNone
+#guard (Band.conflict ([] : List (Band Nat))).isNone
+#guard (Band.conflict (bracket 1000000)).any fun (a,b) => a.label == "high" && b.label == "low"
+#guard (Band.conflict [⟨"empty",7,some 7,()⟩]).isSome
+
+private def bounded : Band Unit := ⟨"bounded",2,some 7,()⟩
+#guard bounded.closest? 0 == some 2
+#guard bounded.closest? 5 == some 5
+#guard bounded.closest? 7 == some 6
+#guard (Band.closest? {bounded with first := 7} 8).isNone
+#guard (Band.closest? {bounded with first := 0, stop := some 0} 0).isNone
+#guard base.closest? 1000000000 == some 1000000000
+
+#guard match Band.fit [(0,bounded),(1,{bounded with first := 3,stop := none})] (fun _ => 9) with
+  | .ok f => f 0 == 6 && f 1 == 9 && f 2 == 9
+  | _ => false
+#guard match Band.fit [(0,bounded),(0,{bounded with first := 7,stop := none})] id with
+  | .error (k,x,y) => k == 0 && x.first == 7 && y.stop == some 7
+  | _ => false
+
 end GamelibTest.Bands

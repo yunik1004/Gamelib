@@ -79,6 +79,188 @@ def repeated (before : Bool × Bool) (_ : Unit)
 
 ## Concurrent sounds
 
+### Give sound and effects a shared period
+
+A flash must start by tick 1 and fire a third time by tick 9. A chime starts at tick 3 and must wait until after tick 6 to sound again. These deadlines force a four-tick period. The two tracks keep their own start times.
+
+```lean
+import Gamelib.Time.Tracks
+open Gamelib Gamelib.Cadence
+
+def cues : Tracks String String where
+  keys := ["flash","chime"]
+  schedule
+    | "flash" => {byTick := [⟨"start",0,1⟩,⟨"third",2,9⟩]}
+    | _ => {after := [⟨"ready",0,2⟩,⟨"second",1,6⟩],byTick := [⟨"start",0,3⟩]}
+
+#guard (cues.fit (fun _ => 1) 8).any fun timing =>
+  let events := timing.events cues.keys ⟨3,11,by decide⟩
+  timing.period == 4 && events.map (fun e => (e.atTime,e.event)) ==
+    [(3,"chime",0),(5,"flash",1),(7,"chime",1),(9,"flash",2)]
+
+def late : Tracks String String :=
+  {cues with schedule := fun k =>
+    if k == "chime" then {after := [⟨"second",1,7⟩],byTick := [⟨"start",0,3⟩]}
+    else cues.schedule k}
+
+#guard late.conflict == some ("chime","flash")
+```
+
+`Tracks.fit` chooses the feasible period nearest the requested value, then the nearest first tick for each listed key. Each [schedule](Controls.md#constrain-a-repeating-event-by-its-deadlines) uses a positive first tick. Use the same unit across tracks. A shared period keeps the time difference between corresponding events constant. It allows clips to overlap. Check their durations separately when channels are limited.
+
+`Timing.events` returns the track and its zero-based occurrence index in chronological order. It includes tick 3 and excludes tick 11. Indices count from the start of the track, even for a window late in playback. The first appearance of each key determines tie order. Duplicate keys produce no extra events.
+
+In `late`, the chime needs a period of at least five ticks, while the flash allows at most four. `Tracks.conflict` identifies two incompatible tracks. A track that cannot satisfy its own deadlines can appear twice.
+
+### Count channels for repeating clips across a window
+
+A bell starts at tick 1 and repeats every four ticks. Each ring lasts six ticks. At tick 6 the first two rings are still playing. Counting starts inside the playback window would miss both.
+
+```lean
+import Gamelib.Time.TrackBookings
+open Gamelib Gamelib.Cadence
+
+def timing : Timing String := ⟨4,fun k => if k == "bell" then 1 else 3,by decide⟩
+def keys := ["bell","flash","tap"]
+def bus (k : String) := if k == "flash" then "visual" else "audio"
+def duration (k : String) := if k == "bell" then 6 else 2
+def clips := timing.bookings keys bus duration ⟨6,10,by decide⟩
+
+#guard timing.demand keys bus duration "audio" 6 == 2
+#guard Capacity.activeAt "audio" clips 6 == [("bell",0),("bell",1)]
+#guard Capacity.activeAt "audio" clips 7 == [("bell",1),("tap",1)]
+#guard (Booking.channels "audio" clips).length == 2
+#guard (Booking.channels "visual" clips).length == 1
+```
+
+`Timing.bookings` clips each occurrence to the window, including the start tick and excluding the stop tick. The task keeps its track key and original occurrence index. A zero duration produces no booking. A clip ending at the window start leaves the channel free. For a fixed channel assignment across several windows, pack their combined interval once. Separate calls can assign the same occurrence to different channels.
+
+Use `Timing.demand` for a single tick. It counts concurrent occurrences directly from the first tick, period and duration of each distinct track. It skips elapsed cycles even when a long clip overlaps many later starts. `Timing.channels_iff` proves that the minimum channel count fits a budget exactly when demand stays within budget throughout the window. This assumes one interchangeable channel per active occurrence on the selected bus.
+
+### Size a bus for indefinite playback
+
+A bell rings every four ticks, starting at tick 1. Each ring lasts ten ticks. A two-channel bus handles the first two rings. At tick 9 the third ring starts before the first one ends.
+
+```lean
+import Gamelib.Time.TrackPeak
+open Gamelib Gamelib.Cadence
+
+def loopTiming : Timing String := ⟨4,fun _ => 1,by decide⟩
+def bus (_ : String) := "effects"
+def duration (_ : String) := 10
+
+#guard loopTiming.peakDemand ["bell"] bus duration "effects" == 3
+#guard loopTiming.firstDemand ["bell"] bus duration "effects" 3 == some 9
+#guard loopTiming.firstDemand ["bell"] bus duration "effects" 4 == none
+```
+
+`peakDemand` gives the minimum number of interchangeable channels that suffices for every finite playback window. `peakDemand_le_iff` proves this for all windows, including those that begin during a clip. The tracks share a positive period, have fixed durations and keep repeating. Each active occurrence uses one channel on its bus.
+
+Pass the budget plus one to `firstDemand` to find the first overload. It returns `none` if the demand never reaches that threshold. Passing zero returns tick zero, even on an empty bus. `peakTick` gives one witness to the peak. Pass the result of `peakDemand` to `firstDemand` for the earliest such tick.
+
+Demand can increase only at a clip start. At a fixed position within each period, demand never decreases across successive cycles. Once the first clip of each track has ended, the count at that position repeats. The peak calculation checks the distinct start positions and tick zero. The earliest-hit search uses binary search over cycle numbers at each position. Neither operation enumerates all ticks or builds a list of overlapping clips.
+
+### Combine tracks with different periods
+
+A bell rings every four ticks starting at tick 1. A tap sounds every six ticks starting at tick 3. Both clips last one tick. Each needs one channel, and the first overlap occurs at tick 9.
+
+```lean
+import Gamelib.Time.TrackPeak
+open Gamelib Gamelib.Cadence
+
+def rhythm (key : String) : Cycle :=
+  if key == "bell" then ⟨1,4,by decide⟩ else ⟨3,6,by decide⟩
+def keys := ["bell","tap"]
+def bus (_ : String) := "effects"
+def duration (_ : String) := 1
+def mix := Mix.onBus keys rhythm bus duration "effects"
+
+#guard mix.period == 12 && mix.startCount == 5
+#guard mix.peakDemand == 2
+#guard mix.firstDemand 2 == some 9
+#guard mix.firstDemand 3 == none
+
+def clips := Cadence.bookings rhythm keys bus duration ⟨8,11,by decide⟩
+#guard Capacity.activeAt "effects" clips 9 == [("bell",2),("tap",1)]
+```
+
+`Mix.onBus` counts each key once and drops other buses and zero-duration clips. It computes the least common multiple of the remaining periods. `Mix.peakDemand_le_iff` proves that a channel budget covers the peak exactly when it covers every finite playback window.
+
+Check `mix.startCount` before searching a long common period. It counts starts before merging simultaneous events. Here three bell starts and two tap starts give five. The phase search checks at most `startCount + 2` candidate ticks for the peak. For a single tick, `mix.demand t` counts active clips directly. For a short interval, `Cadence.bookings` skips earlier clips that have already ended.
+
+### Find the first simultaneous start
+
+Use `Cycle.intersect` for two repeating events or `Cycle.common` for a list. The result is a cycle whose first tick is the earliest simultaneous start and whose period is the least common multiple. The first two cycles below meet at tick 9 and every 12 ticks after that. Adding a third cycle shifts the first coincidence to tick 45.
+
+```lean
+import Gamelib.Time.CycleIntersection
+open Gamelib
+
+def bell : Cycle := ⟨1,4,by decide⟩
+def tap : Cycle := ⟨3,6,by decide⟩
+
+#guard (bell.intersect tap).any fun c => c.first == 9 && c.period == 12
+#guard (Cycle.common [bell,tap,⟨0,5,by decide⟩]).any fun c =>
+  c.first == 45 && c.period == 60
+#guard (Cycle.common [bell,tap,⟨0,2,by decide⟩]).isNone
+```
+
+Two cycles can meet when the difference between their first ticks is divisible by the greatest common divisor of the periods. The calculation uses the extended Euclidean algorithm and respects both first ticks. `Cycle.common_spec` proves that the result covers exactly the ticks shared by every input. An empty list allows every tick starting at zero.
+
+`Mix.upperBound` sums the individual track peaks. Each track reaches its peak once enough copies overlap, then reaches it again at every subsequent start. When these starts coincide, `Mix.peakDemand` uses the combined peak directly. `Mix.peakTick` can return this coincidence as its witness. For clips lasting several ticks, the combined peak can occur between starts. If the starts never coincide, the clips can still share a peak while playing.
+
+`Mix.firstDemand` handles the first active clip and thresholds above the upper bound directly. If all clips last one tick, reaching the upper bound requires a simultaneous start. That query also avoids phase enumeration. For other thresholds, the search compares the cost of checking partial overlaps with the number of starts in a common period.
+
+### Find the first overlap of recurring windows
+
+A light stays on for two ticks every four ticks, starting at tick 0. A chime lasts two ticks every six ticks, starting at tick 1. Their start times never coincide. Both are active at tick 1.
+
+```lean
+import Gamelib.Time.TrackPeak
+open Gamelib Gamelib.Cadence
+
+def light : Cycle.Pulse := ⟨⟨0,4,by decide⟩,2⟩
+def chime : Cycle.Pulse := ⟨⟨1,6,by decide⟩,2⟩
+#guard (light.cycle.intersect chime.cycle).isNone
+#guard Cycle.Pulse.firstCommon [light,chime] == some 1
+
+def clips (key : Bool) := if key then light else chime
+def mix := Mix.onBus [true,false] (fun k => (clips k).cycle)
+  (fun _ => ()) (fun k => (clips k).width) ()
+
+#guard mix.alignedStarts.isNone
+#guard mix.firstDemand mix.upperBound == some 1
+```
+
+Each pulse covers its start and excludes its end. A zero width never activates. A width at least as long as the period keeps the pulse active from its first tick onward. An empty list accepts tick zero. `Pulse.firstCommon_spec` proves that the reported tick is the first overlap and that `none` rules out any overlap.
+
+For a clip lasting ten ticks on a four-tick cycle, three copies overlap for two ticks after the third start and after each later start. `Cycle.peakPulse` describes those two-tick windows. `Mix.peakPulses_iff` proves that all tracks reach their individual peaks together exactly when the combined demand reaches `Mix.upperBound`.
+
+`Cycle.Pulse.combinations` multiplies the number of active offsets per pulse, counting uninterrupted coverage as one offset. The product can grow quickly. For the upper bound, `Mix.firstDemand` uses the window calculation when the product is at most `mix.startCount`. Otherwise it searches the start phases. If no common peak exists, the next step checks which tracks can peak together.
+
+### Size a bus when only some tracks can peak together
+
+Two clips start on opposite tick parities and repeat every six and ten ticks. Each lasts three periods plus one tick. Once playback builds up, each track keeps three copies active. The fourth copy lasts one tick on each start. Those extra copies can never coincide, so seven channels suffice.
+
+```lean
+import Gamelib.Time.TrackPeak
+open Gamelib Gamelib.Cadence
+
+def rhythm (k : Bool) : Cycle :=
+  if k then ⟨0,6,by decide⟩ else ⟨1,10,by decide⟩
+def mix := Mix.onBus [true,false] rhythm (fun _ => ())
+  (fun k => 3 * (rhythm k).period + 1) ()
+
+#guard mix.upperBound == 8 && mix.peakDemand == 7
+#guard mix.firstDemand 7 == some 24
+#guard mix.firstDemand 8 == none
+#guard mix.overlapCount == 4 && mix.startCount == 8
+```
+
+`Mix.overlapCount` bounds the number of combinations to check when any subset of tracks can peak. Each track contributes one choice for its baseline plus one for each possible peak offset. The count can grow exponentially with the number of tracks. When it exceeds `startCount`, the fallback uses start phases instead. Both methods include the buildup before the first clip ends.
+
+For recurring UI or effect windows, `Cycle.Pulse.concurrent` counts how many windows are active at a tick. It counts each window once, even when its own repetitions overlap. `Cycle.Pulse.overlaps` returns cycles paired with guaranteed counts. At each tick the largest count among the cycles firing then equals the actual count, as proved by `overlaps_spec`. Different pairs can describe the same tick, so adding their counts would overstate demand.
+
 ### Limit overlapping sounds and effects
 
 Three sounds play on a bus with two voices. At tick 4 the bus needs an extra voice. Two sounds end at tick 5.

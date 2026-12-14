@@ -1,3 +1,4 @@
+import Gamelib.Presentation.CaptionSync
 import Gamelib.Presentation.CaptionLocale
 import Gamelib.Presentation.CaptionPanel
 
@@ -51,6 +52,33 @@ private def size := Caption.Panel.sharedWidth panel track
 private def slow (l : String) := {panel l with ticks := String.length}
 #guard match Caption.Panel.sharedWidth slow track ["en","fr"] 100 with
   | .blocked xs => xs.map Prod.fst == ["en","fr"]
+  | _ => false
+
+private def sync := Caption.synchronize labels.prepare values panel
+
+#guard match sync [] rows 0 0 0 with | .empty => true | _ => false
+#guard match sync ["en"] [] 0 0 0 with | .sized 0 [("en",[])] => true | _ => false
+#guard match sync ["en","fr"] rows 0 0 4 with | .infeasible => true | _ => false
+#guard match sync ["fr","en","fr"] rows 0 0 5 with
+  | .sized 5 tracks => tracks.map (fun (l,rs) => (l,rs.map Caption.content)) ==
+      [("fr",["!Ada","Allez","!June"]),("en",["Ada","Go","June"]),("fr",["!Ada","Allez","!June"])]
+  | _ => false
+
+#guard match Caption.synchronize labels.prepare (fun _ _ _ => none) panel
+    ["es","en"] rows 0 0 0 with
+  | .errors issues => issues.map (fun (l,r,e) => (l,r.booking,e)) ==
+      [("es",8,.unbound true),("es",3,.missing),("es",9,.unbound true),
+       ("en",8,.unbound true),("en",9,.unbound true)]
+  | _ => false
+
+private def timed := Caption.synchronize labels.prepare
+  (fun _ r _ => some (if r.slot.stop == 3 then "Ada" else "changed"))
+  slow ["en","fr"] (rows.take 1) 0
+
+#guard match timed 0 20 with | .infeasible => true | _ => false
+#guard match timed 1 2 with
+  | .sized 2 [("en",[a]),("fr",[b])] =>
+    a.slot.stop == 4 && b.slot.stop == 4 && a.content == "Ada" && b.content == "!Ada"
   | _ => false
 
 end GamelibTest.CaptionLocale

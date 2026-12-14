@@ -92,10 +92,52 @@ private def compareCounts (code mask : Nat) :=
       r.actual == n && r.shortage == 1-n && r.excess == n-1 && r.misses == reasons &&
       r.hits.length == positions
   correct .path positions && correct .asset ids &&
+    parts.mountCountBy accept (fun _ => 0) q == positions &&
+    parts.mountCountBy accept (fun _ => 0) {q with unit := .asset} == min 1 positions &&
+    parts.mountCountBy accept id {q with unit := .asset} == ids &&
     parts.mountCount accept q == positions &&
     parts.mountCount accept {q with unit := .asset} == ids &&
     (parts.auditQuotas accept [q]).isEmpty == (positions == 1)
 
 #guard (List.range 64).all fun code => (List.range 8).all (compareCounts code)
+
+private def group : MountGroup Nat Nat Nat :=
+  ⟨{single with paths := [⟨1,[1]⟩,⟨1,[2]⟩],rules := [2]},
+   [⟨[],[2],some [1]⟩,⟨[1],[3],some []⟩]⟩
+
+#guard dag.auditGroups same [group] == []
+#guard dag.auditGroups same [{group with each := []}] == []
+#guard loop.auditGroups same [group] == [.invalid (.cycle [2,3,2])]
+#guard invalid.auditGroups same [] == invalid.issues.map MountGroupIssue.invalid
+#guard dag.auditGroups same [group,{group with quota := shared}] ==
+  [.detail 1 ⟨1,[1,1]⟩ 3 [] (.rejected 3 2),.detail 1 ⟨1,[1,1]⟩ 3 [1] (.missingSlot 3 1),
+   .detail 1 ⟨1,[2]⟩ 3 [] (.rejected 3 2),.detail 1 ⟨1,[2]⟩ 3 [1] (.missingSlot 3 1)]
+#guard dag.auditGroups same [{group with quota := single,each := [⟨[1],[],none⟩]}] ==
+  [.count 0 2 [(⟨1,[1,1]⟩,3),(⟨1,[2]⟩,3)],
+   .detail 0 ⟨1,[1,1]⟩ 3 [1] (.missingSlot 3 1),.detail 0 ⟨1,[2]⟩ 3 [1] (.missingSlot 3 1)]
+#guard dag.auditGroups same [{group with each := [⟨[],[],some []⟩]}] ==
+  [.detail 0 ⟨1,[1]⟩ 2 [] (.unexpected 2 1 3)]
+#guard dag.auditGroups same [{group with quota := {single with rules := [9]}}] == [.count 0 0 []]
+
+-- Compare relative checks with full paths over every assignment to three slots.
+private def compareDetails (code mask : Nat) :=
+  let slots := [0,1,2]
+  let choice := fun (s : Nat) => code / 4^s % 4
+  let children := (slots.filter fun s => choice s != 0).map fun s => Mount.mk s (choice s)
+  let parts : Assembly Nat Nat Nat :=
+    [node 0 children,node 1 [⟨0,4⟩],node 2 [⟨0,5⟩],node 3 [],node 4 [],node 5 []]
+  let accept := fun (rule : Nat) (a : Asset Nat Nat) =>
+    if rule == 0 then mask.testBit (a.id-1) else a.id == rule
+  let paths := slots.map fun s => MountPath.mk 0 [s]
+  let quota := {single with paths := paths ++ paths, rules := [0], count := ⟨0,3,by decide⟩}
+  let specs : List (MountSpec Nat Nat Nat) :=
+    (slots.filter fun s => choice s != 0 && mask.testBit (choice s-1)).map
+      fun s => ⟨0,[s,0],[4],some []⟩
+  let errors := parts.auditGroups accept [⟨quota,[⟨[0],[4],some []⟩]⟩]
+  (errors.map fun e => match e with
+    | .detail _ a _ path failure => MountIssue.atPath a.root (a.path ++ path) failure
+    | _ => .invalid (.duplicate 0)) == parts.audit accept specs
+
+#guard (List.range 64).all fun code => (List.range 8).all (compareDetails code)
 
 end GamelibTest.Presentation

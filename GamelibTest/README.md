@@ -12,6 +12,11 @@ lake build GamelibTest.Navigation
 
 | Coverage | Test module |
 |---|---|
+| Shared periods and track conflicts across 2,401 plans, 3,456 playback windows, 1,568 channel allocations with overlapping clips, peak and first demand thresholds on 980 shared-period and 2,304 mixed-period schedules, 4,096 cycle intersections, 6,125 recurring window pairs, 384 partial overlap schedules, duplicate keys, ties and late playback | [Cadence](Cadence.lean) |
+| Axis calibration across 7,200 samples, 19,200 radial checks, 103,424 direction checks, margin ranges, conflicting recordings, ties, switches and repeat timing, 6,561 direction sequences, release order, duplicate keys, cancellation, held repeats and double taps | [Analog](Analog.lean) |
+| Action deadlines, overflow, cancellation, duplicate requests, blocked actions and 3,750 buffer comparisons across capacities and retry times, 20,736 comparisons of tuning ranges against per-input snapshots and 576 pairs of labeled profiles checked against replay | [Buffer](Buffer.lean) |
+| Single and double taps, pending deadlines, overlapping keys, hold ordering, cancellation and 3,072 four-tap sequences with and without extra ticks | [DoubleTap](DoubleTap.lean) |
+| Tap and hold boundaries, simultaneous keys, duplicate edges, cancellation, late updates, menu rejection, 1,225 deadline pairs checked by exhaustive search, 26,880 timing constraints checked against replay and 2,400 comparisons between per-tick and batched input | [Hold](Hold.lean) |
 | All 32,768 line acceptance patterns on five tokens, 6,144 width comparisons and shared box limits | [Wrapping](Wrapping.lean) |
 | Translation coverage on 81 tables, reordered slots, empty samples, substitution and display limits | [Localization](Localization.lean) |
 | Shared tools, setup recipes, 1,024 production audits, 4,096 crafting goals, 16,384 grant budgets and 49,152 budget and step limit combinations, and 64 price tables checked across seven deadlines | [Production](Production.lean) |
@@ -25,9 +30,9 @@ lake build GamelibTest.Navigation
 | Shared roles, self-comparisons, missing choices, unresolved colors and 1,728 themes with per-color prices, weighted repairs, edit counts and conflict diagnoses checked by enumeration | [Palette](Palette.lean) |
 | Controller replay, nested dialogs, caller restoration, blocked moves, lost focus and required keys | [Focus](Focus.lean) |
 | Missing roots and parents, optional branches, a 24-endpoint chain and 48 independent paths under a slot limit | [HierarchyPaths](HierarchyPaths.lean) |
-| Nested asset instances, changed source data, incorrect links, 48 optional paths under compatibility limits, three-way color conflicts, layout ties and fallback, 672 nested selections and rebuilds with shared budgets, counts and final checks, 128 subsets of a binary tree, a reversed chain of depth 32 100 weighted rebuilds and 512 replacement versus removal comparisons | [Hierarchy](Hierarchy.lean) |
+| Nested asset instances, mixed group, count and budget conflicts across 32 label sets in both orders, 729 comparisons of assembly repairs against all shade pairs, 972 rebuilds ranked by preference penalty then edit cost, shared catalog IDs and per-instance details, 1,896 comparisons of early and final group checks including different paths to the same instance, changed source data, incorrect links, 48 optional paths under compatibility limits, three-way color conflicts, layout ties and fallback, 672 nested selections and rebuilds with shared budgets, counts and final checks, 128 subsets of a binary tree, a reversed chain of depth 32, 100 weighted rebuilds and 512 replacement versus removal comparisons | [Hierarchy](Hierarchy.lean) |
 | Fixed fees, block boundaries and 2,000 comparisons with per-unit tier prices | [Charge](Charge.lean) |
-| Linear and nonlinear budget repairs across 729 combinations of fixed, flexible and omitted limits, budget conflicts across 320 combinations of labels and required counts, simultaneous limits, combined slot prices, shared resource costs, per-unit penalties and ties across 2,048 cases, minimum penalty across 729 combinations of required, optional and omitted counts, count conflicts across 64 rule sets, 2,048 quota searches with and without pruning against ordered triples, forced counts and resource keys across 64 slots, weighted rule repair across 8,192 cases, conflicts across 64 request sets in both slot orders, catalog feasibility, directed relations, viable IDs, conflicts, least-cost choices and mounted paths across all 512 three-slot eligibility masks | [Selection](Selection.lean) |
+| Linear and nonlinear budget repairs across 729 combinations of fixed, flexible and omitted limits, budget conflicts across 320 combinations of labels and required counts, simultaneous limits, combined slot prices, shared resource costs, per-unit penalties and ties across 2,048 cases, minimum penalty across 729 combinations of required, optional and omitted counts, count conflicts across 64 rule sets, 2,048 quota searches with and without pruning against ordered triples, forced counts and distinct resource bounds across 64 slots, weighted rule repair across 8,192 cases, conflicts across 64 request sets in both slot orders, catalog feasibility, directed relations, viable IDs, conflicts, least-cost choices and mounted paths across all 512 three-slot eligibility masks | [Selection](Selection.lean) |
 | Link counts, checked mounts, shared parts, slot restrictions, visual rules and ordered comparisons across paths | [Relations](Relations.lean) |
 | Composed requirements, empty history samples and coverage proofs | [Specification](Specification.lean) |
 | Fixed and maximum-scale point and region searches against all origins in 12,800 cases each, partially hidden controls and all 512 unit-blocker arrangements on a three-by-three grid | [Clearance](Clearance.lean) |
@@ -41,9 +46,9 @@ lake build GamelibTest.Navigation
 | Priority selection across scenes, impossible minimums, zero frequency and 400 combinations of requirements and frequencies in both scene orders | [VoicePlan](VoicePlan.lean) |
 | Simultaneous starts, repeated clips, playback durations, first loss, peak demand, 4,096 reverse-ordered bookings, 6,912 tick-by-tick checks, 6,912 weighted priority comparisons and 13,824 minimum playback scenarios | [Voices](Voices.lean) |
 | Gain thresholds, interrupted speech, 2,160 timing comparisons and 1,120 joint playback and caption searches | [CaptionGain](CaptionGain.lean) |
-| Generated caption timing, reading deficits, panel collisions, 2,560 single-window comparisons, 720 joint timing searches, 288 shared width searches and 180 synchronized timing searches across locales | [CaptionTiming](CaptionTiming.lean) |
+| Generated caption timing, reading deficits, panel collisions, 400-row prefixes, overlapping reading windows across locales, billion-tick timing ranges, unsorted cues, 2,560 single-window comparisons, 720 joint timing searches, 288 shared width searches and 180 synchronized timing searches across locales | [CaptionTiming](CaptionTiming.lean) |
 | Caption gaps, early and lingering rows, rejected requests, repeated clips and 20,250 window coverage checks and 4,096 reverse-ordered captions | [Captions](Captions.lean) |
-| Localized caption timing, missing messages, unbound slots, font metrics and shared panel width | [CaptionLocale](CaptionLocale.lean) |
+| Localized caption timing, missing messages, unbound slots, font metrics, shared panel width and synchronized translated tracks | [CaptionLocale](CaptionLocale.lean) |
 | Reading times, illegal line breaks, simultaneous captions and 250 panel width comparisons | [CaptionPanel](CaptionPanel.lean) |
 | Optimal selections, lower budgets and exact ties across 9,072 exhaustive comparisons | [Allocation](Allocation.lean) |
 | Chronological playback, adjacent clips and exhaustive subsets on 1,296 schedules | [Playback](Playback.lean) |
@@ -62,6 +67,7 @@ lake build GamelibTest.Navigation
 | Competing outcomes on 343 chains, deadline probabilities, conditional times, traps and periodic chains | [Markov](Markov.lean) |
 | Softlocks, rejection reasons and diversity with repeated signatures | [Generation](Generation.lean) |
 | Selective pause, loop wraparound, resume and fade timing | [Clocks](Clocks.lean) |
+| First rejection diagnostics for 7,056 period and capacity pairs, 128 cost comparisons, 6,400 capacity checks against first rejections, period limits for 480 input combinations, divergent rejections, 7,200 comparisons per mode with reference timers and 100,000-request traces | [Recharge](Recharge.lean) |
 | Equal timestamps, key repeats, early and late presses, held keys and single use | [Consumption](Consumption.lean) |
 | Box separation, translating capsules, grazing contact and damping tolerances | [Contact](Contact.lean) |
 | Rotated pieces, duplicate cells, illegal placements and incomplete boards | [Cover](Cover.lean) |
@@ -79,13 +85,13 @@ lake build GamelibTest.Navigation
 | First success and exhaustion, deadlines, guarantees and expected attempts against all ticket tuples in 625 schedules, 18,750 inclusive and strict threshold checks, 1,875 priced schedules with free and unaffordable attempts, and exact thresholds at attempt 1,000 | [FirstHit](FirstHit.lean) |
 | Empty hands, overdraws, duplicate cards, 255 decks checked by positional masks, a 50-card hand from 100 cards and 19,530 replay checks | [Deck](Deck.lean) |
 | Units, stable key grouping, Pareto ties, rounding, weights, history, reserves, ramps, growth and 4,290 threshold searches | [Core](Core.lean) |
-| Natural-number ranges, duplicate row names, decision priority and specification validity | [Logic](Logic.lean) |
+| Natural-number range intersections, closest values by key, conflicting pairs, duplicate row names, decision priority and specification validity | [Logic](Logic.lean) |
 | Retries, repeated costs, participant order, batch failures and the first contract violation | [Contracts](Contracts.lean) |
 | Asset channels, clip and loop boundaries, text limits, cue conflicts, rolling quotas and cooldowns | [Feedback](Feedback.lean) |
 | Time boundaries, overlapping widgets, disabled controls, repeated warnings, missing hints and event order | [Interaction](Interaction.lean) |
 | Grid spacing, 3D boxes and attachment points | [Space](Space.lean) |
 | Collision area, waypoints and direction at rest | [Motion](Motion.lean) |
-| Shared parts, cycles, 512 quota cases with counts and rejection reasons by path and asset ID, and cue order at equal timestamps | [Presentation](Presentation.lean) |
+| Shared parts, cycles, 512 quota cases, 512 comparisons of relative and full mount paths, and cue order at equal timestamps | [Presentation](Presentation.lean) |
 | Image and mesh measurements, skeletons and keyframes | [Inspection](Inspection.lean) |
 | Search limits, shortest distances, shadowed transitions and stranded states | [Navigation](Navigation.lean) |
 | Progress ranks, missing states and allocation constraints | [Progress](Progress.lean) |

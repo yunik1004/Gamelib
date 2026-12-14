@@ -401,6 +401,27 @@ private def uses (i : Nat) := if i < 2 then [0,0] else [0,1,i]
 #guard Assignment.minimizeWith (fun _ _ : Nat => true) [] []
   (.shared uses id) == some ([],0)
 
+private def exactKeys (n : Nat) := Assignment.Limit.distinct uses ⟨n,n,Nat.le_refl n⟩
+
+#guard (exactKeys 0).measure.score [] == 0
+#guard (exactKeys 1).measure.score [0,1] == 0
+#guard (exactKeys 3).measure.bound [2] [[2,3]] == 0
+#guard (exactKeys 2).measure.bound [2] [[2,3]] == 1
+#guard (exactKeys 4).measure.bound [2] [[0,1]] == 1
+#guard (Assignment.minimizeWithin (fun _ _ : Nat => true) [[2,3],[2,3]] []
+  [exactKeys 4] (.additive id)) == some ([2,3],5)
+#guard (Assignment.minimizeWithin (fun _ _ : Nat => true) (List.replicate 64 [0,1]) []
+  [exactKeys 2] (.additive id)).isNone
+#guard (Assignment.minimizeWithin (fun _ _ : Nat => true) (List.replicate 64 [2,3]) []
+  [exactKeys 1] (.additive id)).isNone
+
+-- Every row offers two different keys but can contribute only one of them.
+#guard (Assignment.minimizeWithin (fun _ _ : Nat => true)
+  ((List.range 64).map fun i => [2*i,2*i+1]) []
+  [.distinct (fun i => [i]) ⟨65,65,by decide⟩] (.additive id)).isNone
+#guard (exactKeys 4).measure.bound [] [[2,3]] == 1
+#guard (exactKeys 4).measure.bound [] [[2,3],[2,3]] == 0
+
 -- Without the resource forced by the last row, every earlier branch looks cheaper.
 #guard (Assignment.minimizeWith (fun _ _ : Nat => true)
   (List.replicate 63 [0,1] ++ [[2,3]]) []

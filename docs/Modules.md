@@ -22,6 +22,14 @@ For nested assets, `import Gamelib.Presentation.Hierarchy.Paths` loads path oper
 | Check properties of related objects | [`Graph`, `Rule.needs`, `violations`](../Gamelib/Logic/Basic.lean) |
 | Find inputs that match multiple rows | [`Decision.labels`, `Decision.audit`](Verification.md#1-find-overlapping-rules) |
 | Find a path that selects a row or explain why it never wins | [`Decision.branch`, `Decision.blocker`, `System.findTransition`](../Gamelib/Verification/Branch.lean) |
+| Size a pool of rechargeable uses | [`Recharge.State.run`, `Recharge.minimumCapacity`](Recharge.md#size-a-pool-of-rechargeable-uses) |
+| Recharge spent uses independently | [`Recharge.parallelFull`, `Recharge.Parallel.minimumCapacity`](Recharge.md#recharge-spent-uses-independently) |
+| Compare recharge policies | [`Recharge.parallel_of_serial`, `Recharge.parallel_minimum_le_serial`, `Recharge.parallel_wait_le_serial`](Recharge.md#compare-recharge-policies) |
+| Find the longest recharge period | [`Recharge.Mode.periodLimit`, `Recharge.PeriodLimit.allows`](Recharge.md#find-the-longest-recharge-period) |
+| Tune one period against several play patterns | [`Recharge.tune`, `Band.common`, `Band.conflict`](Recharge.md#tune-one-period-against-several-play-patterns) |
+| Tune storage at a fixed recharge period | [`Recharge.tuneCapacity`, `Band.closest?`](Recharge.md#tune-storage-at-a-fixed-recharge-period) |
+| Diagnose a failed trial | [`Recharge.audit`, `Recharge.auditPool`](Recharge.md#diagnose-a-failed-trial) |
+| Tune period and storage together | [`Recharge.regions`, `Recharge.Adjustment.fit`](Recharge.md#tune-period-and-storage-together) |
 | Summarize a replay in chunks | [`System.foldSignals`, `System.endpoint`](Verification.md#summarize-a-long-replay) |
 | Keep the event summary before a rejected input or rule violation | [`System.monitorFold`, `System.monitorFoldFrom`](Verification.md#keep-the-total-before-a-failed-input) |
 | Search for a shortest accepted run that violates a rule | [`System.findBreach`](Verification.md#find-a-shortest-contract-violation) |
@@ -98,6 +106,11 @@ For nested assets, `import Gamelib.Presentation.Hierarchy.Paths` loads path oper
 |---|---|
 | Check mounted assets, palettes and allowed slots | [`Assembly.audit`, `VisualRule`](Assets.md#check-a-character-and-its-mounted-assets) |
 | Count matching slots or distinct asset IDs across alternatives | [`MountQuota`, `Assembly.auditQuotas`, `Assembly.explainQuota`](Assets.md#require-a-matching-asset-in-either-hand) |
+| Check details under every matching mount | [`MountGroup`, `Assembly.auditGroups`](Assets.md#check-details-under-every-matching-mount) |
+| Break preference ties across layouts | [`AssetPlan.repairLayouts`, `AssetPlan.repairRebuild`](Assets.md#break-preference-ties-across-layouts) |
+| Minimize penalties for unmet assembly rules | [`AssetPlan.repairTree`, `TreeRules.accepts`, `Hierarchy.bindings`](Assets.md#minimize-penalties-for-unmet-assembly-rules) |
+| Isolate conflicting assembly rules | [`AssetPlan.TreeRules`, `AssetPlan.diagnoseTree`](Assets.md#isolate-conflicting-assembly-rules) |
+| Select catalog parts with relative mount rules | [`AssetPlan.minimizeGroupedTree`, `AssetPlan.screenLayout`, `AssetPlan.groupLimits`, `Hierarchy.acceptsGroups`, `Hierarchy.auditSourceGroups`](Assets.md#select-catalog-parts-with-relative-mount-rules) |
 | Compare IDs and visual properties across mounted parts | [`Assembly.auditPairs`, `MountPair.allPairs`](Assets.md#compare-mounted-assets) |
 | Skip layouts the catalog cannot fill | [`AssetPlan.canAssign`, `AssetPlan.feasibleLayouts`](Assets.md#skip-layouts-the-catalog-cannot-fill) |
 | Limit paths during generation | [`AssetPlan.pathLayoutsWithin`, `AssetPlan.pathLayoutsWhere`](Assets.md#limit-paths-during-generation) |
@@ -113,7 +126,7 @@ For nested assets, `import Gamelib.Presentation.Hierarchy.Paths` loads path oper
 | Isolate conflicting budgets | [`Assignment.diagnoseLimits`, `AssetPlan.diagnoseLimits`](Assets.md#isolate-conflicting-budgets) |
 | Keep several budgets while minimizing delay | [`Assignment.Limit`, `Assignment.minimizeWithin`, `AssetPlan.minimizeWithin`](Assets.md#keep-several-budgets-while-minimizing-delay) |
 | Minimize peak memory across loading windows | [`Assignment.Objective.peakShared`, `Capacity.peakBy`, `Capacity.peakTimeBy`](Assets.md#minimize-peak-memory-across-loading-windows) |
-| Charge once for shared resources | [`Assignment.Objective.shared`, `Assignment.sharedKeys`, `Assignment.forcedKeys`](Assets.md#charge-once-for-shared-resources) |
+| Limit or price distinct resources | [`Assignment.Limit.distinct`, `Assignment.Objective.shared`, `Assignment.sharedKeys`, `Assignment.forcedKeys`](Assets.md#charge-once-for-shared-resources) |
 | Combine mounting costs and quotas | [`AssetPlan.minimizeWith`, `Assignment.minimizeWith`, `Assignment.Objective`](Assets.md#combine-mounting-costs-and-quotas) |
 | Price each missing or extra unit | [`AssetPlan.balanceCounts`, `Assignment.CountCost`, `Assignment.balanceCounts`](Assets.md#select-assets-under-a-shared-quota) |
 | Minimize the cost of missed quotas | [`AssetPlan.repairCounts`, `Assignment.repairCounts`](Assets.md#select-assets-under-a-shared-quota) |
@@ -129,6 +142,18 @@ For nested assets, `import Gamelib.Presentation.Hierarchy.Paths` loads path oper
 
 | Task | API |
 |---|---|
+| Turn analog readings into button presses | [`Analog.Axis.read`, `Analog.Gate.active`, `Analog.system`](Controls.md#turn-analog-readings-into-button-presses) |
+| Read a stick with a circular dead zone | [`Analog.Stick.read`, `Stick.heading`, `Stick.level`](Controls.md#read-a-stick-with-a-circular-dead-zone) |
+| Keep a menu direction near a sector boundary | [`Analog.Stick.system`, `Stick.next`, `Stick.next_zero`](Controls.md#keep-a-menu-direction-near-a-sector-boundary) |
+| Fit a direction margin to recorded inputs | [`Stick.limits`, `Stick.tune`, `Stick.closest`](Controls.md#fit-a-direction-margin-to-recorded-inputs) |
+| Distinguish a tap from a held button | [`Hold.system`, `Hold.between`, `System.pipe`](Controls.md#distinguish-a-tap-from-a-held-button) |
+| Fit hold delays and repeat periods | [`Hold.Trial.limit`, `Hold.tune`, `Hold.observed`](Controls.md#fit-hold-delays-and-repeat-periods) |
+| Fit a shared delay and period together | [`Hold.tuneRepeating`, `Hold.schedule`](Controls.md#fit-a-shared-delay-and-period-together) |
+| Constrain a repeating event by its deadlines | [`Cadence.Schedule.fit`, `Schedule.periods`, `Schedule.delays`](Controls.md#constrain-a-repeating-event-by-its-deadlines) |
+| Wait for a second tap | [`DoubleTap.system`, `DoubleTap.replay_count`](Controls.md#wait-for-a-second-tap) |
+| Buffer an action until it becomes available | [`InputBuffer.system`, `InputBuffer.replay_correct`](Controls.md#buffer-an-action-until-it-becomes-available) |
+| Tune a buffer without changing a replay | [`InputBuffer.profile`, `InputBuffer.Bounds.combine`](Controls.md#tune-a-buffer-without-changing-a-replay) |
+| Resolve conflicts between buffer recordings | [`InputBuffer.Bounds.tune`, `Band.fit`](Controls.md#resolve-conflicts-between-buffer-recordings) |
 | Rebind keys across contexts with minimum changes | [`Keymap.rebind`, `Keymap.missing`](Controls.md#rebind-controls-across-contexts) |
 | Minimize distinct physical controls | [`Keymap.compact`, `Keymap.compact_covers`](Controls.md#reduce-the-number-of-physical-controls) |
 | Migrate a recorded replay between input layouts | [`Binding.remap`, `Binding.controller`](Controls.md#replay-the-same-actions-after-rebinding) |
@@ -169,6 +194,7 @@ For nested assets, `import Gamelib.Presentation.Hierarchy.Paths` loads path oper
 | Find missing or lingering captions after voice stealing | [`Caption.audit`, `Window.coveredUntil`](Text.md#check-captions-against-audible-playback) |
 | Fit overlapping captions within a shared line limit | [`Caption.Panel.minimumWidth`, `Caption.Panel.crowded`](Text.md#size-a-panel-for-overlapping-captions) |
 | Synchronize caption times across languages | [`Caption.Panel.retimeTogether`, `Caption.Panel.minimumTogether`](Text.md#synchronize-caption-times-across-languages) |
+| Check substitutions and synchronize translated tracks | [`Caption.synchronize`](Text.md#check-substitutions-and-synchronize-translated-tracks) |
 | Adjust timing independently for each locale | [`Caption.Panel.sharedRetime`, `Caption.Panel.minimumRetimedWidth`](Text.md#adjust-timing-independently-for-each-locale) |
 | Size a caption panel across locales and identify failures | [`Caption.translate`, `Caption.Panel.sharedWidth`](Text.md#share-a-caption-panel-across-locales) |
 
@@ -176,6 +202,13 @@ For nested assets, `import Gamelib.Presentation.Hierarchy.Paths` loads path oper
 
 | Task | API |
 |---|---|
+| Give sound and effects a shared period | [`Cadence.Tracks.fit`, `Tracks.conflict`, `Timing.events`](Audio.md#give-sound-and-effects-a-shared-period) |
+| Count channels for repeating clips across a window | [`Cadence.Timing.bookings`, `Timing.demand`, `Timing.channels_iff`](Audio.md#count-channels-for-repeating-clips-across-a-window) |
+| Size a bus for indefinite playback | [`Cadence.Timing.peakDemand`, `Timing.firstDemand`, `Timing.peakDemand_le_iff`](Audio.md#size-a-bus-for-indefinite-playback) |
+| Combine tracks with different periods | [`Cadence.Mix.onBus`, `Mix.startCount`, `Mix.firstDemand`](Audio.md#combine-tracks-with-different-periods) |
+| Find the first simultaneous start | [`Cycle.intersect`, `Cycle.common`, `Cadence.Mix.alignedStarts`](Audio.md#find-the-first-simultaneous-start) |
+| Find the first overlap of recurring windows | [`Cycle.Pulse.firstCommon`, `Cycle.peakPulse`, `Cadence.Mix.peakPulses`](Audio.md#find-the-first-overlap-of-recurring-windows) |
+| Size a bus when only some tracks can peak together | [`Cadence.Mix.overlapCount`, `Cycle.Pulse.overlaps`](Audio.md#size-a-bus-when-only-some-tracks-can-peak-together) |
 | Size an audio bus and identify overlapping clips | [`Capacity.peak`, `Capacity.overloadWindows`](Audio.md#limit-overlapping-sounds-and-effects) |
 | Size a voice pool and identify the first dropped clip | [`VoicePool.required`, `VoicePool.firstLoss`, `VoicePool.prepare`, `VoicePool.frames`](Audio.md#simulate-voice-stealing-on-an-audio-bus) |
 | Require playback above a gain threshold | [`VoicePool.gainMinimum`, `VoicePool.gainDurations`](Audio.md#require-playback-above-a-gain-threshold) |
@@ -220,7 +253,7 @@ For nested assets, `import Gamelib.Presentation.Hierarchy.Paths` loads path oper
 | Core | [History](../Gamelib/Core/History.lean) | First-value retention, recovery candidates, sequence numbers, threshold crossings and percentiles |
 | Core | [Grouping](../Gamelib/Core/Grouping.lean) | Ordered key lookup with input order and duplicates preserved within each group |
 | Logic | [Unlock](../Gamelib/Logic/Unlock.lean) | Permanent prerequisites, blocked producers and unreachable facts |
-| Logic | [Bands](../Gamelib/Logic/Bands.lean) | Natural-number decision tables with a proof of exact coverage |
+| Logic | [Bands](../Gamelib/Logic/Bands.lean) | Natural-number ranges, nearest settings by key, conflicting pairs and exact decision table coverage |
 | Logic | [Basic](../Gamelib/Logic/Basic.lean) | Property rules, source and target counts, and checks on every linked node |
 | Logic | [Specification](../Gamelib/Logic/Specification.lean) | Composable specifications, reachability goals, invariants and sampled or exhaustive histories |
 | Logic | [Decision](../Gamelib/Logic/Decision.lean) | Ordered decision tables with checks for gaps, overlaps and unused rows |
@@ -235,7 +268,12 @@ For nested assets, `import Gamelib.Presentation.Hierarchy.Paths` loads path oper
 | Space | [Traffic](../Gamelib/Space/Traffic.lean) | Linear obstacle motion, collision times and shortest safe routes |
 | Time | [Capacity](../Gamelib/Time/Capacity.lean) | Load profiles, peak demand, overload windows and priority admission per resource pool |
 | Time | [Allocation](../Gamelib/Time/Allocation.lean) | Optimal task selection and reusable cost and value tradeoffs |
+| Time | [ParallelRecharge](../Gamelib/Time/ParallelRecharge.lean) | Independent recharge timers, earliest reuse and peak outstanding uses |
 | Time | [Playback](../Gamelib/Time/Playback.lean) | Maximum-value schedules for fixed windows on one resource |
+| Time | [Recharge](../Gamelib/Time/Recharge.lean) | Serial recharge, exact wait times, rejected requests and minimum capacity |
+| Time | [RechargePeriod](../Gamelib/Time/RechargePeriod.lean) | Exact range of feasible serial and parallel periods for a fixed capacity |
+| Time | [RechargeRegions](../Gamelib/Time/RechargeRegions.lean) | Joint feasibility and least-cost changes to period and capacity |
+| Time | [RechargeTuning](../Gamelib/Time/RechargeTuning.lean) | Shared periods and capacities for required successes, rejections and first failures |
 | Time | [Channels](../Gamelib/Time/Channels.lean) | Minimum channel assignments for all fixed bookings in a pool |
 | Time | [Routing](../Gamelib/Time/Routing.lean) | Eligible channels, fixed pins, conflicts and minimum-cost routing |
 | Time | [Fade](../Gamelib/Time/Fade.lean) | Linear gain ramps, matched crossfades and surviving voice levels |
@@ -246,12 +284,26 @@ For nested assets, `import Gamelib.Presentation.Hierarchy.Paths` loads path oper
 | Time | [Voices](../Gamelib/Time/Voices.lean) | Priority admission, interruption, playback durations and snapshots on a shared bus |
 | Time | [Segments](../Gamelib/Time/Segments.lean) | Local booking windows, exit rules and global indices across segments |
 | Time | [Schedule](../Gamelib/Time/Schedule.lean) | Half-open windows, periods, scheduling conflicts, rolling quotas, cooldowns and continuous durations |
+| Time | [TrackPeak](../Gamelib/Time/TrackPeak.lean) | Peak channel demand and first overload for tracks with shared or independent periods |
+| Time | [TrackBookings](../Gamelib/Time/TrackBookings.lean) | Clip recurring playback to a window and count simultaneous occurrences per bus |
+| Time | [Tracks](../Gamelib/Time/Tracks.lean) | Shared periods, independent first ticks, track conflicts and timed events in a window |
+| Time | [Pulse](../Gamelib/Time/Pulse.lean) | First common active tick and simultaneous counts for recurring half-open windows |
+| Time | [CycleIntersection](../Gamelib/Time/CycleIntersection.lean) | First simultaneous start and recurrence of multiple cycles |
+| Time | [Cadence](../Gamelib/Time/Cadence.lean) | Exact delay and period ranges for indexed event deadlines |
 | Physics | [Drag](../Gamelib/Physics/Drag.lean) | Rational bounds and tolerance checks for exponential damping |
 | Physics | [Contact](../Gamelib/Physics/Contact.lean) | 2D box normals, overlap depth and axial separation |
 | Physics | [Capsule](../Gamelib/Physics/Capsule.lean) | Closest-axis direction and continuous contact for translating 3D capsules |
 | Physics | [Sweep](../Gamelib/Physics/Sweep.lean) | Quarter turns, continuous box overlap, indexed queries and reachable positions |
 | Physics | [Motion](../Gamelib/Physics/Motion.lean) | Box overlap on integer coordinates and axis-aligned movement between waypoints |
 | Interaction | [Focus](../Gamelib/Interaction/Focus.lean) | Controller replay, modal focus scopes, required keys and focus restoration |
+| Interaction | [Analog](../Gamelib/Interaction/Analog.lean) | Axis calibration, dead zones, hysteresis and button changes from device samples |
+| Interaction | [Stick](../Gamelib/Interaction/Stick.lean) | Radial calibration and exclusive direction selection for two-axis controls |
+| Interaction | [StickTuning](../Gamelib/Interaction/StickTuning.lean) | Exact direction margins, nearest valid settings and conflicting transitions |
+| Interaction | [BufferTuning](../Gamelib/Interaction/BufferTuning.lean) | Lifetime and capacity ranges, nearest settings and conflicting recordings |
+| Interaction | [Buffer](../Gamelib/Interaction/Buffer.lean) | Bounded action queues, inclusive deadlines, cancellation and replay of executed actions |
+| Interaction | [DoubleTap](../Gamelib/Interaction/DoubleTap.lean) | Pair short releases by key, defer singles and preserve hold events |
+| Interaction | [Hold](../Gamelib/Interaction/Hold.lean) | Timed taps, holds, repeat schedules and cancellation across simultaneous keys |
+| Interaction | [HoldTuning](../Gamelib/Interaction/HoldTuning.lean) | Per-key timing ranges, shared repeating rules and conflicting press requirements |
 | Interaction | [Consumption](../Gamelib/Interaction/Consumption.lean) | Fresh presses, exclusive input ownership and quiet intervals |
 | Interaction | [Labels](../Gamelib/Interaction/Labels.lean) | Localized control names, rendering failures and shortest paths to ambiguous labels |
 | Interaction | [Pointer](../Gamelib/Interaction/Pointer.lean) | Viewport scans, rectangular regions, replay preservation and shortest paths to failed action probes |
@@ -275,6 +327,7 @@ For nested assets, `import Gamelib.Presentation.Hierarchy.Paths` loads path oper
 | Presentation | [CaptionLocale](../Gamelib/Presentation/CaptionLocale.lean) | Translation with per-occurrence substitutions and preserved timing |
 | Presentation | [CaptionPanel](../Gamelib/Presentation/CaptionPanel.lean) | Minimum panel width, line breaks, overlapping rows and per-caption reading time |
 | Presentation | [CaptionSchedule](../Gamelib/Presentation/CaptionSchedule.lean) | Joint timing, reading time and panel line limits |
+| Presentation | [CaptionSync](../Gamelib/Presentation/CaptionSync.lean) | Translation errors by occurrence and minimum width for a common schedule |
 | Presentation | [CaptionTiming](../Gamelib/Presentation/CaptionTiming.lean) | Reading windows, minimum deficits and automatic timing from playback |
 | Presentation | [Captions](../Gamelib/Presentation/Captions.lean) | Caption timing against audible intervals with lead and linger allowances |
 | Presentation | [Feedback](../Gamelib/Presentation/Feedback.lean) | Asset channels, closed cue recordings, counts and delays, audio loops, animation pulses and display budgets |
@@ -282,7 +335,10 @@ For nested assets, `import Gamelib.Presentation.Hierarchy.Paths` loads path oper
 | Presentation | [Hierarchy](../Gamelib/Presentation/Hierarchy.lean) | All hierarchy and asset selection submodules |
 | Presentation | [Hierarchy.Paths](../Gamelib/Presentation/Hierarchy/Paths.lean) | Missing parents, path completion and optional branches under limits |
 | Presentation | [Hierarchy.Basic](../Gamelib/Presentation/Hierarchy/Basic.lean) | Instance assembly, catalog feasibility and audits |
+| Presentation | [Hierarchy.Diagnosis](../Gamelib/Presentation/Hierarchy/Diagnosis.lean) | Diagnose conflicts and minimize penalties across labeled groups, counts and budgets |
+| Presentation | [Hierarchy.Groups](../Gamelib/Presentation/Hierarchy/Groups.lean) | Screen relative mount rules and minimize tree cost under group constraints |
 | Presentation | [Hierarchy.Optimization](../Gamelib/Presentation/Hierarchy/Optimization.lean) | Minimum cost across layouts under count and resource limits |
+| Presentation | [Hierarchy.Repair](../Gamelib/Presentation/Hierarchy/Repair.lean) | Minimize preference penalties across layouts before pricing edits or other costs |
 | Presentation | [Hierarchy.Rebuild](../Gamelib/Presentation/Hierarchy/Rebuild.lean) | Minimum cost of changing an existing assembly |
 | Presentation | [Selection](../Gamelib/Presentation/Selection.lean) | All asset selection submodules |
 | Presentation | [Selection.Basic](../Gamelib/Presentation/Selection/Basic.lean) | Catalog eligibility, directed slot rules, viable IDs and direct attachments |
@@ -296,7 +352,7 @@ For nested assets, `import Gamelib.Presentation.Hierarchy.Paths` loads path oper
 | Simulation | [Reaction](../Gamelib/Simulation/Reaction.lean) | Ordered event delivery, exclusive writes and bounded cascades |
 | Simulation | [Session](../Gamelib/Simulation/Session.lean) | Packet order invariance, rejected turns, replay and checkpoint recovery |
 | Simulation | [Policy](../Gamelib/Simulation/Policy.lean) | Finite-horizon optimization, clear rates and balance histories |
-| Simulation | [Dynamics](../Gamelib/Simulation/Dynamics.lean) | State transitions, replay, event summaries, final transition inspection and reachability |
+| Simulation | [Dynamics](../Gamelib/Simulation/Dynamics.lean) | State transitions, replay, system composition, event summaries, final transition inspection and reachability |
 | Simulation | [Workflow](../Gamelib/Simulation/Workflow.lean) | Route selection, retry limits and atomic batches of effects |
 | Simulation | [StockAttempt](../Gamelib/Simulation/StockAttempt.lean) | Success probabilities, minimum opening stock and grants with fixed refunds, final balances and ticket replay with outcome-specific payouts |
 | Simulation | [Exchange](../Gamelib/Simulation/Exchange.lean) | Sequential exchanges, minimum opening stock and participant submission checks |
@@ -316,7 +372,7 @@ For nested assets, `import Gamelib.Presentation.Hierarchy.Paths` loads path oper
 | Verification | [Assignment.Constraints](../Gamelib/Verification/Assignment/Constraints.lean) | Forced choices, distinct solutions, named restrictions and diagnosis |
 | Verification | [Assignment.Path](../Gamelib/Verification/Assignment/Path.lean) | Minimum-cost paths through rows with forbidden transitions |
 | Verification | [Assignment.Optimization](../Gamelib/Verification/Assignment/Optimization.lean) | Final predicates, count rules, cost objectives and hard limits |
-| Verification | [Assignment.Shared](../Gamelib/Verification/Assignment/Shared.lean) | Shared resource costs and keys forced by candidate rows |
+| Verification | [Assignment.Shared](../Gamelib/Verification/Assignment/Shared.lean) | Shared resource costs, distinct key limits and keys forced by candidate rows |
 | Verification | [Assignment.Limits](../Gamelib/Verification/Assignment/Limits.lean) | Budget conflicts and least-cost increases to flexible limits |
 | Verification | [Markov](../Gamelib/Verification/Markov.lean) | Competing outcomes, first-hit probabilities by deadline, hitting times and stationary distributions |
 | Verification | [Modal](../Gamelib/Verification/Modal.lean) | Focus paths, shortest nesting overflows and proofs of repeatable caller growth |

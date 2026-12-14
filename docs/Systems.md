@@ -192,6 +192,8 @@ For two releases, `first.thenUpgrade second` composes the loaders, translations 
 
 ## Prerequisites and progress
 
+See [Recharge](Recharge.md) for timed recovery of stored uses, tuning and replay diagnostics.
+
 ### Diagnose circular prerequisites
 
 ```lean

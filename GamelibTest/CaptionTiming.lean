@@ -167,4 +167,71 @@ example : ((List.range 3).all fun lead => (List.range 3).all fun linger =>
     (List.range 4).all fun lines => (List.range 5).all (compareSync lead linger lines)) = true := by
   native_decide
 
+private def narrow : Caption.Panel String Char where
+  tokens := String.toList
+  limit := 1
+  measure := List.length
+  ticks s := if s == "slow" then 4 else 2
+
+private def spaced (i : Nat) (s : String) : Caption String :=
+  ⟨i,s,⟨3*i+1,3*i+2,by omega⟩⟩
+
+-- Each of the first 400 rows has two choices. No choice fixes these suffixes.
+private def prefixRows := (List.range 400).map fun i => spaced i "a"
+#guard (narrow.retime 1 1 1 prefixRows).any fun r => r.length == 400
+#guard (narrow.retime 1 1 1 (prefixRows ++ [spaced 400 "ab"])).isNone
+#guard (narrow.retime 1 1 4 (prefixRows ++ [spaced 400 "slow"])).isNone
+#guard (narrow.retime 1 1 1 (prefixRows ++
+  [⟨400,"a",⟨0,1,by decide⟩⟩])).isNone
+
+-- A later row can force the first choice to use lead instead of linger.
+#guard (narrow.retime 1 1 1 [spaced 0 "a",⟨1,"a",⟨2,4,by decide⟩⟩]).any fun rs =>
+  rs.map (fun r => (r.slot.start,r.slot.stop)) == [(0,2),(2,4)]
+
+-- Only the second of 500,001 starts is needed. Stop exactly at the next cue.
+private def manyStarts : Caption.Panel String Char :=
+  {narrow with ticks := fun s => if s == "a" then 500001 else 1}
+
+private def placements (linger next : Nat) :=
+  (manyStarts.retime 500000 linger 1
+    [⟨0,"a",⟨500000,500001,by decide⟩⟩,⟨1,"b",⟨next,next+1,by omega⟩⟩]).map
+      fun rs => rs.map fun r => (r.slot.start,r.slot.stop)
+
+#guard placements 500000 1000000 == some [(499999,1000000),(1000000,1000001)]
+-- With two ticks of linger the scan begins at a nonzero lead.
+#guard placements 2 500002 == some [(1,500002),(500002,500003)]
+#guard placements 2 500001 == some [(0,500001),(500001,500002)]
+
+-- The second panel rules out every positive linger, even with unsorted input.
+private def billion : Caption.Panel String Char :=
+  {narrow with ticks := fun s => if s == "a" then 1000000001 else 1}
+private def widePanel := {billion with limit := 2}
+private def longRow : Caption String := ⟨0,"a",⟨1000000000,1000000001,by decide⟩⟩
+private def nextRow : Caption String := ⟨1,"b",⟨1000000001,1000000002,by decide⟩⟩
+private def starts (ps : List (Caption.Panel String Char)) (rs : List (Caption String)) :=
+  (Caption.Panel.retimeTogether 1000000000 1000000000 ps 1 rs).map fun out =>
+    out.map fun r => (r.booking,r.slot.start)
+
+#guard starts [widePanel,billion] [longRow,nextRow] == some [(0,0),(1,1000000001)]
+#guard starts [billion,widePanel] [nextRow,longRow] == some [(1,1000000001),(0,0)]
+#guard starts [widePanel] [longRow,nextRow] == some [(0,1000000000),(1,1000000001)]
+-- Two mandatory lines together leave no room for the current cue.
+#guard starts [widePanel] [longRow,nextRow,nextRow] ==
+  some [(0,0),(1,1000000001),(1,1000000001)]
+
+-- One language needs both timing margins for "b". Only the other language
+-- limits the panel to one line, so its "a" must move earlier.
+private def longSecond := {widePanel with ticks := fun s => if s == "b" then 2000000001 else 1}
+private def secondAt (t : Nat) : Caption String := ⟨1,"b",⟨t,t+1,by omega⟩⟩
+
+#guard starts [billion,longSecond] [longRow,secondAt 2000000001] ==
+  some [(0,0),(1,1000000001)]
+#guard starts [longSecond,billion] [longRow,secondAt 2000000002] ==
+  some [(0,1),(1,1000000002)]
+#guard starts [longSecond,billion] [secondAt 2000000001,longRow] ==
+  some [(1,1000000001),(0,0)]
+#guard starts [billion,longSecond] [longRow,secondAt 2000000000] == none
+#guard starts [widePanel,longSecond] [longRow,secondAt 2000000000] ==
+  some [(0,1000000000),(1,1000000000)]
+
 end GamelibTest.CaptionTiming
