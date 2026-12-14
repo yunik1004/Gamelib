@@ -1,3 +1,4 @@
+import Gamelib.Core.Threshold
 import Gamelib.Core.Scale
 import Gamelib.Core.History
 import Gamelib.Core.Structure
@@ -58,5 +59,13 @@ private def fade : Gamelib.Ramp := ⟨1,0,3/2,by decide +kernel⟩
 private def rewardsByRound : Gamelib.Growth Nat := ⟨[1,4],10,3⟩
 #guard (List.range 6).map rewardsByRound.value == [1,4,10,30,90,270]
 #guard (Gamelib.Growth.mk ([] : List Nat) 7 1).value 0 == 7
+
+#guard Threshold.find? (fun _ => false) 0 == none
+#guard Threshold.find? (fun _ => true) 0 == some 0
+#guard Threshold.find? (fun n => 10^30 ≤ n) (10^30) == some (10^30)
+#guard (List.range 65).all fun limit => (List.range 66).all fun target =>
+  let test := fun n => decide (target ≤ n)
+  Threshold.find? test limit == (List.range (limit+1)).find? test &&
+    (target > limit || Threshold.least test limit == target)
 
 end GamelibTest.Core

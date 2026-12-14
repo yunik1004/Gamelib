@@ -1,3 +1,4 @@
+import Gamelib.Verification.Reachability
 import Gamelib.Simulation.Exchange
 
 namespace Gamelib
@@ -251,5 +252,211 @@ theorem audit_unbounded {rules setup cycle : List (Exchange K)} {initial : Stock
   · have := Nat.mul_le_mul_left (cap+1) (show 1 ≤ gain k from positive)
     omega
 
+section Craft
+variable (goal : List (K × Nat))
+
+/-- Minimum opening stock for a fixed sequence that must leave the goal quantities intact. -/
+def requiredFor (steps : List (Exchange K)) : Stock K :=
+  required (steps ++ [⟨goal,[]⟩])
+
+theorem requiredFor_iff (initial : Stock K) (steps : List (Exchange K)) :
+    sufficient initial (requiredFor goal steps) ↔
+      ∃ out, run initial steps = some out ∧ sufficient out (amount goal) := by
+  unfold requiredFor
+  rw [← run_iff,run_append]
+  cases h : run initial steps with
+  | none => simp
+  | some out =>
+    rw [Option.bind_some,run_iff]
+    simp [sufficient,required,amount]
+
+private def pays (s : Stock K) (steps : List (Exchange K)) :=
+  (run s (steps ++ [⟨goal,[]⟩])).isSome
+
+private theorem pays_iff (s : Stock K) (steps : List (Exchange K)) :
+    pays goal s steps ↔ sufficient s (requiredFor goal steps) :=
+  run_iff ..
+
+private def cheaper (xs ys : List (Exchange K)) :=
+  pays goal (requiredFor goal ys) xs
+
+private theorem cheaper_iff (xs ys : List (Exchange K)) :
+    cheaper goal xs ys ↔ ∀ k, requiredFor goal xs k ≤ requiredFor goal ys k :=
+  pays_iff ..
+
+private theorem cheaper_refl (xs : List (Exchange K)) : cheaper goal xs xs :=
+  (cheaper_iff ..).mpr fun _ => Nat.le_refl _
+
+private theorem cheaper_trans {xs ys zs : List (Exchange K)}
+    (xy : cheaper goal xs ys) (yz : cheaper goal ys zs) : cheaper goal xs zs :=
+  (cheaper_iff ..).mpr fun k => Nat.le_trans ((cheaper_iff ..).mp xy k) ((cheaper_iff ..).mp yz k)
+
+private theorem cheaper_cons (e : Exchange K) {xs ys : List (Exchange K)}
+    (h : cheaper goal xs ys) : cheaper goal (e :: xs) (e :: ys) := by
+  apply (cheaper_iff ..).mpr
+  intro k
+  have le := (cheaper_iff ..).mp h k
+  simp only [requiredFor,List.cons_append,required] at le ⊢
+  omega
+
+private abbrev Plans (K : Type) := List (List (Exchange K))
+
+-- Keep one representative when different recipes need identical opening stocks.
+private def trim : Plans K → Plans K
+  | [] => []
+  | p :: ps =>
+    let tail := trim ps
+    if tail.any (cheaper goal · p) then tail
+    else p :: tail.filter (fun q => !cheaper goal p q)
+
+private def Represents (ps : Plans K) (p : List (Exchange K)) :=
+  ∃ q ∈ ps, cheaper goal q p
+
+private theorem trim_spec (ps : Plans K) :
+    trim goal ps ⊆ ps ∧ ∀ p ∈ ps, Represents goal (trim goal ps) p := by
+  induction ps with
+  | nil => simp [trim]
+  | cons p ps ih =>
+    obtain ⟨sub,cover⟩ := ih
+    rw [trim]
+    split
+    · rename_i hit
+      refine ⟨fun q h => List.mem_cons_of_mem _ (sub h),?_⟩
+      intro q m
+      rcases List.mem_cons.mp m with rfl | h
+      · exact List.any_eq_true.mp hit
+      · exact cover q h
+    · constructor
+      · intro q m
+        rcases List.mem_cons.mp m with rfl | h
+        · simp
+        · exact List.mem_cons_of_mem _ (sub (List.mem_filter.mp h).1)
+      · intro q m
+        rcases List.mem_cons.mp m with rfl | h
+        · exact ⟨_,by simp,cheaper_refl ..⟩
+        obtain ⟨r,mem,le⟩ := cover q h
+        by_cases yes : cheaper goal p r
+        · exact ⟨p,by simp,cheaper_trans goal yes le⟩
+        · exact ⟨r,List.mem_cons_of_mem _ (List.mem_filter.mpr ⟨mem,by simp [yes]⟩),le⟩
+
+variable (rules : List (Exchange K))
+
+private def expandPlans (ps : Plans K) : Plans K :=
+  [] :: rules.flatMap fun e => ps.map (e :: ·)
+
+private def Layer (depth : Nat) (ps : Plans K) :=
+  (∀ p ∈ ps, p ⊆ rules ∧ p.length ≤ depth) ∧
+  ∀ p, p ⊆ rules → p.length ≤ depth → Represents goal ps p
+
+private theorem extend_represents {ps : Plans K} {p : List (Exchange K)} {e : Exchange K}
+    (use : e ∈ rules) (ok : Represents goal ps p) :
+    Represents goal (expandPlans rules ps) (e :: p) := by
+  obtain ⟨q,mem,le⟩ := ok
+  exact ⟨e :: q,List.mem_cons_of_mem _ (List.mem_flatMap.mpr
+    ⟨e,use,List.mem_map.mpr ⟨q,mem,rfl⟩⟩),cheaper_cons goal e le⟩
+
+private theorem transfer_plan {ps qs : Plans K} {p : List (Exchange K)}
+    (sub : ∀ q ∈ ps, Represents goal qs q) (ok : Represents goal ps p) :
+    Represents goal qs p := by
+  obtain ⟨q,member,le⟩ := ok
+  obtain ⟨r,mem,lt⟩ := sub q member
+  exact ⟨r,mem,cheaper_trans goal lt le⟩
+
+private theorem next_layer {depth : Nat} {ps : Plans K} (h : Layer goal rules depth ps) :
+    Layer goal rules (depth+1) (trim goal (expandPlans rules ps)) := by
+  obtain ⟨sub,cover⟩ := trim_spec goal (expandPlans rules ps)
+  constructor
+  · intro p m
+    rcases List.mem_cons.mp (sub m) with rfl | add
+    · simp
+    obtain ⟨e,use,mem⟩ := List.mem_flatMap.mp add
+    obtain ⟨q,prior,rfl⟩ := List.mem_map.mp mem
+    obtain ⟨allowed,len⟩ := h.1 q prior
+    exact ⟨List.cons_subset.mpr ⟨use,allowed⟩,Nat.succ_le_succ len⟩
+  · intro p allowed len
+    apply transfer_plan goal cover
+    cases p with
+    | nil => exact ⟨[],by simp [expandPlans],cheaper_refl ..⟩
+    | cons e p =>
+      obtain ⟨use,rest⟩ := List.cons_subset.mp allowed
+      exact extend_represents goal rules use (h.2 p rest (Nat.le_of_succ_le_succ len))
+
+/-- Every recipe is available and the final inventory covers the whole goal. -/
+def Produces (rules : List (Exchange K)) (initial : Stock K) (goal : List (K × Nat))
+    (steps : List (Exchange K)) : Prop :=
+  steps ⊆ rules ∧ ∃ out, run initial steps = some out ∧ sufficient out (amount goal)
+
+private def planFrom (initial : Stock K) (ps : Plans K) (fuel : Nat) : RouteResult (Exchange K) :=
+  match ps.find? (pays goal initial) with
+  | some p => .found p
+  | none =>
+    let expanded := expandPlans rules ps
+    if expanded.all (fun p => ps.any (cheaper goal · p)) then .unreachable
+    else match fuel with
+      | 0 => .cutoff
+      | n+1 => planFrom initial (trim goal expanded) n
+
+private theorem planFrom_spec (initial : Stock K) (ps : Plans K) (depth fuel : Nat)
+    (layer : Layer goal rules depth ps)
+    (earlier : ∀ p, Produces rules initial goal p → depth ≤ p.length) :
+    RouteResult.Spec (Produces rules initial goal) (depth+fuel)
+      (planFrom goal rules initial ps fuel) := by
+  rw [planFrom]
+  split
+  · rename_i p hit
+    obtain ⟨legal,len⟩ := layer.1 p (List.mem_of_find?_eq_some hit)
+    exact ⟨⟨legal,(requiredFor_iff goal initial p).mp
+      ((pays_iff goal initial p).mp (List.find?_some hit))⟩,
+      by omega,fun q h => Nat.le_trans len (earlier q h)⟩
+  · rename_i miss
+    have exclude (p) (good : Produces rules initial goal p) (repr : Represents goal ps p) : False := by
+      obtain ⟨q,mem,le⟩ := repr
+      have fund := (requiredFor_iff goal initial p).mpr good.2
+      have ok := (pays_iff goal initial q).mpr
+        (fun k => Nat.le_trans ((cheaper_iff ..).mp le k) (fund k))
+      have no := List.find?_eq_none.mp miss q mem
+      simp [ok] at no
+    dsimp only
+    split
+    · rename_i stable
+      have transfer : ∀ q ∈ expandPlans rules ps, Represents goal ps q :=
+        fun q h => List.any_eq_true.mp (List.all_eq_true.mp stable q h)
+      have all : ∀ p, p ⊆ rules → Represents goal ps p := by
+        intro p
+        induction p with
+        | nil => exact fun _ => layer.2 [] (by simp) (Nat.zero_le _)
+        | cons e p ih =>
+          intro h
+          obtain ⟨use,rest⟩ := List.cons_subset.mp h
+          exact transfer_plan goal transfer (extend_represents goal rules use (ih rest))
+      exact fun p good => exclude p good (all p good.1)
+    · have farther (p) (good : Produces rules initial goal p) : depth < p.length :=
+        Nat.lt_of_not_ge fun short => exclude p good (layer.2 p good.1 short)
+      cases fuel with
+      | zero => exact farther
+      | succ n =>
+        rw [show depth+(n+1)=depth+1+n by omega]
+        exact planFrom_spec initial _ (depth+1) n (next_layer goal rules layer) farther
+termination_by fuel
+
+/-- Search backwards for a shortest sequence that leaves at least the requested quantities. -/
+def plan (rules : List (Exchange K)) (initial : Stock K) (goal : List (K × Nat))
+    (limit : Nat) : RouteResult (Exchange K) :=
+  planFrom goal rules initial [[]] limit
+
+theorem plan_spec (rules : List (Exchange K)) (initial : Stock K) (goal : List (K × Nat))
+    (limit : Nat) : RouteResult.Spec (Produces rules initial goal) limit
+      (plan rules initial goal limit) := by
+  have base : Layer goal rules 0 [[]] := by
+    constructor
+    · simp
+    · intro p _ len
+      have empty := List.eq_nil_of_length_eq_zero (Nat.eq_zero_of_le_zero len)
+      subst p
+      exact ⟨[],by simp,cheaper_refl ..⟩
+  simpa only [Nat.zero_add,plan] using
+    planFrom_spec goal rules initial [[]] 0 limit base (fun _ _ => Nat.zero_le _)
+
+end Craft
 end Exchange
 end Gamelib

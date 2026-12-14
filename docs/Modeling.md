@@ -124,6 +124,97 @@ Here `native_decide` trusts Lean's compiled evaluation for the concrete search r
 
 Behavior trees restart at the root each tick. A sequence stops on failure or a running action. A selector stops on success or a running action. Utility scores skip disabled choices and favor the first maximum. Check `shadowed` and `invalidActions` over the states you want to cover.
 
+## Find the maximum reachable value
+
+A meter starts at zero and holds up to five charges. An input either adds two charges or empties the meter. Two inputs reach four. Three reach five, and further inputs cannot exceed it.
+
+```lean
+import Gamelib.Verification.Reachability
+open Gamelib
+
+def meter : Gamelib.System Nat Bool Unit :=
+  ⟨0,fun s add => some ⟨if add then min 5 (s+2) else 0,[]⟩⟩
+
+#guard meter.peak [false,true] 2 id == .throughLimit 4 [true,true]
+#guard meter.peak [false,true] 3 id == .exact 5 [true,true,true]
+#guard meter.peak [false] 3 id == .exact 0 []
+
+example (s : Nat) (reachable : meter.Reachable s) : s ≤ 5 := by
+  have result : meter.peak [false,true] 3 id = .exact 5 [true,true,true] := by native_decide
+  exact meter.peak_le result (fun _ _ a _ _ => by cases a <;> simp) reachable
+```
+
+Supply actions, an inclusive input limit and a state measurement with a total order. The search includes the initial state. `System.peak_sound` proves that the returned path reaches the reported value with the fewest actions. If several shortest paths reach the maximum, any one can appear.
+
+An `.exact` result bounds all finite replays over the supplied actions. A `.throughLimit` result bounds replays up to the input limit. Treat `.invalidCertificate` as inconclusive. Use `System.peak_le` with an action coverage proof to extend an exact maximum to all reachable states. The example uses `native_decide` for the concrete computation.
+
+## Check for an escape from every reachable state
+
+A menu opens settings with `true` and returns home with `false`. Disabling the return action traps the player after a single input. The initial state already satisfies the goal, so checking only whether the player can reach home at least once would miss the bug.
+
+```lean
+import Gamelib.Verification.Recovery
+open Gamelib
+
+def menu (broken : Bool) : Gamelib.System Bool Bool Unit :=
+  ⟨false,fun shown openIt =>
+    if shown == openIt || (shown && broken) then none else some ⟨openIt,[]⟩⟩
+
+def keys := [false,true]
+def home (shown : Bool) := !shown
+
+#guard match (menu true).recovery keys 1 home with
+  | .trapped path => path == [true]
+  | _ => false
+
+#guard match (menu false).recovery keys 1 home with
+  | .safe distances =>
+    distances[true]? == some 1 &&
+    (menu false).recoveryKeys keys distances true == [false]
+  | _ => false
+```
+
+Pass the allowed actions, an inclusive exploration depth and a goal predicate. Use the same check on a controller from `Panel.modalController` with a goal such as `fun x => x.1.callers.isEmpty` to check whether the player can close all dialogs.
+
+| Result | Meaning |
+|---|---|
+| `.safe distances` | Every reachable state has a route to a goal. The table gives the minimum number of actions from each such state. |
+| `.trapped path` | Replaying the path reaches a state from which no continuation can reach a goal, even beyond the search limit. |
+| `.cutoff` | The search reached its limit without certifying a trap or recovery from every state. |
+| `.invalidCertificate` | Verification failed. The result gives no verdict. |
+
+The search follows transitions backward from goals. It also treats edges leaving the explored region as possible exits. A closed trap on another branch can still yield a witness. All guarantees concern the supplied actions. A player who can exit may still choose to stay indefinitely.
+
+`recovery_sound` proves the trap guarantee or validates the distance table. For a checked table, `recovery_replay` covers every successful replay. `recovery_witness` and `recovery_distance` prove that the recorded length is attainable and minimal. `mem_recoveryKeys` characterizes the first actions of all shortest escapes. At a goal the distance is zero and the list is empty.
+
+## Find the longest return to a goal
+
+A quick menu jumps directly from home to any of three screens. The back button moves up only one level. A player can reach screen 3 in one press and needs three more to return.
+
+```lean
+import Gamelib.Verification.Recovery
+open Gamelib
+
+def screens : Gamelib.System Nat Nat Unit where
+  initial := 0
+  step s a :=
+    if s == 0 && a ≤ 3 then some ⟨a,[]⟩
+    else if a == 0 then some ⟨s-1,[]⟩ else none
+
+def keys := [0,1,2,3]
+#guard screens.worstRecovery keys 1 (· == 0) == .longest [3] [0,0,0]
+#guard match screens.recovery keys 1 (· == 0) with
+  | .safe distances =>
+    screens.recoveryPath keys distances 2 == some [0,0] &&
+    screens.recoveryPath keys distances 0 == some [] &&
+    screens.recoveryPath keys distances 4 == none
+  | _ => false
+```
+
+`worstRecovery` maximizes the shortest escape length over all reachable states. The input limit bounds the search from the initial state. The escape itself can take more inputs. The result `.longest setup escape` lets you replay the setup and then the escape. The theorem `worstRecovery_sound` proves that no shorter escape works there, every reachable state has an escape at least as short, and every shorter setup admits a strictly shorter escape. These claims cover the supplied actions.
+
+The search preserves `.trapped`, `.cutoff` and `.invalidCertificate` from `recovery`. It checks the maximum with a second forward search after validating the distance table. For repeated queries from specific states, keep the table from `.safe` and pass it to `recoveryPath` with the same actions. It follows the first distance-decreasing action in list order at each step. `recoveryPath_spec` proves that the path reaches the goal in the recorded number of actions for each state in a checked table.
+
 ## Test a doorway with different footprints
 
 The wall at x = 2 leaves one open row at y = 1. Both actors fit at the start and destination. Only the shorter one can cross.
@@ -526,6 +617,36 @@ Use `routePinned` to fix several channels at once. It keeps all bookings and iso
 
 For other choices, use `Assignment.solve compatible rows`. Supply a list of candidates for each row. The predicate receives the earlier choice first for each pair. The search removes incompatible candidates from later rows and backtracks if necessary. Worst-case work grows exponentially. Conflict isolation can repeat the search once per input. For interchangeable channels, use [`Booking.channels`](#play-every-clip-with-the-fewest-channels).
 
+## Keep channel changes within budget
+
+A four-second line overlaps two consecutive two-second cues. All three prefer the left channel. Moving the line costs five points. Moving both cues costs six. A final cue starts when the line ends and must stay on the left.
+
+```lean
+import Gamelib.Time.Routing
+open Gamelib
+
+abbrev Clip := Booking Unit String
+def clips : List Clip :=
+  [⟨(),"line",⟨0,4,by decide⟩⟩, ⟨(),"early",⟨0,2,by decide⟩⟩,
+   ⟨(),"late",⟨2,4,by decide⟩⟩, ⟨(),"final",⟨4,5,by decide⟩⟩]
+def channels (_ : Clip) := ["left","right"]
+def cost (request : Nat × String) := if request.1 == 0 then 5 else 3
+def fixed := [(3,"left")]
+def prefs := [(0,"left"),(1,"left"),(2,"left")]
+
+#guard match Booking.routePreferred channels cost clips fixed prefs with
+  | .assigned pairs missed total =>
+    pairs.map Prod.snd == ["right","left","left","left"] &&
+    missed == [(0,"left")] && total == 5
+  | _ => false
+#guard (Booking.routeWithin channels cost clips fixed prefs 4).isNone
+#guard (Booking.routeWithin channels cost clips fixed prefs 5).map Prod.snd == some 5
+```
+
+Use zero-based booking indices for both lists. Each missed preference incurs its own cost. A channel outside a booking's eligible list makes a fixed pin impossible. As a preference it always incurs its cost. An out-of-range index in either list gives `.invalidRow` before the feasibility check. For `.impossible`, use `routePinned` with the fixed pins to diagnose the conflict.
+
+`routePreferred_sound` proves that the routing keeps all bookings and fixed pins, reports the exact missed preferences and minimizes their total cost. Use `routeWithin` to start the search with an inclusive budget. It returns `some (pairs, total)` for a minimum-cost routing or `none` for invalid indices, infeasibility or insufficient budget. The theorems `routeWithin_valid` and `routeWithin_iff` cover these guarantees.
+
 ## Check whether a design choice is forced
 
 Two clothing slots accept several asset IDs. In this example each ID's first digit identifies its color family. The slots must use different families. The helmet can use two files, but each valid outfit has the same color scheme.
@@ -574,6 +695,36 @@ Use `solveWith` for a witness and `diagnose` to explain failures. The diagnostic
 
 `diagnose_sound` proves that every proper sublist of the reported conflict admits a solution. A separate conflict elsewhere in the request list can still prevent a solution. Diagnosis may rerun the search once per request.
 
+## Minimize the cost of unmet preferences
+
+Keep green off marker 0. Using green on marker 1 costs eight points and using it on marker 2 costs three. With three distinct colors, the cheapest assignment puts green on marker 2.
+
+```lean
+import Gamelib.Verification.Repair
+open Gamelib.Assignment
+
+def markers := List.replicate 3 ["red","blue","green"]
+def avoidGreen (i : Nat) : Restriction String :=
+  ⟨i, fun color => color != "green"⟩
+def cost (i : Nat) := if i == 1 then 8 else 3
+
+#guard repair (· != ·) avoidGreen cost markers [0] [1,2] ==
+  .assigned ["red","blue","green"] [2] 3
+#guard repair (· != ·) avoidGreen cost markers [0,1,2] [] == .impossible
+#guard repair (· != ·) avoidGreen cost markers [] [3] == .invalidRow 3
+#guard repairWithin (· != ·) avoidGreen cost markers [0] [1,2] 2 == none
+#guard repairWithin (· != ·) avoidGreen cost markers [0] [1,2] 3 ==
+  some (["red","blue","green"],3)
+```
+
+Pass required requests first, then preferences. An invalid row in either list takes precedence over infeasibility. Use `diagnose` on the required requests to investigate an `.impossible` result.
+
+`repair_sound` proves that the assignment satisfies every required request and minimizes the sum of penalties over all such assignments. The result lists unmet preferences in input order. Each occurrence contributes its own cost, including duplicates. A zero-cost preference can still appear on the list.
+
+Use `repairWithin` to set an inclusive cost limit. The theorem `repairWithin_iff` characterizes success by valid indices and the existence of an assignment within budget. The theorem `repairWithin_valid` proves that the returned assignment minimizes cost among all assignments that meet the requirements.
+
+The unbounded search first tries to satisfy every request. If that fails, it splits each affected row into candidates that satisfy the next preference and candidates that violate it. It explores the satisfying group first and skips branches that cannot lower the best cost. Ties favor the first solution found. Repeated preferences still count toward the total, but each complete assignment belongs to only one branch at each split. The search can still take exponential time as the number of rows grows.
+
 ## Check a complete feedback recording
 
 ```lean
@@ -621,6 +772,301 @@ def scene (ids : List Nat) : Graph Nat Tag Unit where
 
 Use `Assembly.mount` when the relation has a specific slot path. Unlike the first-match lookup in `resolve`, it rejects any assembly issue, including an unrelated cycle. A successful `Mounted` value carries evidence of the path, structural validity and the payload check.
 
+## Check a character and its mounted assets
+
+The courier carries a brass lantern in the right hand. Its glass must use one of two blue shades. Only the right hand may have an attachment on the courier, and nothing may attach to the glass.
+
+```lean
+import Gamelib.Presentation.Assembly
+open Gamelib
+
+inductive PartId where
+  | courier | lamp | lens
+  deriving DecidableEq
+inductive Slot where
+  | rightHand | leftHand | window
+  deriving DecidableEq
+inductive Shape where
+  | body | lantern | pane
+  deriving DecidableEq
+inductive Surface where
+  | cloth | brass | glass
+  deriving DecidableEq
+
+abbrev Look := VisualRule PartId Shape Surface RGB
+def blue : RGB := ⟨0,100,220⟩
+def ice : RGB := ⟨180,220,255⟩
+def amber : RGB := ⟨230,160,50⟩
+
+def courier (tint : RGB) : Assembly PartId Slot (Visual Shape Surface RGB) :=
+  [⟨⟨.courier,"",⟨.body,.cloth,blue⟩⟩,[⟨.rightHand,.lamp⟩]⟩,
+   ⟨⟨.lamp,"",⟨.lantern,.brass,amber⟩⟩,[⟨.window,.lens⟩]⟩,
+   ⟨⟨.lens,"",⟨.pane,.glass,tint⟩⟩,[]⟩]
+
+def outfit : List (MountSpec PartId Slot Look) :=
+  [⟨.courier,[],[],some [.rightHand]⟩,
+   ⟨.courier,[.rightHand],[.id .lamp,.geometry .lantern,.material .brass,.color amber],none⟩,
+   ⟨.courier,[.rightHand,.window],[.material .glass,.palette [blue,ice]],some []⟩]
+
+#guard (courier ice).audit VisualRule.accepts outfit == []
+#guard (courier amber).audit VisualRule.accepts outfit ==
+  [.atPath .courier [.rightHand,.window] (.rejected .lens (.palette [blue,ice]))]
+```
+
+Each `MountSpec` requires the full path to exist even when the rule list is empty. Use `[]` for the root path. The optional slot list restricts immediate children. Use `none` to allow any children and `some []` to require a leaf. Listing a slot permits it. Add a path through that slot to require it.
+
+`Assembly.audit` checks the assembly structure once. If it finds structural errors, it returns those errors and skips path checks. Otherwise it reports the first missing step on each unresolved path, every failed rule and each unexpected child. Shared assets retain the path of each failed request.
+
+`audit_iff` characterizes an empty report. By `audit_resolves`, all rules for a path hold on the same asset. Supply a custom rule type and a function from a rule and an asset to `Bool` for other payloads. These checks cover declared asset data. They do not inspect rendered pixels or infer properties from the intent string.
+
+## Compare mounted assets
+
+Three costume badges must use distinct asset IDs and the same enamel color. The designer can change the color without editing the rule. A shared asset fails the ID check even when the slots differ.
+
+```lean
+import Gamelib.Presentation.Assembly
+open Gamelib
+
+def badges (last : Nat) : Assembly Nat Nat (Visual Unit Unit RGB) :=
+  let enamel : Visual Unit Unit RGB := ⟨(),(),⟨24,60,150⟩⟩
+  [⟨⟨0,"costume",enamel⟩,[⟨1,10⟩,⟨2,20⟩,⟨3,last⟩]⟩,
+   ⟨⟨10,"left",enamel⟩,[]⟩,⟨⟨20,"right",enamel⟩,[]⟩,⟨⟨30,"center",enamel⟩,[]⟩]
+
+def paths : List (MountPath Nat Nat) := [⟨0,[1]⟩,⟨0,[2]⟩,⟨0,[3]⟩]
+def checks : List (MountPair Nat Nat VisualRelation) :=
+  MountPair.allPairs [.different .id,.same .color] paths
+
+#guard (badges 30).auditPairs VisualRelation.accepts checks == []
+#guard (badges 10).auditPairs VisualRelation.accepts checks ==
+  [.rejected ⟨0,[1]⟩ ⟨0,[3]⟩ 10 10 (.different .id)]
+```
+
+Use one `MountPair` to compare two paths, even across different roots in the same assembly. Both paths must resolve. Each failed comparison includes both paths, both resolved IDs and the rule. Structural errors take precedence. Use `VisualRelation.same` or `VisualRelation.different` with `.id`, `.geometry`, `.material` or `.color`. For other relations, supply a function that takes a rule and two assets in left-to-right order.
+
+`auditPairs_iff` proves that an empty report requires a valid structure and all comparisons to hold. `MountPair.allPairs` compares each earlier position with each later one, including repeated paths. The theorem `auditPairs_allPairs_iff` connects this check to Lean's `List.Pairwise`. An empty or singleton list generates no pairs. Use `Assembly.audit` to require individual paths regardless of group size.
+
+## Select compatible assets from a catalog
+
+The costume needs three enamel badges with distinct IDs and a shared color. Two blue badges and one red badge can fill any two slots. A third blue badge makes the full costume possible.
+
+```lean
+import Gamelib.Presentation.Selection
+open Gamelib
+
+abbrev Badge := Asset String (Visual Unit String RGB)
+abbrev Rule := VisualRule String Unit String RGB
+def blue : RGB := ⟨24,60,150⟩
+def red : RGB := ⟨190,30,20⟩
+def badge (name : String) (color : RGB) : Badge :=
+  ⟨name,"",⟨(),"enamel",color⟩⟩
+
+def stock := [badge "wave" blue,badge "leaf" red,badge "star" blue]
+def slots := ["left","right","center"]
+def plan (catalog : List Badge) :=
+  AssetPlan.ofRules catalog VisualRule.accepts VisualRelation.accepts
+    (fun _ => [.material "enamel"] : String → List Rule)
+    (fun _ _ => [.different .id,.same .color])
+
+#guard match (plan stock).select slots with
+  | .conflict core => core == slots
+  | _ => false
+#guard (plan stock).viableIds ["left","right"] "left" == some ["wave","star"]
+#guard (plan stock).viableIds slots "left" == some []
+
+def available := plan (stock ++ [badge "moon" blue])
+#guard match available.select slots with
+  | .selected bs => bs.map (fun b => (b.1,b.2.id)) ==
+    [("left","wave"),("right","star"),("center","moon")]
+  | _ => false
+
+def costume : Badge := ⟨"costume","",⟨(),"cloth",blue⟩⟩
+#guard (available.assemble costume slots).any fun parts =>
+  parts.issues.isEmpty &&
+  (parts.resolve "costume" ["center"]).any (·.id == "moon") &&
+  (parts.auditPairs VisualRelation.accepts
+    (MountPair.allPairs [.same .color,.different .id]
+      (slots.map fun s => ⟨"costume",[s]⟩))).isEmpty
+```
+
+Supply a rule list for each slot and a relation list for each ordered pair of distinct slots. The search checks both directions. For a one-way requirement, return an empty list in the other direction. Assets can fill multiple slots unless a rule forbids reuse. The same predicates work with `Assembly.audit` and `Assembly.auditPairs` after mounting. Selection alone does not check the mount hierarchy.
+
+Use `assemble` to attach the selected assets directly to a root. The search excludes candidates with the root ID before choosing a combination. If assembly returns `none`, use `(available.forRoot costume).select slots` for the corresponding diagnostic. Duplicate IDs anywhere in the catalog still cause failure.
+
+`assemble_iff` characterizes success by unique IDs, unique slots and a feasible selection with the root reserved. `assemble_valid` proves that the assembly passes structural checks and each requested path resolves to the complete selected asset. `assemble_exact` rules out extra slots, unused assets and duplicate entries. Several slots can share one leaf. The root comes first, followed by the used assets in catalog order.
+
+For nested instances, use [path-based selection](#assemble-nested-assets). You can also construct the parts and child lists directly. To prove structural validity with `Assembly.issues_eq_nil_of_rank`, show that IDs and sibling slots are unique, every child exists, and a natural number assigned to each ID strictly decreases along each link. Each rank must be at most the number of parts.
+
+`select` checks for duplicate catalog IDs before duplicate slot names. It then tries eligible assets in catalog order. `select_sound` proves that a successful result fills every requested slot in order. A conflict identifies a failing sublist of slots. Every proper sublist of that conflict admits a selection. Other conflicts may remain elsewhere.
+
+Use `candidates` for local eligibility. Use `viableIds` for IDs that occur in at least one complete selection, as proved by `viableIds_iff`. An unknown slot or duplicate identifiers give `none`. A valid slot list with no solution gives `some []`. Each candidate can require a separate search, and the worst case is exponential in the number of slots.
+
+## Identify conflicting asset rules
+
+A costume has two ribbons. The left ribbon must be blue, the right ribbon must be red, and the two ribbons must match. Each pair of requirements works. All three together fail. A fourth request for silk has no bearing on the conflict.
+
+```lean
+import Gamelib.Presentation.Selection
+open Gamelib
+
+inductive Request where
+  | blueLeft | redRight | matchColors | silkLeft
+  deriving DecidableEq
+
+abbrev Ribbon := Visual Unit String RGB
+def blue : RGB := ⟨24,60,150⟩
+def red : RGB := ⟨190,30,20⟩
+def ribbons : AssetPlan String String Ribbon where
+  catalog := [⟨"sky","",⟨(),"silk",blue⟩⟩,⟨"rose","",⟨(),"silk",red⟩⟩]
+  eligible := fun _ _ => true
+
+def rule : Request → AssetPlan.Requirement String String Ribbon
+  | .blueLeft => .atSlot "left" (VisualRule.accepts (.color blue))
+  | .redRight => .atSlot "right" (VisualRule.accepts (.color red))
+  | .matchColors => .between "right" "left" (VisualRelation.accepts (.same .color))
+  | .silkLeft => .atSlot "left" (VisualRule.accepts (.material "silk"))
+
+#guard match ribbons.diagnose rule ["left","right"]
+    [.blueLeft,.silkLeft,.redRight,.matchColors] with
+  | .conflict core => core == [.blueLeft,.redRight,.matchColors]
+  | _ => false
+
+#guard (ribbons.constrain rule [.redRight,.matchColors]).viableIds
+  ["left","right"] "left" == some ["rose"]
+
+def penalty : Request → Nat
+  | .blueLeft => 2
+  | .redRight => 7
+  | _ => 1
+
+#guard match ribbons.repair rule penalty ["left","right"]
+    [.matchColors] [.blueLeft,.redRight,.silkLeft] with
+  | some (bs,unmet,total) =>
+    bs.map (fun b => b.2.id) == ["rose","rose"] &&
+    unmet == [.blueLeft] && total == 2
+  | none => false
+```
+
+Use `AssetPlan.diagnose` to keep every slot and base condition fixed. It checks duplicate catalog IDs, duplicate slots, then the first request with an unknown slot or a relation from a slot to itself. A valid request list yields a selection, an impossible base plan or a conflict among the requests.
+
+`diagnose_sound` proves that every proper sublist of the reported conflict works. Other conflicts can remain in the full list. Request order can change which conflict appears. The search can try one additional selection per request.
+
+Use `constrain` to pass a revised plan to selection or assembly. It assumes the same slot names you validated with `diagnose`. An absent slot never triggers its predicate.
+
+Use `repair` when some requests can yield. The example requires matching colors. Giving up blue costs 2 and giving up red costs 7, so both slots get the red ribbon. `repair_spec` proves that the selection meets every hard requirement and minimizes the total penalty across all such selections.
+
+The result lists unmet preferences in input order. Repeated preferences count separately, including entries with zero cost. Ties favor satisfying earlier preferences. Invalid slot references, duplicate identifiers or infeasible hard requirements yield `none`. Use `diagnose` to check the hard requirements and `Requirement.valid` to check each preference.
+
+`Preference.minimize` also works with a custom solver. Each search step first tries all remaining preferences together. If that fails, the solver checks each preference against the current requirements. It adds the cost of every impossible preference once per occurrence and branches on the first remaining choice. It skips relaxing that choice when the penalty alone would meet or exceed the cost of keeping it. The worst case takes exponentially many solver calls. To use `minimize_spec`, prove `Preference.SolverSpec` for the supplied solver, base condition and request predicate.
+
+## Assemble nested assets
+
+Two lamps use the same frame asset. The left lamp has a blue lens and the right one has an amber lens. Each instance has its own children because the mounting path identifies the instance.
+
+```lean
+import Gamelib.Presentation.Hierarchy
+open Gamelib
+
+inductive Slot where
+  | left | right | lens
+  deriving DecidableEq
+open Slot
+
+abbrev Model := Visual String Unit RGB
+abbrev Rule := VisualRule String String Unit RGB
+def blue : RGB := ⟨0,90,255⟩
+def amber : RGB := ⟨255,150,10⟩
+def stock : List (Asset String Model) :=
+  [⟨"stand","",⟨"base",(),amber⟩⟩,⟨"frame","",⟨"lamp",(),amber⟩⟩,
+   ⟨"cool","",⟨"glass",(),blue⟩⟩,⟨"warm","",⟨"glass",(),amber⟩⟩]
+
+def rules : List Slot → List Rule
+  | [] => [.id "stand"]
+  | [left,lens] => [.geometry "glass",.color blue]
+  | [right,lens] => [.geometry "glass",.color amber]
+  | _ => [.id "frame"]
+
+def plan := AssetPlan.ofRules stock VisualRule.accepts VisualRelation.accepts rules
+  (fun p q => if p == [left] && q == [right] then [.same .id] else [])
+
+def paths := [[],[left],[right],[left,lens],[right,lens]]
+#guard match plan.assembleTree paths with
+  | .built parts =>
+    (plan.auditTree paths parts.reverse).isEmpty &&
+    (parts.source [left,lens]).map Asset.id == some "cool" &&
+    (parts.source [right,lens]).map Asset.id == some "warm"
+  | _ => false
+#guard match plan.assembleTree [[],[left,lens]] with
+  | .missingPath [left] => true
+  | _ => false
+```
+
+Include the root `[]` and every intermediate path exactly once. Paths can appear in any order. The search checks for a missing root first, then missing parents in input order, duplicate catalog IDs and duplicate paths. A `.conflict` lists incompatible selection requirements. That sublist can omit parents because it describes a conflict among choices.
+
+`assembleTree_iff` proves that a tree exists exactly when the paths are complete, both sets of identifiers are unique and the selection is feasible. `assembleTree_sound` proves structural validity, preservation of the path list and recovery of every chosen source asset. Use `parts.source path` to retrieve the original ID and payload. In the underlying assembly the instance ID is the full path and the content is the original asset. For example, `Assembly.resolve parts [] [left]` returns the left instance.
+
+## Check a supplied assembly against the plan
+
+Use `auditTree` on a hierarchy supplied by another tool or assembled by hand. In this example the frame and the lens have the right IDs. Changing the recorded lens color without updating the catalog triggers a `.changed` issue.
+
+```lean
+import Gamelib.Presentation.Hierarchy
+open Gamelib
+
+def frame : Asset String RGB := ⟨"frame","",⟨40,40,40⟩⟩
+def lens : Asset String RGB := ⟨"lens","",⟨0,90,255⟩⟩
+def plan : AssetPlan String (List String) RGB where
+  catalog := [frame,lens]
+  eligible path a := a.id == (if path.isEmpty then "frame" else "lens")
+
+def received (color : RGB) : AssetPlan.Hierarchy String String RGB :=
+  [⟨⟨["glass"],"",{lens with content := color}⟩,[]⟩,
+   ⟨⟨[],"",frame⟩,[⟨"glass",["glass"]⟩]⟩]
+
+#guard plan.auditTree [[],["glass"]] (received lens.content) == []
+#guard plan.auditTree [[],["glass"]] (received ⟨255,150,10⟩) ==
+  [.changed ["glass"] "lens"]
+```
+
+The audit accepts any part order and any selection that satisfies the plan. Structural errors, duplicate identifiers and missing parent declarations take precedence. The remaining checks report extra or unresolved paths, links to the wrong instance, unknown or changed source assets, ineligible choices and incompatible pairs. Each directed relation can fail independently.
+
+The audit requires decidable equality on the payload. It compares the source ID, intent string and payload with the catalog entry. The outer instance's intent string is independent. `auditTree_iff` characterizes an empty report. `assembleTree_audit` proves that every successful automatic assembly passes this audit.
+
+## Rebuild a costume after a rule change
+
+The two sleeve patches used to match. A new rule requires distinct colors. Replacing the left patch costs eight points and replacing the right one costs two. The new assembly keeps the left patch.
+
+```lean
+import Gamelib.Presentation.Hierarchy
+open Gamelib
+
+def coat : Asset String RGB := ⟨"coat","",⟨40,40,40⟩⟩
+def blue : Asset String RGB := ⟨"blue","",⟨0,90,255⟩⟩
+def gold : Asset String RGB := ⟨"gold","",⟨255,180,0⟩⟩
+def original : AssetPlan String (List String) RGB where
+  catalog := [coat,blue,gold]
+  eligible path a := if path.isEmpty then a.id == "coat" else a.id != "coat"
+
+def revised := { original with relates := fun p q a b =>
+  p.isEmpty || q.isEmpty || a.content != b.content }
+def price (p : List String) := if p == ["left"] then 8 else 2
+def paths := [[],["left"],["right"]]
+
+#guard match original.assembleTree paths with
+  | .built old =>
+    match revised.rebuild old price paths with
+    | some (parts,changed,total) =>
+      changed == [["right"]] && total == 2 &&
+      parts.source ["left"] == some blue && parts.source ["right"] == some gold
+    | none => false
+  | _ => false
+```
+
+Pass the old hierarchy, a cost per path and the target path list. `rebuild` returns the new hierarchy, the changed paths in target order and their total cost. A change to a source ID, intent string or payload incurs the full cost of that path. New paths also count. Removed paths incur no cost. Two instances of one asset count separately. Equal costs can yield several optimal results.
+
+`rebuild_valid` proves that the result passes `auditTree` and minimizes total cost across all hierarchies that pass it. By `rebuild_iff`, failure means the old assembly has structural issues or the new plan admits no hierarchy. Check `Assembly.issues old` and `revised.assembleTree paths` to diagnose failures. The old selection can violate the revised rules.
+
+For a flat selection or a custom definition of change, use `plan.prefer keep cost slots`. The predicate `keep slot asset` identifies choices that incur no cost. The theorem `prefer_spec` covers the returned bindings, missed preferences and minimum cost. Both searches can take exponential time.
+
 ## Assign each cue to one trigger
 
 Two presses of the same button can share a sound and have overlapping response windows. Use `CuePlan.assign` when each recorded sound must count toward exactly one press.
@@ -661,6 +1107,73 @@ A zero maximum forbids every matching cue, even when another rule could own it. 
 `CuePlan.assign_sound` proves that the owner list covers the recording in order, each assigned rule accepts its cue and each count meets its bounds. `assign_impossible` excludes every assignment for a reported shortage or overload. The solver can find one feasible explanation of a recording. It cannot infer which trigger caused a sound when several assignments fit.
 
 For other allocation problems, pass eligible bin indices and inclusive bin limits to `Matching.solve`. Each item needs exactly one owner. A bin with zero capacity takes no items. An item with no eligible bins produces an overload of the empty set when the minima are feasible. `Matching.solve_spec` checks the returned assignment or capacity inequality.
+
+## Synchronize UI, sound and effects
+
+A confirmation triggers a checkmark, a chime and a burst. All three must start within ten ticks. The chime may lead or follow the checkmark by two ticks. The burst must start with the checkmark or up to three ticks later.
+
+```lean
+import Gamelib.Presentation.Attribution
+open Gamelib
+
+def response (channel : String) : CueRule Unit String String :=
+  ⟨⟨100,()⟩,channel,[channel],⟨0,10,by decide⟩,⟨1,1,by decide⟩⟩
+
+def confirmation : CuePlan Unit String String :=
+  ⟨⟨[("ui",["ui"]),("audio",["audio"]),("vfx",["vfx"])]⟩,
+    [response "ui",response "audio",response "vfx"]⟩
+
+def chimeOffset : CuePlan.Offset := ⟨0,1,⟨-2,2,by decide⟩⟩
+def burstOffset : CuePlan.Offset := ⟨0,2,⟨0,3,by decide⟩⟩
+def offsets := [chimeOffset,burstOffset]
+
+def recording (chime : Nat) : Timeline Nat (Cue Unit String String) :=
+  [⟨chime,(),"audio","audio"⟩,⟨104,(),"ui","ui"⟩,⟨107,(),"vfx","vfx"⟩]
+
+#guard confirmation.accepts 110 (recording 101)
+#guard confirmation.synchronize 110 (recording 101) offsets == .impossible
+#guard confirmation.explainSync 110 (recording 101) offsets == .conflict [0]
+#guard confirmation.minimumSlack 110 (recording 101) offsets == some 1
+#guard confirmation.synchronize 110 (recording 101) (offsets.map (CuePlan.Offset.widen 1)) ==
+  .assigned [1,0,2]
+#guard confirmation.explainSync 110 ((recording 102).drop 1) offsets == .shortage [1]
+#guard confirmation.synchronize 110 (recording 102) offsets == .assigned [1,0,2]
+
+def budgets : List CuePlan.OffsetBudget :=
+  [{offset := chimeOffset, early := 1, late := 1},
+   {offset := burstOffset, late := 2}]
+
+#guard confirmation.minimumSlackWithin 110 (recording 101) budgets == some 1
+#guard confirmation.synchronize 110 (recording 101) (budgets.map (CuePlan.OffsetBudget.apply 1)) ==
+  .assigned [1,0,2]
+#guard confirmation.minimumSlackWithin 110 (recording 100) budgets == none
+```
+
+Each offset names two distinct zero-based rule indices. The inclusive interval bounds the target time minus the source time. Tick 101 passes the chime's own window but precedes the checkmark by three ticks. Moving it to 102 meets the lower bound.
+
+The check applies to every pair of occurrences assigned to the two rules. If either has no assigned occurrences, the offset adds no restriction. Set a positive minimum count to require a response. For repeated triggers that need separate timing, give each occurrence its own rule.
+
+`synchronize` reports recording issues first, then the first invalid offset index. It tries the ordinary capacity assignment and searches alternatives when needed. The search can take exponential time. `synchronize_sound` proves that assigned owners satisfy the matching and timing checks. `synchronize_spec` rules out every assignment for `.impossible`.
+
+Use `explainSync` to investigate an impossible assignment. In the example, `.conflict [0]` identifies the first timing constraint. Removing the chime from the recording instead gives `.shortage [1]`, which points to the audio rule.
+
+| Result | Meaning |
+|---|---|
+| `.shortage rules` or `.overload rules` | These rule counts already fail without timing constraints. |
+| `.unassignable` | No assignment meets the base checks. The solver did not supply a shortage or overload certificate. |
+| `.conflict indices` | The offsets at these zero-based positions conflict even with all other offsets removed. |
+
+`explainSync` preserves successful assignments, recording issues and invalid offset reports. For a timing conflict, `explainSync_spec` proves that every proper sublist of the reported offsets admits an assignment with the original counts. Other conflicts can remain outside that list. Isolating a conflict can take one additional search per offset.
+
+Use `minimumSlack` to measure how far a recording falls outside the timing specification. It returns the least number of ticks to subtract from every lower offset bound and add to every upper bound. In this example one tick widens the chime interval from [−2, 2] to [−3, 3] and the burst interval from [0, 3] to [−1, 4]. This permits the burst to precede the checkmark. Review the widened intervals before adopting them.
+
+`some 0` means the original offsets work. `none` means recording or offset validation failed, or no assignment meets the original counts and individual response windows. `minimumSlack_spec` proves that an assignment exists exactly at or above the returned allowance. The search uses `Threshold.find?` to test a logarithmic number of allowances. Each test can require a new assignment search.
+
+Use `minimumSlackWithin` to protect the order of the effects. Each `OffsetBudget` sets separate limits on how much earlier or later the target may start. Omitted limits default to zero. Here the burst can start up to two ticks later than originally allowed, and its earliest start stays at the checkmark.
+
+At allowance 1, `OffsetBudget.apply` gives the chime [−3, 3] and the burst [0, 4]. A chime at tick 100 would require two extra ticks of lead, exceeding its budget. `minimumSlackWithin_spec` characterizes every feasible allowance. `minimumSlackWithin_le` proves that no permitted adjustment has a smaller maximum endpoint change. Several endpoints may change even if moving just one would suffice.
+
+For other pair constraints use `Matching.solvePairs`. Its predicate takes two `(owner, itemIndex)` pairs in input order. `none` means no owner list passes `acceptsPairs`, which also requires valid bin indices.
 
 ## Check translations and display budgets
 
@@ -713,3 +1226,68 @@ example (value : Bool → String) (h : ∀ k, (value k).length ≤ cap k) :
 ```
 
 `TextPart.extent` charges each slot occurrence. Use `format_bytes_le` for byte budgets. For a custom metric, `format_le` requires proof that the empty string measures zero and joining two strings costs at most the sum of their measurements.
+
+## Fit translated dialogue into a text box
+
+Use `Localizer.substitute` to validate the translation and fill its slots before choosing line breaks. Give `LineWrap.fit` an ordered list of tokens, a test for one complete line and a maximum line count. Each token stays intact.
+
+This example uses single spaces between words and counts code points. The substituted name fits on the first line. A longer name may need its own line.
+
+```lean
+import Gamelib.Presentation.Localization
+import Gamelib.Presentation.Wrapping
+open Gamelib
+
+def prompts : Localization String Nat Unit where
+  locales := ["en"]
+  keys := [0]
+  parameters := fun _ => [()]
+  entries := [(("en", 0), [.literal "Welcome ", .slot (), .literal " to camp"])]
+
+def fits (words : List String) := decide ((String.intercalate " " words).length ≤ 12)
+
+#guard match prompts.prepare.substitute "en" 0 (fun _ => some "Mira") with
+  | .error _ => false
+  | .ok text =>
+    (LineWrap.fit fits (text.splitOn " ") 2).toOption ==
+      some [["Welcome", "Mira"], ["to", "camp"]]
+
+#guard match LineWrap.fit fits ["Welcome", "Alexandra", "to", "camp"] 2 with
+  | .error (.overflow 3 2) => true
+  | _ => false
+```
+
+Choose token boundaries for the language and content. For example, keep an icon together with its caption or reject a candidate line that starts with closing punctuation. Supply a font measurement function if the box uses pixel widths. The library does not infer word boundaries or glyph widths.
+
+`LineWrap.wrap` minimizes the line count and prefers longer first lines on ties. It considers every possible contiguous line, including cases where a short line fails but a longer one passes. It tests at most one candidate per contiguous interval. The cost of measuring each candidate depends on the supplied test. Use separate calls for paragraphs with mandatory breaks.
+
+`wrap_sound` proves that every line passes, concatenation restores the input tokens and no valid layout uses fewer lines. `wrap_none_iff` explains `.noLayout` when no partition works. `.overflow needed limit` reports the minimum required count when a layout exists but the box is too short. `fit_iff` proves that fitting succeeds exactly when a valid layout meets the limit. Empty input needs zero lines.
+
+## Size one dialogue box for several translations
+
+Use `LineWrap.Box.minimumWidth` when the line count is fixed and the width is still open. Use `LineWrap.sharedWidth` to size a box for several samples. Each sample can use its own line limit, break rules and measurement function.
+
+In this example, the English label needs four code points per line. The French label needs nine because the second line contains both “la” and “partie”.
+
+```lean
+import Gamelib.Presentation.Wrapping
+open Gamelib.LineWrap
+
+def label (locale : String) : Box String where
+  tokens := if locale == "fr" then ["Charger", "la", "partie"] else ["Load", "game"]
+  limit := 2
+  measure := fun words => (String.intercalate " " words).length
+
+#guard (label "en").minimumWidth.toOption == some 4
+#guard sharedWidth label ["en", "fr"] == .sized "fr" 9
+#guard ((label "fr").layout 9).toOption == some [["Charger"], ["la", "partie"]]
+#guard ((label "fr").layout 8).toOption == none
+```
+
+`Box.allowed` defaults to accepting any line. Use it to restrict breaks independently of width. For example, reject a line beginning with closing punctuation. `Box.measure` receives the complete candidate line, so it can account for kerning or spacing. The search first finds a layout without a width limit. Its widest line supplies an upper bound for binary search. The measured width of a longer string can be smaller than that of a shorter one.
+
+- `.sized sample width` names the first sample requiring that width. `sharedWidth_iff` proves that all supplied samples fit exactly at widths greater than or equal to the result.
+- `.blocked sample issue` identifies the first sample that cannot fit at any width. Check its break rules for `.noLayout` or its line limit for `.overflow`.
+- `.empty` means there were no samples. A sample with no tokens needs zero lines and zero width.
+
+For variable text, include the substitutions you want to cover in the sample IDs. The bound applies only to those samples and their supplied metrics.

@@ -59,4 +59,120 @@ private def forbidden := {sound with count := ⟨0,0,by decide⟩,variants := [1
   | .error [.count 1 1] => true
   | _ => false
 
+private def lag (ticks : Int) : Gamelib.CuePlan.Offset := ⟨0,1,⟨ticks,ticks,by omega⟩⟩
+#guard plan.synchronize 105 good [lag 5] == .assigned [0,1]
+#guard plan.synchronize 105 good.reverse [lag 5] == .assigned [1,0]
+#guard plan.synchronize 105 good [lag 4] == .impossible
+#guard plan.synchronize 105 good [lag (-5)] == .impossible
+#guard plan.synchronize 105 good [lag 5,lag 4] == .impossible
+#guard plan.synchronize 105 good [lag 5,{lag 0 with target := 0}] == .invalidOffset 1
+#guard plan.synchronize 105 good [{lag 0 with source := 2}] == .invalidOffset 0
+#guard plan.synchronize 104 good [lag 5] == .issues [.unfinished 0 105,.unfinished 1 105,.future 1]
+#guard twice.synchronize 105 single [lag 0] == .impossible
+#guard twice.synchronize 105 (single ++ single) [lag 0] == .assigned [0,1]
+-- A valid capacity assignment may require swapping owners to meet the time constraint.
+#guard twice.synchronize 105 reversed [] == .assigned [0,1]
+#guard twice.synchronize 105 reversed [lag 2] == .assigned [1,0]
+#guard twice.synchronize 105 reversed [lag (-2)] == .assigned [0,1]
+private def multi := {plan with rules := [{sound with count := ⟨2,2,by decide⟩},flash]}
+#guard multi.synchronize 105 (good ++ single) [lag 5] == .assigned [0,1,0]
+#guard multi.synchronize 105 (good ++ [⟨101,7,true,1⟩]) [lag 5] == .impossible
+private def optional := {plan with rules := [sound,{flash with count := ⟨0,1,by decide⟩}]}
+#guard optional.synchronize 105 single [lag 5] == .assigned [0]
+
+#guard plan.explainSync 105 good [lag 5] == .assigned [0,1]
+#guard plan.explainSync 105 good [lag 5,lag 4] == .conflict [1]
+#guard twice.explainSync 105 reversed [lag 2,lag (-2)] == .conflict [0,1]
+#guard twice.explainSync 105 reversed [lag 2,lag 2,lag (-2)] == .conflict [1,2]
+#guard twice.explainSync 105 single [lag 0] == .shortage [0,1]
+#guard twice.explainSync 105 (single ++ single ++ single) [] == .overload [0,1]
+#guard twice.explainSync 105 single [{lag 0 with target := 2}] == .invalidOffset 0
+#guard bad.explainSync 105 good [] == .issues [.variant 0 4 .missing]
+
+-- Three identical rules can own three distinct ticks in any of six orders.
+private def triple := {plan with rules := [sound,sound,sound]}
+private def ticks : Timeline Nat (Cue Nat Bool Nat) :=
+  [⟨100,7,true,1⟩,⟨101,7,true,1⟩,⟨102,7,true,1⟩]
+private def ordering : List Gamelib.CuePlan.Offset :=
+  [⟨0,1,⟨1,2,by decide⟩⟩,⟨1,2,⟨1,2,by decide⟩⟩,⟨2,0,⟨1,2,by decide⟩⟩,
+   ⟨0,2,⟨-1,1,by decide⟩⟩,lag 1,lag (-2),⟨1,2,⟨-2,-1,by decide⟩⟩,lag 0]
+#guard triple.explainSync 105 ticks (ordering.take 3) == .conflict [0,1,2]
+
+private def orders : List (List Nat) :=
+  [[0,1,2],[0,2,1],[1,0,2],[1,2,0],[2,0,1],[2,1,0]]
+
+private def explainAgrees (mask : Nat) : Bool :=
+  let offsets := ordering.zipIdx.filterMap fun (o,i) => if mask.testBit i then some o else none
+  let all := List.range offsets.length
+  let accepts := fun (indices owners : List Nat) => indices.all fun i =>
+    offsets[i]?.any fun o =>
+      let delta := (owners.idxOf o.target : Int) - (owners.idxOf o.source : Int)
+      decide (o.lag.contains delta)
+  let feasible := fun indices => orders.any (accepts indices)
+  match triple.explainSync 105 ticks offsets with
+  | .assigned xs => orders.contains xs && accepts all xs
+  | .conflict core =>
+    !feasible all && !core.isEmpty && !feasible core && core.all fun i =>
+      all.contains i && feasible (core.erase i)
+  | _ => false
+
+example : ((List.range 256).all explainAgrees) = true := by native_decide
+
+#guard plan.minimumSlack 105 good [lag 5] == some 0
+#guard plan.minimumSlack 105 good [lag 4,lag (-3)] == some 8
+#guard plan.minimumSlack 105 good.reverse [lag (-5)] == some 10
+#guard plan.minimumSlack 105 good [lag (-1000000000000)] == some 1000000000005
+#guard plan.minimumSlack 104 good [lag 0] == none
+#guard plan.minimumSlack 105 good [{lag 0 with source := 1}] == none
+#guard twice.minimumSlack 105 single [] == none
+#guard twice.minimumSlack 105 reversed [lag 3] == some 1
+#guard twice.minimumSlack 105 reversed [lag 2,lag (-2)] == some 4
+#guard multi.minimumSlack 105 (good ++ [⟨101,7,true,1⟩]) [lag 5] == some 1
+#guard optional.minimumSlack 105 single [lag 999] == some 0
+
+-- Compare the binary search with direct signed distances for every assignment.
+private def slackAgrees (mask : Nat) : Bool :=
+  let offsets := ordering.zipIdx.filterMap fun (o,i) => if mask.testBit i then some o else none
+  let needed := fun owners : List Nat =>
+    offsets.foldl (fun worst o =>
+      let delta := (owners.idxOf o.target : Int) - (owners.idxOf o.source : Int)
+      max worst (max (o.lag.first - delta).toNat (delta - o.lag.last).toNat)) 0
+  triple.minimumSlack 105 ticks offsets == (orders.map needed).min?
+
+example : ((List.range 256).all slackAgrees) = true := by native_decide
+
+private abbrev Budget := Gamelib.CuePlan.OffsetBudget
+private def lateOnly : Budget := {offset := lag 3,late := 2}
+private def earlyOnly : Budget := {offset := lag 7,early := 2}
+
+#guard plan.minimumSlackWithin 105 good [lateOnly,earlyOnly] == some 2
+#guard plan.minimumSlackWithin 105 good [{lateOnly with late := 1}] == none
+#guard plan.minimumSlackWithin 105 good [{earlyOnly with early := 0,late := 20}] == none
+#guard plan.minimumSlackWithin 105 good.reverse [{offset := lag 5}] == some 0
+#guard plan.minimumSlackWithin 105 good [{offset := lag 4}] == none
+#guard plan.minimumSlackWithin 105 good [] == some 0
+#guard plan.minimumSlackWithin 104 good [] == none
+#guard plan.minimumSlackWithin 105 good [{offset := {lag 5 with target := 0}}] == none
+#guard twice.minimumSlackWithin 105 single [lateOnly] == none
+#guard twice.minimumSlackWithin 105 reversed [lateOnly,{offset := lag (-2)}] == none
+#guard twice.minimumSlackWithin 105 reversed [earlyOnly,{offset := lag 2}] == none
+#guard twice.minimumSlackWithin 105 reversed [{offset := lag 1,late := 3}] == some 1
+#guard multi.minimumSlackWithin 105 (good ++ [⟨101,7,true,1⟩]) [{offset := lag 5,early := 1}] ==
+  some 1
+
+-- Compute separate endpoint deficits for all six assignments without widening any interval.
+private def withinAgrees (mask pattern : Nat) : Bool :=
+  let bs : List Budget := ordering.zipIdx.filterMap fun (o,i) =>
+    if mask.testBit i then some ⟨o,(pattern+i)%4,(pattern/4+2*i)%4⟩ else none
+  let required := fun owners : List Nat => bs.foldl (fun best b => do
+    let n ← best
+    let delta := (owners.idxOf b.offset.target : Int) - (owners.idxOf b.offset.source : Int)
+    let early := (b.offset.lag.first - delta).toNat
+    let late := (delta - b.offset.lag.last).toNat
+    if early > b.early || late > b.late then none else some (max n (max early late))) (some 0)
+  triple.minimumSlackWithin 105 ticks bs == (orders.filterMap required).min?
+
+example : ((List.range 256).all fun mask => (List.range 16).all (withinAgrees mask)) = true := by
+  native_decide
+
 end GamelibTest.CuePlan

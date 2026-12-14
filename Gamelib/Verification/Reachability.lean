@@ -28,6 +28,13 @@ theorem RouteResult.Spec.transfer {A : Type} {p q : List A → Prop} {limit : Na
     (equiv : ∀ path, p path ↔ q path) : RouteResult.Spec q limit result := by
   rwa [← show p = q from funext fun path => propext (equiv path)]
 
+/-- An exact maximum, a maximum through the input limit or a failed check. -/
+inductive PeakResult (V A : Type) where
+  | exact (value : V) (path : List A)
+  | throughLimit (value : V) (path : List A)
+  | invalidCertificate
+  deriving Repr, DecidableEq
+
 namespace System
 variable {S A E : Type} [BEq S] [Hashable S] (m : System S A E)
 
@@ -64,6 +71,11 @@ private def search (recordDepth : Bool) (actions : List A) (limit : Nat) (goal :
 def explore (actions : List A) (limit : Nat) : Reachability S A :=
   (m.search false actions limit (fun _ => false)).reached
 
+/-- Keep the discovery depths used by distance certificate checks alongside the paths. -/
+def exploreDepths (actions : List A) (limit : Nat) : Reachability S A × Std.HashMap S Nat :=
+  let result := m.search true actions limit (fun _ => false)
+  (result.reached,result.depth)
+
 /-- Stop at the first matching state in breadth-first order. -/
 def routeTo (actions : List A) (limit : Nat) (goal : S → Bool) :=
   (m.search false actions limit goal).path
@@ -71,24 +83,6 @@ def routeTo (actions : List A) (limit : Nat) (goal : S → Bool) :=
 /-- Reach a goal by replaying only the supplied actions. -/
 def Reaches (actions : List A) (goal : S → Bool) (path : List A) : Prop :=
   (∀ a ∈ path, a ∈ actions) ∧ ∃ out, m.replay path = some out ∧ goal out.state = true
-
-/-- Replay without retaining signals or a stack frame per input. -/
-private def endpoint (s : S) : List A → Option S
-  | [] => some s
-  | a::rest => match m.step s a with
-    | none => none
-    | some c => endpoint c.state rest
-
-omit [BEq S] [Hashable S] in
-private theorem endpoint_eq (s : S) (path : List A) :
-    m.endpoint s path = (m.runFrom s path).map Change.state := by
-  induction path generalizing s with
-  | nil => rfl
-  | cons a rest ih =>
-    cases step : m.step s a with
-    | none => simp [endpoint,System.runFrom,step]
-    | some c =>
-      cases tail : m.runFrom c.state rest <;> simp [endpoint,System.runFrom,step,ih,tail]
 
 /-- Check distances on a goal-free region. A finite bound excludes paths strictly
 shorter than the bound. With no bound every successor must stay in the region. -/
@@ -105,13 +99,15 @@ private theorem excludes_run [LawfulBEq S] {actions : List A} {goal : S → Bool
     {s : S} {d : Nat} (level : depth[s]? = some d)
     {path : List A} (allowed : ∀ a ∈ path, a ∈ actions)
     (short : ∀ b, bound = some b → d + path.length < b)
-    {out : Change S E} (run : m.runFrom s path = some out) : goal out.state = false := by
+    {out : Change S E} (run : m.runFrom s path = some out) :
+    goal out.state = false ∧ ∃ n, depth[out.state]? = some n ∧ n ≤ d + path.length := by
   induction path generalizing s d out with
   | nil =>
     have row := List.all_eq_true.mp (Bool.and_eq_true_iff.mp check).2 (s,d)
       (Std.HashMap.mem_toList_iff_getElem?_eq_some.mpr level)
     simp [runFrom] at run
     subst out
+    refine ⟨?_,d,level,by simp⟩
     cases bound <;> simp_all [Option.all] <;> omega
   | cons a rest ih =>
     have row := List.all_eq_true.mp (Bool.and_eq_true_iff.mp check).2 (s,d)
@@ -134,11 +130,26 @@ private theorem excludes_run [LawfulBEq S] {actions : List A} {goal : S → Bool
         | none => simp [step,lev] at edge
         | some n =>
           simp [step,lev] at edge
-          exact ih (out := last) lev (fun x h => allowed x (by simp [h])) (by
+          obtain ⟨ok,k,eq,le⟩ := ih (out := last) lev (fun x h => allowed x (by simp [h])) (by
             intro b hb
             have := short b hb
             simp at this
             omega) tail
+          exact ⟨ok,k,eq,by simp; omega⟩
+
+/-- A passing distance certificate bounds the recorded depth by the length of every
+replay inside the checked range. -/
+theorem excludes_depth [LawfulBEq S] {actions : List A} {goal : S → Bool}
+    {bound : Option Nat} {depth : Std.HashMap S Nat}
+    (check : m.excludes actions goal bound depth)
+    {path : List A} (allowed : ∀ a ∈ path, a ∈ actions)
+    (short : ∀ b, bound = some b → path.length < b)
+    {s : S} (run : m.endpoint m.initial path = some s) :
+    ∃ n, depth[s]? = some n ∧ n ≤ path.length := by
+  rw [endpoint_eq] at run
+  obtain ⟨out,replay,rfl⟩ := Option.map_eq_some_iff.mp run
+  have initial := beq_iff_eq.mp (Bool.and_eq_true_iff.mp check).1
+  simpa using (m.excludes_run check initial allowed (by simpa using short) replay).2
 
 theorem excludes_sound [LawfulBEq S] {actions : List A} {goal : S → Bool}
     {bound : Option Nat} {depth : Std.HashMap S Nat}
@@ -155,6 +166,25 @@ theorem excludes_sound [LawfulBEq S] {actions : List A} {goal : S → Bool}
     omega) run
   simp [yes] at no
 
+private def checkPath [DecidableEq A] (actions : List A) (limit : Nat) (goal : S → Bool)
+    (depth : Std.HashMap S Nat) (path : List A) :=
+  path.length ≤ limit && path.all actions.contains &&
+    (m.endpoint m.initial path).any goal &&
+    m.excludes actions goal (some path.length) depth
+
+private theorem checkPath_sound [LawfulBEq S] [DecidableEq A] {actions : List A} {limit : Nat}
+    {goal : S → Bool} {depth : Std.HashMap S Nat} {path : List A}
+    (checked : m.checkPath actions limit goal depth path) :
+    RouteResult.Spec (m.Reaches actions goal) limit (.found path) := by
+  simp only [checkPath,Bool.and_eq_true,decide_eq_true_eq,List.all_eq_true,List.contains_iff_mem,
+    endpoint_eq] at checked
+  refine ⟨⟨checked.1.1.2,?_⟩,checked.1.1.1,fun other reaches => ?_⟩
+  · have ok := checked.1.2
+    cases run : m.runFrom m.initial path with
+    | none => simp [run] at ok
+    | some out => exact ⟨out,run,by simpa [run] using ok⟩
+  · simpa using m.excludes_sound checked.2 reaches
+
 /-- Check the returned path and exclude shorter paths. A cutoff rules out goals
 through the inclusive limit. Unreachable rules them out at every depth. -/
 def findRoute [DecidableEq A] (actions : List A) (limit : Nat) (goal : S → Bool) :
@@ -162,9 +192,7 @@ def findRoute [DecidableEq A] (actions : List A) (limit : Nat) (goal : S → Boo
   let result := m.search true actions limit goal
   match result.path with
   | some path =>
-    if path.length ≤ limit && path.all actions.contains &&
-        (m.endpoint m.initial path).any goal &&
-        m.excludes actions goal (some path.length) result.depth then .found path
+    if m.checkPath actions limit goal result.depth path then .found path
     else .invalidCertificate
   | none =>
     if result.reached.complete then
@@ -186,14 +214,7 @@ theorem findRoute_sound [LawfulBEq S] [DecidableEq A] {actions : List A} {limit 
   · rename_i path _
     split
     · rename_i checked
-      simp only [Bool.and_eq_true,decide_eq_true_eq,List.all_eq_true,List.contains_iff_mem,
-        endpoint_eq] at checked
-      refine ⟨⟨checked.1.1.2,?_⟩,checked.1.1.1,fun other reaches => ?_⟩
-      · have ok := checked.1.2
-        cases run : m.runFrom m.initial path with
-        | none => simp [run] at ok
-        | some out => exact ⟨out,run,by simpa [run] using ok⟩
-      · simpa using m.excludes_sound checked.2 reaches
+      exact m.checkPath_sound checked
     · trivial
   · split
     · split
@@ -207,27 +228,112 @@ theorem findRoute_sound [LawfulBEq S] [DecidableEq A] {actions : List A} {limit 
         simpa [Nat.succ_le_iff] using m.excludes_sound cert reaches
       · trivial
 
+omit [BEq S] [Hashable S] in
+theorem covered_trace {actions : List A}
+    (covers : ∀ s, m.Reachable s → ∀ a c, m.step s a = some c → a ∈ actions)
+    {s : S} (reachable : m.Reachable s) :
+    ∃ path, (∀ a ∈ path, a ∈ actions) ∧
+      ∃ events, m.runFrom m.initial path = some ⟨s,events⟩ := by
+  induction reachable with
+  | start => exact ⟨[],by simp,[],rfl⟩
+  | @next state a c prev step ih =>
+    obtain ⟨path,allowed,events,run⟩ := ih
+    refine ⟨path ++ [a],?_,events ++ c.signals,by simp [run_append,run,runFrom,step]⟩
+    intro x hx
+    rcases List.mem_append.mp hx with hx | hx
+    · exact allowed x hx
+    · cases List.mem_singleton.mp hx
+      exact covers state prev a c step
+
 /-- If the action list covers every enabled step from a reachable state,
 an unreachable result excludes the goal on the full system. -/
 theorem findRoute_unreachable [LawfulBEq S] [DecidableEq A] {actions : List A} {limit : Nat}
     {goal : S → Bool} (h : m.findRoute actions limit goal = .unreachable)
     (covers : ∀ s, m.Reachable s → ∀ a c, m.step s a = some c → a ∈ actions)
     {s : S} (reachable : m.Reachable s) : goal s = false := by
-  have trace : ∃ path, (∀ a ∈ path, a ∈ actions) ∧
-      ∃ events, m.runFrom m.initial path = some ⟨s,events⟩ := by
-    induction reachable with
-    | start => exact ⟨[],by simp,[],rfl⟩
-    | @next state a c prev step ih =>
-      obtain ⟨path,allowed,events,run⟩ := ih
-      refine ⟨path ++ [a],?_,events ++ c.signals,by simp [run_append,run,runFrom,step]⟩
-      intro x hx
-      rcases List.mem_append.mp hx with hx | hx
-      · exact allowed x hx
-      · cases List.mem_singleton.mp hx
-        exact covers state prev a c step
-  obtain ⟨path,allowed,events,run⟩ := trace
+  obtain ⟨path,allowed,events,run⟩ := m.covered_trace covers reachable
   apply Bool.eq_false_iff.mpr
   exact fun yes => m.findRoute_sound h path ⟨allowed,⟨s,events⟩,run,yes⟩
+
+section Peak
+variable {V : Type} [LE V] [DecidableLE V] [DecidableEq V]
+
+/-- Maximize a state measurement, including the initial state. Use a total
+order on values. Among equal maxima return a shortest input sequence. -/
+def peak [DecidableEq A] (actions : List A) (limit : Nat) (score : S → V) : PeakResult V A :=
+  let result := m.search true actions limit (fun _ => false)
+  let best := result.depth.fold (fun (best : V × S × Nat) s d =>
+    let v := score s
+    if ¬ v ≤ best.1 ∨ (v = best.1 ∧ d < best.2.2) then (v,s,d) else best)
+    (score m.initial,m.initial,0)
+  let path := (result.reached.paths.getD best.2.1 []).reverse
+  let value := best.1
+  if m.checkPath actions limit (fun s => decide (score s = value)) result.depth path then
+    let exceeds := fun s => decide (¬ score s ≤ value)
+    if result.reached.complete then
+      if m.excludes actions exceeds none result.depth then .exact value path
+      else .invalidCertificate
+    else
+      if m.excludes actions exceeds (some (limit + 1)) result.depth then .throughLimit value path
+      else .invalidCertificate
+  else .invalidCertificate
+
+/-- The replay reaches the reported value with no shorter witness. -/
+def Attains (actions : List A) (limit : Nat) (score : S → V) (value : V) (path : List A) :=
+  RouteResult.Spec (m.Reaches actions (fun s => decide (score s = value))) limit (.found path)
+
+def PeakSpec (actions : List A) (limit : Nat) (score : S → V) : PeakResult V A → Prop
+  | .exact value path => m.Attains actions limit score value path ∧
+    ∀ xs, (∀ a ∈ xs, a ∈ actions) → ∀ out, m.replay xs = some out → score out.state ≤ value
+  | .throughLimit value path => m.Attains actions limit score value path ∧
+    ∀ xs, xs.length ≤ limit → (∀ a ∈ xs, a ∈ actions) →
+      ∀ out, m.replay xs = some out → score out.state ≤ value
+  | .invalidCertificate => True
+
+theorem peak_sound [LawfulBEq S] [DecidableEq A] (actions : List A) (limit : Nat) (score : S → V) :
+    m.PeakSpec actions limit score (m.peak actions limit score) := by
+  unfold peak
+  dsimp only
+  split
+  · rename_i checked
+    have witness := m.checkPath_sound checked
+    split
+    · split
+      · rename_i cert
+        refine ⟨witness,?_⟩
+        intro xs allowed out replay
+        apply Classical.byContradiction
+        intro bad
+        obtain ⟨_,impossible,_⟩ := m.excludes_sound cert
+          (path := xs) ⟨allowed,out,replay,decide_eq_true bad⟩
+        contradiction
+      · trivial
+    · split
+      · rename_i cert
+        refine ⟨witness,?_⟩
+        intro xs bound allowed out replay
+        apply Classical.byContradiction
+        intro bad
+        obtain ⟨b,eq,le⟩ := m.excludes_sound cert
+          (path := xs) ⟨allowed,out,replay,decide_eq_true bad⟩
+        cases eq
+        omega
+      · trivial
+  · trivial
+
+/-- An exact peak bounds every reachable state if the action list covers
+every enabled transition from every reachable state. -/
+theorem peak_le [LawfulBEq S] [DecidableEq A] {actions : List A} {limit : Nat}
+    {score : S → V} {value : V} {path : List A}
+    (hit : m.peak actions limit score = .exact value path)
+    (covers : ∀ s, m.Reachable s → ∀ a c, m.step s a = some c → a ∈ actions)
+    {s : S} (reachable : m.Reachable s) : score s ≤ value := by
+  have ok := m.peak_sound actions limit score
+  rw [hit] at ok
+  obtain ⟨xs,allowed,events,run⟩ := m.covered_trace covers reachable
+  exact ok.2 xs allowed ⟨s,events⟩ run
+
+end Peak
 
 end System
 

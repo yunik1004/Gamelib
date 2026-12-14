@@ -26,6 +26,8 @@ private def samples (_ : String) (k : Nat) := if k == 1 then [short,long] else [
 private def text (l : String) (k : Nat) := labels.prepare.render l k
 
 #guard labels.issues == []
+#guard (labels.prepare.substitute "fr" 1 long).toOption == some "123 / A"
+#guard (labels.prepare.substitute "en" 1 (fun _ => none)).toOption == none
 #guard (text "fr" 1 long String.length 7).toOption == some "123 / A"
 #guard (text "en" 1 short String.length 4).toOption == some "A: 1"
 #guard match text "fr" 2 short String.utf8ByteSize 6 with

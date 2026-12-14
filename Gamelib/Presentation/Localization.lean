@@ -208,9 +208,9 @@ end Localization
 namespace Localizer
 variable {L K V : Type} (t : Localizer L K V)
 
-/-- Resolve slots and measure the final string using the caller's display metric. -/
-def render (l : L) (k : K) (value : V → Option String)
-    (measure : String → Nat) (limit : Nat) : Except (TextError V) String :=
+/-- Resolve and validate the message before applying any layout constraints. -/
+def substitute (l : L) (k : K) (value : V → Option String)
+    : Except (TextError V) String :=
   match t.lookup l k with
   | .error e => .error e
   | .ok parts =>
@@ -219,17 +219,16 @@ def render (l : L) (k : K) (value : V → Option String)
     | none =>
       let text := TextPart.format parts fun v => (value v).getD ""
       if text.trimAscii.isEmpty then .error .blank
-      else if textFits measure limit text then .ok text
-      else .error (.overflow (measure text) limit)
+      else .ok text
 
-theorem render_iff (l : L) (k : K) (value : V → Option String)
-    (measure : String → Nat) (limit : Nat) (text : String) :
-    t.render l k value measure limit = .ok text ↔
+theorem substitute_iff (l : L) (k : K) (value : V → Option String)
+    (text : String) :
+    t.substitute l k value = .ok text ↔
       ∃ parts, t.lookup l k = .ok parts ∧
         (∀ v ∈ TextPart.slots parts, (value v).isSome) ∧
         TextPart.format parts (fun v => (value v).getD "") = text ∧
-        text.trimAscii.isEmpty = false ∧ measure text ≤ limit := by
-  unfold render
+        text.trimAscii.isEmpty = false := by
+  unfold substitute
   cases t.lookup l k with
   | error => simp
   | ok parts =>
@@ -244,7 +243,32 @@ theorem render_iff (l : L) (k : K) (value : V → Option String)
       dsimp only
       split
       · simp; grind
-      · split <;> simp_all [textFits] <;> grind
+      · simp; grind
+
+/-- Resolve slots and measure the final string using the caller's display metric. -/
+def render (l : L) (k : K) (value : V → Option String)
+    (measure : String → Nat) (limit : Nat) : Except (TextError V) String :=
+  match t.substitute l k value with
+  | .error e => .error e
+  | .ok text =>
+    if textFits measure limit text then .ok text
+    else .error (.overflow (measure text) limit)
+
+theorem render_iff (l : L) (k : K) (value : V → Option String)
+    (measure : String → Nat) (limit : Nat) (text : String) :
+    t.render l k value measure limit = .ok text ↔
+      ∃ parts, t.lookup l k = .ok parts ∧
+        (∀ v ∈ TextPart.slots parts, (value v).isSome) ∧
+        TextPart.format parts (fun v => (value v).getD "") = text ∧
+        text.trimAscii.isEmpty = false ∧ measure text ≤ limit := by
+  have eq : t.render l k value measure limit = .ok text ↔
+      t.substitute l k value = .ok text ∧ measure text ≤ limit := by
+    unfold render
+    cases t.substitute l k value with
+    | error => simp
+    | ok name => split <;> simp_all [textFits] <;> grind
+  rw [eq,t.substitute_iff]
+  grind
 
 end Localizer
 

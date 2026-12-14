@@ -58,6 +58,32 @@ private def unrestricted (_ : Cue) := [false,true]
   | .conflict pins => pins == [(0,true),(0,false)]
   | _ => false
 
+private def weight (p : Nat × Bool) := if p.1 == 0 then 5 else 3
+
+-- Keep the adjacent short clips on their preferred channel by moving the long one.
+private def clips := [long,early,late,extra]
+private def prefs := [(0,true),(1,true),(2,true)]
+#guard match Booking.routePreferred unrestricted weight clips [(3,true)] prefs with
+  | .assigned ps misses total =>
+    ps.map Prod.snd == [false,true,true,true] && misses == [(0,true)] && total == 5
+  | _ => false
+#guard (Booking.routeWithin unrestricted weight clips [(3,true)] prefs 4).isNone
+#guard (Booking.routeWithin unrestricted weight clips [(3,true)] prefs 5).map Prod.snd == some 5
+#guard (Booking.routeWithin unrestricted weight clips [(0,true)] prefs 6).map Prod.snd == some 6
+#guard (Booking.routeWithin unrestricted weight clips [(0,true)] prefs 5).isNone
+#guard (Booking.routeWithin unrestricted weight clips [] [(4,false)] 100).isNone
+#guard (Booking.routeWithin unrestricted weight [] [] [] 0).map Prod.snd == some 0
+#guard match Booking.routePreferred allowed weight [long,long] [(0,true)] [(1,true),(1,true)] with
+  | .assigned ps misses total =>
+    ps.map Prod.snd == [true,false] && misses == [(1,true),(1,true)] && total == 6
+  | _ => false
+#guard match Booking.routePreferred allowed weight [early] [(0,true)] [] with
+  | .impossible => true
+  | _ => false
+#guard match Booking.routePreferred allowed weight [early] [(0,true)] [(2,false)] with
+  | .invalidRow p => p == (2,false)
+  | _ => false
+
 -- Each pair of requests is feasible, but together they leave three slots
 -- competing for two distinct colors.
 private def colors := List.replicate 3 [0,1,2]
@@ -126,9 +152,29 @@ private def checkPins (xs : List Cue) (mask : Nat) : Bool :=
       !core.isEmpty && core.all pins.contains && !(solutions.any (works core)) &&
       core.all fun p => solutions.any (works (core.erase p))
 
+-- Pin the last occurrence and compare every preferred channel pattern on
+-- the first three against every legal routing. Vary the inclusive budget too.
+private def checkCosts (xs : List Cue) (mask : Nat) : Bool :=
+  let solutions := (assignments mask xs).map fun bits => xs.map fun b => bits.testBit b.task
+  (List.range 16).all fun bits =>
+    let fixed := [(3,bits.testBit 3)]
+    let wanted := (List.range 3).map fun i => (i,bits.testBit i)
+    let valid := solutions.filter fun cs => cs[3]? == some (bits.testBit 3)
+    let misses := fun (cs : List Bool) => wanted.filter fun p => cs[p.1]? != some p.2
+    let price := fun cs => ((misses cs).map weight).sum
+    let best := fun cs n => valid.contains cs && n == price cs && valid.all fun vs => n ≤ price vs
+    let budget := bits % 12
+    let bounded := match Booking.routeWithin (eligible mask) weight xs fixed wanted budget with
+      | none => valid.all fun cs => price cs > budget
+      | some (ps,n) => n ≤ budget && best (ps.map Prod.snd) n
+    bounded && match Booking.routePreferred (eligible mask) weight xs fixed wanted with
+      | .invalidRow _ => false
+      | .impossible => valid.isEmpty
+      | .assigned ps lost n => best (ps.map Prod.snd) n && lost == misses (ps.map Prod.snd)
+
 private def check (xs : List Cue) (mask : Nat) : Bool :=
   let answer := Booking.routeChannels (eligible mask) xs
-  checkPins xs mask && alternatives xs mask && answer.isSome == brute mask xs &&
+  checkPins xs mask && checkCosts xs mask && alternatives xs mask && answer.isSome == brute mask xs &&
   match Booking.channelConflict (eligible mask) xs with
   | none => answer.isSome
   | some core =>

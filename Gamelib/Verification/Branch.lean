@@ -5,16 +5,18 @@ namespace Gamelib
 namespace System
 variable {S A E : Type} (m : System S A E) (test : S → A → Change S E → Bool)
 
-/-- Remember whether the last accepted input matched a transition predicate.
-The extra bit distinguishes two histories ending in the same game state. -/
-def track : System (S × Bool) A E where
-  initial := (m.initial,false)
-  step x a := (m.step x.1 a).map fun c => ⟨(c.state,test x.1 a c),c.signals⟩
+section Measurements
+variable {V : Type} (base : V) (score : S → A → Change S E → V)
 
-theorem track_replay {path : List A} {out : Change (S × Bool) E}
-    (h : (m.track test).replay path = some out) :
+/-- Pair the game state with the last accepted transition's score. The empty path scores base. -/
+def measureSteps : System (S × V) A E where
+  initial := (m.initial,base)
+  step x a := (m.step x.1 a).map fun c => ⟨(c.state,score x.1 a c),c.signals⟩
+
+theorem measureSteps_replay {path : List A} {out : Change (S × V) E}
+    (h : (m.measureSteps base score).replay path = some out) :
     m.replay path = some ⟨out.state.1,out.signals⟩ := by
-  suffices ∀ s, (m.track test).runFrom s path = some out →
+  suffices ∀ s, (m.measureSteps base score).runFrom s path = some out →
       m.runFrom s.1 path = some ⟨out.state.1,out.signals⟩ from this _ h
   clear h
   induction path generalizing out with
@@ -22,11 +24,11 @@ theorem track_replay {path : List A} {out : Change (S × Bool) E}
   | cons a rest ih =>
     intro s h
     cases step : m.step s.1 a with
-    | none => simp [runFrom,track,step] at h
+    | none => simp [runFrom,measureSteps,step] at h
     | some c =>
-      let next := (c.state,test s.1 a c)
-      have eq : (m.track test).step s a = some ⟨next,c.signals⟩ := by simp [track,step,next]
-      cases tail : (m.track test).runFrom next rest with
+      let next := (c.state,score s.1 a c)
+      have eq : (m.measureSteps base score).step s a = some ⟨next,c.signals⟩ := by simp [measureSteps,step,next]
+      cases tail : (m.measureSteps base score).runFrom next rest with
       | none => simp [runFrom,eq,tail] at h
       | some last =>
         simp [runFrom,eq,tail] at h
@@ -34,18 +36,12 @@ theorem track_replay {path : List A} {out : Change (S × Bool) E}
         have run : m.runFrom c.state rest = _ := ih _ tail
         simp [runFrom,step,run]
 
-/-- The final action must execute. Both the setup and the trigger use the supplied actions. -/
-def Triggers (actions path : List A) : Prop :=
-  (∀ a ∈ path, a ∈ actions) ∧ ∃ prior a before out,
-    path = prior ++ [a] ∧ m.replay prior = some before ∧
-    m.step before.state a = some out ∧ test before.state a out
-
-private theorem lift_run {path : List A} {out : Change S E}
+private theorem liftMeasured {path : List A} {out : Change S E}
     (h : m.replay path = some out) :
-    ∃ b, (m.track test).replay path = some ⟨(out.state,b),out.signals⟩ := by
+    ∃ b, (m.measureSteps base score).replay path = some ⟨(out.state,b),out.signals⟩ := by
   suffices ∀ s, m.runFrom s.1 path = some out →
-      ∃ b, (m.track test).runFrom s path = some ⟨(out.state,b),out.signals⟩ from
-    this (m.initial,false) h
+      ∃ b, (m.measureSteps base score).runFrom s path = some ⟨(out.state,b),out.signals⟩ from
+    this (m.initial,base) h
   clear h
   induction path generalizing out with
   | nil => intro s h; simp [runFrom] at h; subst out; exact ⟨s.2,rfl⟩
@@ -59,13 +55,16 @@ private theorem lift_run {path : List A} {out : Change S E}
       | some last =>
         simp [runFrom,step,tail] at h
         subst out
-        obtain ⟨b,run⟩ := ih (c.state,test s.1 a c) tail
-        have eq : (m.track test).step s a =
-            some ⟨(c.state,test s.1 a c),c.signals⟩ := by simp [track,step]
+        obtain ⟨b,run⟩ := ih (c.state,score s.1 a c) tail
+        have eq : (m.measureSteps base score).step s a =
+            some ⟨(c.state,score s.1 a c),c.signals⟩ := by simp [measureSteps,step]
         exact ⟨b,by simp [runFrom,eq,run]⟩
 
-theorem track_iff (actions path : List A) :
-    (m.track test).Reaches actions Prod.snd path ↔ m.Triggers test actions path := by
+theorem measureSteps_iff (actions path : List A) (goal : V → Bool) :
+    (m.measureSteps base score).Reaches actions (fun x => goal x.2) path ↔
+      (∀ a ∈ path, a ∈ actions) ∧ ((path = [] ∧ goal base) ∨ ∃ prior a before out,
+        path = prior ++ [a] ∧ m.replay prior = some before ∧
+        m.step before.state a = some out ∧ goal (score before.state a out)) := by
   apply and_congr_right
   intro _
   constructor
@@ -73,31 +72,143 @@ theorem track_iff (actions path : List A) :
     rw [← List.reverse_reverse path] at run ⊢
     generalize revEq : path.reverse = rev at run ⊢
     cases rev with
-    | nil => simp [replay,runFrom,track] at run; grind
+    | nil =>
+      simp [replay,runFrom] at run
+      subst out
+      exact Or.inl ⟨rfl,yes⟩
     | cons a rest =>
+      right
       rw [List.reverse_cons,replay,run_append] at run
-      cases first : (m.track test).replay rest.reverse with
+      cases first : (m.measureSteps base score).replay rest.reverse with
       | none => unfold replay at first; simp [first] at run
       | some before =>
-        have original := m.track_replay test first
+        have original := m.measureSteps_replay base score first
         unfold replay at first
         cases step : m.step before.state.1 a with
         | none =>
-          have eq : (m.track test).step before.state a = none := by simp [track,step]
+          have eq : (m.measureSteps base score).step before.state a = none := by simp [measureSteps,step]
           simp [first,runFrom,eq] at run
         | some c =>
-          have eq : (m.track test).step before.state a =
-              some ⟨(c.state,test before.state.1 a c),c.signals⟩ := by simp [track,step]
+          have eq : (m.measureSteps base score).step before.state a =
+              some ⟨(c.state,score before.state.1 a c),c.signals⟩ := by simp [measureSteps,step]
           simp [first,runFrom,eq] at run
           subst out
           exact ⟨rest.reverse,a,_,c,by simp,original,step,yes⟩
-  · rintro ⟨prior,a,before,out,rfl,first,step,yes⟩
-    obtain ⟨b,pre⟩ := m.lift_run test first
-    have eq : (m.track test).step (before.state,b) a =
-        some ⟨(out.state,true),out.signals⟩ := by simp [track,step,yes]
+  · rintro (⟨rfl,yes⟩ | ⟨prior,a,before,out,rfl,first,step,yes⟩)
+    · exact ⟨_,rfl,yes⟩
+    obtain ⟨b,pre⟩ := m.liftMeasured base score first
+    have eq : (m.measureSteps base score).step (before.state,b) a =
+        some ⟨(out.state,score before.state a out),out.signals⟩ := by simp [measureSteps,step]
     unfold replay at pre ⊢
-    exact ⟨⟨(out.state,true),before.signals ++ out.signals⟩,by
-      simp [run_append,pre,runFrom,eq],rfl⟩
+    exact ⟨⟨(out.state,score before.state a out),before.signals ++ out.signals⟩,by
+      simp [run_append,pre,runFrom,eq],yes⟩
+
+/-- The empty path takes the initial measurement. Otherwise score only the final step. -/
+def StepScore (actions : List A) (value : V) (path : List A) : Prop :=
+  (∀ a ∈ path, a ∈ actions) ∧ ((path = [] ∧ base = value) ∨ ∃ prior a before out,
+    path = prior ++ [a] ∧ m.replay prior = some before ∧
+    m.step before.state a = some out ∧ score before.state a out = value)
+
+theorem stepScore_iff_inspectLast (actions : List A) (value : V) (path : List A) :
+    m.StepScore base score actions value path ↔
+      (∀ a ∈ path, a ∈ actions) ∧ m.inspectLast base score path = some value := by
+  unfold StepScore
+  apply and_congr_right
+  intro _
+  constructor
+  · rintro (⟨rfl,rfl⟩ | ⟨prior,a,before,out,rfl,run,step,rfl⟩)
+    · rfl
+    · simp [inspectLast_append,run,step]
+  · intro hit
+    rw [← List.reverse_reverse path] at hit ⊢
+    generalize path.reverse = xs at hit ⊢
+    cases xs with
+    | nil => exact Or.inl ⟨rfl,Option.some.inj hit⟩
+    | cons a rest =>
+      rw [List.reverse_cons,inspectLast_append] at hit
+      simp only [bind,Option.bind_eq_some_iff,Option.pure_def,Option.some.injEq] at hit
+      obtain ⟨before,run,out,step,eq⟩ := hit
+      exact Or.inr ⟨rest.reverse,a,before,out,List.reverse_cons,run,step,eq⟩
+
+variable [DecidableEq V] [LE V] [DecidableLE V]
+
+def StepPeakSpec (actions : List A) (limit : Nat) : PeakResult V A → Prop
+  | .exact value path =>
+    RouteResult.Spec (m.StepScore base score actions value) limit (.found path) ∧
+    ∀ other xs, m.StepScore base score actions other xs → other ≤ value
+  | .throughLimit value path =>
+    RouteResult.Spec (m.StepScore base score actions value) limit (.found path) ∧
+    ∀ other xs, xs.length ≤ limit → m.StepScore base score actions other xs → other ≤ value
+  | .invalidCertificate => True
+
+omit [LE V] [DecidableLE V] in
+private theorem stepScore_iff (actions : List A) (value : V) (path : List A) :
+    (m.measureSteps base score).Reaches actions (fun x => decide (x.2 = value)) path ↔
+      m.StepScore base score actions value path := by
+  simpa [StepScore] using m.measureSteps_iff base score actions path (fun x => decide (x = value))
+
+variable [BEq S] [Hashable S] [Hashable V] [DecidableEq A]
+
+/-- Maximize a transition score in a total order. The limit counts the scored step.
+The search distinguishes arrivals at a state with different scores. -/
+def stepPeak (actions : List A) (limit : Nat) : PeakResult V A :=
+  (m.measureSteps base score).peak actions limit Prod.snd
+
+theorem stepPeak_sound [LawfulBEq S] (actions : List A) (limit : Nat) :
+    m.StepPeakSpec base score actions limit (m.stepPeak base score actions limit) := by
+  have result := (m.measureSteps base score).peak_sound actions limit Prod.snd
+  unfold stepPeak
+  cases h : (m.measureSteps base score).peak actions limit Prod.snd <;> rw [h] at result
+  case invalidCertificate => trivial
+  case exact value path =>
+    refine ⟨result.1.transfer (m.stepScore_iff base score actions value),?_⟩
+    intro other xs ok
+    obtain ⟨allowed,out,run,eq⟩ := (m.stepScore_iff base score actions other xs).mpr ok
+    rw [← of_decide_eq_true eq]
+    exact result.2 xs allowed out run
+  case throughLimit value path =>
+    refine ⟨result.1.transfer (m.stepScore_iff base score actions value),?_⟩
+    intro other xs len ok
+    obtain ⟨allowed,out,run,eq⟩ := (m.stepScore_iff base score actions other xs).mpr ok
+    rw [← of_decide_eq_true eq]
+    exact result.2 xs len allowed out run
+
+/-- With full action coverage an exact peak bounds every enabled step at every reachable state. -/
+theorem stepPeak_le [LawfulBEq S] {actions : List A} {limit : Nat} {value : V} {path : List A}
+    (hit : m.stepPeak base score actions limit = .exact value path)
+    (covers : ∀ s, m.Reachable s → ∀ a c, m.step s a = some c → a ∈ actions)
+    {s : S} (reachable : m.Reachable s) {a : A} {out : Change S E}
+    (step : m.step s a = some out) : score s a out ≤ value := by
+  have ok := m.stepPeak_sound base score actions limit
+  rw [hit] at ok
+  obtain ⟨xs,allowed,events,run⟩ := m.covered_trace covers reachable
+  apply ok.2 _ (xs ++ [a])
+  refine ⟨?_,Or.inr ⟨xs,a,⟨s,events⟩,out,rfl,run,step,rfl⟩⟩
+  intro x hx
+  rcases List.mem_append.mp hx with left | right
+  · exact allowed x left
+  · cases List.mem_singleton.mp right
+    exact covers s reachable a out step
+
+end Measurements
+
+/-- Remember whether the last accepted input matched a transition predicate. -/
+def track : System (S × Bool) A E := m.measureSteps false test
+
+theorem track_replay {path : List A} {out : Change (S × Bool) E}
+    (h : (m.track test).replay path = some out) :
+    m.replay path = some ⟨out.state.1,out.signals⟩ :=
+  m.measureSteps_replay false test h
+
+/-- The final action must execute. Both the setup and the trigger use the supplied actions. -/
+def Triggers (actions path : List A) : Prop :=
+  (∀ a ∈ path, a ∈ actions) ∧ ∃ prior a before out,
+    path = prior ++ [a] ∧ m.replay prior = some before ∧
+    m.step before.state a = some out ∧ test before.state a out
+
+theorem track_iff (actions path : List A) :
+    (m.track test).Reaches actions Prod.snd path ↔ m.Triggers test actions path := by
+  simpa [Triggers,track] using m.measureSteps_iff false test actions path id
 
 variable [BEq S] [Hashable S] [DecidableEq A]
 

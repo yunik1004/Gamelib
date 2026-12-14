@@ -10,7 +10,17 @@ To derive an import from a file path, drop `.lean` and replace each `/` with `.`
 |---|---|
 | Find an infinite run violating an LTL formula | `Model.countertrace` |
 | Distinguish an unreachable goal from a run that postpones it forever | `Model.softlock`, `Model.avoiding` |
+| Minimize asset replacements after a rule change | [`AssetPlan.prefer`, `AssetPlan.rebuild`](Modeling.md#rebuild-a-costume-after-a-rule-change) |
+| Check supplied paths, links and source data against a catalog | [`AssetPlan.auditTree`](Modeling.md#check-a-supplied-assembly-against-the-plan) |
+| Mount nested assets with independent children | [`AssetPlan.assembleTree`](Modeling.md#assemble-nested-assets) |
+| Select compatible assets and isolate conflicting slots | [`AssetPlan.select`, `AssetPlan.viableIds`, `AssetPlan.assemble`](Modeling.md#select-compatible-assets-from-a-catalog) |
+| Isolate conflicting asset requirements | [`AssetPlan.diagnose`, `AssetPlan.constrain`](Modeling.md#identify-conflicting-asset-rules) |
+| Minimize the cost of unmet asset rules | [`AssetPlan.repair`, `Preference.minimize`](Modeling.md#identify-conflicting-asset-rules) |
+| Compare IDs and visual properties across mounted parts | [`Assembly.auditPairs`, `MountPair.allPairs`](Modeling.md#compare-mounted-assets) |
+| Check mounted assets, palettes and allowed slots | [`Assembly.audit`, `VisualRule`](Modeling.md#check-a-character-and-its-mounted-assets) |
 | Assign one recorded output to one trigger | [`CuePlan.assign`](Modeling.md#assign-each-cue-to-one-trigger) |
+| Synchronize UI, sound and effects | [`CuePlan.synchronize`, `CuePlan.minimumSlack`, `CuePlan.explainSync`, `Matching.solvePairs`](Modeling.md#synchronize-ui-sound-and-effects) |
+| Preserve cue order while adjusting timing | [`CuePlan.OffsetBudget`, `CuePlan.minimumSlackWithin`](Modeling.md#synchronize-ui-sound-and-effects) |
 | Check whether crafting can produce unlimited resources | [`Exchange.audit`](Systems.md#check-crafting-and-exchanges-across-several-resources) |
 | Find the maximum cash balance or a repeatable gain | [`System.auditCash`](Systems.md#bound-cash-over-any-number-of-trades) |
 | Find the first outcome when restarts are possible | `Chain.firstOutcome`, `Chain.absorb` |
@@ -24,17 +34,41 @@ To derive an import from a file path, drop `.lean` and replace each `/` with `.`
 | Plan around timed doors and pressure plates | [`PhasePlan.route`, `PhasePlan.follow`](Modeling.md#wait-for-a-timed-door) |
 | Avoid obstacles that move during the turn | [`Traffic.route`, `Traffic.conflicts`](Modeling.md#route-past-moving-obstacles) |
 | Separate a search cutoff from an unreachable goal | [`System.findRoute`](Modeling.md#find-a-reachable-goal) |
+| Identify changed saves and pairs of states with identical data | [`SaveCodec.findLoss`, `SaveCodec.findCollisionIndexed`](Systems.md#check-a-save-format-for-lost-progress) |
+| Detect changed gameplay after a partial save | [`SaveCodec.firstLoss`, `SaveCodec.findDrift`, `Observation.findDifference`, `Observation.diagnose`](Systems.md#check-gameplay-after-a-partial-save) |
+| Find reloads that fix an observed difference | [`SaveCodec.singleRepairs`, `SaveCodec.repairRecord`](Systems.md#check-gameplay-after-a-partial-save) |
+| Check save compatibility across releases | [`Migration.findFailure`, `Migration.resume`](Systems.md#check-saves-across-game-versions) |
 | Locate the first rejected multiplayer turn | [`Session.replayChecked`](Modeling.md#recover-a-session) |
+| Find a maximum reachable value and a shortest witness | [`System.peak`](Modeling.md#find-the-maximum-reachable-value) |
+| Check maximum nesting and repeatable dialog loops | [`Panel.nesting`, `System.focusOverflow`, `Panel.findFocusGrowth`](Systems.md#detect-unbounded-dialog-nesting) |
+| Restore the opening widget after nested dialogs | [`Panel.modalController`, `Panel.modalStep`](Systems.md#restore-focus-through-nested-dialogs) |
+| Find a shortest replay lost after rebinding | [`Binding.findGap`](Systems.md#find-an-action-lost-after-rebinding) |
+| Migrate a recorded replay between input layouts | [`Binding.remap`, `Binding.controller`](Systems.md#replay-the-same-actions-after-rebinding) |
+| Minimize replay effort and forbid key transitions | [`Binding.remapCheapest`, `Assignment.cheapestPath`](Systems.md#minimize-effort-across-a-replay) |
+| Find actions blocked by input restrictions | [`Binding.findPolicyGap`, `Binding.effortPolicy`](Systems.md#find-actions-blocked-by-input-restrictions) |
+| Choose controls without future inputs | [`Binding.live`, `ResponseGame.synthesize`, `ResponseGame.reply`](Systems.md#choose-controls-during-live-play) |
+| Explain a failed live controller | [`ResponseGame.challenges`, `ResponseGame.impossible_iff`](Systems.md#explain-why-live-controls-fail) |
+| Rebind keys across contexts with minimum changes | [`Keymap.rebind`, `Keymap.missing`](Systems.md#rebind-controls-across-contexts) |
+| Minimize distinct physical controls | [`Keymap.compact`, `Keymap.compact_covers`](Systems.md#reduce-the-number-of-physical-controls) |
 | Check controller input across screens | [`Panel.controller`, `Panel.requiredKeys`](Systems.md#follow-controller-focus-across-screens) |
+| Find the highest transition cost and a shortest input sequence | [`System.stepPeak`, `Presentation.explainLoad`](Systems.md#find-the-heaviest-reachable-transition) |
+| Measure transient load in a playback log | [`Playback.peak`](Systems.md#measure-peak-load-during-playback) |
 | Size an audio bus and identify overlapping clips | [`Capacity.peak`, `Capacity.overloadWindows`](Modeling.md#limit-overlapping-sounds-and-effects) |
 | Maximize total value under a shared budget | [`Capacity.allocate`, `Capacity.frontier`](Modeling.md#choose-effects-under-a-shared-budget) |
 | Schedule whole clips on one channel | [`Booking.schedule`](Modeling.md#schedule-uninterrupted-clips-on-one-channel) |
 | Pack every clip into the fewest channels | [`Booking.channels`](Modeling.md#play-every-clip-with-the-fewest-channels) |
+| Keep fixed channels and limit the cost of reassignments | [`Booking.routePreferred`, `Booking.routeWithin`](Modeling.md#keep-channel-changes-within-budget) |
+| Find the least costly preferences to relax | [`Assignment.repair`, `Assignment.repairWithin`](Modeling.md#minimize-the-cost-of-unmet-preferences) |
 | Diagnose a combination of design requests | [`Assignment.diagnose`, `Booking.routePinned`](Modeling.md#isolate-conflicting-design-requests) |
 | Check for forced choices or find two distinct solutions | [`Assignment.support`, `Assignment.classifyBy`](Modeling.md#check-whether-a-design-choice-is-forced) |
 | Assign eligible channels or isolate a conflict | [`Booking.routeChannels`, `Booking.channelConflict`](Modeling.md#route-clips-to-eligible-channels) |
+| Find focus labels that collide after substitution | [`LabelPlan.audit`, `LabelPlan.findFailure`](Systems.md#find-ambiguous-controls-after-translation) |
+| Size one box for several translations | [`LineWrap.sharedWidth`](Modeling.md#size-one-dialogue-box-for-several-translations) |
+| Fit dialogue into a fixed number of lines | [`LineWrap.fit`, `Localizer.substitute`](Modeling.md#fit-translated-dialogue-into-a-text-box) |
 | Check translations and substituted UI text | [`Localization.audit`](Modeling.md#check-translations-and-display-budgets) |
 | Find the first failure in an input trace | `System.monitor`, `Failure` |
+| Reproduce the longest minimum escape | [`System.worstRecovery`, `System.recoveryPath`](Modeling.md#find-the-longest-return-to-a-goal) |
+| Find a trapping input or the shortest escape keys from each reachable state | [`System.recovery`, `System.recoveryKeys`](Modeling.md#check-for-an-escape-from-every-reachable-state) |
 | Prove that every reachable state has a path to a goal | `Progress.faults`, `Progress.safe` |
 | Prove that at least one trace exists and each trace meets its obligations | `Rulebook.Valid` |
 | Prove exact coverage of all natural numbers | `Band.partitioned_iff`, `Band.resolve` |
@@ -54,6 +88,7 @@ See [Checking interacting systems](Systems.md) for examples of replaying counter
 | Core | [Checked](../Gamelib/Core/Checked.lean) | Validated values, scoped references and capacity bounds |
 | Core | [Foundation](../Gamelib/Core/Foundation.lean) | Distinct `Key` and `Quantity` types, closed intervals, properties, requirements and executable checks |
 | Core | [Structure](../Gamelib/Core/Structure.lean) | Composition of entities, components and relations |
+| Core | [Threshold](../Gamelib/Core/Threshold.lean) | Binary search for the least passing natural number under an upward-closed condition |
 | Core | [Resources](../Gamelib/Core/Resources.lean) | Resource spending, balance conservation, minimum reserves and distributions with integer weights |
 | Core | [Scale](../Gamelib/Core/Scale.lean) | Rates with units, ramps, geometric growth, rounding, clamping, expected values and probabilities |
 | Core | [History](../Gamelib/Core/History.lean) | First-value retention, recovery candidates, sequence numbers, threshold crossings and percentiles |
@@ -75,7 +110,7 @@ See [Checking interacting systems](Systems.md) for examples of replaying counter
 | Time | [Allocation](../Gamelib/Time/Allocation.lean) | Optimal task selection and reusable cost and value tradeoffs |
 | Time | [Playback](../Gamelib/Time/Playback.lean) | Maximum-value schedules for fixed windows on one resource |
 | Time | [Channels](../Gamelib/Time/Channels.lean) | Minimum channel assignments for all fixed bookings in a pool |
-| Time | [Routing](../Gamelib/Time/Routing.lean) | Eligible channels, forced choices, alternative routings and conflicts |
+| Time | [Routing](../Gamelib/Time/Routing.lean) | Eligible channels, fixed pins, conflicts and minimum-cost routing |
 | Time | [Clock](../Gamelib/Time/Clock.lean) | Independent cursors, pause and resume, loop phase and fades |
 | Time | [Spacetime](../Gamelib/Time/Spacetime.lean) | Timestamped events and coordinate transforms |
 | Time | [Schedule](../Gamelib/Time/Schedule.lean) | Half-open windows, periods, scheduling conflicts, rolling quotas, cooldowns and continuous durations |
@@ -86,40 +121,56 @@ See [Checking interacting systems](Systems.md) for examples of replaying counter
 | Physics | [Motion](../Gamelib/Physics/Motion.lean) | Box overlap on integer coordinates and axis-aligned movement between waypoints |
 | Interaction | [Focus](../Gamelib/Interaction/Focus.lean) | Controller replay, modal focus scopes, required keys and focus restoration |
 | Interaction | [Consumption](../Gamelib/Interaction/Consumption.lean) | Fresh presses, exclusive input ownership and quiet intervals |
+| Interaction | [Labels](../Gamelib/Interaction/Labels.lean) | Localized control names, rendering failures and shortest paths to ambiguous labels |
 | Interaction | [Access](../Gamelib/Interaction/Access.lean) | Input routing, exposed hit regions, focus navigation and accessible names |
-| Interaction | [Basic](../Gamelib/Interaction/Basic.lean) | Input mappings, responses and timing checks |
+| Interaction | [Rebinding](../Gamelib/Interaction/Rebinding.lean) | Shared controls, conflicts, missing actions, weighted key changes and minimum distinct key cost |
+| Interaction | [Remap](../Gamelib/Interaction/Remap.lean) | Replay conversion with state-dependent bindings and transition costs |
+| Interaction | [Policy](../Gamelib/Interaction/Policy.lean) | Online key selection, shortest replay gaps and cumulative effort budgets |
+| Interaction | [Keymap](../Gamelib/Interaction/Keymap.lean) | Rebinding, replay conversion and shortest paths to missing actions |
+| Interaction | [Basic](../Gamelib/Interaction/Basic.lean) | State-dependent input controllers, responses and timing checks |
 | Interaction | [Interface](../Gamelib/Interaction/Interface.lean) | Widget visibility, focus, overlapping hit areas and minimum sizes |
 | Presentation | [Template](../Gamelib/Presentation/Template.lean) | Channel-specific references, inherited edits and parameter sampling |
-| Presentation | [Lifecycle](../Gamelib/Presentation/Lifecycle.lean) | Material and color checks, persistent tracks and transition cues |
+| Presentation | [Playback](../Gamelib/Presentation/Playback.lean) | Track changes, playback log audits and peak snapshots |
+| Presentation | [Lifecycle](../Gamelib/Presentation/Lifecycle.lean) | Playback, catalog checks, transition contracts and mounted appearance |
+| Presentation | [Wrapping](../Gamelib/Presentation/Wrapping.lean) | Minimum line counts, token preservation and shared box widths |
 | Presentation | [Localization](../Gamelib/Presentation/Localization.lean) | Translation coverage, slot counts and bounds on formatted text |
-| Presentation | [Attribution](../Gamelib/Presentation/Attribution.lean) | Exclusive cue counts across overlapping response windows |
+| Presentation | [Attribution](../Gamelib/Presentation/Attribution.lean) | Exclusive cue counts and relative timing across overlapping response windows |
 | Presentation | [Feedback](../Gamelib/Presentation/Feedback.lean) | Asset channels, closed cue recordings, counts and delays, audio loops, animation pulses and display budgets |
 | Presentation | [Representation](../Gamelib/Presentation/Representation.lean) | Assets, colors, visuals, audio, animation, cameras and layout |
-| Presentation | [Assembly](../Gamelib/Presentation/Assembly.lean) | Part paths, checked mounts and checks for duplicate IDs, missing parts and cycles |
+| Presentation | [Hierarchy](../Gamelib/Presentation/Hierarchy.lean) | Nested selection, shared asset instances and checks against the source catalog |
+| Presentation | [Selection](../Gamelib/Presentation/Selection.lean) | Catalog eligibility, directed slot rules, viable IDs, conflicts and assembly |
+| Presentation | [Assembly](../Gamelib/Presentation/Assembly.lean) | Part paths, checked mounts, attachment rules, duplicate IDs, missing parts and cycles |
 | Presentation | [Sequence](../Gamelib/Presentation/Sequence.lean) | Expansion and ordering of cues with relative timing |
 | Simulation | [Equilibrium](../Gamelib/Simulation/Equilibrium.lean) | Best-response vertices for finite two-player games and payoff checks at equilibrium |
 | Simulation | [Strategy](../Gamelib/Simulation/Strategy.lean) | Nash checks, pure equilibria, interior mixtures and private observations |
 | Simulation | [Reaction](../Gamelib/Simulation/Reaction.lean) | Ordered event delivery, exclusive writes and bounded cascades |
 | Simulation | [Session](../Gamelib/Simulation/Session.lean) | Packet order invariance, rejected turns, replay and checkpoint recovery |
 | Simulation | [Policy](../Gamelib/Simulation/Policy.lean) | Finite-horizon optimization, clear rates and balance histories |
-| Simulation | [Dynamics](../Gamelib/Simulation/Dynamics.lean) | State transitions, events, input replay and reachability |
+| Simulation | [Dynamics](../Gamelib/Simulation/Dynamics.lean) | State transitions, replay, final transition inspection and reachability |
 | Simulation | [Workflow](../Gamelib/Simulation/Workflow.lean) | Route selection, retry limits and atomic batches of effects |
 | Simulation | [Exchange](../Gamelib/Simulation/Exchange.lean) | Sequential exchanges, minimum opening stock and participant submission checks |
 | Tactic | [Tactic](../Gamelib/Tactic.lean), [Attr](../Gamelib/Tactic/Attr.lean) | Named simplification rules for `simp only [game_simps]` |
 | Verification | [LinearTime](../Gamelib/Verification/LinearTime.lean) | LTL counterexamples over finite models with optional fairness assumptions |
 | Verification | [Replay](../Gamelib/Verification/Replay.lean) | Proofs that finite loop evaluation agrees with infinite runs at every time |
+| Verification | [Response](../Gamelib/Verification/Response.lean) | Online controller synthesis, safe state sets and inconclusive searches |
 | Verification | [Stream](../Gamelib/Verification/Stream.lean) | LTL semantics on infinite runs and consistent temporal annotations |
 | Verification | [Recurrence](../Gamelib/Verification/Recurrence.lean) | Rank certificates that exclude infinite counterexamples |
 | Verification | [Witness](../Gamelib/Verification/Witness.lean) | Shortest paths, closed traps and infinite goal avoidance |
 | Verification | [Generation](../Gamelib/Verification/Generation.lean) | Playable starting states, rejected outcomes and conditional diversity |
 | Verification | [Matching](../Gamelib/Verification/Matching.lean) | Assignments with minimum and maximum counts and proofs of infeasibility |
-| Verification | [Assignment](../Gamelib/Verification/Assignment.lean) | Pairwise compatibility, uniqueness by key and conflicts among rows or requests |
+| Verification | [Repair](../Gamelib/Verification/Repair.lean) | Required requests, weighted preferences and a proof of minimum cost |
+| Verification | [Assignment](../Gamelib/Verification/Assignment.lean) | Pairwise compatibility, conflict isolation and minimum-cost paths through rows |
 | Verification | [Markov](../Gamelib/Verification/Markov.lean) | Competing outcomes, first-hit probabilities by deadline, hitting times and stationary distributions |
+| Verification | [Modal](../Gamelib/Verification/Modal.lean) | Shortest nesting overflows and proofs of repeatable caller growth |
 | Verification | [Model](../Gamelib/Verification/Model.lean) | CTL on finite graphs, LTL and fairness on repeating traces, inductive safety certificates |
 | Verification | [Cover](../Gamelib/Verification/Cover.lean) | Exact cell coverage, rotated footprints and exhaustive placement search |
-| Verification | [Reachability](../Gamelib/Verification/Reachability.lean) | State deduplication, shortest route certificates, depth limits and unreachability proofs |
-| Verification | [Branch](../Gamelib/Verification/Branch.lean) | Shortest paths to transitions and priority checks for reachable decision rows |
-| Verification | [Production](../Gamelib/Verification/Production.lean) | Multi-resource production cycles and inventory bounds |
+| Verification | [Observation](../Gamelib/Verification/Observation.lean) | Shortest distinguishing inputs and the first differing state, event list or rejection |
+| Verification | [Save](../Gamelib/Verification/Save.lean) | Save restoration, encoding collisions and replay after conversion |
+| Verification | [Migration](../Gamelib/Verification/Migration.lean) | Save conversion, progress checks, continuation replay and chained upgrades |
+| Verification | [Recovery](../Gamelib/Verification/Recovery.lean) | Closed traps, minimum escape distances and recovery inputs |
+| Verification | [Reachability](../Gamelib/Verification/Reachability.lean) | Shortest routes, maximum state values, depth certificates and unreachability proofs |
+| Verification | [Branch](../Gamelib/Verification/Branch.lean) | Peak transition scores, shortest paths and priority checks for reachable decision rows |
+| Verification | [Production](../Gamelib/Verification/Production.lean) | Shortest crafting plans, production cycles and inventory bounds |
 | Verification | [Economy](../Gamelib/Verification/Economy.lean) | Funded setup paths, unbounded gains and attainable balance ceilings |
 | Verification | [Balance](../Gamelib/Verification/Balance.lean) | Repeatable gains, startup costs, growth limits and payoff comparisons |
 | Verification | [Temporal](../Gamelib/Verification/Temporal.lean) | Response deadlines and progress on every path |

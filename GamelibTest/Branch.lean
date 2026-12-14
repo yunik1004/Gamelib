@@ -71,4 +71,37 @@ private def checkGraph (mask : Nat) : Bool :=
 
 #guard (List.range 512).all checkGraph
 
+private def score (s a : Nat) (_ : Change Nat Nat) := 3*s+a+1
+
+-- Every edge has a shortest witness of at most three actions, including self-loops.
+private def checkPeaks (mask : Nat) : Bool := Id.run do
+  let m := graph mask
+  let traces := ([0,1,2,3].flatMap paths).filterMap fun p =>
+    (m.replay p).map fun out => (p, ((out.signals.getLast?).map (· + 1)).getD 0)
+  for limit in [0,1,2,3] do
+    let best := traces.foldl (fun b t =>
+      if t.1.length ≤ limit && b.2 < t.2 then t else b) ([],0)
+    let complete := traces.all fun t =>
+      traces.any fun u => u.2 == t.2 && u.1.length ≤ limit
+    let result := m.stepPeak 0 score [0,1,2] limit
+    let (value,path) ← match result with
+      | .exact v p => if complete then pure (v,p) else return false
+      | .throughLimit v p => if complete then return false else pure (v,p)
+      | .invalidCertificate => return false
+    unless value == best.2 && path.length == best.1.length && traces.contains (path,value) do
+      return false
+  return true
+
+example : (List.range 512).all checkPeaks = true := by native_decide
+
+#guard (graph 511).stepPeak 10 score [0,1,2] 3 == .exact 10 []
+#guard (graph 511).stepPeak 0 score [] 0 == .exact 0 []
+#guard (graph 511).stepPeak 0 score [1,1] 2 == .exact 5 [1,1]
+#guard (graph 0).stepPeak (-3 : Int) (fun _ _ _ => -1) [0] 0 == .exact (-3) []
+
+#guard game.inspectLast [] (fun _ _ out => out.signals) ["read","ask"] == some ["answer"]
+#guard game.inspectLast [] (fun _ _ out => out.signals) ["leave","read"] == none
+#guard game.inspectLast [] (fun _ _ out => out.signals) ["read","leave"] == none
+#guard (graph 511).inspectLast 0 score (List.replicate 10000 2) == some 9
+
 end BranchTest

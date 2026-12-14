@@ -55,6 +55,14 @@ private def checkDepths (mask : Nat) : Bool := Id.run do
   let pathsTo := actions.map fun g => paths.find? fun path => (m.replay path).any fun out => out.state == g
   for limit in actions do
     let more := pathsTo.any fun path => path.any fun p => p.length > limit
+    -- Compare the peak and its shortest witness with every path through the limit.
+    let eligible := paths.filter fun xs => xs.length ≤ limit
+    let scores := eligible.filterMap fun xs => (m.replay xs).map (fun out => out.state)
+    let best := scores.foldl max 0
+    let witness := eligible.find? fun xs => (m.replay xs).any fun out => out.state == best
+    let some path := witness | return false
+    let expectedPeak := if more then PeakResult.throughLimit best path else .exact best path
+    if m.peak actions limit id != expectedPeak then return false
     for g in actions do
       let expected := match pathsTo[g]?.join with
         | some path => if path.length ≤ limit then RouteResult.found path else .cutoff
@@ -67,5 +75,12 @@ example (path : List Nat) (h : line.findRoute [1,2] 3 (· == 5) = .found path) :
     line.Reaches [1,2] (· == 5) path ∧ path.length ≤ 3 ∧
       ∀ other, line.Reaches [1,2] (· == 5) other → path.length ≤ other.length :=
   line.findRoute_sound h
+
+#guard line.peak [] 0 id == .exact 0 []
+#guard line.peak [1] 0 id == .throughLimit 0 []
+#guard line.peak [1,2] 2 id == .throughLimit 4 [2,2]
+#guard line.peak [1,2] 4 (fun s => min s 2) == .throughLimit 2 [2]
+#guard line.peak [1,2] 4 (fun s => -(Int.ofNat s) - 1) == .throughLimit (-1) []
+#guard line.peak [1] 10000 id == .exact 10000 (List.replicate 10000 1)
 
 end GamelibTest.Planning

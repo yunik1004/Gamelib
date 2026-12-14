@@ -58,6 +58,55 @@ theorem run_append (s : S) (xs ys : List A) :
       | some d =>
         cases hu : m.runFrom d.state ys <;> simp [hu,List.append_assoc]
 
+/-- Replay without retaining signals or a stack frame per input. -/
+def endpoint (s : S) : List A → Option S
+  | [] => some s
+  | a::rest => match m.step s a with
+    | none => none
+    | some c => endpoint c.state rest
+
+theorem endpoint_eq (s : S) (path : List A) :
+    m.endpoint s path = (m.runFrom s path).map Change.state := by
+  induction path generalizing s with
+  | nil => rfl
+  | cons a rest ih =>
+    cases step : m.step s a with
+    | none => simp [endpoint,System.runFrom,step]
+    | some c =>
+      cases tail : m.runFrom c.state rest <;> simp [endpoint,System.runFrom,step,ih,tail]
+
+/-- Evaluate only the final transition, discarding setup signals. An empty path returns
+the base value. A rejected action anywhere in the path returns none. -/
+def inspectLast {V : Type} (base : V) (read : S → A → Change S E → V)
+    (path : List A) : Option V :=
+  match path.getLast? with
+  | none => some base
+  | some a => do
+    let s ← m.endpoint m.initial path.dropLast
+    let out ← m.step s a
+    return read s a out
+
+theorem inspectLast_append {V : Type} (base : V) (read : S → A → Change S E → V)
+    (prior : List A) (a : A) :
+    m.inspectLast base read (prior ++ [a]) = (do
+      let before ← m.replay prior
+      let out ← m.step before.state a
+      return read before.state a out) := by
+  simp [inspectLast,List.getLast?_append,endpoint_eq,replay]
+  cases m.runFrom m.initial prior <;> rfl
+
+theorem inspectLast_map {V W : Type} (base : V) (read : S → A → Change S E → V)
+    (path : List A) (f : V → W) :
+    (m.inspectLast base read path).map f =
+      m.inspectLast (f base) (fun s a out => f (read s a out)) path := by
+  unfold inspectLast
+  cases path.getLast? with
+  | none => rfl
+  | some a =>
+    cases m.endpoint m.initial path.dropLast with
+    | none => rfl
+    | some s => cases h : m.step s a <;> simp [h]
+
 inductive Reachable : S → Prop where
   | start : Reachable m.initial
   | next {s : S} {a : A} {c : Change S E} :

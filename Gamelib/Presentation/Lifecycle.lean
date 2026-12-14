@@ -1,3 +1,4 @@
+import Gamelib.Presentation.Playback
 import Gamelib.Logic.Contract
 import Gamelib.Space.Navigation
 import Gamelib.Presentation.Assembly
@@ -11,17 +12,6 @@ def Assembly.appearance {I K G M C : Type} [DecidableEq I] [DecidableEq K]
     (root : I) (path : List K) (material : M) (color : C) :=
   scene.needs root path fun v => v.material == material && v.color == color
 
-structure Track (Channel AssetId : Type) where
-  channel : Channel
-  asset : AssetId
-  deriving Repr, DecidableEq
-
-inductive Playback (C I : Type) where
-  | start (track : Track C I)
-  | stop (track : Track C I)
-  | once (track : Track C I)
-  deriving Repr, DecidableEq
-
 /-- State-dependent persistent tracks and one-shot transition cues. -/
 structure Presentation (S A C I : Type) where
   catalog : Catalog I C
@@ -31,17 +21,35 @@ structure Presentation (S A C I : Type) where
 namespace Presentation
 variable {S A C I : Type} [DecidableEq C] [DecidableEq I] (p : Presentation S A C I)
 
+/-- Score a scene before any commands run. Duplicate tracks invalidate the measurement. -/
+def stateLoad (cost : Track C I → Nat) (s : S) :=
+  Playback.load cost (p.active s) (p.active s) []
+
+/-- Measure the actual commands against the declared persistent tracks at both endpoints. -/
+def stepLoad (cost : Track C I → Nat) (s : S) (_ : A) (out : Change S (Playback C I)) :=
+  Playback.load cost (p.active s) (p.active out.state) out.signals
+
+/-- Inspect the final transition of a witness path, or the initial tracks for an empty path.
+A rejected input returns none. Earlier commands are outside this check. -/
+def explainLoad (game : System S A (Playback C I)) (cost : Track C I → Nat) (path : List A) :=
+  game.inspectLast (Playback.explain cost (p.active game.initial) (p.active game.initial) [])
+    (fun s _ out => Playback.explain cost (p.active s) (p.active out.state) out.signals) path
+
+theorem explainLoad_summary (game : System S A (Playback C I)) (cost : Track C I → Nat)
+    (path : List A) :
+    (p.explainLoad game cost path).map Playback.summary =
+      game.inspectLast (p.stateLoad cost game.initial) (p.stepLoad cost) path := by
+  simp [explainLoad,System.inspectLast_map,Playback.explain_load,stateLoad]
+  rfl
+
 /-- Retain shared tracks, stop obsolete ones before starting replacements, then play cues. -/
 def expected (s : S) (a : A) (t : S) : List (Playback C I) :=
-  let before := p.active s
-  let after := p.active t
-  (before.filter (!after.contains ·)).map Playback.stop ++
-    (after.filter (!before.contains ·)).map Playback.start ++ (p.cues s a t).map Playback.once
+  Playback.transition (p.active s) (p.active t) (p.cues s a t)
 
 def ready (s : S) (a : A) (t : S) : Bool :=
   let before := p.active s
   let after := p.active t
-  before.eraseDups.length == before.length && after.eraseDups.length == after.length &&
+  decide before.Nodup && decide after.Nodup &&
     (before ++ after ++ p.cues s a t).all fun x => (p.catalog.issue x.asset x.channel).isNone
 
 /-- Check the one-shot channels required by each declared transition, including unplayed edges. -/
@@ -59,6 +67,61 @@ theorem contract_iff (label : String) (s : S) (a : A) (out : Change S (Playback 
     (p.contract label).test s a out = true ↔
       p.ready s a out.state = true ∧ out.signals = p.expected s a out.state := by
   simp [contract]
+
+variable (game : System S A (Playback C I)) {rules : List (Contract S A (Playback C I))}
+  {label : String}
+
+private theorem monitored {s : S} {active : List (Track C I)} {i : Nat}
+    {actions : List A} {out : Change S (Playback C I)}
+    (included : p.contract label ∈ rules) (same : active.Perm (p.active s))
+    (nd : active.Nodup) (hit : game.monitorFrom rules i s actions = .ok out) :
+    ∃ final, Playback.run active out.signals = .ok final ∧
+      final.Perm (p.active out.state) := by
+  induction actions generalizing s active i out with
+  | nil =>
+    simp [System.monitorFrom] at hit
+    subst out
+    exact ⟨active,by rw [Playback.run,ite_eq_left nd]; rfl,same⟩
+  | cons a rest ih =>
+    cases step : game.step s a with
+    | none => simp [System.monitorFrom,step,throw] at hit
+    | some c =>
+      simp [System.monitorFrom,step] at hit
+      split at hit
+      · rename_i pass
+        obtain ⟨valid,eq⟩ := (p.contract_iff label s a c).mp (pass _ included)
+        simp only [ready,Bool.and_eq_true,decide_eq_true_eq] at valid
+        obtain ⟨mid,left,live⟩ := Playback.run_transition (p.cues s a c.state)
+          same valid.1.1 valid.1.2
+        unfold expected at eq
+        cases tail : game.monitorFrom rules (i+1) c.state rest with
+        | error f => rw [tail] at hit; contradiction
+        | ok v =>
+          rw [tail] at hit
+          change Except.ok _ = Except.ok out at hit
+          have hit := Except.ok.inj hit
+          subst out
+          obtain ⟨final,right,done⟩ := ih live (Playback.run_nodup left) tail
+          rw [← eq] at left
+          exact ⟨final,Playback.run_append left right,done⟩
+      · contradiction
+
+/-- A successful monitored trace leaves exactly the persistent tracks of its final state. -/
+theorem monitor_audit {actions : List A} {out : Change S (Playback C I)}
+    (included : p.contract label ∈ rules) (initial : (p.active game.initial).Nodup)
+    (hit : game.monitor rules actions = .ok out) :
+    Playback.audit (p.active game.initial) (p.active out.state) out.signals = none := by
+  obtain ⟨final,run,done⟩ := p.monitored game included (List.Perm.refl _) initial hit
+  exact (Playback.audit_iff _ _ _).mpr ⟨final,run,done⟩
+
+/-- A contract that holds on every step guarantees playback for every successful replay. -/
+theorem contract_replay {actions : List A} {out : Change S (Playback C I)}
+    (valid : (p.contract label).requirement.holds game) (initial : (p.active game.initial).Nodup)
+    (hit : game.replay actions = some out) :
+    Playback.audit (p.active game.initial) (p.active out.state) out.signals = none := by
+  have all : ∀ r ∈ [p.contract label], r.requirement.holds game := by simpa using valid
+  exact p.monitor_audit game (List.mem_singleton_self _) initial
+    (game.monitor_complete _ all hit)
 
 end Presentation
 end Gamelib

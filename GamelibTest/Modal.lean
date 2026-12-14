@@ -1,0 +1,77 @@
+import Gamelib.Verification.Modal
+
+namespace ModalTest
+open Gamelib
+
+inductive Key where
+  | launch | openMore | cycle | close | reset
+  deriving Repr, DecidableEq
+
+open Key
+
+private def menu : Panel Nat Nat Unit Key where
+  viewport := ⟨0,0,40,40⟩
+  widgets := (List.range 3).map fun i =>
+    { id := i, frame := ⟨0,0,40,40⟩, handle := fun _ _ => none }
+
+private def game : Gamelib.System Nat Key Key where
+  initial := 0
+  step s a := match s,a with
+    | 0,.launch => some ⟨1,[a]⟩
+    | 1,.openMore => some ⟨2,[a]⟩
+    | 2,.cycle | 2,.close | 1,.reset => some ⟨1,[a]⟩
+    | _,_ => none
+
+private def plan : FocusPlan Nat Nat Key Key where
+  moves _ := []
+  activate _ _ k := some k
+  inScope s i := s == i
+  restore _ _ _ s := s
+
+private def effect (_ : Nat) (k : Key) (_ : Nat) : FocusEffect :=
+  match k with
+  | .reset => .clear
+  | .cycle => .stay
+  | .close => .pop
+  | _ => .push
+
+private def keys := [launch,openMore,cycle,close,reset]
+
+#guard match menu.modalController game plan effect 0 with
+  | .error _ => false
+  | .ok ui =>
+    ui.focusOverflow keys 0 0 == .cutoff &&
+    ui.focusOverflow keys 1 0 == .found [launch] &&
+    ui.focusOverflow keys 3 2 == .cutoff &&
+    ui.focusOverflow keys 4 2 == .found [launch,openMore,cycle,openMore] &&
+    ui.focusOverflow [launch,openMore,close] 3 2 == .unreachable &&
+    menu.findFocusGrowth game plan effect ui keys 1 2 == some ([launch],[openMore,cycle]) &&
+    (menu.findFocusGrowth game plan effect ui keys 0 4).isNone &&
+    (menu.findFocusGrowth game plan effect ui keys 4 1).isNone &&
+    (menu.findFocusGrowth game plan effect ui [launch,openMore,close,reset] 8 8).isNone
+
+#guard match menu.modalController game plan effect 0 with
+  | .error _ => false
+  | .ok ui =>
+    let check := menu.checkFocusGrowth game plan effect ui keys
+    check [launch] [openMore,cycle] &&
+    check [launch] [openMore,close,openMore,cycle] &&
+    !check [launch] [openMore,close] &&
+    !check [launch] [reset,openMore,cycle] &&
+    !check [launch,openMore] [close,openMore,cycle,openMore] &&
+    !check [launch] [openMore] && !check [launch] [] && !check [openMore] [openMore,cycle] &&
+    !menu.checkFocusGrowth game plan effect ui [launch,openMore] [launch] [openMore,cycle] &&
+    (ui.replay (launch :: (List.replicate 100 [openMore,cycle]).flatten)).any fun out =>
+      out.state.1.callers.length == 101 && out.state.2 == 1 && out.signals.length == 201
+
+#guard match menu.modalController game plan effect 0 with
+  | .error _ => false
+  | .ok ui =>
+    let check := menu.nesting game plan effect ui
+    check [] 0 0 == .bounded 0 [] &&
+    check [launch,openMore,close] 2 0 == .bounded 2 [launch,openMore] &&
+    check keys 1 2 == .unbounded [launch] [openMore,cycle] &&
+    check keys 1 1 == .throughLimit 1 [launch] &&
+    check keys 0 2 == .throughLimit 0 []
+
+end ModalTest

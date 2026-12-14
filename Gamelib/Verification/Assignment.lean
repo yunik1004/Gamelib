@@ -14,7 +14,7 @@ variable (compatible : A → A → Bool)
 def Valid (rows : List (List A)) (xs : List A) :=
   Picks rows xs ∧ xs.Pairwise (fun x y => compatible x y)
 
-private theorem picks_filter (p : A → Bool) (rows : List (List A)) (xs : List A) :
+theorem picks_filter (p : A → Bool) (rows : List (List A)) (xs : List A) :
     Picks (rows.map (List.filter p)) xs ↔ Picks rows xs ∧ ∀ x ∈ xs, p x := by
   induction rows generalizing xs with
   | nil => cases xs <;> simp [Picks]
@@ -196,6 +196,19 @@ private theorem shrink_spec (test : List X → Bool) (P : List X → Prop)
       obtain ⟨sub,proof⟩ := ih keep (fun ok => no ((check _).mpr ok))
       exact ⟨sub.cons x,proof⟩
 
+/-- Remove dispensable requests from a failed check. The caller establishes that
+passing the check is preserved by removing requests. -/
+def isolate (test : List X → Bool) (items : List X) : List X :=
+  shrink test [] items
+
+theorem isolate_spec (test : List X → Bool) (P : List X → Prop)
+    (check : ∀ xs, test xs ↔ P xs)
+    (down : ∀ {xs ys}, ys.Sublist xs → P xs → P ys) (items : List X) (bad : ¬ P items) :
+    let core := isolate test items
+    core.Sublist items ∧ ¬ P core ∧
+      ∀ ys, ys.Sublist core → ys.length < core.length → P ys := by
+  simpa only [isolate,List.nil_append] using shrink_spec test P check down [] items bad
+
 private theorem possible (items : List X) :
     (solve compatible (items.map options)).isSome ↔ Feasible compatible options items := by
   cases eq : solve compatible (items.map options) with
@@ -208,7 +221,7 @@ private theorem possible (items : List X) :
 orders may isolate different conflicts. -/
 def conflict (items : List X) : Option (List X) :=
   if (solve compatible (items.map options)).isSome then none
-  else some (shrink (fun xs => (solve compatible (xs.map options)).isSome) [] items)
+  else some (isolate (fun xs => (solve compatible (xs.map options)).isSome) items)
 
 theorem conflict_none_iff (items : List X) :
     conflict compatible options items = none ↔ Feasible compatible options items := by
@@ -222,11 +235,30 @@ theorem conflict_minimal {items core : List X} (h : conflict compatible options 
   · contradiction
   · rename_i no
     cases h
-    refine shrink_spec _ _ (possible compatible options) ?_ [] items
+    refine isolate_spec _ _ (possible compatible options) ?_ items
       (fun ok => no ((possible ..).mpr ok))
     rintro xs ys sub ⟨zs,ok⟩
     obtain ⟨ws,_,valid⟩ := valid_sublist compatible ok (sub.map options)
     exact ⟨ws,valid⟩
+
+/-- Keep the first solution or isolate an inclusion-minimal conflict.
+The initial feasibility check supplies the witness on success. -/
+def solveOrConflict (items : List X) : Except (List X) (List A) :=
+  match solve compatible (items.map options) with
+  | some xs => .ok xs
+  | none => .error (isolate (fun xs => (solve compatible (xs.map options)).isSome) items)
+
+theorem solveOrConflict_spec (items : List X) :
+    match solveOrConflict compatible options items with
+    | .ok xs => Valid compatible (items.map options) xs
+    | .error core => core.Sublist items ∧ ¬ Feasible compatible options core ∧
+        ∀ ys, ys.Sublist core → ys.length < core.length → Feasible compatible options ys := by
+  unfold solveOrConflict
+  cases hit : solve compatible (items.map options) with
+  | some xs => exact solve_valid compatible hit
+  | none =>
+    apply conflict_minimal compatible options
+    simp [conflict,hit]
 
 theorem Picks.length_eq {rows : List (List A)} {xs : List A} (h : Picks rows xs) :
     xs.length = rows.length := by
@@ -401,7 +433,7 @@ def solveWith (rows : List (List A)) : List R → Option (List A)
       solveWith (rows.modify req.row (List.filter req.accepts)) rest
     else none
 
-private theorem with_cons (rows : List (List A)) (r : R) (rest : List R) (xs : List A)
+theorem validWith_cons (rows : List (List A)) (r : R) (rest : List R) (xs : List A)
     (lt : (rule r).row < rows.length) :
     ValidWith compatible rule rows (r :: rest) xs ↔
     ValidWith compatible rule (rows.modify (rule r).row (List.filter (rule r).accepts)) rest xs := by
@@ -417,7 +449,7 @@ theorem solveWith_valid {rows : List (List A)} {requests : List R} {xs : List A}
     rw [solveWith] at h
     split at h
     · rename_i lt
-      exact (with_cons compatible rule rows r rest xs lt).mpr (ih h)
+      exact (validWith_cons compatible rule rows r rest xs lt).mpr (ih h)
     · contradiction
 
 theorem solveWith_iff (rows : List (List A)) (requests : List R) :
@@ -440,7 +472,7 @@ theorem solveWith_iff (rows : List (List A)) (requests : List R) :
         rw [← h.1.1.length_eq]
         exact (List.getElem?_eq_some_iff.mp hit).choose
       simp only [solveWith,lt,ite_true]
-      exact ih _ ((with_cons compatible rule rows r rest xs lt).mp h)
+      exact ih _ ((validWith_cons compatible rule rows r rest xs lt).mp h)
 
 inductive Diagnosis (A R : Type) where
   | assigned (xs : List A)
@@ -458,7 +490,7 @@ def diagnose (rows : List (List A)) (requests : List R) : Diagnosis A R :=
     match solveWith compatible rule rows requests with
     | some xs => .assigned xs
     | none =>
-      let core := shrink (fun rs => (solveWith compatible rule rows rs).isSome) [] requests
+      let core := isolate (fun rs => (solveWith compatible rule rows rs).isSome) requests
       if core.isEmpty then .impossible else .conflict core
 
 def DiagnosisSpec (rows : List (List A)) (requests : List R) : Diagnosis A R → Prop
@@ -489,9 +521,9 @@ theorem diagnose_sound (rows : List (List A)) (requests : List R) :
       have bad : ¬ ∃ sol, ValidWith compatible rule rows requests sol := by
         rw [← solveWith_iff,fail]
         simp
-      have spec := shrink_spec _ _ (solveWith_iff compatible rule rows) down [] requests bad
-      dsimp only [List.nil_append] at spec ⊢
-      generalize eq : shrink _ [] requests = core at spec ⊢
+      have spec := isolate_spec _ _ (solveWith_iff compatible rule rows) down requests bad
+      dsimp only at spec ⊢
+      generalize eq : isolate _ requests = core at spec ⊢
       obtain ⟨sub,still,minimal⟩ := spec
       split
       · rename_i empty
@@ -500,5 +532,139 @@ theorem diagnose_sound (rows : List (List A)) (requests : List R) :
         exact fun xs h => still ⟨xs,h,by simp⟩
       · rename_i some
         exact ⟨sub,by simpa using some,fun xs h => still ⟨xs,h⟩,minimal⟩
+
+section Path
+variable (cost : Option A → A → Option Nat)
+
+/-- Charge the first choice from `none` and each later choice from its predecessor.
+An absent charge forbids that transition. -/
+def pathCost (prev : Option A) : List A → Option Nat
+  | [] => some 0
+  | a :: rest => do
+    let step ← cost prev a
+    return step + (← pathCost (some a) rest)
+
+private def cheapest : List (List A × Nat) → Option (List A × Nat)
+  | [] => none
+  | x :: rest =>
+    match cheapest rest with
+    | none => some x
+    | some y => if x.2 ≤ y.2 then some x else some y
+
+private theorem cheapest_spec (xs : List (List A × Nat)) :
+    match cheapest xs with
+    | none => xs = []
+    | some x => x ∈ xs ∧ ∀ y ∈ xs, x.2 ≤ y.2 := by
+  induction xs with
+  | nil => rfl
+  | cons x rest ih =>
+    rw [cheapest]
+    cases h : cheapest rest <;> rw [h] at ih
+    · subst rest; simp
+    · rename_i y
+      obtain ⟨mem,le⟩ := ih
+      by_cases lt : x.2 ≤ y.2
+      · simp [lt]
+        exact fun z n m => Nat.le_trans lt (le (z,n) m)
+      · simp [lt,mem,Nat.le_of_not_ge lt]
+        exact fun z n m => le (z,n) m
+
+-- Each suffix stores one best continuation per first choice. Its incoming cost
+-- only depends on that choice and the preceding item.
+private def quotePath (prev : Option A) (p : List A × Nat) : Option (List A × Nat) :=
+  match p.1 with
+  | [] => some p
+  | a :: _ => (cost prev a).map fun step => (p.1,step + p.2)
+
+private def bestFrom (prev : Option A) (paths : List (List A × Nat)) :=
+  cheapest (paths.filterMap (quotePath cost prev))
+
+private def extendPaths (row : List A) (paths : List (List A × Nat)) :=
+  row.filterMap fun a =>
+    (bestFrom cost (some a) paths).map fun p => (a :: p.1,p.2)
+
+private def paths (rows : List (List A)) :=
+  rows.foldr (extendPaths cost) [([],0)]
+
+private theorem bestFrom_spec (rows : List (List A)) (prev : Option A) :
+    let best := bestFrom cost prev (paths cost rows)
+    (∀ xs n, best = some (xs,n) → Picks rows xs ∧ pathCost cost prev xs = some n) ∧
+    ∀ xs n, Picks rows xs → pathCost cost prev xs = some n →
+      ∃ ys m, best = some (ys,m) ∧ m ≤ n := by
+  induction rows generalizing prev with
+  | nil =>
+    simp [paths,bestFrom,quotePath,cheapest]
+    refine ⟨⟨trivial,rfl⟩,?_⟩
+    intro xs n pick
+    cases xs <;> simp_all [Picks,pathCost]
+    exact fun _ => ⟨[],n,⟨rfl,rfl⟩,Nat.le_refl _⟩
+  | cons row rest ih =>
+    let options := (extendPaths cost row (paths cost rest)).filterMap (quotePath cost prev)
+    have member (xs : List A) (n : Nat) : (xs,n) ∈ options ↔
+        ∃ a ∈ row, ∃ ys m step,
+          bestFrom cost (some a) (paths cost rest) = some (ys,m) ∧ cost prev a = some step ∧
+          xs = a :: ys ∧ n = step + m := by
+      simp only [options,extendPaths,List.mem_filterMap,Option.map_eq_some_iff]
+      constructor
+      · rintro ⟨_,⟨a,mem,⟨ys,m⟩,hit,rfl⟩,eq⟩
+        simp [quotePath] at eq
+        obtain ⟨step,ok,rfl,rfl⟩ := eq
+        exact ⟨a,mem,ys,m,step,hit,ok,rfl,rfl⟩
+      · rintro ⟨a,mem,ys,m,step,hit,ok,rfl,rfl⟩
+        exact ⟨_,⟨a,mem,⟨ys,m⟩,hit,rfl⟩,by simp [quotePath,ok]⟩
+    have spec := cheapest_spec options
+    constructor
+    · intro xs n hit
+      change cheapest options = some (xs,n) at hit
+      rw [hit] at spec
+      obtain ⟨a,mem,ys,m,step,tail,ok,rfl,rfl⟩ := (member xs n).mp spec.1
+      obtain ⟨pick,paid⟩ := (ih (some a)).1 _ _ tail
+      exact ⟨⟨mem,pick⟩,by simp [pathCost,ok,paid]⟩
+    · intro xs n pick paid
+      cases xs with
+      | nil => contradiction
+      | cons a xs =>
+        simp only [pathCost,bind,pure,Option.bind_eq_some_iff] at paid
+        obtain ⟨step,ok,m,tail,eq⟩ := paid
+        have sum : step + m = n := Option.some.inj eq
+        obtain ⟨ys,k,hit,le⟩ := (ih (some a)).2 _ _ pick.2 tail
+        have mem := (member (a :: ys) (step+k)).mpr ⟨a,pick.1,ys,k,step,hit,ok,rfl,rfl⟩
+        cases h : cheapest options with
+        | none => rw [h] at spec; simp [spec] at mem
+        | some p =>
+          rw [h] at spec
+          exact ⟨p.1,p.2,h,Nat.le_trans (spec.2 _ mem) (by omega)⟩
+
+/-- Choose one item per row with minimum total transition cost. -/
+def cheapestPath (rows : List (List A)) :=
+  bestFrom cost none (paths cost rows)
+
+theorem cheapestPath_spec (rows : List (List A)) :
+    match cheapestPath cost rows with
+    | none => ∀ xs, Picks rows xs → pathCost cost none xs = none
+    | some (xs,n) => Picks rows xs ∧ pathCost cost none xs = some n ∧
+        ∀ ys m, Picks rows ys → pathCost cost none ys = some m → n ≤ m := by
+  have h := bestFrom_spec cost rows none
+  change (∀ xs n, cheapestPath cost rows = some (xs,n) → _) ∧
+    (∀ xs n, _ → _ → ∃ ys m, cheapestPath cost rows = some (ys,m) ∧ m ≤ n) at h
+  cases hit : cheapestPath cost rows with
+  | none =>
+    intro xs pick
+    cases paid : pathCost cost none xs with
+    | none => rfl
+    | some n =>
+      obtain ⟨_,_,eq,_⟩ := h.2 _ _ pick paid
+      rw [hit] at eq
+      contradiction
+  | some p =>
+    obtain ⟨xs,n⟩ := p
+    obtain ⟨pick,paid⟩ := h.1 _ _ hit
+    refine ⟨pick,paid,fun ys m good price => ?_⟩
+    obtain ⟨_,_,eq,le⟩ := h.2 _ _ good price
+    rw [hit] at eq
+    cases eq
+    exact le
+
+end Path
 
 end Gamelib.Assignment

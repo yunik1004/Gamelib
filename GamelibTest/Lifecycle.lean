@@ -1,3 +1,4 @@
+import Gamelib.Verification.Branch
 import Gamelib.Presentation.Lifecycle
 import Gamelib.Verification.Search
 
@@ -31,4 +32,95 @@ private def edges : Transitions Bool Unit := [⟨true,(),true⟩,⟨true,(),fals
 private def bad : Gamelib.System Bool Unit (Playback Channel Nat) :=
   ⟨false,fun _ _ => some ⟨true,events.tail⟩⟩
 #guard (bad.breach [()] 1 [rule]).map (fun (xs,f) => (xs,f.violations)) == some ([()],["exit"])
+
+private def music : Track Channel Nat := ⟨.music,0⟩
+private def dust : Track Channel Nat := ⟨.particles,1⟩
+private def theme : Track Channel Nat := ⟨.music,3⟩
+private def checkLog := @Playback.audit Channel Nat _ _
+#guard checkLog [music,dust] [theme] events == none
+#guard checkLog [music,dust] [theme] events.reverse == none
+#guard !rule.test false () ⟨true,events.reverse⟩
+#guard checkLog [music,dust] [dust,music] [.once music] == none
+#guard checkLog [music,music] [] [] == some .duplicateInitial
+#guard checkLog [] [music,music] [] == some .duplicateTarget
+#guard checkLog [] [] [.once music,.start music,.start music] == some (.alreadyActive 3 music)
+#guard checkLog [music] [] [.stop music,.stop music] == some (.inactive 2 music)
+#guard checkLog [music,dust] [theme] [.stop dust] == some (.mismatch [theme] [music])
+#guard checkLog [music,dust] [theme] events.tail == some (.mismatch [] [music])
+#guard checkLog [music,dust] [theme] events.dropLast == none
+#guard checkLog [] [] (events ++ events) == some (.inactive 1 music)
+
+private def toggle : Gamelib.System Bool Unit (Playback Channel Nat) :=
+  ⟨false,fun s a => some ⟨!s,showScene.expected s a (!s)⟩⟩
+private theorem valid : rule.requirement.holds toggle := by
+  intro s a out h
+  simp [toggle] at h
+  subst out
+  cases s <;> rfl
+
+example {xs : List Unit} {out : Change Bool (Playback Channel Nat)}
+    (h : toggle.replay xs = some out) :
+    checkLog [music,dust] (showScene.active out.state) out.signals = none :=
+  showScene.contract_replay toggle (label := "exit") valid (by decide) h
+
+#guard match toggle.monitor [rule] [(),(),()] with
+  | .ok out => out.signals.length == 12 && (checkLog [music,dust] [theme] out.signals).isNone
+  | .error _ => false
+
+private def voices (x : Track Channel Nat) : Nat := if x.channel == .music then 1 else 0
+private def peakAt (xs : List (Track Channel Nat)) (log : List (Playback Channel Nat)) :=
+  (Playback.peak voices xs log).toOption
+
+#guard peakAt [] [] == some ⟨0,0⟩
+#guard peakAt [music,dust] events == some ⟨0,1⟩
+#guard peakAt [music,dust] events.reverse == some ⟨2,2⟩
+#guard peakAt [music] [.once music,.once theme] == some ⟨1,2⟩
+#guard peakAt [music] [.stop music,.once theme] == some ⟨0,1⟩
+#guard peakAt [music,music] [] == none
+#guard match Playback.peak voices [music] [.once theme,.stop dust] with
+  | .error (.inactive 2 x) => x == dust
+  | _ => false
+
+-- Both actions return to the same scene, but only one overlaps the music.
+private def musicScene : Presentation Bool Bool Channel Nat :=
+  ⟨showScene.catalog,showScene.active,fun _ _ _ => []⟩
+
+private def crossfade : Gamelib.System Bool Bool (Playback Channel Nat) where
+  initial := false
+  step _ overlap := some ⟨false,if overlap then [.start theme,.stop theme] else []⟩
+
+#guard crossfade.stepPeak (musicScene.stateLoad voices false) (musicScene.stepLoad voices) [false,true] 0 ==
+  .throughLimit (.valid 1) []
+#guard crossfade.stepPeak (musicScene.stateLoad voices false) (musicScene.stepLoad voices) [false,true] 1 ==
+  .exact (.valid 2) [true]
+#guard crossfade.stepPeak (musicScene.stateLoad voices false) (musicScene.stepLoad voices) [false] 1 ==
+  .exact (.valid 1) []
+#guard bad.stepPeak (.valid 1) (showScene.stepLoad voices) [()] 3 == .exact .invalid [()]
+#guard Playback.load voices [music] [theme] [] == .invalid
+#guard Playback.load voices [music,music] [music,music] [] == .invalid
+#guard Playback.load voices [music] [music] [.once theme] == .valid 2
+
+#guard match musicScene.explainLoad crossfade voices [false,true] with
+  | some (.ok snap) => snap == ⟨⟨1,2⟩,[theme,music,dust],some (.start theme)⟩
+  | _ => false
+#guard match showScene.explainLoad toggle voices [] with
+  | some (.ok snap) => snap == ⟨⟨0,1⟩,[music,dust],none⟩
+  | _ => false
+#guard match showScene.explainLoad bad voices [()] with
+  | some (.error issue) => issue == .mismatch [] [music]
+  | _ => false
+#guard match Playback.explain voices [music] [music] [.once music,.once theme] with
+  | .ok snap => snap == ⟨⟨1,2⟩,[music],some (.once music)⟩
+  | _ => false
+#guard match Playback.explain voices [music] [music] [.once theme,.start music] with
+  | .error issue => issue == .alreadyActive 2 music
+  | _ => false
+
+example {path : List Bool} {value : Playback.Load}
+    (h : crossfade.StepScore (musicScene.stateLoad voices false)
+      (musicScene.stepLoad voices) [true,false] value path) :
+    (musicScene.explainLoad crossfade voices path).map Playback.summary = some value := by
+  rw [Presentation.explainLoad_summary]
+  exact ((crossfade.stepScore_iff_inspectLast _ _ _ _ _).mp h).2
+
 end GamelibTest.Lifecycle

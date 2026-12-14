@@ -39,4 +39,23 @@ private def agrees (mask : Nat) (a b : Interval Nat) : Bool :=
 
 #guard (List.range 64).all fun mask => ranges.all fun a => ranges.all (agrees mask a)
 
+private def pairsAgree (mask : Nat) (a b : Interval Nat) (pairs : Nat) : Bool :=
+  let allowed := fun i j => mask.testBit (i*2+j)
+  let m : Gamelib.Matching := ⟨(List.range 3).map fun i => [0,1].filter (allowed i),[a,b]⟩
+  let ok := fun i j => pairs.testBit (i*2+j)
+  let link : Gamelib.Matching.PairCheck := fun x y =>
+    x.2 + 1 != y.2 || ok x.1 y.1
+  let possible := (List.range 8).any fun bits =>
+    let owner := fun i => if bits.testBit i then 1 else 0
+    let n := (List.range 3).countP (fun i => owner i == 0)
+    (List.range 3).all (fun i => allowed i (owner i)) &&
+      decide (a.contains n) && decide (b.contains (3-n)) &&
+      ok (owner 0) (owner 1) && ok (owner 1) (owner 2)
+  match m.solvePairs link with
+  | some xs => possible && m.accepts xs && ok xs[0]! xs[1]! && ok xs[1]! xs[2]!
+  | none => !possible
+
+example : ((List.range 64).all fun mask => ranges.all fun a => ranges.all fun b =>
+    (List.range 16).all (pairsAgree mask a b)) = true := by native_decide
+
 end GamelibTest.Matching

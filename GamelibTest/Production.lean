@@ -60,4 +60,28 @@ private def compareSmall (code : Nat) : Bool :=
 
 #guard (List.range 1024).all compareSmall
 
+private def target := [(2,1),(0,1),(1,1)]
+#guard Exchange.plan [smelt,salvage] start target 3 == .found [smelt,salvage,smelt]
+#guard Exchange.plan [smelt,salvage] start target 2 == .cutoff
+#guard Exchange.plan [smelt,salvage] start [(3,1)] 0 == .unreachable
+#guard Exchange.plan [smelt] start [(0,3)] 0 == .found []
+#guard Exchange.plan [smelt] start [(0,2),(0,2)] 1 == .unreachable
+#guard Exchange.plan [smelt] (fun k => if k == 0 then 3 else 0) [(2,1)] 2 == .unreachable
+
+-- Compare backward search with direct execution of every word through length three.
+private def comparePlans (code : Nat) : Bool :=
+  let rules := [recipe code,recipe (code / 16)]
+  let init := Exchange.amount (entries (code / 256))
+  let goal := entries (code / 1024)
+  let meets := fun p => (Exchange.run init p).any fun s => goal.all fun (k,n) => n ≤ s k
+  let extend := fun paths => paths.flatMap fun path => rules.map (· :: path)
+  let pairs := extend (extend [[]])
+  let paths := [[]] ++ extend [[]] ++ pairs ++ extend pairs
+  match Exchange.plan rules init goal 3, paths.find? meets with
+  | .found p, some q => meets p && p.length == q.length && p.all (rules.contains ·)
+  | .unreachable, none | .cutoff, none => true
+  | _, _ => false
+
+#guard (List.range 4096).all comparePlans
+
 end GamelibTest.Production

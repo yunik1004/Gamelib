@@ -1,5 +1,6 @@
 import Gamelib.Time.Playback
 import Gamelib.Verification.Assignment
+import Gamelib.Verification.Repair
 
 namespace Gamelib.Booking
 variable {I T C : Type} [DecidableEq C] (allowed : Booking I T → List C)
@@ -146,5 +147,74 @@ theorem routePinned_sound (items : List (Booking I T)) (pins : List (Nat × C)) 
   generalize Assignment.diagnose coexist pin (items.map (choices allowed)) pins = d at ok ⊢
   cases d <;> simp only [PinSpec,Assignment.DiagnosisSpec,valid_iff,honors_iff,Routable,
     not_exists,List.length_map] at ok ⊢ <;> exact ok
+
+variable (cost : Nat × C → Nat)
+
+/-- Preserve the order and multiplicity of requests for a different channel. -/
+def missedPins (prefs : List (Nat × C)) (pairs : List (Booking I T × C)) :=
+  prefs.filter fun p => (pairs[p.1]?.map Prod.snd) != some p.2
+
+def channelPenalty (prefs : List (Nat × C)) (pairs : List (Booking I T × C)) :=
+  ((missedPins prefs pairs).map cost).sum
+
+private theorem unmet_eq (prefs : List (Nat × C)) (pairs : List (Booking I T × C)) :
+    Assignment.unmet pin prefs pairs = missedPins prefs pairs := by
+  apply List.filter_congr
+  intro p _
+  simp only [pin,Assignment.Restriction.pin,Assignment.Restriction.accepted]
+  apply Bool.eq_iff_iff.mpr
+  cases pairs[p.1]? <;> simp
+
+private theorem penalty_eq (prefs : List (Nat × C)) (pairs : List (Booking I T × C)) :
+    Assignment.penalty pin cost prefs pairs = channelPenalty cost prefs pairs := by
+  simp only [Assignment.penalty,unmet_eq,channelPenalty]
+
+/-- Keep every booking and fixed pin. Minimize the cost of missed preferences. -/
+def routePreferred (items : List (Booking I T)) (fixed prefs : List (Nat × C)) :=
+  Assignment.repair coexist pin cost (items.map (choices allowed)) fixed prefs
+
+def PreferredSpec (items : List (Booking I T)) (fixed prefs : List (Nat × C)) :
+    Assignment.RepairResult (Booking I T × C) (Nat × C) → Prop
+  | .invalidRow p => p ∈ fixed ++ prefs ∧ items.length ≤ p.1
+  | .impossible => ∀ pairs, ¬ Honors allowed items fixed pairs
+  | .assigned pairs misses total =>
+    Honors allowed items fixed pairs ∧ misses = missedPins prefs pairs ∧
+    total = channelPenalty cost prefs pairs ∧
+    ∀ other, Honors allowed items fixed other → total ≤ channelPenalty cost prefs other
+
+theorem routePreferred_sound (items : List (Booking I T)) (fixed prefs : List (Nat × C)) :
+    PreferredSpec allowed cost items fixed prefs (routePreferred allowed cost items fixed prefs) := by
+  have ok := Assignment.repair_sound coexist pin cost (items.map (choices allowed)) fixed prefs
+  unfold routePreferred
+  generalize Assignment.repair coexist pin cost (items.map (choices allowed)) fixed prefs = d at ok ⊢
+  cases d <;> simp only [PreferredSpec,Assignment.RepairSpec,honors_iff,unmet_eq,penalty_eq,
+    List.length_map] at ok ⊢ <;> exact ok
+
+/-- Search for a complete routing with an inclusive limit on missed preference costs. -/
+def routeWithin (items : List (Booking I T)) (fixed prefs : List (Nat × C)) (budget : Nat) :=
+  Assignment.repairWithin coexist pin cost (items.map (choices allowed)) fixed prefs budget
+
+def WithinBudget (items : List (Booking I T)) (fixed prefs : List (Nat × C))
+    (budget : Nat) (pairs : List (Booking I T × C)) :=
+  (∀ p ∈ fixed ++ prefs, p.1 < items.length) ∧
+  Honors allowed items fixed pairs ∧ channelPenalty cost prefs pairs ≤ budget
+
+theorem routeWithin_iff (items : List (Booking I T)) (fixed prefs : List (Nat × C))
+    (budget : Nat) :
+    (routeWithin allowed cost items fixed prefs budget).isSome ↔
+      ∃ pairs, WithinBudget allowed cost items fixed prefs budget pairs := by
+  simp only [routeWithin,Assignment.repairWithin_iff,Assignment.WithinBudget,WithinBudget,
+    honors_iff,penalty_eq,List.length_map]
+  rfl
+
+theorem routeWithin_valid {items : List (Booking I T)} {fixed prefs : List (Nat × C)}
+    {budget total : Nat} {pairs : List (Booking I T × C)}
+    (h : routeWithin allowed cost items fixed prefs budget = some (pairs,total)) :
+    WithinBudget allowed cost items fixed prefs budget pairs ∧
+    total = channelPenalty cost prefs pairs ∧
+    ∀ other, Honors allowed items fixed other → total ≤ channelPenalty cost prefs other := by
+  have ok := Assignment.repairWithin_valid coexist pin cost (items.map (choices allowed)) h
+  simp only [Assignment.WithinBudget,WithinBudget,honors_iff,penalty_eq,List.length_map] at ok ⊢
+  exact ok
 
 end Gamelib.Booking

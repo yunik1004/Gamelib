@@ -87,4 +87,81 @@ private def required (_ : Bool) (i : Nat) : List Key :=
     (ui.violation [.right,.enter,.back] 4 [menu.requiredKeys game broken required]).map
       Trace.actions == some [.right]
 
+private def layers : Panel Nat Nat Unit Key where
+  viewport := ⟨0,0,60,30⟩
+  widgets := (List.range 6).map fun i =>
+    { id := i, frame := ⟨0,0,30,30⟩, handle := fun _ _ => none }
+
+private def dialogs : Gamelib.System Nat Key Nat where
+  initial := 0
+  step s key := match key with
+    | .enter => if s < 2 then some ⟨s+1,[s+1]⟩ else none
+    | .back => some ⟨s-1,[s-1]⟩
+    | .other => some ⟨0,[9]⟩
+    | .right => some ⟨s,[8]⟩
+
+private def nav : FocusPlan Nat Nat Key Key where
+  moves s := [⟨2*s,.right,2*s+1⟩]
+  activate _ _ k := some k
+  inScope s i := i / 2 == s
+  restore _ _ _ t := 2*t
+
+private def effect (_ : Nat) (k : Key) (_ : Nat) : FocusEffect :=
+  match k with
+  | .enter => .push
+  | .back => .pop
+  | .other => .clear
+  | .right => .stay
+
+private def run (ks : List Key) : Option (Nat × List Nat × Nat × List Nat) :=
+  match layers.modalController dialogs nav effect 0 with
+  | .error _ => none
+  | .ok ui => (ui.replay ks).map fun (out : Change (FocusHistory Nat Nat × Nat) Nat) =>
+    (out.state.1.screen,out.state.1.callers,out.state.2,out.signals)
+
+private def nested : List Key := [.right,.enter,.right,.enter]
+#guard run nested == some (2,[3,1],4,[1,2])
+#guard run (nested ++ [.back]) == some (1,[1],3,[1,2,1])
+#guard run (nested ++ [.back,.back]) == some (0,[],1,[1,2,1,0])
+#guard run (nested ++ [.other]) == some (0,[],0,[1,2,9])
+#guard run (nested ++ [.other,.back]) == none
+#guard run (nested ++ [.enter]) == none
+#guard run [.enter,.right,.right,.back] == some (0,[],0,[1,8,0])
+#guard run [.back] == none
+#guard match layers.modalController dialogs nav effect 0 with
+  | .ok ui => ui.findRoute [.right,.enter,.back] 4 (fun x => x.1.callers == [3,1]) ==
+      .found nested
+  | .error _ => false
+
+private def disabled (ids : List Nat) :=
+  {layers with widgets := layers.widgets.map fun (w : Widget Nat Nat Unit Key) =>
+    {w with enabled := fun _ => !ids.contains w.id}}
+
+-- Disabled, hidden or out-of-scope callers cannot receive focus.
+private def closing : FocusHistory Nat Nat × Nat := (⟨2,[3,1]⟩,4)
+#guard match (disabled [3]).modalStep dialogs nav effect closing .back with
+  | .ok out => out.state == (⟨1,[1]⟩,2) && out.signals == [1]
+  | _ => false
+#guard match (disabled [2,3]).modalStep dialogs nav effect closing .back with
+  | .error (.lostFocus 2) => true
+  | _ => false
+#guard match layers.modalStep dialogs nav effect (⟨2,[0,1]⟩,4) .back with
+  | .ok out => out.state == (⟨1,[1]⟩,2)
+  | _ => false
+#guard match layers.modalStep dialogs nav effect (⟨0,[]⟩,0) .back with
+  | .error .rejected => true
+  | _ => false
+
+private def hidden : Panel Nat Nat Unit Key :=
+  {layers with widgets := layers.widgets.map fun (w : Widget Nat Nat Unit Key) =>
+    {w with visible := fun _ => w.id != 3}}
+
+#guard match hidden.modalStep dialogs nav effect closing .back with
+  | .ok out => out.state == (⟨1,[1]⟩,2)
+  | _ => false
+
+-- Reaching the same screen from different buttons must keep distinct callers.
+#guard run [.right,.enter,.back] == some (0,[],1,[1,0])
+#guard run [.enter,.back] == some (0,[],0,[1,0])
+
 end GamelibTest.Focus
