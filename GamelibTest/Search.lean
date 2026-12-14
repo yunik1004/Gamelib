@@ -1,3 +1,5 @@
+import Gamelib.Logic.Contract
+import Gamelib.Simulation.Dynamics
 import Gamelib.Verification.Search
 import Gamelib.Logic.Unlock
 
@@ -49,5 +51,87 @@ example : (List.range 5).all (fun cap => (List.range 6).all fun goal =>
     (List.range 6).all fun bound =>
       (((counter cap).counterexample [false,true] bound (·.outcome.state != goal)).map
         Trace.actions == direct cap goal bound)) = true := by native_decide
+
+-- Every input must match the next sequence number. Two signals per input
+-- expose both within-step and across-step ordering mistakes.
+private def stream : Gamelib.System Nat Nat Nat :=
+  ⟨0,fun s a => if a == s then some ⟨s+1,[2*s,2*s+1]⟩ else none⟩
+
+private def digits (n e : Nat) := 10*n + e
+#guard stream.foldSignals digits 1 9 [] == some (1,9)
+#guard stream.foldSignals digits 1 9 [1,2] == some (3,92345)
+#guard stream.foldSignals digits 1 9 [1,3,2] == none
+#guard (stream.foldSignals digits 1 9 [1]).bind
+  (fun (s,v) => stream.foldSignals digits s v [2]) == some (3,92345)
+#guard (stream.replay (List.range 100000)).any fun out =>
+  out.state == 100000 && out.signals == List.range 200000
+#guard stream.foldSignals (· + ·) 0 0 (List.range 100000) == some (100000,19999900000)
+#guard (stream.replay (List.range 100000 ++ [0])).isNone
+#guard (stream.foldSignals (· + ·) 0 0 (List.range 100000 ++ [0])).isNone
+
+private def untilTwo : Contract Nat Nat Nat := ⟨"limit",fun _ a _ => a < 2⟩
+private def noFour : Contract Nat Nat Nat := .emits "four" (· == 4) 0
+private def streamRules := [untilTwo,noFour]
+
+#guard match stream.monitorFold streamRules digits 9 [0,1,2,0] with
+  | .error (f,total) => total == 90123 && f.index == 3 && f.before == 2 &&
+      f.action == 2 && f.violations == ["limit","four"] &&
+      f.outcome.any (fun c => c.state == 3 && c.signals == [4,5])
+  | _ => false
+#guard match stream.monitorFoldFrom streamRules digits 12 1 9 [1,0,2] with
+  | .error (f,total) => total == 923 && f.index == 13 && f.before == 2 &&
+      f.action == 0 && f.violations.isEmpty && f.outcome.isNone
+  | _ => false
+#guard match stream.monitorFoldFrom streamRules digits 2 1 901 [1,2] with
+  | .error (f,total) => total == 90123 && f.index == 3 && f.violations == ["limit","four"]
+  | _ => false
+#guard (stream.monitorFold streamRules digits 9 []).toOption == some (0,9)
+#guard (stream.monitorFold streamRules digits 9 [0,1]).toOption == some (2,90123)
+#guard match stream.monitorFold streamRules digits 9 [1] with
+  | .error (f,total) => total == 9 && f.index == 1 && f.outcome.isNone
+  | _ => false
+#guard match stream.monitorFold [] (· + ·) 0 (List.range 100000 ++ [0]) with
+  | .error (f,total) => total == 19999900000 && f.index == 100001 && f.before == 100000
+  | _ => false
+#guard (stream.monitor [] (List.range 100000)).toOption.any fun c =>
+  c.state == 100000 && c.signals == List.range 200000
+
+#guard (counter 2).findBreach [false,true] 1 [limit] == .cutoff
+#guard (counter 2).findBreach [false,true] 2 [limit] == .found [true,true]
+#guard (counter 2).findBreach [false] 1 [limit] == .unreachable
+#guard (counter 1).findBreach [false,true] 1 [limit] == .unreachable
+#guard stream.findBreach [0,1,2,3] 3 streamRules == .found [0,1,2]
+#guard stream.findBreach [1] 0 streamRules == .unreachable
+#guard stream.findBreach [] 0 streamRules == .unreachable
+
+-- Each of the four state/input pairs can reject or move to either state.
+-- Compare with the original trace enumeration for every rule mask.
+private def compareBreach (code mask : Nat) :=
+  let game : Gamelib.System Bool Bool Nat := ⟨false,fun s a =>
+    let slot := 2*s.toNat + a.toNat
+    match code / 3^slot % 3 with
+    | 0 => none
+    | n => some ⟨n == 2,[slot]⟩⟩
+  let rule : Contract Bool Bool Nat := ⟨"slot",fun _ _ c => c.signals.all mask.testBit⟩
+  let choices := [true,false]
+  let expected := game.breach choices 2 [rule]
+  match game.findBreach choices 2 [rule] with
+  | .found path =>
+    expected.any (fun (pair : List Bool × Failure Bool Bool Nat) => pair.1.length == path.length) && (game.replay path).isSome &&
+      match game.monitor [rule] path with
+      | .error f => f.index == path.length && f.violations == ["slot"] && f.outcome.isSome
+      | _ => false
+  | .unreachable => expected.isNone
+  | _ => false
+
+#guard (List.range 81).all fun code => (List.range 16).all (compareBreach code)
+
+-- Three actions converge on the next state, while the fourth stays put.
+private def converging : Gamelib.System Nat Nat Nat :=
+  ⟨0,fun s a => some ⟨if a == 0 then s else min 1000 (s+1),[a]⟩⟩
+#guard converging.findBreach [0,1,2,3] 1000 [Contract.nondecreasing "progress" id] ==
+  .unreachable
+#guard converging.findBreach [0,1,2,3] 1000 [⟨"last",fun s a _ => s != 999 || a != 3⟩] ==
+  .found (List.replicate 999 1 ++ [3])
 
 end GamelibTest.Search

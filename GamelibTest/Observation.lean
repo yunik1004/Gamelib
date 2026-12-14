@@ -1,4 +1,5 @@
 import Gamelib.Verification.Observation
+import Gamelib.Presentation.Feedback
 
 namespace GamelibTest.Observation
 open Gamelib
@@ -80,5 +81,49 @@ private def agrees (i j : Nat) : Bool :=
 
 example : ((List.range 81).all fun i => (List.range 81).all (agrees i)) = true := by
   native_decide
+
+-- Two possible states suffice for the setup. Check all four input positions
+-- independently, whether the game accepts or rejects the attempted action.
+private def issuesAgree (code mask : Nat) : Bool :=
+  let game := graph code
+  let rule := fun (s a : Bool) (out : Option (Change Bool Bool)) =>
+    if mask.testBit (s.toNat * 2 + a.toNat) then some out.isSome else none
+  let candidates := [[],[true],[false]].flatMap fun setup =>
+    [true,false].filterMap fun a => do
+      let c ← game.replay setup
+      let reason ← rule c.state a (game.step c.state a)
+      return (setup ++ [a],reason)
+  match game.findInputIssue rule [true,false] 2 with
+  | .unreachable => candidates.isEmpty
+  | .found path =>
+    candidates.head?.any (fun x => x.1.length == path.length) &&
+    (game.firstInputIssue rule false path).any fun reason => candidates.contains (path,reason)
+  | _ => false
+
+#guard (List.range 81).all fun code => (List.range 16).all (issuesAgree code)
+
+private def menu : Gamelib.System Bool Bool (Timed Nat (Cue Nat Bool Nat)) where
+  initial := false
+  step shown openIt :=
+    if shown == openIt then none
+    else some ⟨openIt,if openIt then [⟨1,0,true,1⟩] else []⟩
+
+private def missing (checkRejection : Bool) (shown key : Bool)
+    (result : Option (Change Bool (Timed Nat (Cue Nat Bool Nat)))) :=
+  let plan : CuePlan Nat Bool Nat :=
+    ⟨⟨[(1,[true,false])]⟩,[⟨⟨0,0⟩,result.isSome,[1],⟨0,1,by decide⟩,⟨1,1,by decide⟩⟩]⟩
+  if result.isNone && (!checkRejection || !shown || !key) then none
+  else (plan.issues 1 ((result.map Change.signals).getD [])).head?
+
+#guard menu.findInputIssue (missing false) [true,false] 0 == .cutoff
+#guard menu.findInputIssue (missing false) [true,false] 1 == .cutoff
+#guard menu.findInputIssue (missing false) [true,false] 2 == .found [true,false]
+#guard menu.findInputIssue (missing true) [true] 2 == .found [true,true]
+#guard menu.findInputIssue (missing false) [true] 2 == .unreachable
+#guard menu.findInputIssue (missing true) [] 0 == .unreachable
+#guard menu.firstInputIssue (missing true) false [true,true] == some (.count 0 0)
+#guard menu.firstInputIssue (missing false) false [true,false,true] == some (.count 0 0)
+#guard menu.firstInputIssue (missing true) false [false,true,true] == none
+#guard menu.replay [true,true] |>.isNone
 
 end GamelibTest.Observation

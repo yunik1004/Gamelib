@@ -54,6 +54,102 @@ def monitorFrom (rules : List (Contract S A E)) (index : Nat) (s : S) :
     let tail ← monitorFrom rules (index+1) out.state rest
     return ⟨tail.state,out.signals ++ tail.signals⟩
 
+/-- Check each transition before accumulating its events. On failure, keep the
+summary of the successful prefix and report the failing input at index i or later. -/
+def monitorFoldFrom {V : Type} (rules : List (Contract S A E)) (update : V → E → V)
+    (i : Nat) (s : S) (value : V) : List A → Except (Failure S A E × V) (S × V)
+  | [] => .ok (s,value)
+  | a :: rest =>
+    match m.step s a with
+    | none => .error (⟨i,s,a,none,[]⟩,value)
+    | some out =>
+      let errors := (rules.filter fun r => !r.test s a out).map Contract.label
+      if errors.isEmpty then
+        monitorFoldFrom rules update (i+1) out.state (out.signals.foldl update value) rest
+      else .error (⟨i,s,a,some out,errors⟩,value)
+
+def monitorFold {V : Type} (rules : List (Contract S A E)) (update : V → E → V)
+    (value : V) := m.monitorFoldFrom rules update 1 m.initial value
+
+theorem monitorFoldFrom_eq {V : Type} (rules : List (Contract S A E)) (update : V → E → V)
+    (i : Nat) (s : S) (value : V) (path : List A) :
+    (m.monitorFoldFrom rules update i s value path).mapError Prod.fst =
+      (m.monitorFrom rules i s path).map (fun c => (c.state,c.signals.foldl update value)) := by
+  induction path generalizing i s value with
+  | nil => rfl
+  | cons a rest ih =>
+    cases step : m.step s a with
+    | none => simp [monitorFoldFrom,monitorFrom,step,throw]; rfl
+    | some c =>
+      simp [monitorFoldFrom,monitorFrom,step]
+      split
+      · rw [ih]
+        cases m.monitorFrom rules (i+1) c.state rest <;>
+          simp [Functor.map,Except.map,List.foldl_append]
+      · rfl
+
+theorem monitorFoldFrom_append {V : Type} (rules : List (Contract S A E)) (update : V → E → V)
+    (i : Nat) (s : S) (value : V) (xs ys : List A) :
+    m.monitorFoldFrom rules update i s value (xs ++ ys) =
+      (m.monitorFoldFrom rules update i s value xs).bind fun (t,v) =>
+        m.monitorFoldFrom rules update (i + xs.length) t v ys := by
+  induction xs generalizing i s value with
+  | nil => rfl
+  | cons a rest ih =>
+    cases step : m.step s a with
+    | none => simp [monitorFoldFrom,step]; rfl
+    | some c =>
+      simp [monitorFoldFrom,step]
+      split
+      · rw [ih,show i+1+rest.length = i+(rest.length+1) by omega]
+      · rfl
+
+/-- The failure index splits the input into a checked prefix, the offending
+action and the unprocessed suffix. The summary excludes the offending step. -/
+theorem monitorFoldFrom_error {V : Type} {rules : List (Contract S A E)}
+    {update : V → E → V} {i : Nat} {s : S} {value summary : V}
+    {path : List A} {f : Failure S A E}
+    (hit : m.monitorFoldFrom rules update i s value path = .error (f,summary)) :
+    ∃ prior rest signals, path = prior ++ f.action :: rest ∧ f.index = i + prior.length ∧
+      m.monitorFrom rules i s prior = .ok ⟨f.before,signals⟩ ∧
+      summary = signals.foldl update value ∧ m.step f.before f.action = f.outcome ∧
+      match f.outcome with
+      | none => f.violations = []
+      | some c => f.violations ≠ [] ∧
+          f.violations = (rules.filter fun r => !r.test f.before f.action c).map Contract.label := by
+  induction path generalizing i s value with
+  | nil => contradiction
+  | cons a rest ih =>
+    cases step : m.step s a with
+    | none =>
+      simp [monitorFoldFrom,step] at hit
+      obtain ⟨rfl,rfl⟩ := hit
+      exact ⟨[],rest,[],rfl,rfl,rfl,rfl,step,rfl⟩
+    | some c =>
+      simp [monitorFoldFrom,step] at hit
+      split at hit
+      · rename_i pass
+        obtain ⟨prior,tail,events,rfl,index,run,total,move,reason⟩ := ih hit
+        refine ⟨a::prior,tail,c.signals ++ events,rfl,by simp; omega,?_,?_,move,reason⟩
+        · simp [monitorFrom,step,run]
+          rw [ite_eq_left pass]
+          rfl
+        · rw [List.foldl_append,total]
+      · rename_i failed
+        simp at hit
+        obtain ⟨rfl,rfl⟩ := hit
+        refine ⟨[],rest,[],rfl,rfl,rfl,rfl,step,?_,rfl⟩
+        simpa using failed
+
+private def collectChecked (rules : List (Contract S A E)) (i : Nat) (s : S) (path : List A) :=
+  ((m.monitorFoldFrom rules (fun rev e => e :: rev) i s [] path).mapError Prod.fst).map
+    fun (t,rev) => Change.mk t rev.reverse
+
+@[csimp] private theorem monitorFrom_fast : @monitorFrom = @collectChecked := by
+  funext S A E game rules i s path
+  rw [collectChecked,monitorFoldFrom_eq]
+  cases game.monitorFrom rules i s path <;> simp [Except.map]
+
 def monitor (rules : List (Contract S A E)) := m.monitorFrom rules 1 m.initial
 
 theorem monitored_run (rules : List (Contract S A E)) {i : Nat} {s : S}

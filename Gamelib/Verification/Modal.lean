@@ -226,3 +226,109 @@ theorem nesting_sound {start : I} (built : p.modalController game plan effect st
 
 end Panel
 end Gamelib
+
+namespace Gamelib
+
+/-- Navigation to a widget and from that widget to any designated exit. -/
+structure FocusPaths (I K : Type) where
+  widget : I
+  enter : RouteResult K
+  leave : RouteResult K
+  deriving Repr, DecidableEq
+
+namespace Panel
+variable {I S P K A E : Type} [DecidableEq I] [DecidableEq K]
+  (p : Panel I S P A) (plan : FocusPlan I S K A) (s : S)
+
+/-- Only focus moves on the current screen. No key activates a widget. -/
+def movement (start : I) : System I K Unit :=
+  let live := p.focusScope plan s
+  let moves := plan.moves s
+  ⟨start,fun i key =>
+    if live.contains i then
+      match moves.step i key with
+      | some dest => if live.contains dest then some ⟨dest,[]⟩ else none
+      | none => none
+    else none⟩
+
+/-- Every movement path replays on the controller without changing game state
+or emitting events. -/
+theorem movement_replay (game : System S A E) {initial : I} {ui : System (S × I) K E}
+    (built : p.controller game plan initial = .ok ui)
+    {start : I} {path : List K} {out : Change I Unit}
+    (run : (p.movement plan s start).replay path = some out) :
+    ui.runFrom (s,start) path = some ⟨(s,out.state),[]⟩ := by
+  unfold controller at built
+  split at built
+  · contradiction
+  split at built
+  · cases built
+    induction path generalizing start out with
+    | nil =>
+      simp [System.replay,System.runFrom] at run
+      cases run
+      rfl
+    | cons key rest ih =>
+      rw [System.replay,System.runFrom] at run
+      rw [show (p.movement plan s start).initial = start from rfl] at run
+      cases step : (p.movement plan s start).step start key with
+      | none => simp [step] at run
+      | some next =>
+        rw [step] at run
+        cases tail : (p.movement plan s start).runFrom next.state rest with
+        | none => simp [tail] at run
+        | some last =>
+          simp [tail] at run
+          subst out
+          have replay := ih (start := next.state) (out := last) (by
+            unfold System.replay
+            rw [← System.runFrom_initial (p.movement plan s next.state) start]
+            exact tail)
+          have move : p.focusStep game plan (s,start) key = .ok ⟨(s,next.state),[]⟩ := by
+            cases h : (plan.moves s).step start key with
+            | none => simp [movement,h] at step
+            | some dest =>
+              simp [movement,h] at step
+              grind [focusStep]
+          rw [System.runFrom]
+          simp only [move,Except.toOption,Option.bind_some,Option.bind_eq_bind] at replay ⊢
+          simp [replay]
+  · contradiction
+
+variable [Hashable I]
+
+/-- Check every live in-scope widget with the supplied device keys. The scope
+size bounds the number of moves in any shortest simple path. -/
+def focusPaths (start : I) (keys : List K) (exits : List I) :
+    Except (FocusIssue I) (List (FocusPaths I K)) :=
+  let live := p.focusScope plan s
+  if !p.valid then .error .invalidPanel
+  else if !live.contains start then .error (.unavailable start)
+  else .ok (live.map fun i =>
+    ⟨i,(p.movement plan s start).findRoute keys live.length (· == i),
+      (p.movement plan s i).findRoute keys live.length exits.contains⟩)
+
+theorem focusPaths_spec {start : I} {keys : List K} {exits : List I}
+    {rows : List (FocusPaths I K)}
+    (checked : p.focusPaths plan s start keys exits = .ok rows) :
+    rows.map FocusPaths.widget = p.focusScope plan s ∧
+    ∀ row ∈ rows,
+      (p.movement plan s start).RouteSpec keys (p.focusScope plan s).length
+        (· == row.widget) row.enter ∧
+      (p.movement plan s row.widget).RouteSpec keys (p.focusScope plan s).length
+        exits.contains row.leave := by
+  unfold focusPaths at checked
+  dsimp only at checked
+  split at checked
+  · contradiction
+  split at checked
+  · contradiction
+  cases checked
+  constructor
+  · simp [Function.comp_def]
+  intro row mem
+  obtain ⟨i,_,rfl⟩ := List.mem_map.mp mem
+  exact ⟨System.findRoute_sound _ rfl,System.findRoute_sound _ rfl⟩
+
+end Panel
+end Gamelib

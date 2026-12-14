@@ -527,6 +527,34 @@ private theorem best_spec (score : Nat → Nat) (start : Nat) (times : List Nat)
         omega
       · exact ih start t (by simp [mem])
 
+/-- First maximum of a score that depends only on the active tasks.
+Check zero and every boundary, including stops where the score may rise. -/
+def peakTimeBy (score : List T → Nat) :=
+  let value := fun t => score (activeAt owner bookings t)
+  best 0 (value 0) ((boundaries owner bookings).map fun t => (t,value t))
+
+def peakBy (score : List T → Nat) :=
+  score (activeAt owner bookings (peakTimeBy owner bookings score))
+
+theorem peakBy_spec (score : List T → Nat) (t : Nat) :
+    score (activeAt owner bookings t) ≤ peakBy owner bookings score ∧
+    (score (activeAt owner bookings t) = peakBy owner bookings score →
+      peakTimeBy owner bookings score ≤ t) := by
+  obtain ⟨u,mem,le,stable⟩ := boundaryRepresentative (0 :: boundaries owner bookings) t
+    ⟨0,by simp,Nat.zero_le _⟩
+  rw [stable_tasks owner bookings (fun n hn => stable n (List.mem_cons_of_mem _ hn))]
+  have h := best_spec (fun v => score (activeAt owner bookings v)) 0 _ u mem
+  exact ⟨h.1,fun same => Nat.le_trans (h.2 same) le⟩
+
+/-- Repeated references to the same task share one allocation. -/
+def sharedLoad [DecidableEq T] (tasks : List T) := c.load tasks.eraseDups
+
+theorem sharedPeak_le_iff [DecidableEq T] :
+    peakBy owner bookings c.sharedLoad ≤ c.limit ↔
+      ∀ t, c.sharedLoad (activeAt owner bookings t) ≤ c.limit :=
+  ⟨fun ok t => Nat.le_trans (peakBy_spec owner bookings c.sharedLoad t).1 ok,
+    fun ok => ok (peakTimeBy owner bookings c.sharedLoad)⟩
+
 /-- Earliest tick with maximum demand. This is zero when all loads are zero. -/
 def peakTime :=
   best 0 (c.loadAt owner bookings 0) (c.profile owner bookings)

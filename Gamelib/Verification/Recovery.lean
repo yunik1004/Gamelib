@@ -170,45 +170,105 @@ private def distances (actions : List A) (goal : S → Bool) (reached : Reachabi
     layer := next
   return dist
 
+/-- Keep a transition only when its source, input and full result pass the rule. -/
+def permitting (allow : S → A → Change S E → Bool) : System S A E :=
+  ⟨m.initial,fun s a => (m.step s a).filter (allow s a)⟩
+
+omit [BEq S] [Hashable S] in
+theorem permitting_run {allow : S → A → Change S E → Bool}
+    {s : S} {path : List A} {out : Change S E}
+    (hit : (m.permitting allow).runFrom s path = some out) :
+    m.runFrom s path = some out := by
+  induction path generalizing s out with
+  | nil => exact hit
+  | cons a rest ih =>
+    cases step : m.step s a with
+    | none => simp [runFrom,permitting,step] at hit
+    | some c =>
+      by_cases ok : allow s a c
+      · have move : (m.permitting allow).step s a = some c := by
+          simp [permitting,step,ok]
+        cases tail : (m.permitting allow).runFrom c.state rest with
+        | none => simp [runFrom,move,tail] at hit
+        | some last =>
+          simp [runFrom,move,tail] at hit
+          subst out
+          simp [runFrom,step,ih tail]
+      · simp [runFrom,permitting,step,Option.filter,ok] at hit
+
+/-- Check that the table covers setup moves, including moves forbidden on return. -/
+def coversSetup (actions : List A) (dist : Std.HashMap S Nat) :=
+  dist.toList.all fun (s,_) => actions.all fun a =>
+    (m.step s a).all fun out => dist[out.state]?.isSome
+
+private theorem setup_run [LawfulBEq S] {actions : List A} {dist : Std.HashMap S Nat}
+    (closed : m.coversSetup actions dist) {s : S} {d : Nat} (hit : dist[s]? = some d)
+    {path : List A} (allowed : ∀ a ∈ path, a ∈ actions)
+    {out : Change S E} (run : m.runFrom s path = some out) :
+    ∃ n, dist[out.state]? = some n := by
+  induction path generalizing s d out with
+  | nil =>
+    simp [runFrom] at run
+    subst out
+    exact ⟨d,hit⟩
+  | cons a path ih =>
+    cases step : m.step s a with
+    | none => simp [runFrom,step] at run
+    | some c =>
+      have row := List.all_eq_true.mp closed (s,d)
+        (Std.HashMap.mem_toList_iff_getElem?_eq_some.mpr hit)
+      have next := List.all_eq_true.mp row a (allowed a (by simp))
+      obtain ⟨n,level⟩ := Option.isSome_iff_exists.mp
+        (show dist[c.state]?.isSome by simpa [step] using next)
+      cases tail : m.runFrom c.state path with
+      | none => simp [runFrom,step,tail] at run
+      | some last =>
+        simp [runFrom,step,tail] at run
+        subst out
+        exact ih (out := last) level (List.forall_mem_cons.mp allowed).2 tail
+
 variable [DecidableEq A]
 
-private def certifyTrap (actions : List A) (limit : Nat) (goal : S → Bool)
+private def certifyTrap (back : System S A E) (actions : List A) (limit : Nat) (goal : S → Bool)
     (region : Std.HashMap S Nat) : RecoveryResult S A :=
   match m.findRoute actions limit region.contains with
   | .found path =>
     match m.replay path with
     | some out =>
-      if ({m with initial := out.state}).excludes actions goal none region then
+      if ({back with initial := out.state}).excludes actions goal none region then
         .trapped path
       else .invalidCertificate
     | none => .invalidCertificate
   | _ => .invalidCertificate
 
-/-- Check whether a goal remains reachable after every successful input sequence.
-A closed trap can be certified before exploration covers the whole system. -/
-def recovery (actions : List A) (limit : Nat) (goal : S → Bool) : RecoveryResult S A :=
+private def analyzeRecovery (back : System S A E) (extra : Std.HashMap S Nat → Bool)
+    (actions : List A) (limit : Nat) (goal : S → Bool) : RecoveryResult S A :=
   let reached := m.explore actions limit
-  let dist := m.distances actions goal reached
+  let dist := back.distances actions goal reached
   if dist.size < reached.paths.size then
     let region := reached.paths.fold (fun (r : Std.HashMap S Nat) s _ =>
       if dist.contains s then r else r.insert s 0) ∅
-    m.certifyTrap actions limit goal region
+    m.certifyTrap back actions limit goal region
   else if !reached.complete then .cutoff
-  else if m.checkRecovery actions goal dist then .safe dist
+  else if back.checkRecovery actions goal dist && extra dist then .safe dist
   else .invalidCertificate
 
-def RecoverySpec (actions : List A) (limit : Nat) (goal : S → Bool) :
+/-- The setup uses the original system. The return uses back, and extra
+checks any additional conditions on the distance table. -/
+def ReturnSpec (back : System S A E) (extra : Std.HashMap S Nat → Bool)
+    (actions : List A) (limit : Nat) (goal : S → Bool) :
     RecoveryResult S A → Prop
-  | .safe dist => m.checkRecovery actions goal dist
+  | .safe dist => back.checkRecovery actions goal dist ∧ extra dist
   | .trapped path => path.length ≤ limit ∧ (∀ a ∈ path, a ∈ actions) ∧
     ∃ out, m.replay path = some out ∧
       ∀ rest, (∀ a ∈ rest, a ∈ actions) → ∀ last,
-        m.runFrom out.state rest = some last → goal last.state = false
+        back.runFrom out.state rest = some last → goal last.state = false
   | .cutoff | .invalidCertificate => True
 
-private theorem certifyTrap_sound [LawfulBEq S] (actions : List A) (limit : Nat)
-    (goal : S → Bool) (region : Std.HashMap S Nat) :
-    m.RecoverySpec actions limit goal (m.certifyTrap actions limit goal region) := by
+private theorem certifyTrap_sound [LawfulBEq S] (back : System S A E) (extra : Std.HashMap S Nat → Bool)
+    (actions : List A) (limit : Nat) (goal : S → Bool)
+    (region : Std.HashMap S Nat) :
+    m.ReturnSpec back extra actions limit goal (m.certifyTrap back actions limit goal region) := by
   unfold certifyTrap
   split
   · rename_i path found
@@ -221,26 +281,62 @@ private theorem certifyTrap_sound [LawfulBEq S] (actions : List A) (limit : Nat)
         intro rest allowed last replay
         apply Bool.eq_false_iff.mpr
         intro yes
-        have r : ({m with initial := out.state}).replay rest = some last := by
+        have r : ({back with initial := out.state}).replay rest = some last := by
           rw [replay_from]; exact replay
-        obtain ⟨_,bad,_⟩ := ({m with initial := out.state}).excludes_sound cert
+        obtain ⟨_,bad,_⟩ := ({back with initial := out.state}).excludes_sound cert
           (path := rest) ⟨allowed,last,r,yes⟩
         contradiction
       · trivial
     · trivial
   · trivial
 
-theorem recovery_sound [LawfulBEq S] (actions : List A) (limit : Nat) (goal : S → Bool) :
-    m.RecoverySpec actions limit goal (m.recovery actions limit goal) := by
-  unfold recovery
+private theorem analyze_sound [LawfulBEq S] (back : System S A E) (extra : Std.HashMap S Nat → Bool)
+    (actions : List A) (limit : Nat) (goal : S → Bool) :
+    m.ReturnSpec back extra actions limit goal (m.analyzeRecovery back extra actions limit goal) := by
+  unfold analyzeRecovery
   dsimp only
   split
-  · exact m.certifyTrap_sound actions limit goal _
+  · exact m.certifyTrap_sound back extra actions limit goal _
   · split
     · trivial
     · split
-      · assumption
+      · exact Bool.and_eq_true_iff.mp (by assumption)
       · trivial
+
+/-- Check whether a goal remains reachable after every successful input sequence.
+A closed trap can be certified before exploration covers the whole system. -/
+def recovery (actions : List A) (limit : Nat) (goal : S → Bool) :=
+  m.analyzeRecovery m (fun _ => true) actions limit goal
+
+def RecoverySpec (actions : List A) (limit : Nat) (goal : S → Bool) :
+    RecoveryResult S A → Prop
+  | .safe dist => m.checkRecovery actions goal dist
+  | .trapped path => path.length ≤ limit ∧ (∀ a ∈ path, a ∈ actions) ∧
+    ∃ out, m.replay path = some out ∧
+      ∀ rest, (∀ a ∈ rest, a ∈ actions) → ∀ last,
+        m.runFrom out.state rest = some last → goal last.state = false
+  | .cutoff | .invalidCertificate => True
+
+/-- Explore all setup inputs but require each return step to pass allow. -/
+def recoveryWith (actions : List A) (limit : Nat) (goal : S → Bool)
+    (allow : S → A → Change S E → Bool) :=
+  m.analyzeRecovery (m.permitting allow) (m.coversSetup actions) actions limit goal
+
+theorem recovery_sound [LawfulBEq S] (actions : List A) (limit : Nat) (goal : S → Bool) :
+    m.RecoverySpec actions limit goal (m.recovery actions limit goal) := by
+  have h := m.analyze_sound m (fun _ => true) actions limit goal
+  unfold recovery
+  cases res : m.analyzeRecovery m (fun _ => true) actions limit goal <;> rw [res] at h
+  · exact h.1
+  · exact h
+  · trivial
+  · trivial
+
+theorem recoveryWith_sound [LawfulBEq S] (actions : List A) (limit : Nat) (goal : S → Bool)
+    (allow : S → A → Change S E → Bool) :
+    m.ReturnSpec (m.permitting allow) (m.coversSetup actions) actions limit goal
+      (m.recoveryWith actions limit goal allow) :=
+  m.analyze_sound _ _ actions limit goal
 
 omit [DecidableEq A] in
 /-- The suggested actions are exactly the first actions of shortest escapes. -/
@@ -271,16 +367,14 @@ theorem mem_recoveryKeys [LawfulBEq S] {actions : List A} {goal : S → Bool}
         have := bound yes
         exact ⟨allowed.1,c,rfl,n,rank,by omega⟩
 
-/-- Find a state with the greatest minimum distance to a goal. Return a
-shortest setup and a shortest escape, or preserve the trap diagnostic. -/
-def worstRecovery (actions : List A) (limit : Nat) (goal : S → Bool) : WorstRecovery A :=
-  match m.recovery actions limit goal with
+private def worstFrom (back : System S A E) (actions : List A) (limit : Nat) :
+    RecoveryResult S A → WorstRecovery A
   | .safe dist =>
     match m.peak actions limit (fun s => dist.getD s 0) with
     | .exact _ setup =>
       match m.replay setup with
       | some out =>
-        match m.recoveryPath actions dist out.state with
+        match back.recoveryPath actions dist out.state with
         | some path => .longest setup path
         | none => .invalidCertificate
       | none => .invalidCertificate
@@ -289,8 +383,93 @@ def worstRecovery (actions : List A) (limit : Nat) (goal : S → Bool) : WorstRe
   | .cutoff => .cutoff
   | .invalidCertificate => .invalidCertificate
 
+/-- Find a state with the greatest minimum distance to a goal. Return a
+shortest setup and a shortest escape, or preserve the trap diagnostic. -/
+def worstRecovery (actions : List A) (limit : Nat) (goal : S → Bool) : WorstRecovery A :=
+  m.worstFrom m actions limit (m.recovery actions limit goal)
+
+/-- Find the longest minimum return when only the return leg must satisfy allow. -/
+def worstRecoveryWith (actions : List A) (limit : Nat) (goal : S → Bool)
+    (allow : S → A → Change S E → Bool) : WorstRecovery A :=
+  m.worstFrom (m.permitting allow) actions limit (m.recoveryWith actions limit goal allow)
+
 def Escapes (actions : List A) (goal : S → Bool) (s : S) (path : List A) :=
   (∀ a ∈ path, a ∈ actions) ∧ ∃ out, m.runFrom s path = some out ∧ goal out.state
+
+/-- From every reachable state, the suggested return is legal in the original
+system and shortest among returns that obey the rule. -/
+theorem recoveryWith_path [LawfulBEq S] {actions : List A} {limit : Nat} {goal : S → Bool}
+    {allow : S → A → Change S E → Bool} {dist : Std.HashMap S Nat}
+    (safe : m.recoveryWith actions limit goal allow = .safe dist)
+    {setup : List A} (keys : ∀ a ∈ setup, a ∈ actions)
+    {out : Change S E} (run : m.replay setup = some out) :
+    ∃ path : List A, (m.permitting allow).recoveryPath actions dist out.state = some path ∧
+      dist[out.state]? = some path.length ∧ (∀ a ∈ path, a ∈ actions) ∧
+      (∃ last, (m.permitting allow).runFrom out.state path = some last ∧
+        m.runFrom out.state path = some last ∧ goal last.state) ∧
+      ∀ other, (m.permitting allow).Escapes actions goal out.state other →
+        path.length ≤ other.length := by
+  have cert := m.recoveryWith_sound actions limit goal allow
+  rw [safe] at cert
+  obtain ⟨checked,closed⟩ := cert
+  obtain ⟨_,start⟩ := Option.isSome_iff_exists.mp (Bool.and_eq_true_iff.mp checked).1
+  obtain ⟨d,hit⟩ := m.setup_run closed (s := m.initial) start keys run
+  obtain ⟨path,found,len,allowed,last,back,yes⟩ :=
+    (m.permitting allow).recoveryPath_spec checked hit
+  refine ⟨path,found,by rw [len,hit],allowed,⟨last,back,m.permitting_run back,yes⟩,?_⟩
+  rintro other ⟨allowed',last',back',yes'⟩
+  obtain ⟨_,_,_,minimal⟩ := (m.permitting allow).recovery_distance checked hit allowed' back'
+  rw [len]
+  exact minimal yes'
+
+def WorstReturnSpec (back : System S A E) (actions : List A) (limit : Nat) (goal : S → Bool) :
+    WorstRecovery A → Prop
+  | .longest setup escape =>
+    setup.length ≤ limit ∧ (∀ a ∈ setup, a ∈ actions) ∧
+    (∃ out, m.replay setup = some out ∧ back.Escapes actions goal out.state escape ∧
+      ∀ path, back.Escapes actions goal out.state path → escape.length ≤ path.length) ∧
+    ∀ xs, (∀ a ∈ xs, a ∈ actions) → ∀ other, m.replay xs = some other →
+      ∃ path, back.Escapes actions goal other.state path ∧ path.length ≤ escape.length ∧
+        (xs.length < setup.length → path.length < escape.length)
+  | .trapped path => m.ReturnSpec back (fun _ => true) actions limit goal (.trapped path)
+  | .cutoff | .invalidCertificate => True
+
+private theorem worstSafe_sound [LawfulBEq S] (back : System S A E)
+    (actions : List A) (limit : Nat) (goal : S → Bool) (dist : Std.HashMap S Nat)
+    (valid : back.checkRecovery actions goal dist)
+    (covered : ∀ {xs : List A} {out : Change S E}, (∀ a ∈ xs, a ∈ actions) →
+      m.replay xs = some out → ∃ n, dist[out.state]? = some n) :
+    m.WorstReturnSpec back actions limit goal (m.worstFrom back actions limit (.safe dist)) := by
+  rw [worstFrom]
+  have peak := m.peak_sound actions limit (fun s => dist.getD s 0)
+  cases eq : m.peak actions limit (fun s => dist.getD s 0) with
+  | throughLimit | invalidCertificate => trivial
+  | exact value setup =>
+    rw [eq] at peak
+    obtain ⟨⟨⟨allowed,out,run,attained⟩,bound,shortest⟩,upper⟩ := peak
+    obtain ⟨d,hit⟩ := covered allowed run
+    have same : d = value := by simpa [Std.HashMap.getD_eq_getD_getElem?,hit] using attained
+    subst value
+    obtain ⟨escape,found,len,keys,last,exit,done⟩ := back.recoveryPath_spec valid hit
+    dsimp only
+    simp only [run,found]
+    refine ⟨bound,allowed,⟨out,run,⟨keys,last,exit,done⟩,?_⟩,?_⟩
+    · rintro path ⟨inside,c,steps,yes⟩
+      obtain ⟨_,_,_,le⟩ := back.recovery_distance valid hit inside steps
+      exact Nat.le_trans (Nat.le_of_eq len) (le yes)
+    · intro xs inside other replay
+      obtain ⟨n,rank⟩ := covered inside replay
+      obtain ⟨path,size,good⟩ := back.recovery_witness valid rank
+      have le : n ≤ d := by
+        simpa [Std.HashMap.getD_eq_getD_getElem?,rank] using upper xs inside other replay
+      refine ⟨path,good,by omega,?_⟩
+      intro lt
+      have ne : n ≠ d := by
+        intro equal
+        have minLen := shortest xs ⟨inside,other,replay,by
+          simp [Std.HashMap.getD_eq_getD_getElem?,rank,equal]⟩
+        omega
+      omega
 
 def WorstRecoverySpec (actions : List A) (limit : Nat) (goal : S → Bool) :
     WorstRecovery A → Prop
@@ -312,37 +491,39 @@ theorem worstRecovery_sound [LawfulBEq S] (actions : List A) (limit : Nat) (goal
   case trapped => exact result
   case cutoff | invalidCertificate => trivial
   case safe dist =>
-    dsimp only
     have valid : m.checkRecovery actions goal dist := result
-    have peak := m.peak_sound actions limit (fun s => dist.getD s 0)
-    cases eq : m.peak actions limit (fun s => dist.getD s 0) with
-    | throughLimit | invalidCertificate => trivial
-    | exact value setup =>
-      rw [eq] at peak
-      obtain ⟨⟨⟨allowed,out,run,attained⟩,bound,shortest⟩,upper⟩ := peak
-      obtain ⟨d,hit⟩ := m.recovery_replay valid allowed run
-      have same : d = value := by simpa [Std.HashMap.getD_eq_getD_getElem?,hit] using attained
-      subst value
-      obtain ⟨escape,found,len,keys,last,exit,done⟩ := m.recoveryPath_spec valid hit
-      dsimp only
-      simp only [run,found]
-      refine ⟨bound,allowed,⟨out,run,⟨keys,last,exit,done⟩,?_⟩,?_⟩
-      · rintro path ⟨inside,c,steps,yes⟩
-        obtain ⟨_,_,_,le⟩ := m.recovery_distance valid hit inside steps
-        exact Nat.le_trans (Nat.le_of_eq len) (le yes)
-      · intro xs inside other replay
-        obtain ⟨n,rank⟩ := m.recovery_replay valid inside replay
-        obtain ⟨path,size,good⟩ := m.recovery_witness valid rank
-        have le : n ≤ d := by
-          simpa [Std.HashMap.getD_eq_getD_getElem?,rank] using upper xs inside other replay
-        refine ⟨path,good,by omega,?_⟩
-        intro lt
-        have ne : n ≠ d := by
-          intro equal
-          have minLen := shortest xs ⟨inside,other,replay,by
-            simp [Std.HashMap.getD_eq_getD_getElem?,rank,equal]⟩
-          omega
-        omega
+    have spec := m.worstSafe_sound m actions limit goal dist valid
+      (fun keys run => m.recovery_replay valid keys run)
+    cases eq : m.worstFrom m actions limit (.safe dist) <;> rw [eq] at spec <;> exact spec
+
+theorem worstRecoveryWith_sound [LawfulBEq S] (actions : List A) (limit : Nat) (goal : S → Bool)
+    (allow : S → A → Change S E → Bool) :
+    m.WorstReturnSpec (m.permitting allow) actions limit goal
+      (m.worstRecoveryWith actions limit goal allow) := by
+  have result := m.recoveryWith_sound actions limit goal allow
+  unfold worstRecoveryWith
+  cases h : m.recoveryWith actions limit goal allow <;> rw [h] at result
+  case trapped => exact result
+  case cutoff | invalidCertificate => trivial
+  case safe dist =>
+    obtain ⟨valid,closed⟩ := result
+    obtain ⟨_,start⟩ := Option.isSome_iff_exists.mp (Bool.and_eq_true_iff.mp valid).1
+    exact m.worstSafe_sound (m.permitting allow) actions limit goal dist valid
+      (fun keys run => m.setup_run closed (s := m.initial) start keys run)
+
+/-- Replaying both legs on the original system preserves the order of events. -/
+theorem worstRecoveryWith_replay [LawfulBEq S] {actions : List A} {limit : Nat}
+    {goal : S → Bool} {allow : S → A → Change S E → Bool} {setup escape : List A}
+    (found : m.worstRecoveryWith actions limit goal allow = .longest setup escape) :
+    ∃ entry last, m.replay setup = some entry ∧
+      (m.permitting allow).runFrom entry.state escape = some last ∧ goal last.state ∧
+      m.replay (setup ++ escape) = some ⟨last.state,entry.signals ++ last.signals⟩ := by
+  have spec := m.worstRecoveryWith_sound actions limit goal allow
+  rw [found] at spec
+  obtain ⟨_,_,⟨entry,run,⟨_,last,back,done⟩,_⟩,_⟩ := spec
+  refine ⟨entry,last,run,back,done,?_⟩
+  unfold replay at run ⊢
+  simp [run_append,run,m.permitting_run back]
 
 end System
 end Gamelib

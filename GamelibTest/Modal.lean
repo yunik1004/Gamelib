@@ -74,4 +74,51 @@ private def keys := [launch,openMore,cycle,close,reset]
     check keys 1 1 == .throughLimit 1 [launch] &&
     check keys 0 2 == .throughLimit 0 []
 
+private def navigation : FocusPlan Nat Nat Key Key where
+  moves _ := [⟨0,cycle,1⟩,⟨1,cycle,2⟩,⟨2,close,0⟩]
+  activate _ _ k := some k
+
+#guard (menu.focusPaths navigation 0 0 [cycle,close] [0]).toOption == some [
+  ⟨0,.found [],.found []⟩,⟨1,.found [cycle],.found [cycle,close]⟩,
+  ⟨2,.found [cycle,cycle],.found [close]⟩]
+
+-- The same device can enter every widget but cannot leave the last two.
+#guard (menu.focusPaths navigation 0 0 [cycle] [0]).toOption == some [
+  ⟨0,.found [],.found []⟩,⟨1,.found [cycle],.unreachable⟩,
+  ⟨2,.found [cycle,cycle],.unreachable⟩]
+
+private def restricted := {navigation with
+  inScope := fun _ i => i != 1
+  moves := fun _ => [⟨0,cycle,1⟩,⟨0,cycle,2⟩,⟨2,close,0⟩]}
+
+-- The first move is blocked. Neither the duplicate nor activation can replace it.
+#guard (menu.focusPaths restricted 0 0 [cycle,close,launch] [0]).toOption == some [
+  ⟨0,.found [],.found []⟩,⟨2,.unreachable,.found [close]⟩]
+#guard match menu.focusPaths restricted 0 1 [] [] with
+  | .error (.unavailable 1) => true
+  | _ => false
+#guard match ({menu with widgets := menu.widgets ++ menu.widgets}).focusPaths restricted 0 0 [] [] with
+  | .error .invalidPanel => true
+  | _ => false
+#guard (menu.focusPaths restricted 0 0 [] [1]).toOption == some [
+  ⟨0,.found [],.unreachable⟩,⟨2,.unreachable,.unreachable⟩]
+
+-- Exhaust all 64 single-key tables on three widgets. Index 3 is a blocked move.
+private def checkTable (code : Nat) :=
+  let nav := {navigation with
+    moves := fun _ => (List.range 3).map fun i => ⟨i,cycle,(code / 4^i) % 4⟩}
+  let paths := [[],[cycle],[cycle,cycle]]
+  let shortest := fun (start goal : Nat) =>
+    match menu.controller game nav start with
+    | .error _ => RouteResult.invalidCertificate
+    | .ok ui =>
+      match paths.find? (fun path => (ui.replay path).any (·.state == (0,goal))) with
+      | none => .unreachable
+      | some path => .found path
+  (List.range 3).all fun start =>
+    (menu.focusPaths nav 0 start [cycle] [start]).toOption ==
+      some ((List.range 3).map fun i => ⟨i,shortest start i,shortest i start⟩)
+
+#guard (List.range 64).all checkTable
+
 end ModalTest

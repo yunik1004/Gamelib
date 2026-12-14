@@ -23,10 +23,30 @@ private def shared : Gamelib.Palette Nat where
 #guard ({shared with pairs := [(0,0,1)]}).repair == some [(0,gray)]
 #guard ({shared with pairs := [(0,1,0)]}).issues shared.original == [(0,1,0,.invalid)]
 #guard ({shared with pairs := [(0,1,0)]}).repair == none
+-- Two local edits cost less than changing shared text. Repeated comparisons
+-- do not charge a role twice.
+private def editCost (i : Nat) := if i == 0 then 5 else 1
+
+#guard match shared.repairWith editCost with
+  | some xs => shared.changed xs == [1,2] && shared.changeCost editCost xs == 2 &&
+      shared.resolve xs 0 == gray && (shared.issues (shared.resolve xs)).isEmpty
+  | none => false
+#guard match shared.repairWith (fun _ => 0) with
+  | some xs => shared.changeCost (fun _ => 0) xs == 0 && (shared.issues (shared.resolve xs)).isEmpty
+  | none => false
+#guard ({shared with choices := fun _ => []}).repairWith editCost == none
+#guard ({shared with pairs := []}).repairWith editCost == some []
+
+private def alternatives : Gamelib.Palette Nat := {
+  shared with choices := fun i => if i == 0 then [black,black,⟨48,48,48⟩] else [white] }
+#guard (alternatives.choose (fun _ c => if c == black then 4 else 1)).any fun (xs,n) =>
+  alternatives.resolve xs 0 == ⟨48,48,48⟩ && n == 3
+
 private def coarse := {shared with
   pairs := [(0,1,9/2)], iterations := 2,
   choices := fun i => [if i == 0 then ⟨118,118,118⟩ else white]}
 #guard coarse.repair == none
+#guard coarse.repairWith editCost == none
 #guard ({coarse with iterations := 24}).repair.isSome
 
 -- Black and white suffice for any two sides of this triangle but not all three.
@@ -81,7 +101,23 @@ private def compareSmall (code : Nat) : Bool :=
       let f := paint bits
       [0,1,2].all (fun i => (allowed i).contains (f i)) &&
         rs.all fun (i,j,r) => r == 1 || f i != f j
-  match plan.diagnose with
+  let weight := fun i => if i == 0 then 5 else i-1
+  let cost := fun (f : Nat → RGB) =>
+    (([0,1,2].filter fun i => f i != original i).map weight).sum
+  let optimal := match plan.repairWith weight with
+    | none => possible.isEmpty
+    | some xs =>
+      let f := plan.resolve xs
+      valid f && plan.changeCost weight xs == cost f &&
+        possible.all fun bits => cost f ≤ cost (paint bits)
+  let price := fun (i : Nat) (c : RGB) => if c == white then 3-i else i
+  let total := fun (f : Nat → RGB) => ([0,1,2].map fun i => price i (f i)).sum
+  let priced := match plan.choose price with
+    | none => possible.isEmpty
+    | some (xs,n) =>
+      let f := plan.resolve xs
+      valid f && total f == n && possible.all fun bits => n ≤ total (paint bits)
+  optimal && priced && match plan.diagnose with
   | .conflict core => possible.isEmpty && !feasible core &&
       (List.range core.length).all fun i => feasible (core.eraseIdx i)
   | .ready xs =>

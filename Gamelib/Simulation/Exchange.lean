@@ -74,6 +74,71 @@ theorem run_iff (s : Stock K) (es : List (Exchange K)) :
       simp only [Option.bind_none,Option.isSome_none,Bool.false_eq_true,false_iff]
       exact fun h => no fun k => Nat.le_trans (Nat.le_add_right _ _) (h k)
 
+-- Evaluate the changed balances now. Repeated charges for the same kind
+-- can read the previous result without replaying earlier settlements.
+private def cachedStock (saved : List (K × Nat)) (s : Stock K) : Stock K :=
+  fun k => match saved.lookup k with
+    | some value => value
+    | none => s k
+
+private theorem cacheBalances_eq (keys : List K) (s : Stock K) :
+    cachedStock (keys.map fun k => (k,s k)) s = s := by
+  funext k
+  unfold cachedStock
+  split
+  · rename_i v eq
+    obtain ⟨left,right,parts,_⟩ := List.lookup_eq_some_iff.mp eq
+    have member : (k,v) ∈ keys.map (fun x => (x,s x)) := by rw [parts]; simp
+    obtain ⟨x,_,same⟩ := List.mem_map.mp member
+    cases same
+    rfl
+  · rfl
+
+/-- Cache the changed balances for repeated reads in a long sequence. -/
+def settleCached (e : Exchange K) (s : Stock K) : Option (Stock K) :=
+  match e.settle s with
+  | none => none
+  | some next =>
+    let keys := (e.costs ++ e.outputs).map Prod.fst
+    let saved := keys.map fun k => (k,next k)
+    some (cachedStock saved next)
+
+theorem settleCached_eq (e : Exchange K) (s : Stock K) : e.settleCached s = e.settle s := by
+  cases h : e.settle s <;> simp only [settleCached,h,cacheBalances_eq]
+
+private def countPaid (done : Nat) (s : Stock K) : List (Exchange K) → Nat
+  | [] => done
+  | e :: es =>
+    match e.settleCached s with
+    | none => done
+    | some next => countPaid (done+1) next es
+
+/-- Number of exchanges paid before the first shortfall. -/
+def affordablePrefix (s : Stock K) (es : List (Exchange K)) : Nat :=
+  countPaid 0 s es
+
+private theorem countPaid_iff (done : Nat) (s : Stock K) (es : List (Exchange K)) (n : Nat) :
+    done + n ≤ countPaid done s es ↔ n ≤ es.length ∧ (run s (es.take n)).isSome := by
+  induction es generalizing done s n with
+  | nil => simp [countPaid,run]; omega
+  | cons e es ih =>
+    rw [countPaid,settleCached_eq]
+    cases h : e.settle s with
+    | none => cases n <;> simp [run,h] <;> omega
+    | some next =>
+      cases n with
+      | zero =>
+        have paid := (ih (done+1) next 0).mpr (by simp [run])
+        simp [run]
+        omega
+      | succ n =>
+        rw [show done + (n+1) = done+1+n by omega,ih]
+        simp [run,h]
+
+theorem affordablePrefix_iff (s : Stock K) (es : List (Exchange K)) (n : Nat) :
+    n ≤ affordablePrefix s es ↔ n ≤ es.length ∧ sufficient s (required (es.take n)) := by
+  simpa only [affordablePrefix,Nat.zero_add,run_iff] using countPaid_iff 0 s es n
+
 theorem run_append (s : Stock K) (xs ys : List (Exchange K)) :
     run s (xs ++ ys) = (run s xs).bind (fun next => run next ys) := by
   induction xs generalizing s with

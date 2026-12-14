@@ -31,4 +31,40 @@ private def compareScan (mask : Nat) :=
     (board.findSpace blocks (w,h)).isSome == scan
 
 #guard (List.range 512).all compareScan
+
+-- Compare the exact first rectangle with all possible origins on an offset grid.
+private def comparePatch (mask : Nat) :=
+  let board : Rect := ⟨10,20,3,3⟩
+  let cells := (List.range 9).map fun i => (10+i%3,20+i/3)
+  let test := fun (pt : Point2) => mask.testBit ((pt.2-20)*3 + (pt.1-10))
+  let regions := (cells.filter test).map fun pt => Rect.mk pt.1 pt.2 1 1
+  (List.range 5).all fun w => (List.range 5).all fun h =>
+    let areas := cells.map fun pt => Rect.mk pt.1 pt.2 w h
+    let expected := areas.find? fun area =>
+      board.fits area && cells.all fun pt => !area.contains pt || test pt
+    board.findPatch (w,h) test == expected &&
+      board.findRegionPatch regions (w,h) (fun pt => regions.any (·.contains pt)) == expected
+
+example : (List.range 512).all comparePatch = true := by native_decide
+
+-- Exhaust all scales and positions independently of the binary search.
+private def compareLargest (mask : Nat) :=
+  let board : Rect := ⟨7,11,3,3⟩
+  let cells := (List.range 9).map fun i => (7+i%3,11+i/3)
+  let test := fun (pt : Point2) => mask.testBit ((pt.2-11)*3 + (pt.1-7))
+  let regions := (cells.filter test).map fun pt => Rect.mk pt.1 pt.2 1 1
+  (List.range 5).all fun w => (List.range 5).all fun h =>
+    let expected := [3,2,1].findSome? fun n =>
+      let areas := cells.map fun pt => Rect.mk pt.1 pt.2 (n*w) (n*h)
+      (areas.find? fun area =>
+        board.fits area && cells.all fun pt => !area.contains pt || test pt).map (n,·)
+    board.largestPatch (w,h) test == expected &&
+      board.largestRegionPatch regions (w,h) (fun pt => regions.any (·.contains pt)) == expected
+
+example : (List.range 512).all compareLargest = true := by native_decide
+
+#guard (Rect.mk 0 0 0 2).largestPatch (1,1) (fun _ => true) == none
+#guard (Rect.mk 2 3 11 6).largestPatch (4,2) (fun _ => true) == some (2,⟨2,3,8,4⟩)
+#guard (Rect.mk 2 3 11 6).largestPatch (2,1) (fun _ => true) == some (5,⟨2,3,10,5⟩)
+
 end GamelibTest.Clearance

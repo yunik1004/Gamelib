@@ -99,6 +99,25 @@ private theorem valid_iff (xs : List (R × RGB)) :
   rw [matches_iff]
   simp [Matches,Valid,strict]
 
+/-- Minimize the sum of the supplied prices for the selected role-color pairs.
+Include a zero price for an unchanged color if it should be free. -/
+def choose (price : R → RGB → Nat) : Option (List (R × RGB) × Nat) :=
+  Assignment.minimizeWith (p.compatible strict) (p.rows strict) []
+    (.additive fun x => price x.1 x.2)
+
+theorem choose_spec (price : R → RGB → Nat) :
+    let total := fun xs : List (R × RGB) => (xs.map fun x => price x.1 x.2).sum
+    match p.choose price with
+    | none => ∀ xs, ¬ p.Valid xs
+    | some (xs,cost) =>
+      p.Valid xs ∧ cost = total xs ∧ ∀ ys, p.Valid ys → cost ≤ total ys := by
+  have spec := Assignment.minimizeWith_spec (p.compatible strict) (p.rows strict) []
+    (.additive fun x => price x.1 x.2) (fun _ => true)
+  unfold choose
+  dsimp only
+  cases h : Assignment.minimizeWith _ _ _ _ _ <;>
+    rw [h] at spec <;> simpa [valid_iff,Assignment.Objective.additive] using spec
+
 private def retain (pref : R × Nat) : Assignment.Restriction (R × RGB) :=
   ⟨pref.2,fun x => x.2 == p.original pref.1⟩
 
@@ -106,26 +125,28 @@ private def retain (pref : R × Nat) : Assignment.Restriction (R × RGB) :=
 def changed (xs : List (R × RGB)) :=
   (Assignment.unmet p.retain p.roles.zipIdx xs).map Prod.fst
 
-/-- Minimize changed roles among choices with definite passes at the given precision. -/
-def repair : Option (List (R × RGB)) :=
-  match Assignment.repair (p.compatible strict) p.retain (fun _ => 1) (p.rows strict) [] p.roles.zipIdx with
+/-- Charge once for each changed role, regardless of the number of comparisons. -/
+def changeCost (cost : R → Nat) (xs : List (R × RGB)) :=
+  ((p.changed xs).map cost).sum
+
+/-- Minimize the total cost of changing roles among definite contrast passes. -/
+def repairWith (cost : R → Nat) : Option (List (R × RGB)) :=
+  match Assignment.repair (p.compatible strict) p.retain (fun r => cost r.1)
+      (p.rows strict) [] p.roles.zipIdx with
   | .assigned xs _ _ => some xs
   | _ => none
 
-private theorem penalty_eq (xs : List (R × RGB)) :
-    Assignment.penalty p.retain (fun _ => 1) p.roles.zipIdx xs = (p.changed xs).length := by
-  unfold Assignment.penalty changed
-  rw [List.length_map]
-  generalize Assignment.unmet _ _ _ = ys
-  induction ys <;> simp_all [Nat.add_comm]
+private theorem penalty_eq (cost : R → Nat) (xs : List (R × RGB)) :
+    Assignment.penalty p.retain (fun r => cost r.1) p.roles.zipIdx xs = p.changeCost cost xs := by
+  simp [Assignment.penalty,changeCost,changed,List.map_map,Function.comp_def]
 
-theorem repair_spec :
-    match p.repair with
-    | some xs => p.Valid xs ∧ ∀ ys, p.Valid ys → (p.changed xs).length ≤ (p.changed ys).length
+theorem repairWith_spec (cost : R → Nat) :
+    match p.repairWith cost with
+    | some xs => p.Valid xs ∧ ∀ ys, p.Valid ys → p.changeCost cost xs ≤ p.changeCost cost ys
     | none => ∀ xs, ¬p.Valid xs := by
-  have spec := Assignment.repair_sound (p.compatible strict) p.retain (fun _ => 1) (p.rows strict) [] p.roles.zipIdx
-  unfold repair
-  cases h : Assignment.repair (p.compatible strict) p.retain (fun _ => 1) (p.rows strict) [] p.roles.zipIdx with
+  have spec := Assignment.repair_sound (p.compatible strict) p.retain (fun r => cost r.1) (p.rows strict) [] p.roles.zipIdx
+  unfold repairWith
+  cases h : Assignment.repair (p.compatible strict) p.retain (fun r => cost r.1) (p.rows strict) [] p.roles.zipIdx with
   | invalidRow r =>
     rw [h] at spec
     obtain ⟨m,invalid⟩ := spec
@@ -139,8 +160,42 @@ theorem repair_spec :
     rw [h] at spec
     obtain ⟨ok,_,eq,best⟩ := spec
     refine ⟨(p.valid_iff xs).mp ok.1,fun ys valid => ?_⟩
-    rw [← p.penalty_eq,← p.penalty_eq,← eq]
+    rw [← p.penalty_eq cost,← p.penalty_eq cost,← eq]
     exact best ys ⟨(p.valid_iff ys).mpr valid,by simp⟩
+
+theorem repairWith_budget_iff (cost : R → Nat) (budget : Nat) :
+    (∃ xs, p.repairWith cost = some xs ∧ p.changeCost cost xs ≤ budget) ↔
+      ∃ xs, p.Valid xs ∧ p.changeCost cost xs ≤ budget := by
+  have spec := p.repairWith_spec cost
+  cases h : p.repairWith cost with
+  | none =>
+    rw [h] at spec
+    simp [spec]
+  | some xs =>
+    rw [h] at spec
+    constructor
+    · rintro ⟨ys,eq,bound⟩
+      cases eq
+      exact ⟨xs,spec.1,bound⟩
+    · rintro ⟨ys,valid,bound⟩
+      exact ⟨xs,rfl,Nat.le_trans (spec.2 ys valid) bound⟩
+
+/-- Minimize changed roles among choices with definite passes at the given precision. -/
+def repair : Option (List (R × RGB)) := p.repairWith (fun _ => 1)
+
+private theorem unit_cost (xs : List (R × RGB)) :
+    p.changeCost (fun _ => 1) xs = (p.changed xs).length := by
+  unfold changeCost
+  generalize p.changed xs = ys
+  induction ys <;> simp_all [Nat.add_comm]
+
+theorem repair_spec :
+    match p.repair with
+    | some xs => p.Valid xs ∧ ∀ ys, p.Valid ys → (p.changed xs).length ≤ (p.changed ys).length
+    | none => ∀ xs, ¬p.Valid xs := by
+  have spec := p.repairWith_spec (fun _ => 1)
+  unfold repair
+  cases h : p.repairWith (fun _ => 1) <;> simpa only [h,unit_cost] using spec
 
 /-- Apply a selection, preserving the original colors of unreferenced roles. -/
 def resolve (xs : List (R × RGB)) (a : R) := (xs.lookup a).getD (p.original a)
@@ -194,17 +249,25 @@ theorem changed_eq {xs : List (R × RGB)} (ok : p.Valid xs) :
   simp [retain,Assignment.Restriction.accepted,lt,eq,bne]
 
 /-- Each repaired pair meets its threshold throughout the computed luminance bounds. -/
-theorem repair_contrast {xs : List (R × RGB)} (found : p.repair = some xs)
+theorem repairWith_contrast {cost : R → Nat} {xs : List (R × RGB)} (found : p.repairWith cost = some xs)
     {a b : R} {minimum x y : Rat} (rule : (a,b,minimum) ∈ p.pairs)
     (hx : (SRGB.luminance (p.resolve xs a) p.iterations).contains x)
     (hy : (SRGB.luminance (p.resolve xs b) p.iterations).contains y) :
     minimum ≤ Contrast.ratio x y := by
-  have spec := p.repair_spec
+  have spec := p.repairWith_spec cost
   rw [found] at spec
   have pass := (p.issues_empty_iff _).mp (p.resolved_valid spec.1) a b minimum rule
   have bound := SRGB.contrast_spec _ _ minimum _ hx hy
   rw [pass] at bound
   exact bound
+
+/-- Each repaired pair meets its threshold throughout the computed luminance bounds. -/
+theorem repair_contrast {xs : List (R × RGB)} (found : p.repair = some xs)
+    {a b : R} {minimum x y : Rat} (rule : (a,b,minimum) ∈ p.pairs)
+    (hx : (SRGB.luminance (p.resolve xs a) p.iterations).contains x)
+    (hy : (SRGB.luminance (p.resolve xs b) p.iterations).contains y) :
+    minimum ≤ Contrast.ratio x y := by
+  exact p.repairWith_contrast (cost := fun _ => 1) found rule hx hy
 
 /-- A color assignment drawn from the declared choices with no definite failures. -/
 def Possible : Prop :=

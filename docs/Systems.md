@@ -1,10 +1,14 @@
 # Checking interacting systems
 
-[Module guide](Modules.md) · [Verification guide](Verification.md) · [Finite models](Finite.md)
+[Module guide](Modules.md) · [Verification guide](Verification.md) · [Modeling guide](Modeling.md)
 
 Run each example in its own file with `lake env lean Check.lean`.
 
-## Replay a failing input
+[Replay and save data](#replay-and-save-data) · [Prerequisites and progress](#prerequisites-and-progress) · [Interface and contrast](#interface-and-contrast) · [Feedback and playback](#feedback-and-playback) · [Related guides](#related-guides)
+
+## Replay and save data
+
+### Replay a failing input
 
 Suppose a counter can reach three but the display can show at most one. Search for the shortest input that violates the display constraint.
 
@@ -27,14 +31,14 @@ Use `Check.on` to apply a rule to a field of a larger state and `Check.when` to 
 
 For systems that share actions, `left.sync right` accepts an action only when both sides accept it. Signals from the left precede signals from the right. Use `left.disagreement right actions limit` to find an accepted prefix followed by an action that only one side accepts. The limit counts the prefix. Use `System.breach` to get a failing input sequence and the first failed contract on an accepted run.
 
-### Scope and cost
+#### Scope and cost
 
 `System.counterexample` checks the initial state, then successful runs in order of increasing length. Ties follow the order of the supplied actions. Distinct histories survive even if they end in the same state. With two always-available actions, length 20 alone yields 1,048,576 traces. Prefer a small bound for event histories. For a finite state graph, use `Transitions.audit` to check reachability without enumerating histories.
 
 - `counterexample_sound` proves that replay reproduces the outcome and the predicate fails.
 - `safe_replay` proves that a clean search covers every successful replay within the bound over the given actions. Rejected actions lie outside that guarantee.
 
-## Check a save format for lost progress
+### Check a save format for lost progress
 
 Supply a `SaveCodec` with an encoder and decoder for the data the game actually stores. Use `findLoss` to check whether a permitted save restores exactly. Use `findCollision` to see which two distinct states encode to the same data.
 
@@ -77,7 +81,7 @@ For all three searches, `.unreachable` covers paths over the supplied actions. `
 
 `Migration.convertSave` decodes the old data, upgrades the state and encodes the result in the target format. `Migration.resume_converted` proves that the new save supports the translated continuation when the migration is compatible and both codecs restore their respective states. The check covers data produced by the supplied encoder. Test corrupt files and external inputs separately.
 
-## Check gameplay after a partial save
+### Check gameplay after a partial save
 
 A save can omit a cache or a visual timer. Use `SaveCodec.findDrift` to test whether the omitted state changes later play. An `Observation` selects the state values and signals to compare. Its event function can omit an event with `[]` or translate one event into several.
 
@@ -135,7 +139,7 @@ To test several corrections together, pass `repairRecord` a predicate on one-bas
 
 Use `Observation.findDifference` directly to compare two games with the same input type. Their internal state and event types can differ. `findDifference_sound` and `findDrift_sound` prove shortest distinguishing paths. A cutoff excludes differences through the supplied limit. An unreachable result covers every length over the supplied inputs. This guarantee depends on the projections. Include every value and event that matters to the player. A failed certificate gives no guarantee.
 
-## Check saves across game versions
+### Check saves across game versions
 
 Use `Migration` when a release changes the state type, controls or events. Supply a loader for old states, translations for old actions and events, and a predicate for the progress a player must retain. The loader receives the modeled save state. Use [SaveCodec](#check-a-save-format-for-lost-progress) to check the stored representation.
 
@@ -186,7 +190,9 @@ With full action coverage, `compatible_of_unreachable` establishes compatibility
 
 For two releases, `first.thenUpgrade second` composes the loaders, translations and progress checks. `compatible_chain` requires the first loader to produce states reachable in the intermediate game. `compatible_chain_initial` derives that condition when the first upgrade maps the initial state to the intermediate game's initial state.
 
-## Diagnose circular prerequisites
+## Prerequisites and progress
+
+### Diagnose circular prerequisites
 
 ```lean
 import Gamelib.Logic.Unlock
@@ -204,7 +210,7 @@ example : ¬ Unlock.Obtainable gates [] "quest" :=
 
 Facts persist. Each producer requires all its prerequisites, and multiple producers for one fact offer alternatives. For consumable keys, model the inventory with a `System` instead. In the proof above, the empty set contains the starting facts and remains closed under every producer.
 
-## Check deadlines and eventual progress
+### Check deadlines and eventual progress
 
 Use `Response.obligations now log` to inspect each trigger observed through tick `now`. The delay interval includes both endpoints. A response may discharge multiple triggers. Include a request identifier in the matching predicate when requests need separate acknowledgements. A missed deadline assumes a complete log through that tick.
 
@@ -230,202 +236,16 @@ example : withWait.SoftlockFree 2 := withWait.canFinish 2
 
 `canFinish` requires a path to a goal from each reachable state. For `mustFinish`, every listed non-goal needs at least one successor, and every successor must stay in the list and decrease the rank. The proof stops at the first goal. Both helpers use `decide` on concrete inputs. A failed rank check may reflect the choice of rank.
 
-## Find repeatable gains
+## Interface and contrast
 
-```lean
-import Gamelib.Verification.Balance
-open Gamelib
-
-def shop : Gamelib.System Bool Bool Int :=
-  ⟨false, fun owned buy =>
-    if owned == buy then none else some ⟨buy, [if buy then -4 else 5]⟩⟩
-
-#guard (shop.profitable [true, false] 2 3).isNone
-#guard (shop.profitable [true, false] 2 4).map Trace.actions == some [true, false]
-```
-
-Use signed signals for cash changes in settlement order. Include inventory, remaining stock, cooldowns and other constraints in the state. The model assumes cash affects feasibility only through solvency. The search requires a return to the initial state. Use `opportunity` with separate setup and cycle limits when a purchase or unlock must come first.
-
-`profitable_sound` proves that the first run stays solvent and repeating the same actions yields a positive gain multiplied by the repetition count. `Budget.solvent_repeat` proves that every repetition stays solvent given the same cash flows.
-
-`Growth.firstJump` reports the first destination level where the value drops or the increase exceeds the cap. `dominates` checks weak dominance over the listed opposing choices. One strategy must do at least as well on each and better on at least one.
-
-### Bound cash over any number of trades
-
-Use `System.auditCash` to check all finite sequences of the supplied actions. In this shop action 0 pays an unlock fee of 2. Action 1 buys an item for 4 and action 2 sells it for 5.
-
-```lean
-import Gamelib.Verification.Economy
-open Gamelib
-
-def market : Gamelib.System Nat Nat Int :=
-  ⟨0,fun s a => match s,a with
-    | 0,0 => some ⟨1,[-2]⟩
-    | 1,1 => some ⟨2,[-4]⟩
-    | 2,2 => some ⟨1,[5]⟩
-    | _,_ => none⟩
-
-#guard market.auditCash [0,1,2] 5 3 == .bounded 5 []
-#guard market.auditCash [0,1,2] 6 3 == .gain [0] [1,2]
-#guard market.auditCash [0,1,2] 6 2 == .stateLimit
-```
-
-Starting with 5, the player cannot afford the first item after unlocking the shop. The empty path attains the maximum balance of 5. Starting with 6, the player can pay the fee once and repeat the buy and sell cycle for a gain of 1 each time.
-
-| Result | Guarantee |
-|---|---|
-| `.bounded ceiling path` | Every solvent sequence ends at or below the ceiling. The supplied path reaches it. See `auditCash_bounded` and `auditCash_peak`. |
-| `.gain setup cycle` | Run the setup once, then repeat the cycle. `auditCash_unbounded` proves that a solvent sequence can exceed any proposed ceiling. |
-| `.stateLimit` | The search exhausted its allowance of distinct states, including the initial state. The result is inconclusive. |
-| `.negativeCash` | The opening balance violates the solvency rule. |
-| `.invalidCertificate` | Replay or the upper balance check failed. The result is inconclusive. |
-
-The search keeps the highest funded balance found at each state. Include every condition that changes prices, availability or rewards in the state. Cash outside the state can affect only the ability to pay. Solvency applies after each signed signal in order. The maximum balance applies between actions. For example, receiving 50 and paying 50 in the same action requires no opening cash and leaves the balance unchanged.
-
-Use `gainLoop` to check a proposed setup and cycle. `gainLoop_sound` proves the final balance formula and solvency for every repetition count. `opportunity_sound` connects a successful bounded `opportunity` search to the same check.
-
-### Check crafting and exchanges across several resources
-
-An exchange pays all costs before crediting any output. In this example, smelting takes three ore and a tool. It returns the tool along with one bar. Salvaging the bar yields four ore.
-
-```lean
-import Gamelib.Verification.Production
-open Gamelib
-
-inductive Material where
-  | ore | tool | bar
-  deriving DecidableEq
-
-open Material
-
-def smelt : Exchange Material := ⟨[(ore,3),(tool,1)],[(tool,1),(bar,1)]⟩
-def salvage : Exchange Material := ⟨[(bar,1)],[(ore,4)]⟩
-def stock : Stock Material := fun k => match k with
-  | ore => 3
-  | tool => 1
-  | bar => 0
-
-#guard [ore,tool,bar].map (Exchange.required [smelt,salvage]) == [3,1,0]
-def goal := [(ore,1),(tool,1),(bar,1)]
-#guard Exchange.plan [smelt,salvage] stock goal 2 == .cutoff
-#guard Exchange.plan [smelt,salvage] stock goal 3 == .found [smelt,salvage,smelt]
-
-#guard match Exchange.audit [smelt,salvage] stock 2 with
-  | .growth .ore setup cycle => setup.isEmpty && cycle == [smelt,salvage]
-  | _ => false
-
-def consumeTool := {salvage with costs := [(bar,1),(tool,1)]}
-#guard match Exchange.audit [smelt,consumeTool] stock 3 with
-  | .bounded cap => [ore,tool,bar].map cap == [4,1,1]
-  | _ => false
-```
-
-Returning the tool lets the player gain one ore per cycle forever. Consuming it instead leaves at most four ore. The three bounds apply separately. A player cannot hold four ore, a tool and a bar together in this example.
-
-Use `Exchange.required` to calculate the minimum opening inventory for a fixed sequence. `run_iff` proves that the sequence succeeds exactly when the player has enough of each kind. Duplicate costs add together. A returned tool still counts toward the opening requirement.
-
-Use `Exchange.requiredFor goal steps` when the player must keep specific items after the last step. To find the steps, call `Exchange.plan rules stock goal limit`. The first smelt uses all three ore. Salvaging the bar gives four ore, so the second smelt leaves one ore alongside the tool and bar.
-
-`Exchange.plan_spec` proves that a returned plan uses the fewest recipes. The search works backwards from the combined goal, adding duplicate quantities. At each depth it can discard a sequence if another needs no more opening stock of any kind. If no new requirements survive and no plan fits the stock, `.unreachable` rules out every length. A `.cutoff` rules out plans up to and including the recipe limit. The limit counts recipe applications, so a single depth can still contain many competing inventories.
-
-### Find the smallest grants that unlock crafting
-
-A player has two ore. Smelting a bar costs three ore and requires a reusable tool. The designer can grant one ore and one tool, or give the player a bar directly.
-
-```lean
-import Gamelib.Verification.Production
-open Gamelib
-
-def smelt : Exchange String :=
-  ⟨[("ore",3),("tool",1)],[("bar",1),("tool",1)]⟩
-
-def grants := Exchange.supplies [smelt] (Exchange.amount [("ore",2)]) [("bar",1)] 1
-#guard grants.length == 2
-#guard grants.any fun x => x.extra == [("bar",1)] && x.steps.isEmpty
-
-def budget := Exchange.amount [("ore",1),("tool",1)]
-#guard (grants.filter (·.fits budget)).map (·.steps) == [[smelt]]
-#guard !(grants.any (·.fits (Exchange.amount [("ore",10)])))
-```
-
-`Exchange.supplies` returns one recipe sequence per minimal grant. A grant is minimal if reducing any quantity makes the goal impossible within the step limit unless another quantity increases. The sequence can be longer than the shortest one. When the player already has a feasible route, the only grant is empty.
-
-`supplies_sound` proves that each sequence works. `supplies_cover` proves that every feasible grant covers a returned grant, and `supplies_pairwise` rules out duplicates and dominated grants. `supplies_minimal` proves that a feasible grant bounded by a returned grant must equal it in every kind. `supplies_fit_iff` lets you test many budgets against the same list. Set a kind's budget to zero to exclude it.
-
-For other design tradeoffs, pass a reflexive, transitive comparison to `Pareto.frontier`. It keeps incomparable choices in input order and retains the last of several equivalent choices.
-
-### Trade off grants against crafting steps
-
-Use `Exchange.supplyFrontier` when a faster route can justify a larger grant. A player can gather one token per action and spend two tokens on a pass. With no starting inventory, granting one token saves one action.
-
-```lean
-import Gamelib.Verification.Production
-open Gamelib
-
-def gather : Exchange String := ⟨[],[("token",1)]⟩
-def redeem : Exchange String := ⟨[("token",2)],[("pass",1)]⟩
-def routes := Exchange.supplyFrontier [gather,redeem] (fun _ => 0) [("pass",1)] 3
-
-def fits (tokens actions : Nat) :=
-  routes.any fun x =>
-    x.fits (Exchange.amount [("token",tokens)]) && x.steps.length ≤ actions
-
-#guard !fits 0 2
-#guard fits 0 3
-#guard fits 1 2
-#guard fits 2 1
-#guard routes.any fun x => x.extra == [("token",1)] && x.steps == [gather,redeem]
-```
-
-The list also includes the zero-action grant of a pass. The token-only budget in `fits` excludes it. Each retained sequence is shortest for its grant. Reducing any quantity or the step count requires increasing another quantity or the step count (`supplyFrontier_minimal`).
-
-`supplyFrontier_fit_iff` proves the budget check for any action limit up to the original search limit. Each recipe counts as one action, even when recipes have different durations. Use `supplies` if only the grant matters. It can discard earlier routes as soon as a later route needs fewer resources.
-
-### Compare crafting time with recipe count
-
-A workshop can turn a log into a chair in nine ticks. Cutting the log into boards and assembling them takes two ticks per step. With a nine-tick deadline the direct recipe takes the fewest actions. The two-step route finishes first.
-
-```lean
-import Gamelib.Verification.RecipeCost
-open Gamelib
-
-def direct : Exchange String := ⟨[("log",1)],[("chair",1)]⟩
-def cut : Exchange String := ⟨[("log",1)],[("boards",1)]⟩
-def assemble : Exchange String := ⟨[("boards",1)],[("chair",1)]⟩
-def recipes := [direct,cut,assemble]
-def stock := Exchange.amount [("log",1)]
-def goal := [("chair",1)]
-def ticks (e : Exchange String) := if e == direct then 9 else 2
-
-#guard Exchange.planWithin recipes stock goal ticks 9 2 == .found [direct]
-#guard Exchange.planWithin recipes stock goal ticks 4 2 == .found [cut,assemble]
-#guard Exchange.planWithin recipes stock goal ticks 4 1 == .cutoff
-#guard Exchange.leastCost recipes stock goal ticks 2 == some [cut,assemble]
-#guard Exchange.totalCost ticks [cut,assemble] == 4
-```
-
-Use a fixed natural number per recipe for time, stamina or fees. Zero is allowed. Costs add across sequential actions. Identical exchanges share a price. Model a resource that recipes can replenish as an inventory kind.
-
-- `planWithin` minimizes actions under an inclusive cost budget. The last argument limits the number of actions searched. Under the given budget, `.unreachable` rules out every length and `.cutoff` rules out lengths through the limit (`planWithin_spec`).
-- `leastCost` minimizes cost through the action limit. Equal costs can yield different lengths. `none` excludes all routes within the limit (`leastCost_spec`).
-- `leastCost_global` extends the cost guarantee to every length when the returned cost is at most `(limit + 1) * minimum` and each recipe costs at least `minimum`. Here, every route with three or more actions costs at least six ticks, so four is the global minimum.
-
-### Check for unlimited production
-
-`Exchange.audit` assumes every recipe remains available whenever its costs are affordable. Model one-use rights and limited stock as additional resources. Include the initial inventory in the search budget. The search skips inventories covered by an earlier one with at least as much of every relevant kind.
-
-- `.growth kind setup cycle` gives a funded sequence. `grows_sound` gives the quantities after any number of repetitions. `audit_unbounded` proves that the chosen kind can exceed any proposed cap.
-- `.bounded upper` gives per-kind bounds for all sequences. `audit_bounded` also covers kinds absent from every recipe.
-- `.stateLimit` means the search needed another inventory. `.invalidCertificate` means the independent check failed. Both leave the result undecided.
-
-## Check assets and controls
+### Check assets and controls
 
 - Use `Assembly.appearance` after checking `Assembly.issues`. It follows a mounting path and compares the material and color on the same part.
 - Define persistent music and effects in `Presentation.active` and one-shot animations in `cues`. The contract expects stops in old list order, starts in new list order, then one-shot events. Shared tracks continue. It checks asset and channel bindings on both sides. Use `Presentation.missingCues` to check required channels across declared transitions, including edges outside a test run. Use `System.breach` to locate the first missing stop or cue.
 - Supply a widget ID, control, point and action to `Panel.diagnose`. A disabled overlay can block another widget. `diagnose_sound` connects a passing probe to the real input binding. Use `Panel.accessible` to search for a state where a required target fails.
 - Use `Panel.unnamed` for blank labels and `Panel.focusAudit` for keyboard or controller routes. The audit respects first-match priority before excluding edges through hidden or disabled widgets. These checks cover the supplied probes, labels and focus graph. They leave screen reader behavior and rendered contrast for separate tests.
 
-## Check opaque sRGB colors
+### Check opaque sRGB colors
 
 Use `SRGB.contrast` for two opaque 8-bit sRGB colors. At a minimum ratio of 4.5, changing all three channels by one can change the result.
 
@@ -445,7 +265,7 @@ The last argument controls precision and defaults to 24 bisections. The [sRGB co
 
 `SRGB.contrast_spec` proves that a pass or failure holds for every pair of rational luminances inside the computed intervals. Increase the iteration count if the result is `.uncertain`. An exact boundary may remain unresolved. A threshold below one returns `.invalid`. For a translucent backplate, use the linear-light model below.
 
-## Repair a shared UI palette
+### Repair a shared UI palette
 
 A menu uses the same text color on idle and focused buttons. The existing gray fails on both white backgrounds. Recoloring the text once fixes both states. Changing both backgrounds would take two edits.
 
@@ -473,6 +293,23 @@ def menu : Palette Role where
   | some xs => menu.changed xs == [text] && menu.resolve xs text == black &&
       (menu.issues (menu.resolve xs)).isEmpty
   | none => false
+
+def cost (role : Role) := if role == text then 5 else 1
+
+#guard match menu.repairWith cost with
+  | some xs => menu.changed xs == [idle,focused] && menu.changeCost cost xs == 2 &&
+      menu.resolve xs text == gray && (menu.issues (menu.resolve xs)).isEmpty
+  | none => false
+
+def charcoal : RGB := ⟨48,48,48⟩
+def theme := {menu with choices := fun role =>
+  if role == text then [gray,black,charcoal] else [white]}
+
+def price (role : Role) (c : RGB) : Nat :=
+  if c == theme.original role then 0 else if c == charcoal then 1 else 4
+
+#guard (theme.choose price).any fun (xs,total) =>
+  total == 1 && theme.resolve xs text == charcoal
 ```
 
 Each requirement gives two roles and an inclusive minimum contrast ratio. Reuse a role to share one color across widgets or states. Include the original color in its choices to allow keeping it, or supply only that color to lock it. Roles absent from all pairs keep their original colors.
@@ -481,7 +318,19 @@ Each requirement gives two roles and an inclusive minimum contrast ratio. Reuse 
 
 `repair_spec` proves that the chosen assignment minimizes the number of changed roles. Equal-cost assignments can differ in hue. `repair_contrast` proves that the resolved colors satisfy each declared comparison throughout their computed luminance bounds. The search can grow exponentially with the number of roles.
 
-### Isolate conflicting palette requirements
+#### Budget for shared colors
+
+Changing the shared text costs five units in this example. Each background costs one. `repairWith cost` keeps the gray text and changes both backgrounds to black for two units. `changeCost` charges each changed role once even when several comparisons use it. A zero cost permits a free change. To forbid changes, give that role a single choice.
+
+`repairWith_spec` proves minimum cost among assignments that pass every comparison. `repairWith_budget_iff` proves that a valid assignment fits the budget exactly when the returned solution fits it. `repairWith_contrast` gives the same luminance guarantee as `repair_contrast`. The cost depends on the role and applies to any replacement color. Ties can yield different numbers of edits.
+
+#### Price individual colors
+
+Use `Palette.choose` when some replacements cost more than others. In the example, the backgrounds stay white. Both black and charcoal pass the contrast checks. Charcoal costs one unit and black costs four. The function charges for each referenced role once, including unchanged colors. Set the original color's price to zero to keep it for free.
+
+`choose_spec` proves that every selected pair passes and that the total is minimal among the declared choices. A result of `none` rules out all assignments with definite passes at the chosen precision.
+
+#### Isolate conflicting palette requirements
 
 Three roles must contrast with one another, but only black and white are available. Each pair works alone. All three pairs together require a third color. A separate caption requirement plays no part in the conflict.
 
@@ -507,7 +356,7 @@ def triangle : Palette String where
 
 `Palette.diagnose_spec` proves these assignment and conflict properties. Input order can affect which conflict appears. The core is minimal under deletion and may be longer than another conflict.
 
-## Check HUD contrast over a changing scene
+### Check HUD contrast over a changing scene
 
 A caption can disappear during a fade even if it passes at both ends. For opaque text, the worst background in a closed luminance interval is the point closest to the text luminance. `Contrast.passes_iff` proves that checking this point covers every rational luminance in the interval.
 
@@ -538,57 +387,135 @@ The four inputs are foreground luminance, darkest scene, brightest scene and min
 
 `Contrast.overlay_passes` covers a uniform panel composited in linear light over the declared scene range. Check the range against rendered frames, especially with post-processing, translucent text or a different blending space.
 
-## Find ambiguous controls after translation
+## Feedback and playback
 
-A translation table can pass its own checks while two controls acquire the same name after substitution. Use `LabelPlan.audit` on the controls a player needs to distinguish together. Use `findFailure` to search a panel's visible, enabled widgets in focus order.
-
-Here two save slots have distinct names until the second slot displays the first slot's number. Only the French labels collide.
+### Check a complete feedback recording
 
 ```lean
-import Gamelib.Interaction.Labels
-import Gamelib.Presentation.Localization
+import Gamelib.Presentation.Feedback
 open Gamelib
 
-def messages : Localization String Nat Unit where
-  locales := ["en", "fr"]
-  keys := [0, 1]
-  parameters := fun _ => [()]
-  entries := [
-    (("en", 0), [.literal "Open ", .slot ()]),
-    (("en", 1), [.literal "Resume ", .slot ()]),
-    (("fr", 0), [.literal "Charger ", .slot ()]),
-    (("fr", 1), [.literal "Charger ", .slot ()])]
-
-def labels : LabelPlan Bool Nat String (TextError Unit) :=
-  let table := messages.prepare
-  { locales := messages.locales
-    render := fun copied locale widget =>
-      let number := if copied || widget == 0 then "1" else "2"
-      table.render locale widget (fun _ => some number) String.length 9 }
-
-def panel : Panel Nat Bool Unit Unit where
-  viewport := ⟨0, 0, 200, 40⟩
-  widgets := [
-    { id := 0, frame := ⟨0, 0, 90, 40⟩, handle := fun _ _ => some () },
-    { id := 1, frame := ⟨100, 0, 90, 40⟩, handle := fun _ _ => some () }]
-
-def game : Gamelib.System Bool Bool Unit :=
-  ⟨false, fun _ copy => some ⟨copy, []⟩⟩
-
-#guard messages.issues == []
-#guard labels.audit false (panel.focusOrder false) == []
-#guard labels.findFailure panel game [false, true] 1 == .found [true]
-#guard labels.audit true (panel.focusOrder true) ==
-  [.collision "fr" 0 1 "Charger 1"]
+def bell : CueRule Nat Unit Nat :=
+  ⟨⟨100,7⟩,(),[1],⟨0,5,by decide⟩,⟨1,1,by decide⟩⟩
+def plan : CuePlan Nat Unit Nat := ⟨⟨[(1,[()])]⟩,[bell]⟩
+def sounds : Timeline Nat (Cue Nat Unit Nat) := [⟨101,7,(),1⟩,⟨106,7,(),1⟩]
+#guard bell.satisfied sounds
+#guard plan.issues 106 sounds == [.unexpected 1]
 ```
 
-The default comparison trims ASCII whitespace and preserves case. Supply `normalize` for locale-specific comparisons. A blank normalized name gives `.blank`. A rendering failure gives `.invalid` with the original error. An empty locale list gives `.noLocales`. Repeated IDs count as separate occurrences. `collision_iff` proves that both controls in each reported pair have the same nonblank normalized name.
+The first bell meets the count. The second falls outside the allowed window. A closed plan requires each output to match at least one rule and every declared variant to resolve in the catalog. Multiple rules may count the same output. Use distinct trigger IDs to separate occurrences. Record through the last inclusive deadline, including for rules that forbid a cue. Error indices start at zero and refer to the original lists.
 
-`passes` stops at the first error. `audit_iff` and `passes_iff` prove that both checks accept the same screens. `findFailure_sound` gives a shortest failing path over the supplied actions. A cutoff excludes failures only through the input limit. With complete action coverage, `valid_reachable` extends an unreachable result to every reachable screen.
+`CuePlan.issues_iff` connects the detailed report to `accepts`. For accepted recordings, `CuePlan.bound` proves that every emitted asset resolves on its channel.
 
-The comparison uses the supplied strings and metric. It cannot detect similar pronunciation or visual overlap. For controls in separate groups where repeated names are intentional, call `audit` once per group.
+### Assign each cue to one trigger
 
-## Check a playback log
+Two presses of the same button can share a sound and have overlapping response windows. Use `CuePlan.assign` when each recorded sound must count toward exactly one press.
+
+```lean
+import Gamelib.Presentation.Attribution
+open Gamelib
+
+def click (tick : Nat) : CueRule Unit Unit Nat :=
+  ⟨⟨tick,()⟩,(),[1],⟨0,5,by decide⟩,⟨1,1,by decide⟩⟩
+
+def presses : CuePlan Unit Unit Nat :=
+  ⟨⟨[(1,[()])]⟩,[click 100,click 102]⟩
+def shared : Timeline Nat (Cue Unit Unit Nat) := [⟨103,(),(),1⟩]
+
+#guard presses.accepts 107 shared
+#guard match presses.assign 107 shared with
+  | .ok (.shortage [0,1]) => true
+  | _ => false
+
+#guard match presses.assign 107 (shared ++ [⟨101,(),(),1⟩]) with
+  | .ok (.assigned [1,0]) => true
+  | _ => false
+```
+
+Both windows include tick 103. With one sound the independent counts pass, but two presses need two separate sounds. With both recordings, only the first press can own tick 101. The assignment gives tick 103 to the second press. The output follows the original recording order, including when timestamps coincide.
+
+| Result | Meaning |
+|---|---|
+| `.ok (.assigned owners)` | Each recording position has one rule index. All assigned counts fall inside their ranges. |
+| `.ok (.shortage rules)` | Too few eligible recordings exist to meet the combined minimum of these rules. |
+| `.ok (.overload rules)` | More recordings depend on these rules alone than their combined maximum allows. |
+| `.error issues` | Inspect the recording, observation deadlines, asset bindings and forbidden cues. |
+| `.ok .invalidInput` or `.ok .invalidCertificate` | No verdict. The generic solver rejected the indices or could not verify its result. |
+
+A zero maximum forbids every matching cue, even when another rule could own it. Positive maxima apply to assigned cues. Use `CuePlan.accepts` separately for limits that must count every matching output.
+
+`CuePlan.assign_sound` proves that the owner list covers the recording in order, each assigned rule accepts its cue and each count meets its bounds. `assign_impossible` excludes every assignment for a reported shortage or overload. The solver can find one feasible explanation of a recording. It cannot infer which trigger caused a sound when several assignments fit.
+
+For other allocation problems, pass eligible bin indices and inclusive bin limits to `Matching.solve`. Each item needs exactly one owner. A bin with zero capacity takes no items. An item with no eligible bins produces an overload of the empty set when the minima are feasible. `Matching.solve_spec` checks the returned assignment or capacity inequality.
+
+### Synchronize UI, sound and effects
+
+A confirmation triggers a checkmark, a chime and a burst. All three must start within ten ticks. The chime may lead or follow the checkmark by two ticks. The burst must start with the checkmark or up to three ticks later.
+
+```lean
+import Gamelib.Presentation.Attribution
+open Gamelib
+
+def response (channel : String) : CueRule Unit String String :=
+  ⟨⟨100,()⟩,channel,[channel],⟨0,10,by decide⟩,⟨1,1,by decide⟩⟩
+
+def confirmation : CuePlan Unit String String :=
+  ⟨⟨[("ui",["ui"]),("audio",["audio"]),("vfx",["vfx"])]⟩,
+    [response "ui",response "audio",response "vfx"]⟩
+
+def chimeOffset : CuePlan.Offset := ⟨0,1,⟨-2,2,by decide⟩⟩
+def burstOffset : CuePlan.Offset := ⟨0,2,⟨0,3,by decide⟩⟩
+def offsets := [chimeOffset,burstOffset]
+
+def recording (chime : Nat) : Timeline Nat (Cue Unit String String) :=
+  [⟨chime,(),"audio","audio"⟩,⟨104,(),"ui","ui"⟩,⟨107,(),"vfx","vfx"⟩]
+
+#guard confirmation.accepts 110 (recording 101)
+#guard confirmation.synchronize 110 (recording 101) offsets == .impossible
+#guard confirmation.explainSync 110 (recording 101) offsets == .conflict [0]
+#guard confirmation.minimumSlack 110 (recording 101) offsets == some 1
+#guard confirmation.synchronize 110 (recording 101) (offsets.map (CuePlan.Offset.widen 1)) ==
+  .assigned [1,0,2]
+#guard confirmation.explainSync 110 ((recording 102).drop 1) offsets == .shortage [1]
+#guard confirmation.synchronize 110 (recording 102) offsets == .assigned [1,0,2]
+
+def budgets : List CuePlan.OffsetBudget :=
+  [{offset := chimeOffset, early := 1, late := 1},
+   {offset := burstOffset, late := 2}]
+
+#guard confirmation.minimumSlackWithin 110 (recording 101) budgets == some 1
+#guard confirmation.synchronize 110 (recording 101) (budgets.map (CuePlan.OffsetBudget.apply 1)) ==
+  .assigned [1,0,2]
+#guard confirmation.minimumSlackWithin 110 (recording 100) budgets == none
+```
+
+Each offset names two distinct zero-based rule indices. The inclusive interval bounds the target time minus the source time. Tick 101 passes the chime's own window but precedes the checkmark by three ticks. Moving it to 102 meets the lower bound.
+
+The check applies to every pair of occurrences assigned to the two rules. If either has no assigned occurrences, the offset adds no restriction. Set a positive minimum count to require a response. For repeated triggers that need separate timing, give each occurrence its own rule.
+
+`synchronize` reports recording issues first, then the first invalid offset index. It tries the ordinary capacity assignment and searches alternatives when needed. The search can take exponential time. `synchronize_sound` proves that assigned owners satisfy the matching and timing checks. `synchronize_spec` rules out every assignment for `.impossible`.
+
+Use `explainSync` to investigate an impossible assignment. In the example, `.conflict [0]` identifies the first timing constraint. Removing the chime from the recording instead gives `.shortage [1]`, which points to the audio rule.
+
+| Result | Meaning |
+|---|---|
+| `.shortage rules` or `.overload rules` | These rule counts already fail without timing constraints. |
+| `.unassignable` | No assignment meets the base checks. The solver did not supply a shortage or overload certificate. |
+| `.conflict indices` | The offsets at these zero-based positions conflict even with all other offsets removed. |
+
+`explainSync` preserves successful assignments, recording issues and invalid offset reports. For a timing conflict, `explainSync_spec` proves that every proper sublist of the reported offsets admits an assignment with the original counts. Other conflicts can remain outside that list. Isolating a conflict can take one additional search per offset.
+
+Use `minimumSlack` to measure how far a recording falls outside the timing specification. It returns the least number of ticks to subtract from every lower offset bound and add to every upper bound. In this example one tick widens the chime interval from [−2, 2] to [−3, 3] and the burst interval from [0, 3] to [−1, 4]. This permits the burst to precede the checkmark. Review the widened intervals before adopting them.
+
+`some 0` means the original offsets work. `none` means recording or offset validation failed, or no assignment meets the original counts and individual response windows. `minimumSlack_spec` proves that an assignment exists exactly at or above the returned allowance. The search uses `Threshold.find?` to test a logarithmic number of allowances. Each test can require a new assignment search.
+
+Use `minimumSlackWithin` to protect the order of the effects. Each `OffsetBudget` sets separate limits on how much earlier or later the target may start. Omitted limits default to zero. Here the burst can start up to two ticks later than originally allowed, and its earliest start stays at the checkmark.
+
+At allowance 1, `OffsetBudget.apply` gives the chime [−3, 3] and the burst [0, 4]. A chime at tick 100 would require two extra ticks of lead, exceeding its budget. `minimumSlackWithin_spec` characterizes every feasible allowance. `minimumSlackWithin_le` proves that no permitted adjustment has a smaller maximum endpoint change. Several endpoints may change even if moving just one would suffice.
+
+For other pair constraints use `Matching.solvePairs`. Its predicate takes two `(owner, itemIndex)` pairs in input order. `none` means no owner list passes `acceptsPairs`, which also requires valid bin indices.
+
+### Check a playback log
 
 Use `Playback.transition before after cues` to generate stops, starts and one-shot commands from two lists of persistent tracks. `Playback.run_transition` proves that duplicate-free lists produce the requested final tracks even if the initial tracks appear in a different order.
 
@@ -613,7 +540,7 @@ def chime : Track String Nat := ⟨"sound", 9⟩
 
 Given unique initial tracks, `Presentation.monitor_audit` proves that a trace accepted by `System.monitor` with the presentation contract passes the playback audit. If that contract holds for every step, `Presentation.contract_replay` covers every successful replay.
 
-## Measure peak load during playback
+### Measure peak load during playback
 
 Two music changes can leave the same track playing but need different numbers of voices. Assign each track a cost. Use zero for channels outside the budget.
 
@@ -633,11 +560,11 @@ def voices (t : Track String Nat) := if t.channel == "music" then 1 else 0
 
 `Playback.peak` returns the first index with the highest load. Index 0 measures the initial tracks. Later indices count commands. The first log needs two voices at command 1. The second needs only one. An invalid command anywhere in the log returns the same error as `Playback.run`.
 
-A one-shot cue adds its cost only at its own command, even if the same track is already playing. For clips with start and end times, use [Capacity.peak](Modeling.md#limit-overlapping-sounds-and-effects).
+A one-shot cue adds its cost only at its own command, even if the same track is already playing. For clips with start and end times, use [Capacity.peak](Audio.md#limit-overlapping-sounds-and-effects).
 
 `Playback.peak_sound` proves the reported index reaches the maximum first. `Playback.peak_le_iff` proves that comparing the peak with a budget covers every prefix, including the empty one.
 
-## Find the heaviest reachable transition
+### Find the heaviest reachable transition
 
 Use `System.stepPeak` when two actions can leave the game in the same state but consume different resources. Give it an initial measurement, a function of the source state, action and actual output, the available inputs and an action limit. The limit includes the action being measured.
 
@@ -687,469 +614,32 @@ The search keeps a separate entry for each reachable pair of game state and last
 
 If the inputs cover all enabled actions at reachable states, `System.stepPeak_le` extends an exact bound to every reachable transition. For playback, `Playback.load_le_iff` turns a numeric bound into a successful audit and a bound on every command prefix.
 
-## Rebind controls across contexts
-
-A game can share a button between jump and menu confirmation because the two actions run in different contexts. Pause needs one button that works in both. Give each required control a `Keymap.Slot` with its contexts, action and allowed keys. For a second binding to the same action, add another slot.
-
-```lean
-import Gamelib.Interaction.Rebinding
-open Gamelib Gamelib.Keymap
-
-def controls : List (Slot String String String) := [
-  ⟨["play"], "jump", ["A", "B"]⟩,
-  ⟨["menu"], "confirm", ["A", "B"]⟩,
-  ⟨["play", "menu"], "pause", ["A", "B"]⟩]
-
-def saved : List (Entry String String String) := [
-  ⟨["play"], "A", "jump"⟩,
-  ⟨["menu"], "A", "confirm"⟩,
-  ⟨["play", "menu"], "B", "pause"⟩]
-
-#guard conflicts saved == []
-#guard missing controls (binding saved) == []
-
-def keepKeys : List (Request String) :=
-  [⟨0, "A", 1⟩, ⟨1, "A", 2⟩, ⟨2, "B", 1⟩]
-
-#guard match rebind controls [⟨2, "A", 0⟩] keepKeys with
-  | .assigned entries displaced cost =>
-    let input := binding entries
-    input.resolve "play" "B" == some "jump" &&
-      input.resolve "menu" "B" == some "confirm" &&
-      input.resolve "menu" "A" == some "pause" &&
-      displaced == keepKeys && cost == 4
-  | _ => false
-```
-
-Each request names a zero-based slot, key and weight. The lock moves pause to A. Jump and confirm must both move to B. Locks ignore weight. Each displaced preference adds its weight to the total. Use equal weights and one preference per saved slot to minimize the number of changes. An out-of-range request gives `.invalidRow`. An empty choice list or incompatible locks give `.impossible`.
-
-For imported settings, `conflicts` lists ambiguous context and key pairs. Use `owners` to see the entries involved. `binding` returns no action for an unbound or ambiguous key. `missing` checks any `Binding` for slots that lack a single working key across all listed contexts. Include a context for each combination of screens that can handle input together. Keys can represent complete chords if the caller supplies a type with equality for those chords.
-
-`rebind_sound` proves minimum penalty among assignments that satisfy all locks. `rebind_resolves` proves that each required slot gets a working key in every listed context. The solver searches combinations of keys and can take exponential time when many slots compete for the same controls.
-
-## Reduce the number of physical controls
-
-A player can reach Tab and Escape separately or use a shared switch. The switch opens the menu during play and closes it while the menu is visible. Each key costs one unit regardless of how many contexts use it.
-
-```lean
-import Gamelib.Interaction.Keymap
-open Gamelib Gamelib.Keymap
-
-def menu : Gamelib.System Bool String String where
-  initial := false
-  step visible action :=
-    if action == (if visible then "close" else "open") then some ⟨!visible,[action]⟩ else none
-
-def controls : List (Slot Bool String String) :=
-  [⟨[false],"open",["Tab","Switch"]⟩,⟨[true],"close",["Esc","Switch"]⟩]
-
-def available := ["Tab","Esc","Switch"]
-
-#guard match compact controls [] available (fun _ => 1) with
-  | some (entries,keys,total) =>
-    keys == ["Switch"] && total == 1 &&
-      (Binding.direct.remap (binding entries) menu id keys ["open","close"]).toOption ==
-        some ["Switch","Switch"]
-  | none => false
-
-#guard (compact controls [] available (fun k => if k == "Switch" then 3 else 1)).map Prod.snd ==
-  some (["Tab","Esc"],2)
-#guard (compact controls [⟨0,"Tab",1⟩] ["Switch"] (fun _ => 1)).isNone
-```
-
-Pass the controls the player can reach as `available`. For a weighted layout, give less accessible keys higher costs. The result contains the entries, the distinct keys they use in availability order and the total cost. Repeating a key in the input does not increase its cost. A missing choice, an invalid lock or a conflict that prevents filling all slots gives `none`.
-
-`compact_spec` proves minimum cost under the supplied locks. With unit costs, `compact_fewest` proves minimum key count. The search ignores keys outside the slot choices and can take exponential time in the remaining keys and slots.
-
-`compact_resolves` proves that each slot has one allowed key that works across all its contexts. `compact_covers` extends this guarantee to every enabled action if the slots cover all reachable game states. The check treats each key as a single input. It does not measure the effort of repeated presses or simultaneous holds.
-
-## Replay the same actions after rebinding
-
-Use `Binding.remap` to migrate a recorded input sequence between devices or control layouts. Supply a function that reads the current input context from the game state. The converter checks the source input and the game step, then chooses the first target key that triggers the same action. The context can change after every input.
-
-Here the controller uses A to open and close a menu. The keyboard uses separate keys. The game state also serves as the input context, so the context function is `id`.
-
-```lean
-import Gamelib.Interaction.Remap
-open Gamelib
-
-def menu : Gamelib.System Bool String String where
-  initial := false
-  step visible action :=
-    if action == (if visible then "close" else "open") then
-      some ⟨!visible, [action]⟩
-    else none
-
-def pad : Binding Bool String String :=
-  ⟨fun visible key =>
-    if key == "A" then some (if visible then "close" else "open") else none⟩
-
-def keyboard : Binding Bool String String :=
-  ⟨fun visible key => match visible, key with
-    | false, "Tab" => some "open"
-    | true, "Esc" => some "close"
-    | _, _ => none⟩
-
-#guard (pad.remap keyboard menu id ["Tab", "Esc"] ["A", "A"]).toOption ==
-  some ["Tab", "Esc"]
-
-#guard match pad.remap keyboard menu id ["Tab"] ["A", "A"] with
-  | .error (.unavailable 2 true "close") => true
-  | _ => false
-
-#guard match (keyboard.controller menu id).replay ["Tab", "Esc"] with
-  | some out => !out.state && out.signals == ["open", "close"]
-  | none => false
-```
-
-Import `Gamelib.Interaction.Keymap` to combine the converter with `Keymap.binding` and `Keymap.rebind_covers`. For a recorded action sequence, use `Binding.direct` as the source. Each input must represent one action. Represent a chord as a single input if the game resolves it in one step.
-
-Failures include the one-based input index and the state before that input. `.unmapped` identifies an unresolved source key. `.disabled` means the game rejected the source action. `.unavailable` means no listed target key triggers that action in the current context.
-
-`Binding.remap_iff` proves that conversion succeeds exactly when a sequence over the supplied keys can replay the same actions. `Binding.remap_replay` proves that both controllers produce the same final state and ordered signals. If every enabled action at every reachable state has a declared slot in its context, `Keymap.rebind_covers` and `Binding.remap_of_covers` guarantee conversion of every accepted recording after a successful rebind. Supply `entries.map Keymap.Entry.key` as the target keys.
-
-## Minimize effort across a replay
-
-A player can advance dialogue with B or C and confirm only with A. Repeated presses of the same button are forbidden. Choose the cheaper sequence for the entire recording.
-
-```lean
-import Gamelib.Interaction.Remap
-open Gamelib
-
-def dialogue : Gamelib.System Unit String String :=
-  ⟨(), fun _ action => some ⟨(),[action]⟩⟩
-def buttons : Binding Unit String String :=
-  ⟨fun _ key => match key with
-    | "A" => some "confirm"
-    | "B" | "C" => some "advance"
-    | _ => none⟩
-
-def effort (previous : Option String) (key : String) : Option Nat :=
-  match previous with
-  | none => some (if key == "C" then 2 else 1)
-  | some prior => if prior == key then none else some (if prior == "B" then 5 else 1)
-
-def translate := Binding.direct.remapCheapest buttons dialogue id ["A","B","C"] effort
-#guard translate ["advance","confirm"] == some (["C","A"],3)
-#guard translate ["confirm","confirm"] == none
-#guard translate [] == some ([],0)
-```
-
-The first press costs 1 on B and 2 on C. Moving to A costs 5 from B and 1 from C. The minimum total is 3. A previous key of `none` marks the first press. Returning `none` from the cost function forbids that press. Here the player cannot confirm twice in a row.
-
-`remapCheapest_spec` proves minimum cost among recordings over the supplied keys that execute the same actions in the same states. `remapCheapest_replay` proves equal final states and ordered signals. When translation fails, run `remap` to check for a rejected action or missing key. If ordinary translation succeeds, the cost function has ruled out every translation.
-
-The cost function sees only the previous and current target keys. It cannot measure hold duration or cumulative fatigue. For a recording of length `n` and `k` target keys, the algorithm compares at most `k²` adjacent choices per step. It stores the best continuation for each choice and favors earlier keys on ties. `Assignment.cheapestPath` applies the same search to arbitrary rows of choices.
-
-## Find actions blocked by input restrictions
-
-Two buttons advance dialogue, but only one confirms. A player who cannot press the same button twice in a row can keep advancing by alternating buttons. Two consecutive confirmations expose a gap.
-
-```lean
-import Gamelib.Interaction.Policy
-open Gamelib
-
-def dialogue : Gamelib.System Unit String Unit :=
-  ⟨(),fun _ _ => some ⟨(),[]⟩⟩
-
-def buttons : Binding Unit String String :=
-  ⟨fun _ k => match k with
-    | "A" | "B" => some "advance"
-    | "C" => some "confirm"
-    | _ => none⟩
-
-def press (previous : Option String) (key : String) : Option Nat :=
-  if previous == some key then none else some 1
-
-def search (policy : Gamelib.System (Option String) String Empty) :=
-  Binding.direct.findPolicyGap buttons dialogue id ["A","B","C"] policy
-
-#guard search (Binding.transitionPolicy press) ["advance"] 3 == .unreachable
-#guard search (Binding.transitionPolicy press) ["advance","confirm"] 2 ==
-  .found ["confirm","confirm"]
-#guard Binding.direct.findPolicyGap buttons dialogue id ["A","B","C"]
-  (Binding.effortPolicy press 2) ["advance"] 3 == .found ["advance","advance","advance"]
-```
-
-`transitionPolicy` checks whether each press is allowed. `effortPolicy` also charges the first press and every transition against an inclusive total budget. `canFollow_transitions` and `canFollow_effort` connect these checks to [minimum-cost conversion](#minimize-effort-across-a-replay).
-
-For other restrictions, supply a `System` whose state records the necessary input history and whose step rejects a forbidden key. Policy signals do not affect the game. The search tracks every policy state reachable by translating the prefix. It discards a source input if the game rejects it. Many possible policy states can make this search expensive.
-
-`findPolicyGap_sound` proves that a found path is a shortest accepted source recording with no permitted translation. A cutoff rules out gaps through the supplied depth. An invalid certificate leaves the question open. With `.unreachable`, `replay_of_no_policy_gap` guarantees a translation for every accepted recording over the supplied inputs. Different recordings may need different translations of a shared prefix. This guarantee assumes the full recording is available when choosing keys.
-
-## Choose controls during live play
-
-A recording can have several translations. During live play the controller must choose a key before it sees the next action. Use `Binding.live` to build a response game over pairs of game and input policy states.
-
-Here A and B both advance a line. A leaves the switch interface locked, so a later confirmation could fail. B leaves both actions available.
-
-```lean
-import Gamelib.Interaction.Policy
-open Gamelib
-
-def dialogue : Gamelib.System Unit String Unit :=
-  ⟨(),fun _ _ => some ⟨(),[]⟩⟩
-
-def buttons : Binding Unit String String :=
-  ⟨fun _ k => match k with
-    | "A" | "B" => some "advance"
-    | "C" => some "confirm"
-    | _ => none⟩
-
-def controls : Gamelib.System Bool String Unit :=
-  ⟨false, fun locked key => if locked then none else some ⟨key == "A",[]⟩⟩
-
-def live := Binding.direct.live buttons dialogue id ["A","B","C"] controls ["advance","confirm"]
-def start := (dialogue.initial,controls.initial)
-
-#guard match live.synthesize start 0 with
-  | .ready region =>
-    live.reply region start "advance" == some ("B",start) &&
-    live.respond region start ["advance","confirm"] == some (["B","C"],start)
-  | _ => false
-
--- You can also supply a state list directly.
-def states := [((),false),((),true)]
-def safe := live.region states
-
-#guard live.closed states
-#guard safe == [((),false)]
-#guard live.reply safe ((),false) "advance" == some ("B",((),false))
-#guard live.respond safe ((),false) ["advance","confirm"] == some (["B","C"],((),false))
-```
-
-Run `synthesize` once from the initial state pair. Its limit counts input and response rounds. At depth zero this example already has a solution. Both B and C return to the initial state, so the controller can avoid the unexplored locked state indefinitely.
-
-| Result | What the search established |
-|---|---|
-| `.ready region` | Every listed, enabled input has a response that stays inside the region. The guarantee holds for recordings of any length. |
-| `.impossible` | No safe invariant contains the initial state, even allowing every valid transition to an unexplored state. |
-| `.cutoff` | Success depends on whether responses can continue outside the explored states. Increase the limit to investigate. |
-
-`ResponseGame.synthesize_spec` proves these cases. `cutoff_not_closed` proves that a cutoff requires a transition outside the explored states. `Binding.synthesized_replay` connects a ready region to the original game and policy. Each search round considers every listed input and target key, so a large control set can be expensive.
-
-For a ready result, pass the region, current pair and current input to `reply`. Use the returned key and retain the returned pair for the next call. The first key in list order that keeps the pair in the region wins. An unlisted input, a disabled action or a state outside the region gives `none`.
-
-If you already have a list of states, compute `region` directly and check that the initial pair belongs to it. `ResponseGame.region_safe` proves that each listed, enabled input has a response in the region. States with no enabled inputs qualify automatically. `mem_region_iff` proves that the region contains every safe subset of the supplied states. If the initial pair is absent from the region, check that it was included in the supplied states and that `closed` passes on that list. Under those conditions `closed_region_iff` rules out any safe invariant containing the initial pair. With an incomplete list, a missing successor can hide a valid response.
-
-`Binding.live_replay` proves that the responses preserve the source actions, final game state and ordered signals while obeying the policy. `ResponseGame.respond_append` proves that appending inputs cannot change the keys already chosen. These guarantees cover the listed source inputs. They assume the controller knows the current game and policy states.
-
-## Explain why live controls fail
-
-A player must choose the left or right branch before seeing the next prompt. Each choice prepares only one follow-up. A fixed recording tells the player which branch to prepare. A live controller must handle either prompt.
-
-```lean
-import Gamelib.Verification.Response
-open Gamelib
-
-inductive Screen where
-  | start | left | right
-  deriving DecidableEq, Hashable
-
-def prompts : ResponseGame Screen String Bool where
-  inputs := ["prepare","left","right"]
-  keys := [false,true]
-  enabled s i := if s == .start then i == "prepare" else i != "prepare"
-  step s i k :=
-    match s, i with
-    | .start, "prepare" => some (if k then .right else .left)
-    | .left, "left" | .right, "right" => some .start
-    | _, _ => none
-
-#guard prompts.synthesize .start 0 == .cutoff
-#guard prompts.synthesize .start 1 == .impossible
-
-def table := prompts.challenges (prompts.explored .start 1)
-def challenge (s : Screen) :=
-  (table.find? (·.state == s)).map fun c => (c.input,c.rounds)
-
-#guard challenge .start == some ("prepare",2)
-#guard challenge .left == some ("right",1)
-#guard challenge .right == some ("left",1)
-```
-
-Read the row for the initial state and supply its input. After a legal response, look up the row for the successor state. Preparing left leaves the controller unable to answer right. Preparing right leaves it unable to answer left. The failing input sequence depends on the response.
-
-`challenges_spec` proves that every row names an enabled input and every legal response leads to a row with a strictly smaller positive round count. A row with count one has no legal response. The count bounds the rounds through the unanswered input. It can exceed the exploration depth, which counts successful transitions.
-
-Use the same initial state and depth for `synthesize` and `explored`. By `impossible_iff`, the initial state appears in this table exactly when synthesis reports `.impossible`. An unexamined successor never counts as a failure. For a game built with `Binding.live`, use the game and policy state pair as the lookup key.
-
-## Find an action lost after rebinding
-
-Use `Binding.findGap` to find a shortest accepted recording that a second control layout cannot reproduce. Supply the target keys first, then the source inputs and a limit that includes the failing input.
-
-This keyboard can open a menu with Tab. The target key list omits Esc, so the player can enter the menu and lose the ability to close it.
-
-```lean
-import Gamelib.Interaction.Keymap
-open Gamelib
-
-def menu : Gamelib.System Bool String String where
-  initial := false
-  step visible action :=
-    if action == (if visible then "close" else "open") then
-      some ⟨!visible, [action]⟩
-    else none
-
-def pad : Binding Bool String String :=
-  Keymap.binding [⟨[false], "A", "open"⟩, ⟨[true], "A", "close"⟩]
-
-def keyboard : Binding Bool String String :=
-  Keymap.binding [⟨[false], "Tab", "open"⟩, ⟨[true], "Esc", "close"⟩]
-
-#guard pad.findGap keyboard menu id ["Tab"] ["A"] 1 == .cutoff
-#guard match pad.findGap keyboard menu id ["Tab"] ["A"] 2 with
-  | .found path =>
-    match pad.remap keyboard menu id ["Tab"] path with
-    | .error (.unavailable 2 true "close") => path == ["A", "A"]
-    | _ => false
-  | _ => false
-
-#guard Binding.direct.findGap keyboard menu id ["Tab", "Esc"] ["open", "close"] 2 ==
-  .unreachable
-```
-
-`findGap_sound` proves that a found path is shortest among accepted source recordings that fail conversion. `findGap_found` proves that the entire setup converts successfully and the last input produces `.unavailable`. The search ignores inputs the source controller rejects.
-
-A `.cutoff` rules out failures through the limit. An `.unreachable` result rules them out at every length over the supplied source inputs. An `.invalidCertificate` gives no guarantee. A source device can already lack a required action. To check the game itself, use `Binding.direct` with all enabled actions. Under that coverage assumption, `findGap_covers` turns `.unreachable` into a proof of `Binding.Covers` for the target keys.
-
-## Follow controller focus across screens
-
-This menu keeps the background button visible while a dialog is open. The confirm key toggles the dialog. Opening it must move focus from widget 0 to widget 1. Closing it must restore focus to widget 0.
-
-```lean
-import Gamelib.Interaction.Focus
-open Gamelib
-
-def menu : Panel Nat Bool Unit Bool where
-  viewport := ⟨0,0,80,40⟩
-  widgets := [
-    { id := 0, frame := ⟨0,0,80,40⟩, handle := fun _ _ => none },
-    { id := 1, frame := ⟨0,0,80,40⟩, visible := id, handle := fun _ _ => none }]
-
-def dialog : Gamelib.System Bool Bool Bool :=
-  ⟨false,fun _ showDialog => some ⟨showDialog,[showDialog]⟩⟩
-
-def keys : FocusPlan Nat Bool Unit Bool where
-  moves := fun _ => []
-  activate := fun shown _ _ => some (!shown)
-  inScope := fun shown i => !shown || i == 1
-  restore := fun _ _ _ shown => if shown then 1 else 0
-
-#guard match menu.controller dialog keys 0 with
-  | .ok ui => (ui.replay [(),()]).any fun out =>
-      out.state == (false,0) && out.signals == [true,false]
-  | .error _ => false
-
-def stale := {keys with restore := fun _ i _ _ => i}
-#guard match menu.focusStep dialog stale (false,0) () with
-  | .error (.lostFocus 0) => true
-  | _ => false
-```
-
-Choose the key type independently of the pointer control type. The controller checks panel validity and initial focus. Each key follows the first matching movement edge. A blocked move prevents fallback to later edges or activation. Without a move, the key can trigger a game action. By default focus stays on the same widget. Use `restore` to choose a new target in the resulting state.
-
-`Panel.controller_reachable` proves that each reachable controller state pairs a reachable game state with a visible, enabled widget inside the focus scope. `Panel.controller_replay` relates successful key sequences to game actions with the same final game state and ordered events.
-
-Rejected keys produce no transition. To find a broken control, supply `Panel.requiredKeys` to `System.violation` and search for the state just before the failing key. Call `focusStep` there to inspect the cause. A required key only needs to succeed. Use a contract to require a particular destination or event.
-
-## Restore focus through nested dialogs
-
-A player opens settings from button 1 and then opens a confirmation dialog from button 3. Closing the dialogs should return to 3 and then 1. The screen alone cannot distinguish which button opened it.
-
-```lean
-import Gamelib.Interaction.Focus
-open Gamelib
-
-inductive Key where
-  | next | enter | back
-  deriving DecidableEq
-open Key
-
-def menu : Panel Nat Nat Unit Bool where
-  viewport := ⟨0,0,80,40⟩
-  widgets := (List.range 6).map fun i =>
-    { id := i, frame := ⟨0,0,40,40⟩, handle := fun _ _ => none }
-
-def dialogs : Gamelib.System Nat Bool Nat where
-  initial := 0
-  step depth opening :=
-    if opening && depth == 2 then none
-    else
-      let dest := if opening then depth + 1 else depth - 1
-      some ⟨dest,[dest]⟩
-
-def keys : FocusPlan Nat Nat Key Bool where
-  moves d := [⟨2*d,next,2*d+1⟩]
-  inScope d i := i / 2 == d
-  activate _ _ k := match k with
-    | enter => some true
-    | back => some false
-    | next => none
-  restore _ _ _ d := 2*d
-
-def history (_ : Nat) (opening : Bool) (_ : Nat) : FocusEffect :=
-  if opening then .push else .pop
-
-#guard match menu.modalController dialogs keys history 0 with
-  | .error _ => false
-  | .ok ui =>
-    let openBoth := [next,enter,next,enter]
-    (ui.replay openBoth).any (fun c => c.state == (⟨2,[3,1]⟩,4)) &&
-    (ui.replay (openBoth ++ [back])).any (fun c => c.state == (⟨1,[1]⟩,3)) &&
-    (ui.replay (openBoth ++ [back,back])).any (fun c =>
-      c.state == (⟨0,[]⟩,1) && c.signals == [1,2,1,0])
-```
-
-Choose a `FocusEffect` from the previous screen, accepted action and resulting screen. Use `.push` to save the current widget, `.pop` to restore the most recent caller, `.stay` to preserve history and `.clear` to discard it when leaving the menu. Navigation moves leave the stack untouched.
-
-On a pop, the saved widget must be visible, enabled and in scope on the destination screen. If it fails any check, the controller tries `FocusPlan.restore`. Other effects use `restore` directly. Use `Panel.modalStep` to inspect a failed key. A pop with no caller returns `.rejected`. An unavailable fallback returns `.lostFocus`. A failed step commits no state or events.
-
-`modalStep_push` and `modalStep_pop` prove how successful opens and returns affect the stack when their targets are available. `modalController_replay` proves that successful key sequences end on a live widget and preserve the underlying game state and event order. The controller starts with an empty stack. Repeated pushes can produce infinitely many states even with a finite set of screens. Limit nesting in the game rules or use bounded search.
-
-## Detect unbounded dialog nesting
-
-A help button opens another copy of the same screen. Focus returns to the same button, so repeated presses can grow the caller stack without changing anything visible.
-
-```lean
-import Gamelib.Verification.Modal
-open Gamelib
-
-def help : Panel Nat Unit Unit Unit where
-  viewport := ⟨0,0,80,40⟩
-  widgets := [{ id := 0, frame := ⟨0,0,80,40⟩, handle := fun _ _ => none }]
-
-def game : Gamelib.System Unit Unit Unit :=
-  ⟨(),fun _ _ => some ⟨(),[]⟩⟩
-
-def nav : FocusPlan Nat Unit Unit Unit where
-  moves _ := []
-  activate _ _ _ := some ()
-
-def push (_ _ _ : Unit) := FocusEffect.push
-
-#guard match help.modalController game nav push 0 with
-  | .error _ => false
-  | .ok ui =>
-    ui.focusOverflow [()] 2 2 == .cutoff &&
-    ui.focusOverflow [()] 3 2 == .found [(),(),()] &&
-    help.findFocusGrowth game nav push ui [()] 0 1 == some ([],[()]) &&
-    help.nesting game nav push ui [()] 0 1 == .unbounded [] [()] &&
-    help.nesting game nav push ui [()] 2 0 == .throughLimit 2 [(),()] &&
-    help.nesting game nav push ui [] 0 0 == .bounded 0 []
-```
-
-Use `Panel.nesting` with the matching controller for a combined check. Supply the permitted keys, a search limit and a loop limit. The search limit also bounds the setup for a loop. The theorem `nesting_sound` requires the controller construction as evidence.
-
-| Result | Guarantee for the supplied keys |
-|---|---|
-| `.bounded depth path` | The depth is the exact maximum over all finite replays. The path is a shortest witness. |
-| `.unbounded setup loop` | Repeating the loop after the setup reaches arbitrarily large depths. |
-| `.throughLimit depth path` | The depth is the maximum through the inclusive search limit. Longer paths remain undecided. |
-| `.invalidCertificate` | Verification failed. The result gives no bound. |
-
-Use `ui.focusOverflow keys limit depth` to find the shortest sequence that leaves **more than** `depth` saved callers. The initial screen has zero callers. The key limit is inclusive. A cutoff excludes overflow through that limit, while `.unreachable` excludes overflow at every depth for the supplied keys. Treat `.invalidCertificate` as inconclusive. See `System.focusOverflow_spec`.
-
-Use `findFocusGrowth` with the controller from the same panel, game, plan and effect. The last two arguments bound the setup and loop lengths separately. A successful result contains both key lists. The setup reaches a screen and widget. Starting there with an empty stack, the loop must return to that screen and widget with at least one saved caller. It can close dialogs it opened, but cannot clear the stack or pop an earlier caller.
-
-`findFocusGrowth_sound` proves that returned sequences meet both limits and pass `checkFocusGrowth`. Given the matching controller construction, `checkFocusGrowth_unbounded` proves that the setup followed by any number of loop repetitions succeeds. After `n` repetitions the stack holds at least `n` callers. A search that returns `none` leaves unbounded growth open. The search can explore a separate loop from each candidate entry point.
+## Related guides
+
+### [Economy and production](Economy.md)
+
+- <a name="find-repeatable-gains"></a>[Find repeatable gains](Economy.md#find-repeatable-gains)
+- <a name="bound-cash-over-any-number-of-trades"></a>[Bound cash over any number of trades](Economy.md#bound-cash-over-any-number-of-trades)
+- <a name="check-crafting-and-exchanges-across-several-resources"></a>[Check crafting and exchanges across several resources](Economy.md#check-crafting-and-exchanges-across-several-resources)
+- <a name="find-the-smallest-grants-that-unlock-crafting"></a>[Find the smallest grants that unlock crafting](Economy.md#find-the-smallest-grants-that-unlock-crafting)
+- <a name="trade-off-grants-against-crafting-steps"></a>[Trade off grants against crafting steps](Economy.md#trade-off-grants-against-crafting-steps)
+- <a name="compare-crafting-time-with-recipe-count"></a>[Compare crafting time with recipe count](Economy.md#compare-crafting-time-with-recipe-count)
+- <a name="check-for-unlimited-production"></a>[Check for unlimited production](Economy.md#check-for-unlimited-production)
+
+### [Input and focus](Controls.md)
+
+- <a name="rebind-controls-across-contexts"></a>[Rebind controls across contexts](Controls.md#rebind-controls-across-contexts)
+- <a name="reduce-the-number-of-physical-controls"></a>[Reduce the number of physical controls](Controls.md#reduce-the-number-of-physical-controls)
+- <a name="replay-the-same-actions-after-rebinding"></a>[Replay the same actions after rebinding](Controls.md#replay-the-same-actions-after-rebinding)
+- <a name="minimize-effort-across-a-replay"></a>[Minimize effort across a replay](Controls.md#minimize-effort-across-a-replay)
+- <a name="find-actions-blocked-by-input-restrictions"></a>[Find actions blocked by input restrictions](Controls.md#find-actions-blocked-by-input-restrictions)
+- <a name="choose-controls-during-live-play"></a>[Choose controls during live play](Controls.md#choose-controls-during-live-play)
+- <a name="explain-why-live-controls-fail"></a>[Explain why live controls fail](Controls.md#explain-why-live-controls-fail)
+- <a name="find-an-action-lost-after-rebinding"></a>[Find an action lost after rebinding](Controls.md#find-an-action-lost-after-rebinding)
+- <a name="follow-controller-focus-across-screens"></a>[Follow controller focus across screens](Controls.md#follow-controller-focus-across-screens)
+- <a name="restore-focus-through-nested-dialogs"></a>[Restore focus through nested dialogs](Controls.md#restore-focus-through-nested-dialogs)
+- <a name="detect-unbounded-dialog-nesting"></a>[Detect unbounded dialog nesting](Controls.md#detect-unbounded-dialog-nesting)
+
+### [Localization and captions](Text.md)
+
+- <a name="find-ambiguous-controls-after-translation"></a>[Find ambiguous controls after translation](Text.md#find-ambiguous-controls-after-translation)

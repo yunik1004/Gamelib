@@ -65,4 +65,26 @@ theorem find_spec (check : ∀ n, test n ↔ P n) (mono : ∀ {a b}, P a → a �
   · rw [ite_eq_right yes]
     exact fun n le ok => yes ((check _).mpr (mono ok le))
 
+/-- Greatest passing value up to an inclusive limit for a downward-closed test. -/
+def greatest? (limit : Nat) : Option Nat :=
+  (find? (fun n => test (limit - n)) limit).map (limit - ·)
+
+theorem greatest_spec (check : ∀ n, test n ↔ P n)
+    (down : ∀ {a b}, P b → a ≤ b → P a) (limit : Nat) :
+    match greatest? test limit with
+    | none => ∀ n, n ≤ limit → ¬ P n
+    | some n => P n ∧ n ≤ limit ∧ ∀ k, k ≤ limit → P k → k ≤ n := by
+  have spec := find_spec (fun n => test (limit - n)) (fun n => P (limit - n))
+    (fun _ => check _) (fun h le => down h (by omega)) limit
+  unfold greatest?
+  cases eq : find? (fun n => test (limit - n)) limit <;> rw [eq] at spec
+  · intro n le pass
+    exact spec (limit - n) (by omega) (by rwa [show limit - (limit - n) = n by omega])
+  · obtain ⟨ok,_,first⟩ := spec
+    refine ⟨ok,Nat.sub_le ..,?_⟩
+    intro k le pass
+    have := first (limit - k) (by rwa [show limit - (limit - k) = k by omega])
+    dsimp only
+    omega
+
 end Gamelib.Threshold

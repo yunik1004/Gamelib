@@ -29,4 +29,73 @@ private def cues := sequence.fromTime 5
 #guard cues.map Timed.atTime == [5,7,7]
 #guard (cues.expand (fun v => [⟨3-v,v⟩])).map Timed.event == [1,3,2]
 
+private def mounts : List (MountPath Nat Nat) :=
+  [⟨1,[1,1]⟩,⟨1,[2]⟩,⟨1,[1,1]⟩,⟨1,[9]⟩]
+private def single : MountQuota Nat Nat Nat :=
+  { paths := mounts, rules := [3], count := ⟨1,1,by decide⟩ }
+private def same (n : Nat) (asset : Asset Nat Nat) := asset.content == n
+private def shared := {single with unit := MountUnit.asset}
+
+#guard dag.mountCount same single == 2
+#guard dag.mountCount same shared == 1
+#guard dag.auditQuotas same [shared,single] ==
+  [.count 1 2 [(⟨1,[1,1]⟩,3),(⟨1,[2]⟩,3)]]
+#guard dag.auditQuotas same [{single with paths := [], count := ⟨0,0,by decide⟩}] == []
+#guard dag.auditQuotas same [{single with paths := [⟨1,[9]⟩]}, {single with paths := []}] ==
+  [.count 0 0 [],.count 1 0 []]
+#guard dag.auditQuotas same [{single with paths := [⟨1,[]⟩], rules := []}] == []
+#guard loop.auditQuotas same [single] == [.invalid (.cycle [2,3,2])]
+#guard invalid.auditQuotas same [] ==
+  [.invalid (.duplicate 2),.invalid (.occupied 1 0),.invalid (.missing 1 0 3)]
+
+-- Each asset satisfies one rule. Neither satisfies both.
+#guard dag.auditQuotas same [{single with paths := [⟨1,[1]⟩,⟨1,[2]⟩], rules := [2,3]}] ==
+  [.count 0 0 []]
+
+-- Count the shared ID once, retain both paths, and explain the missing slot.
+#guard (dag.explainQuota same shared).toOption == some
+  ⟨1,0,0,[(⟨1,[1,1]⟩,3),(⟨1,[2]⟩,3)],[.atPath 1 [9] (.missingSlot 1 9)]⟩
+#guard (dag.explainQuota same single).toOption.any fun r =>
+  r.actual == 2 && r.shortage == 0 && r.excess == 1
+#guard (dag.explainQuota same {single with
+    paths := [⟨1,[1]⟩,⟨1,[1]⟩,⟨1,[1,9]⟩,⟨8,[]⟩]
+    rules := [1,3]
+    count := ⟨2,3,by decide⟩}).toOption == some
+  ⟨0,2,0,[],[.atPath 1 [1] (.rejected 2 1),.atPath 1 [1] (.rejected 2 3),
+    .atPath 1 [1,9] (.missingSlot 2 9),.atPath 8 [] (.missingPart 8)]⟩
+#guard match invalid.explainQuota same single with
+  | .error errors => errors == invalid.issues
+  | _ => false
+#guard match loop.explainQuota same shared with
+  | .error errors => errors == [.cycle [2,3,2]]
+  | _ => false
+
+-- Each slot is empty or refers to one of three shared assets.
+private def compareCounts (code mask : Nat) :=
+  let slots := [0,1,2]
+  let choice := fun (slot : Nat) => code / 4^slot % 4
+  let children := (slots.filter (fun slot => choice slot != 0)).map fun slot =>
+    Mount.mk slot (choice slot)
+  let parts : Assembly Nat Nat Nat := [node 0 children,node 1 [],node 2 [],node 3 []]
+  let matchesId := fun (id : Nat) => id != 0 && mask.testBit (id-1)
+  let accept := fun (_ : Nat) (a : Asset Nat Nat) => matchesId a.id
+  let paths := slots.map fun slot => MountPath.mk 0 [slot]
+  let q := {single with paths := paths ++ paths}
+  let positions := slots.countP fun slot => matchesId (choice slot)
+  let ids := [1,2,3].countP fun id => matchesId id && slots.any (fun slot => choice slot == id)
+  let reasons : List (MountIssue Nat Nat Nat) := slots.filterMap fun slot =>
+    let id := choice slot
+    if id == 0 then some (.atPath 0 [slot] (.missingSlot 0 slot))
+    else if matchesId id then none else some (.atPath 0 [slot] (.rejected id 3))
+  let correct := fun (unit : MountUnit) (n : Nat) =>
+    (parts.explainQuota accept {q with unit}).toOption.any fun r =>
+      r.actual == n && r.shortage == 1-n && r.excess == n-1 && r.misses == reasons &&
+      r.hits.length == positions
+  correct .path positions && correct .asset ids &&
+    parts.mountCount accept q == positions &&
+    parts.mountCount accept {q with unit := .asset} == ids &&
+    (parts.auditQuotas accept [q]).isEmpty == (positions == 1)
+
+#guard (List.range 64).all fun code => (List.range 8).all (compareCounts code)
+
 end GamelibTest.Presentation

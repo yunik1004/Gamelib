@@ -58,14 +58,19 @@ theorem covers (refl : ∀ x, better x x)
       · exact ⟨x,by simp,trans yes le⟩
       · exact ⟨z,List.mem_cons_of_mem _ (List.mem_filter.mpr ⟨mem,by simp [yes]⟩),le⟩
 
+theorem eq_of_pairwise {xs : List A}
+    (pairs : xs.Pairwise (fun x y => ¬better x y ∧ ¬better y x)) {x y : A}
+    (hx : x ∈ xs) (hy : y ∈ xs) (le : better x y) : x = y := by
+  let R := fun a b => better a b → a = b
+  have fw : xs.Pairwise R :=
+    pairs.imp fun h yes => False.elim (h.1 yes)
+  have bw : xs.Pairwise (flip R) :=
+    pairs.imp fun h yes => False.elim (h.2 yes)
+  exact List.Pairwise.forall_of_forall_of_flip (fun _ _ _ => rfl) fw bw hx hy le
+
 theorem eq_of_better {xs : List A} {x y : A}
     (hx : x ∈ frontier better xs) (hy : y ∈ frontier better xs) (le : better x y) :
-    x = y := by
-  let R := fun a b => better a b → a = b
-  have fw : (frontier better xs).Pairwise R :=
-    (pairwise better xs).imp fun h yes => False.elim (h.1 yes)
-  have bw : (frontier better xs).Pairwise (flip R) :=
-    (pairwise better xs).imp fun h yes => False.elim (h.2 yes)
-  exact List.Pairwise.forall_of_forall_of_flip (fun _ _ _ => rfl) fw bw hx hy le
+    x = y :=
+  eq_of_pairwise better (pairwise better xs) hx hy le
 
 end Gamelib.Pareto

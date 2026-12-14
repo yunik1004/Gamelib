@@ -4,6 +4,11 @@ import Gamelib.Interaction.Focus
 namespace RecoveryTest
 open Gamelib
 
+-- Existing proofs can unfold each result case with simp.
+example (m : Gamelib.System Nat Nat Nat) :
+    m.WorstRecoverySpec [] 0 (fun _ => true) .cutoff := by
+  simp [System.WorstRecoverySpec]
+
 private def keys := [0,1,2]
 private def graph (mask : Nat) : Gamelib.System Nat Nat Unit :=
   ⟨0,fun s a => if mask.testBit (3*s+a) then some ⟨a,[]⟩ else none⟩
@@ -107,5 +112,97 @@ private def shortcuts : Gamelib.System Nat Nat Unit where
     else if a == 0 then some ⟨s-1,[]⟩ else none
 
 #guard shortcuts.worstRecovery [0,1,2,3] 1 (· == 0) == .longest [3] [0,0,0]
+
+-- A forbidden setup key may still enter a screen that needs an escape.
+#guard match panel.controller dialog (controls false) false with
+  | .error _ => false
+  | .ok ui =>
+    match ui.recoveryWith [true,false] 1 (fun x => !x.1) (fun _ _ _ => false) with
+    | .trapped path => path == [true]
+    | _ => false
+
+-- A shortcut that charges the player cannot be part of the free return.
+private def shop : Gamelib.System Nat Bool String where
+  initial := 0
+  step s confirm :=
+    match s,confirm with
+    | 0,true => some ⟨1,["enter"]⟩
+    | 1,true => some ⟨0,["charge"]⟩
+    | 1,false => some ⟨2,[]⟩
+    | 2,false => some ⟨0,["cancel"]⟩
+    | _,_ => none
+
+private def free (_ : Nat) (_ : Bool) (c : Change Nat String) := !c.signals.contains "charge"
+
+#guard match shop.recoveryWith [true,false] 2 (· == 0) free with
+  | .safe d =>
+    d[1]? == some 2 &&
+    (shop.permitting free).recoveryPath [true,false] d 1 == some [false,false] &&
+    ((shop.permitting free).runFrom 1 [false,false]).any (·.signals == ["cancel"])
+  | _ => false
+
+#guard match shop.recoveryWith [true] 1 (· == 0) free with
+  | .trapped [true] => true
+  | _ => false
+
+#guard match shop.recoveryWith [true,false] 1 (· == 0) free with
+  | .cutoff => true
+  | _ => false
+
+#guard shop.worstRecoveryWith [true,false] 2 (· == 0) free ==
+  .longest [true] [false,false]
+#guard shop.worstRecoveryWith [true] 1 (· == 0) free == .trapped [true]
+#guard shop.worstRecoveryWith [true,false] 1 (· == 0) free == .cutoff
+#guard shop.worstRecoveryWith [] 0 (· == 0) free == .longest [] []
+#guard shortcuts.worstRecoveryWith [0,1,2,3] 1 (· == 0) (fun _ a _ => a == 0) ==
+  .longest [3] [0,0,0]
+
+-- A paid shortcut makes state 1 easier to leave than state 3. Disallowing
+-- that shortcut moves the worst case to state 1, reachable in a single step.
+private def branch : Gamelib.System Nat Nat String where
+  initial := 0
+  step s a := match s,a with
+    | 0,1 => some ⟨1,["open"]⟩
+    | 0,2 => some ⟨3,[]⟩
+    | 1,1 => some ⟨0,["charge"]⟩
+    | 1,0 => some ⟨3,["cancel"]⟩
+    | 3,0 => some ⟨2,["close"]⟩
+    | 2,0 => some ⟨0,["home"]⟩
+    | _,_ => none
+
+#guard branch.worstRecovery keys 2 (· == 0) == .longest [2] [0,0]
+#guard match branch.worstRecoveryWith keys 2 (· == 0) (fun _ _ c => !c.signals.contains "charge") with
+  | .longest setup escape =>
+    setup == [1] && escape == [0,0,0] && (branch.replay (setup ++ escape)).any fun out =>
+      out.state == 0 && out.signals == ["open","cancel","close","home"]
+  | _ => false
+
+-- Independently enumerate setup paths and permitted returns on all three-node
+-- graphs. The return rule may disable all outgoing moves from selected nodes.
+private def restrictedCheck (mask allowed : Nat) :=
+  let m := graph mask
+  let permit := fun (s : Nat) (_ : Nat) (_ : Change Nat Unit) => allowed.testBit s
+  let exits := fun s => paths.filter fun path =>
+    let sources := (s :: path).dropLast
+    sources.all allowed.testBit && (m.runFrom s path).any (·.state == 0)
+  let worst := m.worstRecoveryWith keys 2 (· == 0) permit
+  match m.recoveryWith keys 2 (· == 0) permit with
+  | .safe dist =>
+    match worst with
+    | .longest setup escape =>
+      paths.contains setup &&
+      (m.replay setup).any (fun (entry : Change Nat Unit) => (exits entry.state).head? == some escape) &&
+      paths.all fun path => (m.replay path).all fun (out : Change Nat Unit) =>
+        let best := (exits out.state).head?
+        best.any (fun (back : List Nat) => back.length ≤ escape.length &&
+          (path.length ≥ setup.length || back.length < escape.length)) &&
+        dist[out.state]? == best.map List.length &&
+        (m.permitting permit).recoveryPath keys dist out.state == best
+    | _ => false
+  | .trapped path => worst == WorstRecovery.trapped path && path.length ≤ 2 &&
+      (m.replay path).any fun (out : Change Nat Unit) => (exits out.state).isEmpty
+  | _ => false
+
+#guard (List.range 512).all fun mask => (List.range 8).all (restrictedCheck mask)
 
 end RecoveryTest

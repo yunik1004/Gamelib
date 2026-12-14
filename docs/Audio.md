@@ -1,0 +1,525 @@
+# Audio and channel scheduling
+
+[Module guide](Modules.md) · [Verification guide](Verification.md) · [Modeling guide](Modeling.md) · [Interacting systems](Systems.md)
+
+Run each example in its own file with `lake env lean Check.lean`.
+
+[Input feedback](#check-feedback-on-accepted-and-rejected-inputs) · [Concurrent sounds](#concurrent-sounds) · [Selection and scheduling](#selection-and-scheduling) · [Routing and reassignment](#routing-and-reassignment)
+
+## Check feedback on accepted and rejected inputs
+
+A player can claim a reward once. The first press should play a chime. A second press should show a notice even though the game rejects the request. The UI in this example omits the notice.
+
+```lean
+import Gamelib.Verification.Observation
+import Gamelib.Presentation.Feedback
+open Gamelib
+
+abbrev Output := Timed Nat (Cue Nat String String)
+
+def reward : Gamelib.System Bool Unit Output where
+  initial := false
+  step claimed _ :=
+    if claimed then none else some ⟨true,[⟨1,0,"audio","chime"⟩]⟩
+
+def feedback (showNotice : Bool) (_ : Bool) (_ : Unit)
+    (result : Option (Change Bool Output)) : Option (CueIssue String) :=
+  let (channel,asset) := if result.isSome then ("audio","chime") else ("ui","taken")
+  let plan : CuePlan Nat String String :=
+    ⟨⟨[("chime",["audio"]),("taken",["ui"])]⟩,
+      [⟨⟨0,0⟩,channel,[asset],⟨0,2,by decide⟩,⟨1,1,by decide⟩⟩]⟩
+  let trace := match result with
+    | some out => out.signals
+    | none => if showNotice then [⟨0,0,"ui","taken"⟩] else []
+  (plan.issues 2 trace).head?
+
+#guard reward.findInputIssue (feedback false) [()] 1 == .cutoff
+#guard reward.findInputIssue (feedback false) [()] 2 == .found [(),()]
+#guard reward.firstInputIssue (feedback false) false [(),()] == some (.count 0 0)
+#guard reward.findInputIssue (feedback true) [()] 2 == .unreachable
+```
+
+The diagnostic receives the prior state, the attempted input and the result of `System.step`. Return `none` when the input meets the rule. A rejected input has no game events, so supply the UI response separately. Each attempt here has its own closed two-tick recording. Use [a complete recording](Systems.md#check-a-complete-feedback-recording) when response windows overlap across inputs.
+
+`firstInputIssue` stops at the first issue or rejection. The search also stops that branch on a rejection, even if the rule accepts the rejection. Use [`System.withFeedback`](#suppress-repeated-warnings-after-a-rejection) to keep processing inputs after a denial.
+
+`findInputIssue_sound` proves that a found sequence is shortest. The limit includes the failing input. A cutoff excludes issues through that limit, and an unreachable result excludes them at every depth for the supplied inputs. An invalid certificate gives no verdict. By `findInputIssue_last`, the prefix before the last input replays successfully and the last attempt produces the reported issue.
+
+## Suppress repeated warnings after a rejection
+
+A player can press Claim again after collecting a reward. Play a warning on the first rejected press and keep subsequent presses quiet.
+
+```lean
+import Gamelib.Interaction.Basic
+import Gamelib.Verification.Observation
+open Gamelib
+
+def reward : Gamelib.System Bool Unit String :=
+  ⟨false,fun claimed _ => if claimed then none else some ⟨true,["claim"]⟩⟩
+
+def player (repeatWarning : Bool) := reward.withFeedback false fun warned _ _ result =>
+  if result.isSome then ⟨false,["chime"]⟩
+  else ⟨true,if warned && !repeatWarning then [] else ["warning"]⟩
+
+def repeated (before : Bool × Bool) (_ : Unit)
+    (out : Option (Change (Bool × Bool) (String ⊕ String))) :=
+  if before.2 && out.any (fun c => c.signals.contains (.inr "warning"))
+  then some "repeated warning" else none
+
+#guard (player true).findInputIssue repeated [()] 3 == .found [(),(),()]
+#guard (player false).findInputIssue repeated [()] 3 == .unreachable
+#guard ((player false).replay [(),(),()]).any fun out =>
+  out.signals == [.inl "claim",.inr "chime",.inr "warning"]
+#guard reward.acceptedInputs false [(),(),()] == [()]
+```
+
+`System.withFeedback` pairs game state with feedback memory. Its callback receives the previous memory, previous game state, input and optional game result. It returns the next memory and any feedback events. Rejections pass `none` and leave the game state unchanged. Each accepted step emits its game events (`.inl`) before the callback's events (`.inr`).
+
+`withFeedback_run` proves that every input sequence runs to completion. Replay `acceptedInputs` on the original game to obtain the same game state and ordered game events. `withFeedback_reachable` proves that the set of reachable game states stays the same. Search also tracks feedback memory, so an unbounded counter can prevent the search from finishing within the limit. A Boolean flag suffices here.
+
+## Concurrent sounds
+
+### Limit overlapping sounds and effects
+
+Three sounds play on a bus with two voices. At tick 4 the bus needs an extra voice. Two sounds end at tick 5.
+
+```lean
+import Gamelib.Time.Capacity
+open Gamelib
+
+def bus : Capacity Nat := { limit := 2 }
+def sounds : List (Booking Unit Nat) :=
+  [⟨(),8,⟨0,5,by decide⟩⟩,⟨(),4,⟨3,10,by decide⟩⟩,⟨(),3,⟨4,5,by decide⟩⟩]
+#guard bus.profile () sounds == [(0,1),(3,2),(4,3),(5,1),(10,0)]
+#guard bus.peak () sounds == 3
+#guard bus.peakTime () sounds == 4
+#guard bus.overloads () sounds == [4]
+#guard (bus.overloadSpans () sounds).map (fun w => (w.start,w.stop)) == [(4,5)]
+#guard (bus.overloadWindows () sounds).map (fun (w,ids) => (w.start,w.stop,ids)) ==
+  [(4,5,[8,4,3])]
+#guard bus.select (Capacity.activeAt () sounds 4) [ascending id] == [3,4]
+```
+
+Use one owner per resource pool. Each task costs one unit unless you supply a cost function. `peak` gives the smallest limit that covers every tick. `peak_spec` proves that `peakTime` returns the first tick with that load, including tick zero when all loads are zero. The search checks booking boundaries, so a long silence adds no work.
+
+Use `profile` for a timeline of (tick, load) pairs. The sweep sorts starts and stops, then records one sample after all changes at each boundary. `mem_profile` and `profile_order` prove that each boundary appears once, in increasing order, with the same load as `loadAt`.
+
+Use `overloads` for start ticks or `overloadSpans` for half-open windows. Each window includes its start and excludes its stop. A boundary splits a window even when one task replaces another at the same cost.
+
+Request `overloadWindows` when you also need the active tasks in booking order, including duplicates. This report can grow quadratically if many tasks stay active across many boundaries. Use `overloadSpans` to avoid building those lists.
+
+`overloadWindows_iff` proves that the report covers exactly the ticks above the limit and lists the tasks active at each tick. `overloadWindows_unique` rules out distinct windows covering the same tick. `peak_le_iff` connects the budget check to an empty list of overloads.
+
+Use `select` at each scheduling decision. Equal ranks retain input order. Tasks that exceed the remaining budget leave room for later tasks. The caller decides whether a skipped effect can resume. Use `Timeline.debounce` before booking if repeated triggers should merge.
+
+### Simulate voice stealing on an audio bus
+
+A warning interrupts a long ambient sound on a bus with one voice. A second ambient request arrives while the warning plays. The bus falls silent when the warning ends because neither ambient request resumes.
+
+```lean
+import Gamelib.Time.Voices
+open Gamelib
+
+def bus : VoicePool String :=
+  ⟨1,fun clip => if clip == "warning" then 10 else 1⟩
+
+def sounds : List (Booking String String) := [
+  ⟨"effects","wind",⟨0,10,by decide⟩⟩,
+  ⟨"effects","warning",⟨3,5,by decide⟩⟩,
+  ⟨"effects","wind",⟨4,8,by decide⟩⟩]
+
+#guard VoicePool.required "effects" sounds == 3
+#guard (bus.firstLoss "effects" sounds).map (·.tick) == some 3
+#guard bus.capacity.peakTime "effects" sounds == 4
+
+def schedule := VoicePool.prepare "effects" sounds
+#guard (schedule.firstLoss {bus with limit := 2}).map (·.tick) == some 4
+#guard (schedule.firstLoss {bus with limit := 3}).isNone
+
+def trace := schedule.frames bus
+#guard trace.map (·.tick) == [0,3,4]
+#guard trace.map (fun f => f.interrupted.map (·.index)) == [[],[0],[]]
+#guard trace.map (fun f => f.rejected.map (·.index)) == [[],[],[2]]
+#guard (VoicePool.snapshot trace 4).map (·.task) == ["warning"]
+#guard (VoicePool.snapshot trace 5).isEmpty
+#guard (bus.durations "effects" sounds).map (fun (v,n) => (v.index,n)) ==
+  [(0,3),(1,2),(2,0)]
+```
+
+Use `VoicePool.required` to size the bus before choosing priorities. All three original windows overlap at tick 4, so preserving every sound takes three voices. `required_iff` proves that this minimum works for any priority function.
+
+Use `bus.firstLoss` to inspect the earliest interruption or rejection without processing later batches. Here the first loss happens at tick 3, before peak demand. `firstLoss_spec` proves that the original demand first exceeds the limit at this tick. Later demand still counts interrupted clips until their scheduled stops, so a later overload need not cause another loss.
+
+Use `VoicePool.prepare` once when testing several limits or priority functions on the same bus. It indexes bookings by start tick and preserves input order within each batch. `schedule.frames bus` returns the same trace as `bus.frames "effects" sounds`. The theorem `prepared_firstLoss` proves that both ways of finding the first loss agree.
+
+Each booking takes one voice. `VoicePool.frames` groups starts on the selected bus by tick. It releases expired voices before ranking the remaining voices and new requests together. Higher scores win. Equal scores preserve the incumbent first, then the earlier input occurrence. Indices start at zero in the original booking list across all buses.
+
+Each frame lists the voices still playing after the decision. `started` selects new admissions. `lost` combines interrupted voices and rejected arrivals. Natural endings never appear in `lost`. Reuse a trace with `snapshot` for repeated queries, including ticks without a frame. `playingAt` builds the trace for a single query.
+
+Use `durations` to check how much of each sound plays. The first wind plays for three ticks, the warning plays for two and the rejected wind plays for zero. The result follows booking order on the selected bus. `duration_iff` proves that an occurrence with duration `n` appears in `playingAt` exactly from its scheduled start up to, but excluding, `start + n`. The calculation visits start batches and indexes losses by booking number, so it does not need to sample every tick.
+
+`frames_valid` proves that every arrival appears once, a loss requires a full pool, and no lost voice outranks a survivor. `no_resumption` excludes lost occurrences from all later frames. A new booking of the same clip can play again. The model assumes fixed priority and immediate cuts. It does not model fades or virtual playback.
+
+#### Guarantee a minimum playback time
+
+A wind loop starts at tick 0. A higher-priority warning arrives at tick 3 and lasts two ticks. A second wind request arrives at tick 4. Keeping every clip requires three voices, but one voice can play the first two ticks of wind and the entire warning.
+
+```lean
+import Gamelib.Time.Voices
+open Gamelib
+
+def sounds : List (Booking Unit String) := [
+  ⟨(),"wind",⟨0,10,by decide⟩⟩,
+  ⟨(),"warning",⟨3,5,by decide⟩⟩,
+  ⟨(),"wind",⟨4,8,by decide⟩⟩]
+
+def priority (clip : String) := if clip == "warning" then 10 else 1
+
+def need (v : VoicePool.Voice String) :=
+  if v.task == "warning" then v.slot.stop - v.slot.start
+  else if v.index == 0 then 2 else 0
+
+#guard VoicePool.required () sounds == 3
+#guard match VoicePool.minimumFor () sounds need priority with
+  | .ok n => n == 1
+  | .error _ => false
+
+def bus : VoicePool String := ⟨1,priority⟩
+#guard (bus.shortfalls () sounds need).isEmpty
+#guard (bus.shortfalls () sounds (fun _ => 1)).map (fun (v,n) => (v.index,n)) == [(2,0)]
+```
+
+The minimum counts consecutive ticks from the scheduled start. Zero allows a request to be rejected. All requests still compete for voices until their scheduled end or interruption. A minimum changes the check without changing playback.
+
+`shortfalls` returns the missed occurrences and their actual durations in booking order. `shortfalls_empty_iff` connects an empty report to playback at every required tick. `minimumFor_spec` proves the smallest passing pool size for the supplied priorities. An `.error` identifies a request whose minimum exceeds its entire booking, which no pool size can fix.
+
+The search reuses the start batches while testing sizes below peak demand. If every clip must finish, the answer follows directly from peak demand.
+
+#### Choose priorities for a fixed voice limit
+
+The effects bus has one voice. Keeping the wind playing costs two missed warning ticks and four missed ticks of the second wind. Interrupting the wind for the warning costs seven ticks of the first wind and four of the second. The interruption becomes cheaper when each missed warning tick costs six points.
+
+```lean
+import Gamelib.Time.Voices
+open Gamelib
+
+def sounds : List (Booking Unit String) := [
+  ⟨(),"wind",⟨0,10,by decide⟩⟩,
+  ⟨(),"warning",⟨3,5,by decide⟩⟩,
+  ⟨(),"wind",⟨4,8,by decide⟩⟩]
+
+def need (v : VoicePool.Voice String) := v.slot.stop - v.slot.start
+def weight (warningCost : Nat) (v : VoicePool.Voice String) :=
+  if v.task == "warning" then warningCost else 1
+def priority (favored clip : String) := if clip == favored then 1 else 0
+def choose (warningCost : Nat) :=
+  VoicePool.bestPriority () sounds need (weight warningCost) 1 ["wind","warning"] priority
+
+#guard choose 1 == some ("wind",6)
+#guard choose 6 == some ("warning",11)
+def winner : VoicePool String := ⟨1,priority "warning"⟩
+#guard winner.shortfallCost () sounds need (weight 6) == 11
+#guard (winner.shortfalls () sounds need).map (fun (v,n) => (v.index,n)) == [(0,3),(2,0)]
+```
+
+`shortfallCost` charges each occurrence for the ticks missing from its requested minimum. Extra playback earns no credit. A zero weight waives the charge while the sound still competes for a voice. With positive weights, `shortfallCost_zero_iff` proves that a zero score means every occurrence meets its minimum and conversely.
+
+`bestPriority` groups starts once and simulates each supplied policy. It returns the first policy with the lowest cost and its score, or `none` for an empty candidate list. `bestPriority_spec` proves optimality for this bus, booking list, voice limit and set of candidates. An impossible minimum still incurs a charge. Use `minimumFor` to check whether the requested durations are possible.
+
+#### Share one priority policy across scenes
+
+A short notification and a longer voice line start together on a bus with one voice. In the lobby, missing the notification costs one point and losing the line costs three. The tutorial requires the notification to play. Its minimum rules out the cheaper lobby policy.
+
+```lean
+import Gamelib.Time.VoicePlan
+open Gamelib Gamelib.VoicePool
+
+def lobby : Scenario Unit String where
+  bus := ()
+  bookings := [⟨(),"notice",⟨0,1,by decide⟩⟩,⟨(),"line",⟨0,3,by decide⟩⟩]
+  limit := 1
+  frequency := 4
+
+def tutorial : Scenario Unit String :=
+  { lobby with
+    frequency := 1
+    minimum := fun v => if v.task == "notice" then 1 else 0 }
+
+def choose (scenes : List (Scenario Unit String)) :=
+  bestAcross scenes ["line","notice"] fun favored clip => if clip == favored then 1 else 0
+
+#guard choose [lobby] == some ("line",4)
+#guard choose [lobby,tutorial] == some ("notice",15)
+#guard choose [lobby,{tutorial with minimum := fun _ => 1}] == none
+```
+
+Each `Scenario` simulates its own bookings from silence. Use separate limits for different devices or buses. A policy must meet every `minimum`, even in scenes with zero frequency. For passing policies, multiply each scene's `shortfallCost` by its `frequency` and sum the results. By default the minimum is zero, the target is the full booking and both weight and frequency are one.
+
+`bestAcross_spec` proves that the winning policy meets every minimum and minimizes this total among the supplied candidates. Ties favor the first candidate. An empty scene list gives every candidate a score of zero. The result is `none` if no candidate passes, including when the candidate list is empty.
+
+For repeated comparisons, `scene.prepareScore` returns a function from priorities to an optional score. A failed minimum yields `none`. Use `VoicePool.prepareDurations` to reuse the same booking index when comparing actual playback times across pools.
+
+#### Carry playback across scene transitions
+
+A music cue starts at tick 1 in a three-tick intro. A line of dialogue starts when the next scene opens at tick 3. The music can continue until tick 9. With one voice, equal priorities leave the music playing and reject the line. A policy that favors speech plays the full line and cuts the music after two ticks.
+
+```lean
+import Gamelib.Time.Segments
+import Gamelib.Time.VoicePlan
+open Gamelib Gamelib.Booking Gamelib.VoicePool
+
+def introScene : Segment Unit String where
+  duration := 3
+  bookings := [⟨(),"music",⟨1,9,by decide⟩⟩]
+  carry := fun b => b.task == "music"
+
+def conversation : Segment Unit String where
+  duration := 2
+  bookings := [⟨(),"speech",⟨0,2,by decide⟩⟩]
+
+def rank (favorSpeech : Bool) (clip : String) :=
+  if favorSpeech && clip == "speech" then 1 else 0
+
+#guard match Segment.compile [introScene,conversation] with
+  | .error _ => false
+  | .ok bs =>
+    let run : Scenario Unit String := {
+      bus := (), bookings := bs, limit := 1
+      minimum := fun v => if v.task == "speech" then 2 else 0 }
+    bestAcross [run] [false,true] rank == some (true,6)
+```
+
+`Booking.Segment.compile` adds each segment's duration to the next start time. A booking ends at the segment boundary if it would overrun and `carry` is false. A carried booking keeps its original duration even past the final segment. It still competes for a voice and can be interrupted. Use one pool limit and priority policy for the entire run on each bus.
+
+A booking must start before the end of its own segment. A start at the boundary belongs at tick zero of the next segment. The first invalid start returns a `StartError` with zero-based segment and local booking indices, local start and duration. The optional offsets for time and segment numbering both default to zero.
+
+`compile_iff` characterizes successful compilation. `compile_length` and `compile_at` prove that every booking keeps its position in concatenated input order, including bookings on other buses. `place_active` relates global playback windows to local ticks and the exit rule.
+
+#### Crossfade two clips
+
+The outgoing track runs from tick 1 to tick 8. The next track starts at tick 4 and ends at tick 10. The four-tick overlap sets the length of both ramps. To schedule this across a scene boundary at tick 4, mark the outgoing track for carry and start the incoming track at local tick zero.
+
+```lean
+import Gamelib.Time.Fade
+open Gamelib
+
+def first : Window := ⟨1,8,by decide⟩
+def second : Window := ⟨4,10,by decide⟩
+def tracks : List (Booking Unit String) := [⟨(),"intro",first⟩,⟨(),"loop",second⟩]
+
+def levels (limit tick : Nat) : List (String × Rat) :=
+  match Fade.crossfade first second with
+  | none => []
+  | some (outgoing,incoming) =>
+    let pool : VoicePool String := ⟨limit,fun t => if t == "loop" then 1 else 0⟩
+    let fade := fun (v : VoicePool.Voice String) =>
+      if v.index == 0 then outgoing else incoming
+    (VoicePool.gains (pool.frames () tracks) fade tick).map fun (v,g) => (v.task,g)
+
+#guard levels 2 5 == [("loop",1/4),("intro",3/4)]
+#guard levels 2 8 == [("loop",1)]
+#guard levels 1 4 == [("loop",0)]
+```
+
+`Fade.crossfade` requires the second window to start during the first window or at its end and finish at or after the first end. Adjacent windows switch immediately. A gap or reversed endpoints yield `none`. During the overlap, `crossfade_gains` gives the exact linear fractions and `crossfade_sum` proves that the scheduled gains sum to one. This describes gain coefficients. Perceived loudness depends on the signals.
+
+`VoicePool.gains` samples the surviving voices in snapshot order. A voice at zero gain still occupies a channel. With one voice the higher-priority loop interrupts the intro at tick 4 and starts at zero gain. Playback minimums measure time occupying a voice, including silent ticks.
+
+For an individual sound or visual effect, sample `Fade.gain` with independent `rise` and `fall` durations in ticks. Each duration defaults to zero and is capped at the window length. Overlapping ramps use the smaller value, so a short clip can stay below full gain. Outside the half-open window the gain is zero.
+
+#### Require playback above a gain threshold
+
+The intro starts at tick 1 and takes four ticks to reach full gain. At tick 3 its gain reaches one half. A higher-priority cue starts at tick 4. With one voice the intro gets just one tick at or above half gain. Two voices let it play all five qualifying ticks.
+
+```lean
+import Gamelib.Time.Fade
+open Gamelib
+
+def tracks : List (Booking Unit Nat) := [
+  ⟨(),0,⟨1,8,by decide⟩⟩,⟨(),1,⟨4,10,by decide⟩⟩]
+def fade (v : VoicePool.Voice Nat) : Fade := if v.task == 0 then ⟨4,2⟩ else {}
+def threshold (_ : VoicePool.Voice Nat) : Rat := 1/2
+def requirement (n : Nat) :=
+  VoicePool.gainMinimum fade threshold (fun v => if v.task == 0 then n else 0)
+
+#guard ((VoicePool.mk 1 id).gainDurations () tracks fade threshold).map Prod.snd == [1,6]
+#guard match VoicePool.minimumFor () tracks (requirement 2) id with
+  | .ok 2 => true
+  | _ => false
+#guard match VoicePool.minimumFor () tracks (requirement 6) id with
+  | .error v => v.index == 0
+  | _ => false
+```
+
+`gainDurations` counts consecutive qualifying ticks for each occurrence in booking order. It uses the scheduled ramps even if playback ends early. `gainDurations_iff` identifies the exact ticks when the voice is playing and its gain reaches the threshold. A threshold of zero includes silent ticks. A threshold above one yields zero ticks.
+
+Use `gainMinimum` with `minimumFor` or `Scenario.minimum`. The conversion includes time spent below the threshold during the rise. If the requested count exceeds what the full window can provide, `Fade.requiredTicks` returns one tick more than the booking length so that the check fails for any pool size. `meets_gainMinimum_iff` proves the conversion for all bookings on the bus.
+
+For a single sound or effect, `fade.gainTicks window level played` computes the count from the number of ticks played. It rounds the rising threshold up to the first qualifying tick and includes the last qualifying tick on the falling ramp. The calculation uses exact rational arithmetic without sampling each tick.
+
+## Selection and scheduling
+
+### Choose effects under a shared budget
+
+Use `Capacity.select` when the first effect in priority order must play if it fits. Use `Capacity.allocate` when you want the greatest total value across the effects you play together.
+
+This pool has ten units. Each pair gives the cost and value of one effect. The first effect costs six and scores nine. The other two fit together and score fourteen.
+
+```lean
+import Gamelib.Time.Allocation
+open Gamelib
+
+def effects : List (Nat × Int) := [(6,9),(5,7),(5,7)]
+def pool : Capacity (Nat × Int) := ⟨10,Prod.fst⟩
+
+#guard pool.select effects == [(6,9)]
+#guard (pool.allocate Prod.snd effects).tasks == [(5,7),(5,7)]
+
+def options := pool.frontier Prod.snd effects
+#guard options.map (fun p => (p.used,p.score)) == [(0,0),(5,7),(6,9),(10,14)]
+#guard (Capacity.Allocation.atMost options 7).tasks == [(6,9)]
+```
+
+Each occurrence can play once. The result keeps input order and reports `tasks`, `used` and `score`. Equal scores favor lower cost. If both match, the first differing input goes to the selection that includes it. This can include a free effect worth zero. Values are signed integers and costs are natural numbers.
+
+For several budgets, compute `frontier` once at the largest limit. It lists the cheapest way to reach each improvement in score. Pass that list in order to `Allocation.atMost`. The search merges candidates by cost and discards choices that cannot improve the score. Its work depends on how many cost and score combinations survive each step. Large numbers of distinct tradeoffs can still make the search expensive.
+
+`allocate_optimal` proves the budget, maximum score and minimum cost at that score. `frontier_optimal` gives the same guarantees for every smaller budget. `select_le_allocate` compares the score with any priority ordering. These guarantees cover one decision with additive values. For successive decisions, decide which tasks may stop or resume before building the next candidate list.
+
+### Schedule uninterrupted clips on one channel
+
+Use `Booking.schedule` when every selected clip must play from its fixed start to its fixed stop. The recap occupies the whole eight-tick window and scores eight. The intro and exit share a boundary at tick four and score nine together.
+
+```lean
+import Gamelib.Time.Playback
+open Gamelib
+
+abbrev Clip := Booking String (String × Int)
+def queue : List Clip := [
+  ⟨"voice",("exit",5),⟨4,8,by decide⟩⟩,
+  ⟨"voice",("intro",4),⟨0,4,by decide⟩⟩,
+  ⟨"voice",("recap",8),⟨0,8,by decide⟩⟩,
+  ⟨"music",("theme",20),⟨0,8,by decide⟩⟩
+]
+
+def value (clip : Clip) := clip.task.2
+def chosen := Booking.schedule value "voice" queue
+#guard chosen.entries.map (·.task.1) == ["intro","exit"]
+#guard chosen.score == 9
+
+example (t : Nat) : (Capacity.activeAt "voice" chosen.entries t).length ≤ 1 :=
+  Booking.schedule_single value "voice" queue t
+```
+
+Pass a signed value per booking and the owner of the resource. You can supply bookings in any order. The result lists the selected occurrences in playback order. Use separate calls for independent channels. Each channel allows one active booking at a time.
+
+The scheduler sorts the start and stop events and scans backward. At each start, it compares skipping the clip with taking it plus the best schedule available at its stop. On equal totals it skips the current candidate. For equal starts the scan visits later input entries first. An empty schedule scores zero.
+
+`Booking.schedule_optimal` proves that the result uses available occurrences, respects every selected window and scores at least as much as any compatible subset for the owner. `Booking.schedule_single` bounds the active count at every tick.
+
+### Play every clip with the fewest channels
+
+Use `Booking.channels` when each booking needs one interchangeable channel for its whole window. In this queue, the chime overlaps both lines. The two lines can reuse the same channel because one ends when the next begins.
+
+```lean
+import Gamelib.Time.Channels
+open Gamelib
+
+def queue : List (Booking String String) := [
+  ⟨"dialogue","second line",⟨4,6,by decide⟩⟩,
+  ⟨"dialogue","chime",⟨1,5,by decide⟩⟩,
+  ⟨"dialogue","first line",⟨0,4,by decide⟩⟩,
+  ⟨"music","theme",⟨0,8,by decide⟩⟩
+]
+
+def tracks := Booking.channels "dialogue" queue
+#guard tracks.map (fun row => row.map Booking.task) ==
+  [["first line","second line"],["chime"]]
+#guard tracks.length == ({limit := 2} : Capacity String).peak "dialogue" queue
+```
+
+Each inner list gives one channel in playback order. The algorithm processes bookings by decreasing stop time, visiting equal stops in reverse input order. It uses the first channel with room before its earliest booking and opens a channel only when all existing channels are busy. For an empty pool you get an empty list.
+
+`channels_packing` proves that every occurrence for the owner appears exactly once, including duplicates. `channels_order` proves chronological order. `channels_minimal` rules out a packing with fewer channels. Use `channels_fit_iff` to check an existing channel limit against the unit-cost overload report. These guarantees assume fixed windows, one channel per booking and no restrictions on which channel can play a clip.
+
+## Routing and reassignment
+
+### Route clips to eligible channels
+
+Two channels can carry two clips at once. A long clip can use either channel, but it must keep that channel throughout playback. A short clip needs the left channel in the first half and another needs the right channel in the second half. The long clip has nowhere to play.
+
+```lean
+import Gamelib.Time.Routing
+open Gamelib
+
+abbrev Clip := Booking Unit String
+def long : Clip := ⟨(), "line", ⟨0,4,by decide⟩⟩
+def early : Clip := ⟨(), "early", ⟨0,2,by decide⟩⟩
+def late : Clip := ⟨(), "late", ⟨2,4,by decide⟩⟩
+def extra : Clip := ⟨(), "extra", ⟨4,5,by decide⟩⟩
+
+def allowed (clip : Clip) :=
+  match clip.task with
+  | "early" => ["left"]
+  | "late" => ["right"]
+  | _ => ["left","right"]
+
+#guard (Booking.routeChannels allowed [long,early]).map (·.map Prod.snd) ==
+  some ["right","left"]
+#guard Booking.channelOptions allowed [long,early] 0 == some ["right"]
+#guard Booking.channelOptions allowed [long,early,late] 0 == some []
+#guard Booking.channelOptions allowed [long,early] 2 == none
+#guard (Booking.routeOn allowed [long,long] 0 "right").map (·.map Prod.snd) ==
+  some ["right","left"]
+#guard (Booking.routeChannels allowed [long,early,late]).isNone
+#guard (Booking.channelConflict allowed [extra,long,early,late]).map (·.map Booking.task) ==
+  some ["line","early","late"]
+#guard match Booking.routePinned allowed [long,long,extra]
+    [(2,"right"),(0,"left"),(1,"left")] with
+  | .conflict pins => pins == [(0,"left"),(1,"left")]
+  | _ => false
+```
+
+List eligible channels in preference order. `routeChannels` returns one booking and channel pair per input occurrence in input order. A channel can start another clip at the previous clip's stop. Equal channel IDs refer to the same resource across the entire input. For independent pools, include the pool ID in the channel ID or pass separate queues.
+
+Use `channelOptions` to check which channels a booking can use in a complete routing. The long clip allows either channel on its own. With the early clip present, only the right channel works. A missing index gives `none`. An existing index in an impossible queue gives `some []`. Indices start at zero and distinguish repeated bookings.
+
+Use `routeOn` to pin one occurrence and get a complete routing. The theorem `channelOptions_routeOn` proves that every listed channel has such a witness and that no other channel works. Options at different indices may require different routings. Use `classifyChannels` for the whole queue. It returns `.impossible`, `.unique pairs` or `.multiple first second` with two distinct routings.
+
+Use `routePinned` to fix several channels at once. It keeps all bookings and isolates conflicting (index, channel) requests. Here the first two clips overlap. Both need the left channel under the requested pins. The third clip can keep its requested channel. `routePinned_sound` proves the guarantees for each result.
+
+`routeChannels_valid` proves eligibility and freedom from overlaps. `routeChannels_none_iff` rules out every assignment when the search returns `none`. Use `channelConflict` to isolate a failing sublist. By `channelConflict_minimal`, removing any occurrence from it restores feasibility. Other conflicts may remain in the full queue. The sublist can depend on input order and can be larger than another conflict.
+
+For other choices, use `Assignment.solve compatible rows`. Supply a list of candidates for each row. The predicate receives the earlier choice first for each pair. The search removes incompatible candidates from later rows and backtracks if necessary. Worst-case work grows exponentially. Conflict isolation can repeat the search once per input. For interchangeable channels, use [`Booking.channels`](#play-every-clip-with-the-fewest-channels).
+
+### Keep channel changes within budget
+
+A four-second line overlaps two consecutive two-second cues. All three prefer the left channel. Moving the line costs five points. Moving both cues costs six. A final cue starts when the line ends and must stay on the left.
+
+```lean
+import Gamelib.Time.Routing
+open Gamelib
+
+abbrev Clip := Booking Unit String
+def clips : List Clip :=
+  [⟨(),"line",⟨0,4,by decide⟩⟩, ⟨(),"early",⟨0,2,by decide⟩⟩,
+   ⟨(),"late",⟨2,4,by decide⟩⟩, ⟨(),"final",⟨4,5,by decide⟩⟩]
+def channels (_ : Clip) := ["left","right"]
+def cost (request : Nat × String) := if request.1 == 0 then 5 else 3
+def fixed := [(3,"left")]
+def prefs := [(0,"left"),(1,"left"),(2,"left")]
+
+#guard match Booking.routePreferred channels cost clips fixed prefs with
+  | .assigned pairs missed total =>
+    pairs.map Prod.snd == ["right","left","left","left"] &&
+    missed == [(0,"left")] && total == 5
+  | _ => false
+#guard (Booking.routeWithin channels cost clips fixed prefs 4).isNone
+#guard (Booking.routeWithin channels cost clips fixed prefs 5).map Prod.snd == some 5
+```
+
+Use zero-based booking indices for both lists. Each missed preference incurs its own cost. A channel outside a booking's eligible list makes a fixed pin impossible. As a preference it always incurs its cost. An out-of-range index in either list gives `.invalidRow` before the feasibility check. For `.impossible`, use `routePinned` with the fixed pins to diagnose the conflict.
+
+`routePreferred_sound` proves that the routing keeps all bookings and fixed pins, reports the exact missed preferences and minimizes their total cost. Use `routeWithin` to start the search with an inclusive budget. It returns `some (pairs, total)` for a minimum-cost routing or `none` for invalid indices, infeasibility or insufficient budget. The theorems `routeWithin_valid` and `routeWithin_iff` cover these guarantees.
+
+See [caption timing](Text.md#check-captions-against-audible-playback) to compare subtitles with actual playback after interruptions.

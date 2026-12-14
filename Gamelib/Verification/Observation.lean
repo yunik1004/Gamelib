@@ -263,3 +263,123 @@ theorem equal_of_unreachable {actions : List A} {limit : Nat}
 
 end Observation
 end Gamelib
+
+namespace Gamelib.System
+variable {S A E D : Type} (m : System S A E)
+  (issue : S → A → Option (Change S E) → Option D)
+
+/-- Inspect each attempted input, including the first rejection. A rejection
+ends the recording even when the rule allows it. -/
+def firstInputIssue (s : S) : List A → Option D
+  | [] => none
+  | a :: rest =>
+    let result := m.step s a
+    match issue s a result with
+    | some d => some d
+    | none => result.bind fun out => firstInputIssue out.state rest
+
+-- None records a detected issue. Keep it absorbing so a suffix cannot hide
+-- an earlier failure. A rejection without an issue stops the search branch.
+private def monitorInputs : System (Option S) A Unit :=
+  ⟨some m.initial,fun current a =>
+    match current with
+    | none => some ⟨none,[]⟩
+    | some s =>
+      let result := m.step s a
+      if (issue s a result).isSome then some ⟨none,[]⟩
+      else result.map fun out => ⟨some out.state,[]⟩⟩
+
+private theorem monitor_failed (path : List A) :
+    (m.monitorInputs issue).endpoint none path = some none := by
+  induction path with
+  | nil => rfl
+  | cons a rest ih => exact ih
+
+private theorem monitor_iff (s : S) (path : List A) :
+    (m.monitorInputs issue).endpoint (some s) path = some none ↔
+      (m.firstInputIssue issue s path).isSome := by
+  induction path generalizing s with
+  | nil => simp [endpoint,firstInputIssue]
+  | cons a rest ih =>
+    rw [endpoint,firstInputIssue]
+    cases h : issue s a (m.step s a) with
+    | some d =>
+      have step : (m.monitorInputs issue).step (some s) a = some ⟨none,[]⟩ := by
+        simp [monitorInputs,h]
+      simp [step,monitor_failed]
+    | none =>
+      cases run : m.step s a with
+      | none =>
+        have step : (m.monitorInputs issue).step (some s) a = none := by
+          rw [run] at h
+          simp [monitorInputs,run,h]
+        simp [step]
+      | some out =>
+        have step : (m.monitorInputs issue).step (some s) a = some ⟨some out.state,[]⟩ := by
+          rw [run] at h
+          simp [monitorInputs,run,h]
+        simp [step,ih]
+
+/-- Find a shortest failing input sequence. The limit includes the last input,
+which may be rejected. Diagnostics need no equality or hashing instance. -/
+def findInputIssue [DecidableEq S] [Hashable S] [DecidableEq A]
+    (actions : List A) (limit : Nat) : RouteResult A :=
+  (m.monitorInputs issue).findRoute actions limit Option.isNone
+
+theorem findInputIssue_sound [DecidableEq S] [Hashable S] [DecidableEq A]
+    (actions : List A) (limit : Nat) :
+    RouteResult.Spec (fun path => (∀ a ∈ path, a ∈ actions) ∧
+      (m.firstInputIssue issue m.initial path).isSome)
+      limit (m.findInputIssue issue actions limit) := by
+  apply RouteResult.Spec.transfer ((m.monitorInputs issue).findRoute_sound rfl)
+  intro path
+  unfold Reaches
+  rw [← m.monitor_iff issue m.initial path,endpoint_eq]
+  simp [replay,Option.map_eq_some_iff,show (m.monitorInputs issue).initial = some m.initial from rfl]
+
+private theorem issue_prefix {s : S} {path : List A} {d : D}
+    (hit : m.firstInputIssue issue s path = some d) :
+    ∃ setup a rest out, path = setup ++ a :: rest ∧ m.runFrom s setup = some out ∧
+      issue out.state a (m.step out.state a) = some d ∧
+      m.firstInputIssue issue s (setup ++ [a]) = some d := by
+  induction path generalizing s with
+  | nil => contradiction
+  | cons a rest ih =>
+    rw [firstInputIssue] at hit
+    cases check : issue s a (m.step s a) with
+    | some found =>
+      simp [check] at hit
+      subst found
+      exact ⟨[],a,rest,⟨s,[]⟩,rfl,rfl,check,by simp [firstInputIssue,check]⟩
+    | none =>
+      rw [check] at hit
+      cases step : m.step s a with
+      | none => simp [step] at hit
+      | some c =>
+        obtain ⟨setup,key,tail,out,rfl,run,reason,short⟩ := ih (s := c.state) (by simpa [step] using hit)
+        rw [step] at check
+        exact ⟨a::setup,key,tail,⟨out.state,c.signals ++ out.signals⟩,rfl,
+          by simp [runFrom,step,run],reason,by simp [firstInputIssue,step,check,short]⟩
+
+/-- The last input explains the diagnostic. Every earlier input replays. -/
+theorem findInputIssue_last [DecidableEq S] [Hashable S] [DecidableEq A]
+    {actions : List A} {limit : Nat} {path : List A}
+    (found : m.findInputIssue issue actions limit = .found path) :
+    ∃ setup a out d, path = setup ++ [a] ∧ m.replay setup = some out ∧
+      issue out.state a (m.step out.state a) = some d ∧
+      m.firstInputIssue issue m.initial path = some d := by
+  have cert := m.findInputIssue_sound issue actions limit
+  rw [found] at cert
+  obtain ⟨⟨allowed,hit⟩,_,shortest⟩ := cert
+  obtain ⟨d,diag⟩ := Option.isSome_iff_exists.mp hit
+  obtain ⟨setup,a,rest,out,rfl,run,reason,short⟩ := m.issue_prefix issue diag
+  have bound := shortest (setup ++ [a]) ⟨by
+    intro k mem
+    apply allowed
+    simp at mem ⊢
+    grind,by simp [short]⟩
+  have empty : rest = [] := by simpa using bound
+  subst rest
+  exact ⟨setup,a,out,d,rfl,run,reason,diag⟩
+
+end Gamelib.System

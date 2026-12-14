@@ -1,0 +1,426 @@
+# Planning routes and AI behavior
+
+[Module guide](Modules.md) · [Verification guide](Verification.md) · [Modeling guide](Modeling.md) · [Interacting systems](Systems.md)
+
+Run each example in its own file with `lake env lean Check.lean`.
+
+[Reachability](#find-a-reachable-goal) · [Costs and deadlines](#find-the-cheapest-action-sequence) · [AI behavior](#resume-or-interrupt-a-running-behavior) · [Cycles](#detect-a-routine-that-keeps-running) · [Peak values](#find-the-maximum-reachable-value) · [Escape paths](#check-for-an-escape-from-every-reachable-state)
+
+## Find a reachable goal
+
+```lean
+import Gamelib.AI.Planning
+open Gamelib
+
+def meter : Gamelib.System Nat Nat Unit :=
+  ⟨0, fun s a => if s + a ≤ 6 then some ⟨s+a,[]⟩ else none⟩
+
+#guard meter.routeTo [1,2] 3 (· ≥ 5) == some [1,2,2]
+#guard meter.findRoute [1,2] 3 (· ≥ 5) == .found [1,2,2]
+#guard meter.findRoute [1,2] 2 (· ≥ 5) == .cutoff
+#guard meter.findRoute [2] 3 (· == 5) == .unreachable
+#guard !(meter.explore [1,2] 2).complete
+#guard (meter.explore [1,2] 3).complete
+```
+
+Use `plan` for an exact state or `routeTo` for a predicate. Breadth-first search minimizes action count and breaks ties in input order. Include all relevant history in the state. Equal states must hash equally. Use `counterexample` for checks that distinguish event histories. The order of `Reachability.violations` depends on hash table traversal.
+
+A complete search has no unseen successors under the supplied actions. An incomplete search still includes all states within the depth limit. A missing plan then rules out only routes within that limit.
+
+Use `findRoute` when you need a checked result. It records distances during the search and checks them against the transitions. `System.findRoute_sound` gives these guarantees for the supplied actions. The shared predicate `RouteResult.Spec` also applies to transition searches and grid routes. Use `RouteResult.Spec.transfer` to express the same guarantees for an equivalent path condition.
+
+| Result | Guarantee |
+|---|---|
+| `.found path` | The path replays successfully, reaches a goal within the limit and uses the fewest actions. |
+| `.cutoff` | No path up to and including the limit reaches a goal. Longer paths remain undecided. |
+| `.unreachable` | No finite path reaches a goal. |
+| `.invalidCertificate` | The checks failed. The search gives no verdict. |
+
+In the meter example, using only increments of two makes 5 unreachable. Adding increments of one changes the answer. To exclude a state for the entire system, prove that the list covers every enabled action at every reachable state.
+
+```lean
+import Gamelib.Verification.Reachability
+open Gamelib
+
+def counter : Gamelib.System Nat Bool Unit :=
+  ⟨0,fun s inc => some ⟨if inc then min 2 (s+1) else 0,[]⟩⟩
+
+#guard counter.findRoute [false,true] 2 (· == 3) == .unreachable
+
+example (s : Nat) (hr : counter.Reachable s) : s ≠ 3 := by
+  have result : counter.findRoute [false,true] 2 (· == 3) = .unreachable := by native_decide
+  have safe := counter.findRoute_unreachable result
+    (fun _ _ a _ _ => by cases a <;> simp) hr
+  simpa using safe
+```
+
+Here `native_decide` trusts Lean's compiled evaluation for the concrete search result. `findRoute_unreachable` combines that result with the coverage proof. The general theorem uses no native evaluation.
+
+Stateless `Behavior` trees restart at the root each tick. A sequence stops on failure or a running action. A selector stops on success or a running action. Utility scores skip disabled choices and favor the first maximum. Check `shadowed` and `invalidActions` over the states you want to cover.
+
+## Find the cheapest action sequence
+
+A shuttle can skip stops. A direct trip to stop 3 takes one action and costs 20. Visiting each stop costs 2 per leg. The system emits the fare on each accepted move.
+
+```lean
+import Gamelib.Verification.CostRoute
+open Gamelib
+
+def shuttle : Gamelib.System Nat Nat Nat where
+  initial := 0
+  step s a :=
+    if a ≤ s || a > 3 then none
+    else some ⟨a,[if a == s+1 then 2 else 20]⟩
+
+def fare (_ _ : Nat) (c : Change Nat Nat) := c.signals.sum
+def search := shuttle.cheapest fare [3,2,1] (· == 3)
+
+#guard shuttle.findRoute [3,2,1] 1 (· == 3) == .found [3]
+#guard search 2 == .cutoff 4
+#guard search 3 == .found 6 [1,2,3]
+#guard shuttle.pricedFrom fare 0 0 [1,2,3] == some (3,6)
+```
+
+`System.cheapest` takes a cost function, a list of actions, a goal predicate and an expansion limit. The function receives the source state, action and resulting change. Costs are natural numbers, including zero. Include any history that affects future prices in the state.
+
+Dijkstra search expands the lowest known cost first. Equal costs follow discovery order. A cheaper path replaces an earlier one. An equal price keeps the earlier path. The limit counts expanded non-goal states. Checking the initial state or accepting a queued goal costs no expansion.
+
+- `.found cost path` gives a replay with minimum total cost among all finite paths using the supplied actions. The number of actions can vary among optimal paths.
+- `.cutoff lowerBound` proves every goal path costs at least that much. It leaves reachability open.
+- `.unreachable` excludes every goal path using those actions.
+- `.invalidCertificate` means the independent check failed. It gives no guarantee.
+
+`System.checkCost` replays a proposed solution and checks a distance table against the allowed transitions. `System.cheapest_sound` proves the result guarantees. Use `System.findRoute` when each action counts as one step and the limit should bound path length.
+
+### Minimize energy under a deadline
+
+Two services reach a hub. The local service costs one energy unit and takes eight ticks. The express costs five and takes four ticks. From the hub, a transfer costs two more units and takes three ticks.
+
+```lean
+import Gamelib.Verification.CostRoute
+open Gamelib
+
+inductive Ride where
+  | slow | express | transfer
+  deriving Repr, DecidableEq
+
+def network : Gamelib.System Nat Ride Unit where
+  initial := 0
+  step stop ride := match stop,ride with
+    | 0,.slow | 0,.express => some ⟨1,[]⟩
+    | 1,.transfer => some ⟨2,[]⟩
+    | _,_ => none
+
+def energy (_ : Nat) (ride : Ride) (_ : Change Nat Unit) :=
+  match ride with | .slow => 1 | .express => 5 | .transfer => 2
+
+def ticks (_ : Nat) (ride : Ride) (_ : Change Nat Unit) :=
+  match ride with | .slow => 8 | .express => 4 | .transfer => 3
+
+def route (deadline : Nat) :=
+  network.cheapestWithin energy ticks deadline [.slow,.express,.transfer] (· == 2) 5
+
+#guard route 11 == .found 3 [.slow,.transfer]
+#guard route 10 == .found 7 [.express,.transfer]
+#guard route 6 == .unreachable
+```
+
+`System.cheapestWithin` minimizes the first measure and caps the second. Both accept natural numbers, including zero. The deadline is inclusive. The final argument limits how many pairs of world state and usage the search expands. At the hub, four ticks and eight ticks spent represent different states.
+
+`System.cheapestWithin_sound` states the guarantees in terms of the original replays. A cutoff bounds the cost of feasible paths from below. An unreachable result rules out every path meeting the deadline with the supplied actions. An invalid certificate gives no guarantee.
+
+Use `network.capped ticks deadline` directly to track elapsed time with other searches. `System.capped_run_iff` proves that a replay succeeds exactly when the original replay succeeds within the cap. It preserves the final world state and the ordered signals. For resources that refill, model the balance in the world state.
+
+### Compare time and energy across deadlines
+
+Use `System.tradeoffs` when you need the best alternatives for several budgets. Each plan records its price, usage and action list. The example uses energy as price and travel time as usage.
+
+```lean
+import Gamelib.Verification.Tradeoffs
+open Gamelib
+
+inductive Trip where
+  | walk | ride | wait
+  deriving DecidableEq, Repr
+
+def network : Gamelib.System Bool Trip Unit where
+  initial := false
+  step _ trip := some ⟨trip != .wait,[]⟩
+
+def energy (_ : Bool) (a : Trip) (_ : Change Bool Unit) :=
+  match a with | .walk => 2 | .ride => 5 | .wait => 0
+
+def ticks (_ : Bool) (a : Trip) (_ : Change Bool Unit) :=
+  match a with | .walk => 9 | .ride => 3 | .wait => 1
+
+#guard match network.tradeoffs energy ticks [.wait,.walk,.ride] id 1 with
+  | .complete plans =>
+    plans.length == 2 &&
+    Tradeoff.bestWithin plans 9 == some ⟨2,9,[.walk]⟩ &&
+    Tradeoff.bestWithin plans 4 == some ⟨5,3,[.ride]⟩ &&
+    (Tradeoff.bestWithin plans 2).isNone
+  | _ => false
+```
+
+Waiting returns to the same state, spends time and saves no energy. The search drops it. At each state, a label records a price, a usage and a path. A new label survives only if no existing label costs at most as much on both measures. If waiting changes later options, include the clock in the state.
+
+`tradeoffs_sound` proves that every returned plan replays, no two returned plans dominate each other, and every feasible path has a returned alternative at least as good on both measures. Equal pairs share one representative. `FrontierSpec.bestWithin` proves that the cheapest plan within an inclusive budget is optimal among all feasible paths.
+
+`FrontierSpec.pair_iff` characterizes the cost pairs in a complete result. A pair appears exactly when some replay achieves it and no replay improves one measure without worsening the other.
+
+A completed route can also rule out an entire branch. If both costs of the unfinished route already meet or exceed those of a completed route, no extension can improve either cost. The search checks this before counting an expansion. This can finish a search even when waiting creates infinitely many clock states.
+
+```lean
+import Gamelib.Verification.Tradeoffs
+open Gamelib
+
+def timer : Gamelib.System Nat Bool Unit :=
+  ⟨0,fun t finish => some ⟨if finish then 1 else t+2,[]⟩⟩
+
+def unitCost (_ : Nat) (_ : Bool) (_ : Change Nat Unit) := 1
+def fare (t : Nat) (finish : Bool) (_ : Change Nat Unit) :=
+  if finish && t == 0 then 2 else 0
+
+#guard timer.tradeoffs unitCost unitCost [false,true] (· == 1) 1 ==
+  .complete [⟨1,1,[true]⟩]
+#guard timer.tradeoffs unitCost fare [false,true] (· == 1) 2 ==
+  .complete [⟨1,2,[true]⟩,⟨2,0,[false,true]⟩]
+```
+
+In the second search, waiting once makes the trip free. Waiting twice cannot reduce the fare further. Both immediate departure and a single wait remain in the result.
+
+The limit counts expansions of non-goal labels, including labels replaced later. A complete empty list rules out every goal path. A cutoff leaves the frontier unknown. An invalid certificate gives no guarantee. The number of incomparable labels can be large. Use `cheapestWithin` when you only need one deadline and want a lower bound on cutoff.
+
+## Resume or interrupt a running behavior
+
+A station accepts work while open. An AI tick starts work, then an external action closes the station. A sequence that resumes the work skips the opening check on the next tick. Search for a state where the next AI action would be rejected.
+
+```lean
+import Gamelib.AI.Routine
+open Gamelib
+
+inductive Action where
+  | work | close
+  deriving DecidableEq, Repr
+
+def station : Gamelib.System Bool Action Unit where
+  initial := true
+  step isOpen a := match a with
+    | .close => some ⟨false,[]⟩
+    | .work => if isOpen then some ⟨true,[]⟩ else none
+
+def ready : Routine Bool Action Unit := Routine.leaf (Behavior.condition id)
+
+def job : Routine Bool Action Nat where
+  initial := 0
+  tick n _ := if n < 2 then (.running .work,n+1) else (.success,0)
+
+def resumeJob := ready.sequence .resume job
+def checkAgain := ready.sequence .reactive job
+def inputs : List (Routine.Input Action) := [.tick,.external .close]
+
+#guard (resumeJob.system station).findRoute inputs 2 (resumeJob.rejected station) ==
+  .found [.tick,.external .close]
+#guard (checkAgain.system station).findRoute inputs 5 (checkAgain.rejected station) ==
+  .unreachable
+```
+
+`Routine.step` resets memory on success or failure. A running leaf requests one action and supplies its next memory. A sequence advances on success. A selector advances on failure. Both try the next child in the same tick. Nest binary nodes to choose a mode at each decision.
+
+- In `.resume` mode a running right child continues directly.
+- In `.reactive` mode the left child starts again. If it still lets the right child run, the right child keeps its progress. Otherwise the right child loses that progress. A higher-priority action can interrupt a selector this way.
+
+Use `trace` for a supplied list of observations. It returns the statuses and final memory. Use `system` to apply actions and search the combined world and memory states. An external action leaves the memory unchanged. A terminal tick leaves the world unchanged and emits no signals. The path to `rejected` stops just before the rejected tick.
+
+`run_world` proves that every accepted input trace has a replay in the original system with the same final world state and signals. The search above covers AI ticks and external closures. Include every external input of interest and check for `.cutoff` when the search limit may leave states unexplored.
+
+### Detect a routine that keeps running
+
+An attendant visits stations 1, 2 and 3, then returns to station 1. Its memory records the station. The world accepts every action and stays unchanged.
+
+```lean
+import Gamelib.AI.Routine
+open Gamelib
+
+def world : Gamelib.System Unit Nat Unit :=
+  ⟨(),fun _ _ => some ⟨(),[]⟩⟩
+
+def patrol : Routine Unit Nat Nat where
+  initial := 0
+  tick station _ :=
+    (.running station,if station == 3 then 1 else station+1)
+
+#guard patrol.inspect world 3 == .cutoff ((),3)
+#guard patrol.inspect world 4 == .cycle 1 4 ((),1)
+
+def shift : Routine Unit Nat Nat where
+  initial := 0
+  tick station _ :=
+    if station == 3 then (.success,0) else (.running station,station+1)
+
+#guard shift.inspect world 4 == .stopped 3 ((),3) .success
+```
+
+`Routine.inspect` runs from the initial world and memory without external inputs. Include any clock, random seed or pending event that affects the next decision in the state. Signals are outputs. If they affect later choices, model their effects in the world transition.
+
+- `.stopped i state reason` records the state before attempt `i`, counting from zero. The reason is success, failure or a rejected action.
+- `.cycle i j state` means the first repeat occurred after `j` accepted actions. The period is `j - i`. A repeat at the limit still counts. `Routine.cycle_running` proves every future tick requests an accepted action. A patrol may require this behavior. A finite job may forbid it.
+- `.cutoff state` leaves the next decision unknown. A limit of zero always returns the initial state this way.
+
+For other deterministic systems, use `Orbit.scan next start limit`. Return `.ok state` to continue or `.error reason` to stop. The scan stores the first index of each visited state. `Orbit.scan_spec` proves that all states before the first repeat are distinct. `Orbit.periodic` and `Orbit.forever` show that the cycle repeats indefinitely.
+
+### Query a distant tick
+
+A moving platform visits stops 0 and 1 once, then cycles through stops 2, 3 and 4. Cache the first five transitions to query any later tick.
+
+```lean
+import Gamelib.Verification.Orbit
+open Gamelib
+
+def platform (stop : Nat) : Except Unit Nat :=
+  .ok (if stop == 4 then 2 else stop+1)
+
+def route := Orbit.prepare platform 0 5
+#guard route.result == .cycle 2 5 2
+#guard match route.get? (10^30) with
+  | some (.ok 4) => true
+  | _ => false
+#guard ((Orbit.prepare platform 0 4).get? 5).isNone
+```
+
+`Orbit.prepare` records each state before an accepted transition. The table's `result` holds the final observation. `get?` uses the period to index the array and never calls the transition function again. `Orbit.get?_spec` proves agreement with direct execution for tables produced by `prepare`.
+
+Tick zero is the initial state. A stop at index `i` leaves the state at tick `i` available as `some (.ok state)`. From tick `i+1` onward the answer is `some (.error reason)`. A cutoff leaves only ticks strictly beyond the limit unknown (`none`). Use `Routine.timeline` for the same queries on an autonomous AI. Its states pair the world with the routine's memory.
+
+## Find the maximum reachable value
+
+A meter starts at zero and holds up to five charges. An input either adds two charges or empties the meter. Two inputs reach four. Three reach five, and further inputs cannot exceed it.
+
+```lean
+import Gamelib.Verification.Reachability
+open Gamelib
+
+def meter : Gamelib.System Nat Bool Unit :=
+  ⟨0,fun s add => some ⟨if add then min 5 (s+2) else 0,[]⟩⟩
+
+#guard meter.peak [false,true] 2 id == .throughLimit 4 [true,true]
+#guard meter.peak [false,true] 3 id == .exact 5 [true,true,true]
+#guard meter.peak [false] 3 id == .exact 0 []
+
+example (s : Nat) (reachable : meter.Reachable s) : s ≤ 5 := by
+  have result : meter.peak [false,true] 3 id = .exact 5 [true,true,true] := by native_decide
+  exact meter.peak_le result (fun _ _ a _ _ => by cases a <;> simp) reachable
+```
+
+Supply actions, an inclusive input limit and a state measurement with a total order. The search includes the initial state. `System.peak_sound` proves that the returned path reaches the reported value with the fewest actions. If several shortest paths reach the maximum, any one can appear.
+
+An `.exact` result bounds all finite replays over the supplied actions. A `.throughLimit` result bounds replays up to the input limit. Treat `.invalidCertificate` as inconclusive. Use `System.peak_le` with an action coverage proof to extend an exact maximum to all reachable states. The example uses `native_decide` for the concrete computation.
+
+## Check for an escape from every reachable state
+
+A menu opens settings with `true` and returns home with `false`. Disabling the return action traps the player after a single input. The initial state already satisfies the goal, so checking only whether the player can reach home at least once would miss the bug.
+
+```lean
+import Gamelib.Verification.Recovery
+open Gamelib
+
+def menu (broken : Bool) : Gamelib.System Bool Bool Unit :=
+  ⟨false,fun shown openIt =>
+    if shown == openIt || (shown && broken) then none else some ⟨openIt,[]⟩⟩
+
+def keys := [false,true]
+def home (shown : Bool) := !shown
+
+#guard match (menu true).recovery keys 1 home with
+  | .trapped path => path == [true]
+  | _ => false
+
+#guard match (menu false).recovery keys 1 home with
+  | .safe distances =>
+    distances[true]? == some 1 &&
+    (menu false).recoveryKeys keys distances true == [false]
+  | _ => false
+```
+
+Pass the allowed actions, an inclusive exploration depth and a goal predicate. Use the same check on a controller from `Panel.modalController` with a goal such as `fun x => x.1.callers.isEmpty` to check whether the player can close all dialogs.
+
+| Result | Meaning |
+|---|---|
+| `.safe distances` | Every reachable state has a route to a goal. The table gives the minimum number of actions from each such state. |
+| `.trapped path` | Replaying the path reaches a state from which no continuation can reach a goal, even beyond the search limit. |
+| `.cutoff` | The search reached its limit without certifying a trap or recovery from every state. |
+| `.invalidCertificate` | Verification failed. The result gives no verdict. |
+
+The search follows transitions backward from goals. It also treats edges leaving the explored region as possible exits. A closed trap on another branch can still yield a witness. All guarantees concern the supplied actions. A player who can exit may still choose to stay indefinitely.
+
+`recovery_sound` proves the trap guarantee or validates the distance table. For a checked table, `recovery_replay` covers every successful replay. `recovery_witness` and `recovery_distance` prove that the recorded length is attainable and minimal. `mem_recoveryKeys` characterizes the first actions of all shortest escapes. At a goal the distance is zero and the list is empty.
+
+## Check for a way back without a purchase
+
+A shop opens with Confirm. Pressing Confirm again buys the item and closes the shop. A controller with only that key can reach home, but the player cannot cancel.
+
+```lean
+import Gamelib.Verification.Recovery
+open Gamelib
+
+def shop : Gamelib.System Bool String String where
+  initial := false
+  step shown key := match shown,key with
+    | false,"Confirm" => some ⟨true,["open"]⟩
+    | true,"Confirm" => some ⟨false,["charge"]⟩
+    | true,"Back" => some ⟨false,["cancel"]⟩
+    | _,_ => none
+
+def freeReturn (_ : Bool) (_ : String) (out : Change Bool String) :=
+  !out.signals.contains "charge"
+
+#guard match shop.recoveryWith ["Confirm"] 1 (!·) freeReturn with
+  | .trapped path => path == ["Confirm"]
+  | _ => false
+
+def keys := ["Confirm","Back"]
+#guard shop.worstRecoveryWith keys 1 (!·) freeReturn == .longest ["Confirm"] ["Back"]
+#guard match shop.recoveryWith keys 1 (!·) freeReturn with
+  | .safe dist => (shop.permitting freeReturn).recoveryPath keys dist true == some ["Back"]
+  | _ => false
+```
+
+`System.recoveryWith` explores every setup allowed by the supplied keys. The return rule sees the state before each step, the input and the resulting state and events. It applies only on the way back. To protect inventory, for example, compare the item count before and after each step. A temporary decrease fails such a rule even if a later step replaces the item.
+
+Use `worstRecoveryWith` to find the screen that takes the most inputs to leave under the return rule. In the example, Confirm opens the shop and Back closes it without charging the player. For a `.longest setup escape` result, replay `setup ++ escape` on the original system. The rule applies only to `escape`. The exploration limit bounds the setup length. A return may take more steps.
+
+`worstRecoveryWith_sound` proves that the escape is shortest for that screen, every reachable state has a permitted escape at least as short, and no shorter setup reaches a state with the same maximum. `worstRecoveryWith_replay` proves that the combined replay reaches the goal and emits the setup events followed by the return events.
+
+A `.trapped` path reaches a state with no permitted return of any length. For a `.safe` table, use `recoveryKeys` or `recoveryPath` on `shop.permitting freeReturn`. Querying the original system could recommend a forbidden action that happens to decrease the distance. The cutoff and certificate results have the same meanings as in `recovery`.
+
+`recoveryWith_sound` checks the trap or the distance table, including coverage of setup moves. `recoveryWith_path` proves that after every successful setup the suggested path is shortest among permitted returns and replays with the same final state and events on the original system.
+
+## Find the longest return to a goal
+
+A quick menu jumps directly from home to any of three screens. The back button moves up only one level. A player can reach screen 3 in one press and needs three more to return.
+
+```lean
+import Gamelib.Verification.Recovery
+open Gamelib
+
+def screens : Gamelib.System Nat Nat Unit where
+  initial := 0
+  step s a :=
+    if s == 0 && a ≤ 3 then some ⟨a,[]⟩
+    else if a == 0 then some ⟨s-1,[]⟩ else none
+
+def keys := [0,1,2,3]
+#guard screens.worstRecovery keys 1 (· == 0) == .longest [3] [0,0,0]
+#guard match screens.recovery keys 1 (· == 0) with
+  | .safe distances =>
+    screens.recoveryPath keys distances 2 == some [0,0] &&
+    screens.recoveryPath keys distances 0 == some [] &&
+    screens.recoveryPath keys distances 4 == none
+  | _ => false
+```
+
+`worstRecovery` maximizes the shortest escape length over all reachable states. The input limit bounds the search from the initial state. The escape itself can take more inputs. The result `.longest setup escape` lets you replay the setup and then the escape. The theorem `worstRecovery_sound` proves that no shorter escape works there, every reachable state has an escape at least as short, and every shorter setup admits a strictly shorter escape. These claims cover the supplied actions.
+
+The search preserves `.trapped`, `.cutoff` and `.invalidCertificate` from `recovery`. It checks the maximum with a second forward search after validating the distance table. For repeated queries from specific states, keep the table from `.safe` and pass it to `recoveryPath` with the same actions. It follows the first distance-decreasing action in list order at each step. `recoveryPath_spec` proves that the path reaches the goal in the recorded number of actions for each state in a checked table.
+
+See [production over many cycles](Economy.md#sum-production-and-consumption-over-many-cycles) to measure resource changes along a repeating route.

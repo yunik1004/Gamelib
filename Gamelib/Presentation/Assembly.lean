@@ -205,6 +205,182 @@ structure MountPath (I S : Type) where
   path : List S
   deriving DecidableEq, Repr
 
+/-- Shared assets can fill several positions while contributing one catalog ID. -/
+inductive MountUnit where
+  | path | asset
+  deriving DecidableEq, Repr
+
+structure MountQuota (I S R : Type) where
+  paths : List (MountPath I S)
+  rules : List R
+  count : Interval Nat
+  unit : MountUnit := .path
+
+inductive MountQuotaIssue (I S : Type) where
+  | invalid (problem : AssetIssue I S)
+  | count (index actual : Nat) (hits : List (MountPath I S × I))
+  deriving DecidableEq, Repr
+
+namespace Assembly
+variable {I S D R : Type} [DecidableEq I] [DecidableEq S] (parts : Assembly I S D)
+    (test : R → Asset I D → Bool)
+
+/-- Resolve each candidate path once. Missing paths and assets failing any
+rule contribute no match. Use auditQuotas to check structural validity too. -/
+def matchingMounts (q : MountQuota I S R) :=
+  q.paths.eraseDups.filterMap fun p => do
+    let a ← parts.resolve p.root p.path
+    if q.rules.all (fun rule => test rule a) then some (p,a.id) else none
+
+theorem mem_matchingMounts (q : MountQuota I S R) (p : MountPath I S) (id : I) :
+    (p,id) ∈ parts.matchingMounts test q ↔ p ∈ q.paths ∧
+      ∃ a, parts.resolve p.root p.path = some a ∧ a.id = id ∧
+        ∀ rule ∈ q.rules, test rule a := by
+  simp only [matchingMounts,List.mem_filterMap,List.mem_eraseDups,Option.bind_eq_bind,Option.bind_eq_some_iff]
+  constructor
+  · rintro ⟨path,mem,a,res,h⟩
+    split at h
+    · rename_i pass
+      obtain ⟨rfl,rfl⟩ := Prod.mk.inj (Option.some.inj h)
+      exact ⟨mem,a,res,rfl,List.all_eq_true.mp pass⟩
+    · contradiction
+  · rintro ⟨mem,a,res,rfl,pass⟩
+    exact ⟨p,mem,a,res,by rw [ite_eq_left (List.all_eq_true.mpr pass)]⟩
+
+private def countMounts (unit : MountUnit) (hits : List (MountPath I S × I)) :=
+  match unit with
+  | .path => hits.length
+  | .asset => (hits.map Prod.snd).eraseDups.length
+
+def mountCount (q : MountQuota I S R) :=
+  countMounts q.unit (parts.matchingMounts test q)
+
+/-- Counts are inclusive. Report every failed quota with its zero-based index
+and matching paths. Structural issues take precedence over counting. -/
+def auditQuotas (quotas : List (MountQuota I S R)) : List (MountQuotaIssue I S) :=
+  match parts.issues with
+  | [] => quotas.zipIdx.filterMap fun (q,i) =>
+    let hits := parts.matchingMounts test q
+    let n := countMounts q.unit hits
+    if q.count.contains n then none else some (.count i n hits)
+  | errors => errors.map .invalid
+
+theorem auditQuotas_iff (quotas : List (MountQuota I S R)) :
+    parts.auditQuotas test quotas = [] ↔ parts.issues = [] ∧
+      ∀ q ∈ quotas, q.count.contains (parts.mountCount test q) := by
+  unfold auditQuotas
+  cases parts.issues with
+  | cons => simp
+  | nil =>
+    rw [List.filterMap_eq_nil_iff]
+    conv => rhs; arg 2; rw [← List.zipIdx_map_fst 0 quotas]
+    simp [-List.zipIdx_map_fst,mountCount]
+
+theorem mountCount_pos (q : MountQuota I S R) :
+    0 < parts.mountCount test q ↔ ∃ p ∈ q.paths, ∃ a,
+      parts.resolve p.root p.path = some a ∧ ∀ rule ∈ q.rules, test rule a := by
+  have pos : 0 < parts.mountCount test q ↔ ∃ hit, hit ∈ parts.matchingMounts test q := by
+    unfold mountCount countMounts
+    have nonempty {X : Type} (xs : List X) : 0 < xs.length ↔ ∃ x, x ∈ xs :=
+      List.length_pos_iff.trans ⟨List.exists_mem_of_ne_nil _,fun ⟨_,h⟩ => List.ne_nil_of_mem h⟩
+    cases q.unit <;> simp only [nonempty,List.mem_eraseDups]
+    simp [List.mem_map]
+    exact exists_comm
+  rw [pos]
+  constructor
+  · rintro ⟨⟨p,id⟩,hit⟩
+    obtain ⟨mem,a,res,_,pass⟩ := (parts.mem_matchingMounts test q p id).mp hit
+    exact ⟨p,mem,a,res,pass⟩
+  · rintro ⟨p,mem,a,res,pass⟩
+    exact ⟨(p,a.id),(parts.mem_matchingMounts test q p a.id).mpr ⟨mem,a,res,rfl,pass⟩⟩
+
+end Assembly
+
+structure MountQuotaReport (I S R : Type) where
+  actual : Nat
+  shortage : Nat
+  excess : Nat
+  hits : List (MountPath I S × I)
+  misses : List (MountIssue I S R)
+  deriving Repr, DecidableEq
+
+namespace Assembly
+variable {I S D R : Type} [DecidableEq I] [DecidableEq S] (parts : Assembly I S D)
+    (test : R → Asset I D → Bool)
+
+private def inspectCandidate (rules : List R) (p : MountPath I S) :
+    Option (MountPath I S × I) × List (MountIssue I S R) :=
+  match parts.locate p.root p.path with
+  | .error e => (none,[.atPath p.root p.path e])
+  | .ok part =>
+    let failed := rules.filter fun r => !test r part.asset
+    (if failed.isEmpty then some (p,part.asset.id) else none,
+      failed.map fun r => .atPath p.root p.path (.rejected part.asset.id r))
+
+/-- Inspect each distinct candidate once. Misses explain why a candidate
+did not count, even when enough other candidates meet the quota. -/
+def explainQuota (q : MountQuota I S R) :
+    Except (List (AssetIssue I S)) (MountQuotaReport I S R) :=
+  match parts.issues with
+  | [] =>
+    let rows := q.paths.eraseDups.map (parts.inspectCandidate test q.rules)
+    let hits := rows.filterMap Prod.fst
+    let n := countMounts q.unit hits
+    .ok ⟨n,q.count.first-n,n-q.count.last,hits,rows.flatMap Prod.snd⟩
+  | errors => .error errors
+
+private theorem candidate_hit (rules : List R) (p : MountPath I S) :
+    (parts.inspectCandidate test rules p).1 = (do
+      let a ← parts.resolve p.root p.path
+      if rules.all (fun rule => test rule a) then some (p,a.id) else none) := by
+  have eq : parts.resolve p.root p.path =
+      (parts.locate (R := R) p.root p.path).toOption.map Part.asset := by
+    rw [locate_eq]
+    unfold resolve
+    cases p.path.foldlM parts.child p.root with
+    | none => rfl
+    | some id => simp; cases parts.findPart id <;> rfl
+  rw [eq,inspectCandidate]
+  cases parts.locate (R := R) p.root p.path <;>
+    simp [Except.toOption,List.filter_eq_nil_iff]
+
+private theorem candidate_miss (rules : List R) (p : MountPath I S) :
+    (parts.inspectCandidate test rules p).2 =
+      (parts.checkMount test ⟨p.root,p.path,rules,none⟩).map (.atPath p.root p.path ·) := by
+  unfold inspectCandidate checkMount
+  cases parts.locate (R := R) p.root p.path <;> simp [Function.comp_def]
+
+theorem explainQuota_error_iff (q : MountQuota I S R) (errors : List (AssetIssue I S)) :
+    parts.explainQuota test q = .error errors ↔ parts.issues = errors ∧ errors ≠ [] := by
+  unfold explainQuota
+  cases parts.issues <;> simp <;> grind
+
+theorem explainQuota_spec {q : MountQuota I S R} {report : MountQuotaReport I S R}
+    (hit : parts.explainQuota test q = .ok report) :
+    parts.issues = [] ∧ report.hits = parts.matchingMounts test q ∧
+    report.actual = parts.mountCount test q ∧
+    report.shortage = q.count.first - report.actual ∧
+    report.excess = report.actual - q.count.last ∧
+    report.misses = parts.audit test
+      (q.paths.eraseDups.map fun p => ⟨p.root,p.path,q.rules,none⟩) := by
+  unfold explainQuota at hit
+  cases valid : parts.issues with
+  | cons => simp [valid] at hit
+  | nil =>
+    simp only [valid] at hit
+    cases hit
+    simp [matchingMounts,mountCount,audit,valid,List.filterMap_map,List.flatMap_map,
+      Function.comp_def,candidate_hit,candidate_miss]
+
+theorem explainQuota_ok_iff {q : MountQuota I S R} {report : MountQuotaReport I S R}
+    (hit : parts.explainQuota test q = .ok report) :
+    report.shortage = 0 ∧ report.excess = 0 ↔ parts.auditQuotas test [q] = [] := by
+  obtain ⟨valid,_,actual,shortage,excess,_⟩ := parts.explainQuota_spec test hit
+  simp [auditQuotas_iff,valid,shortage,excess,actual,Interval.contains]
+  omega
+
+end Assembly
+
 structure MountPair (I S R : Type) where
   left : MountPath I S
   right : MountPath I S

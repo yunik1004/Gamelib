@@ -1,0 +1,439 @@
+# Localization and captions
+
+[Module guide](Modules.md) · [Verification guide](Verification.md) · [Modeling guide](Modeling.md) · [Interacting systems](Systems.md)
+
+Run each example in its own file with `lake env lean Check.lean`.
+
+[Translations and layout](#translations-and-layout) · [Caption timing and space](#caption-timing-and-space)
+
+## Translations and layout
+
+### Check translations and display budgets
+
+Declare each message key and the slots it needs. The translation can reorder those slots. In this score display, the second translation puts the score before the name.
+
+```lean
+import Gamelib.Presentation.Localization
+open Gamelib
+
+inductive Field where
+  | player | score
+  deriving DecidableEq
+
+def scores : Localization String Nat Field where
+  locales := ["en","fr"]
+  keys := [1]
+  parameters := fun _ => [.player,.score]
+  entries := [
+    (("en",1),[.slot .player,.literal ": ",.slot .score]),
+    (("fr",1),[.slot .score,.literal " / ",.slot .player])]
+
+def values : Field → Option String
+  | .player => some "Lee"
+  | .score => some "42"
+
+#guard scores.issues == []
+#guard (scores.prepare.render "en" 1 values String.length 7).toOption == some "Lee: 42"
+#guard scores.audit (fun _ _ => [values]) (fun _ _ => String.length) (fun _ _ => 7) ==
+  [.sample "fr" 1 0 (.overflow 8 7)]
+```
+
+`Localization.issues` checks that both declaration lists are nonempty and contain no duplicates. Each declared pair needs one translation, and every translation needs a declared pair. `lookup_iff` requires a permutation of the slot list, so repeating a slot changes the required count. Use separate keys for plural forms or other variants that need different slots.
+
+Keep `scores.prepare` for repeated lookups. `Localizer.render` reports the first unbound slot, rejects strings empty after trimming ASCII whitespace and measures the substituted text. Supply the metric for the target display. `String.length` counts Unicode code points and `String.utf8ByteSize` counts bytes. Neither measures the width of rendered glyphs.
+
+`Localization.audit` reports table errors first. Once the table passes, it requires at least one set of values for each locale and key. Indices start at zero within each pair. `audit_iff` and `render_iff` describe exactly what the supplied samples establish.
+
+For a bound on every possible substitution, give each slot a maximum length. Here the score display fits in 14 code points whenever the name uses at most eight and the score at most four.
+
+```lean
+import Gamelib.Presentation.Localization
+open Gamelib
+
+def line : List (TextPart Bool) := [.slot false,.literal ": ",.slot true]
+def cap (isScore : Bool) := if isScore then 4 else 8
+
+example (value : Bool → String) (h : ∀ k, (value k).length ≤ cap k) :
+    (TextPart.format line value).length ≤ 14 := by
+  exact Nat.le_trans (TextPart.format_length_le line value cap (fun k _ => h k)) (by decide)
+```
+
+`TextPart.extent` charges each slot occurrence. Use `format_bytes_le` for byte budgets. For a custom metric, `format_le` requires proof that the empty string measures zero and joining two strings costs at most the sum of their measurements.
+
+### Fit translated dialogue into a text box
+
+Use `Localizer.substitute` to validate the translation and fill its slots before choosing line breaks. Give `LineWrap.fit` an ordered list of tokens, a test for one complete line and a maximum line count. Each token stays intact.
+
+This example uses single spaces between words and counts code points. The substituted name fits on the first line. A longer name may need its own line.
+
+```lean
+import Gamelib.Presentation.Localization
+import Gamelib.Presentation.Wrapping
+open Gamelib
+
+def prompts : Localization String Nat Unit where
+  locales := ["en"]
+  keys := [0]
+  parameters := fun _ => [()]
+  entries := [(("en", 0), [.literal "Welcome ", .slot (), .literal " to camp"])]
+
+def fits (words : List String) := decide ((String.intercalate " " words).length ≤ 12)
+
+#guard match prompts.prepare.substitute "en" 0 (fun _ => some "Mira") with
+  | .error _ => false
+  | .ok text =>
+    (LineWrap.fit fits (text.splitOn " ") 2).toOption ==
+      some [["Welcome", "Mira"], ["to", "camp"]]
+
+#guard match LineWrap.fit fits ["Welcome", "Alexandra", "to", "camp"] 2 with
+  | .error (.overflow 3 2) => true
+  | _ => false
+```
+
+Choose token boundaries for the language and content. For example, keep an icon together with its caption or reject a candidate line that starts with closing punctuation. Supply a font measurement function if the box uses pixel widths. The library does not infer word boundaries or glyph widths.
+
+`LineWrap.wrap` minimizes the line count and prefers longer first lines on ties. It considers every possible contiguous line, including cases where a short line fails but a longer one passes. It tests at most one candidate per contiguous interval. The cost of measuring each candidate depends on the supplied test. Use separate calls for paragraphs with mandatory breaks.
+
+`wrap_sound` proves that every line passes, concatenation restores the input tokens and no valid layout uses fewer lines. `wrap_none_iff` explains `.noLayout` when no partition works. `.overflow needed limit` reports the minimum required count when a layout exists but the box is too short. `fit_iff` proves that fitting succeeds exactly when a valid layout meets the limit. Empty input needs zero lines.
+
+### Size one dialogue box for several translations
+
+Use `LineWrap.Box.minimumWidth` when the line count is fixed and the width is still open. Use `LineWrap.sharedWidth` to size a box for several samples. Each sample can use its own line limit, break rules and measurement function.
+
+In this example, the English label needs four code points per line. The French label needs nine because the second line contains both “la” and “partie”.
+
+```lean
+import Gamelib.Presentation.Wrapping
+open Gamelib.LineWrap
+
+def label (locale : String) : Box String where
+  tokens := if locale == "fr" then ["Charger", "la", "partie"] else ["Load", "game"]
+  limit := 2
+  measure := fun words => (String.intercalate " " words).length
+
+#guard (label "en").minimumWidth.toOption == some 4
+#guard sharedWidth label ["en", "fr"] == .sized "fr" 9
+#guard ((label "fr").layout 9).toOption == some [["Charger"], ["la", "partie"]]
+#guard ((label "fr").layout 8).toOption == none
+```
+
+`Box.allowed` defaults to accepting any line. Use it to restrict breaks independently of width. For example, reject a line beginning with closing punctuation. `Box.measure` receives the complete candidate line, so it can account for kerning or spacing. The search first finds a layout without a width limit. Its widest line supplies an upper bound for binary search. The measured width of a longer string can be smaller than that of a shorter one.
+
+- `.sized sample width` names the first sample requiring that width. `sharedWidth_iff` proves that all supplied samples fit exactly at widths greater than or equal to the result.
+- `.blocked sample issue` identifies the first sample that cannot fit at any width. Check its break rules for `.noLayout` or its line limit for `.overflow`.
+- `.empty` means there were no samples. A sample with no tokens needs zero lines and zero width.
+
+For variable text, include the substitutions you want to cover in the sample IDs. The bound applies only to those samples and their supplied metrics.
+
+### Find ambiguous controls after translation
+
+A translation table can pass its own checks while two controls acquire the same name after substitution. Use `LabelPlan.audit` on the controls a player needs to distinguish together. Use `findFailure` to search a panel's visible, enabled widgets in focus order.
+
+Here two save slots have distinct names until the second slot displays the first slot's number. Only the French labels collide.
+
+```lean
+import Gamelib.Interaction.Labels
+import Gamelib.Presentation.Localization
+open Gamelib
+
+def messages : Localization String Nat Unit where
+  locales := ["en", "fr"]
+  keys := [0, 1]
+  parameters := fun _ => [()]
+  entries := [
+    (("en", 0), [.literal "Open ", .slot ()]),
+    (("en", 1), [.literal "Resume ", .slot ()]),
+    (("fr", 0), [.literal "Charger ", .slot ()]),
+    (("fr", 1), [.literal "Charger ", .slot ()])]
+
+def labels : LabelPlan Bool Nat String (TextError Unit) :=
+  let table := messages.prepare
+  { locales := messages.locales
+    render := fun copied locale widget =>
+      let number := if copied || widget == 0 then "1" else "2"
+      table.render locale widget (fun _ => some number) String.length 9 }
+
+def panel : Panel Nat Bool Unit Unit where
+  viewport := ⟨0, 0, 200, 40⟩
+  widgets := [
+    { id := 0, frame := ⟨0, 0, 90, 40⟩, handle := fun _ _ => some () },
+    { id := 1, frame := ⟨100, 0, 90, 40⟩, handle := fun _ _ => some () }]
+
+def game : Gamelib.System Bool Bool Unit :=
+  ⟨false, fun _ copy => some ⟨copy, []⟩⟩
+
+#guard messages.issues == []
+#guard labels.audit false (panel.focusOrder false) == []
+#guard labels.findFailure panel game [false, true] 1 == .found [true]
+#guard labels.audit true (panel.focusOrder true) ==
+  [.collision "fr" 0 1 "Charger 1"]
+```
+
+The default comparison trims ASCII whitespace and preserves case. Supply `normalize` for locale-specific comparisons. A blank normalized name gives `.blank`. A rendering failure gives `.invalid` with the original error. An empty locale list gives `.noLocales`. Repeated IDs count as separate occurrences. `collision_iff` proves that both controls in each reported pair have the same nonblank normalized name.
+
+`passes` stops at the first error. `audit_iff` and `passes_iff` prove that both checks accept the same screens. `findFailure_sound` gives a shortest failing path over the supplied actions. A cutoff excludes failures only through the input limit. With complete action coverage, `valid_reachable` extends an unreachable result to every reachable screen.
+
+The comparison uses the supplied strings and metric. It cannot detect similar pronunciation or visual overlap. For controls in separate groups where repeated names are intentional, call `audit` once per group.
+
+## Caption timing and space
+
+### Check captions against audible playback
+
+A bell interrupts a line at tick 4. The first subtitle disappears at tick 3, leaving one tick of speech uncovered. The bell subtitle stays up one tick after the sound ends.
+
+```lean
+import Gamelib.Presentation.Captions
+open Gamelib
+
+def clips : List (Booking Unit Nat) :=
+  [⟨(),1,⟨0,8,by decide⟩⟩, ⟨(),2,⟨4,6,by decide⟩⟩]
+def pool : VoicePool Nat := ⟨1,id⟩
+def rows : List (Caption String) :=
+  [⟨0,"Wait here.",⟨0,3,by decide⟩⟩, ⟨1,"[bell]",⟨4,7,by decide⟩⟩]
+
+def report := Caption.audit rows pool () clips (fun _ => true) 0 0
+#guard report.gaps == [(0,3)]
+#guard report.outside.map (·.booking) == [1]
+
+def fixedRows := (⟨0,"Please.",⟨3,4,by decide⟩⟩ : Caption String) :: rows
+#guard (Caption.audit fixedRows pool () clips (fun _ => true) 0 1).ok
+```
+
+Pass rows for one bus. Each row refers to a zero-based index in the original booking list, including bookings on other buses. The predicate selects occurrences that need coverage. The last two arguments allow early display and extra time after playback, in ticks. Even an optional caption must fit those limits. A row for a rejected request, another bus or an unknown index always appears in `outside`.
+
+The compiled audit groups both captions and playback durations by booking index. `groupByKey_lookup` proves that each lookup returns the same rows as filtering the input, including duplicates. Gaps follow booking order. Outside rows follow caption order.
+
+`Window.coveredUntil` sorts the windows and scans for the first uncovered tick from a given start. Adjacent and overlapping rows can jointly cover a line. `Caption.gap_spec` proves that each reported gap is the first missing tick for that occurrence. `Caption.audit_iff` relates success to the voices in `playingAt` at every tick. Content can hold text or a localization key. The check covers timing only.
+
+### Align captions with a gain threshold
+
+A line starts at tick 1, reaches half gain at tick 3 and loses its voice to a bell at tick 6. The caption covers ticks 3, 4 and 5. Checking the entire playback would also require captions for ticks 1 and 2.
+
+```lean
+import Gamelib.Presentation.CaptionGain
+open Gamelib
+
+def clips : List (Booking Unit Nat) :=
+  [⟨(),1,⟨1,9,by decide⟩⟩,⟨(),2,⟨6,8,by decide⟩⟩]
+def pool : VoicePool Nat := ⟨1,id⟩
+def fade (v : VoicePool.Voice Nat) : Fade := if v.task == 1 then ⟨4,4⟩ else {}
+def spoken (v : VoicePool.Voice Nat) := v.task == 1
+def rows : List (Caption String) := [⟨0,"This way.",⟨3,6,by decide⟩⟩]
+
+#guard (Caption.audit rows pool () clips spoken 0 0).gaps == [(0,1)]
+#guard (Caption.auditGain rows pool () clips fade (fun _ => 1/2) spoken 0 0).ok
+#guard (Caption.auditGain rows pool () clips fade (fun _ => 2) spoken 0 0).outside.length == 1
+
+def need (n : Nat) (v : VoicePool.Voice Nat) := if spoken v then n else 0
+def report := Caption.auditPlayback rows pool () clips fade (fun _ => 1/2) spoken 0 0 (need 4)
+
+#guard report.timing.ok
+#guard report.shortfalls == [⟨0,5,3,4,5⟩]
+#guard !report.ok
+
+def size (n : Nat) (cs : List (Caption String)) :=
+  Caption.minimumVoices cs () clips fade (fun _ => 1/2) spoken 0 0 (need n) id
+
+#guard size 3 rows == some 1
+#guard size 4 rows == none
+#guard size 4 [⟨0,"This way.",⟨3,8,by decide⟩⟩] == some 2
+```
+
+`Caption.auditGain` applies lead and linger allowances to the interval where a playing voice reaches the supplied gain. An occurrence that never reaches the threshold needs no coverage. Any row for that occurrence appears in `outside`, regardless of tolerance. Use [minimum playback at a gain threshold](Audio.md#require-playback-above-a-gain-threshold) to require the line itself to play.
+
+`auditGain_iff` characterizes a passing report and `gainGap_spec` identifies the first missing qualifying tick. `auditGain_zero` proves that a zero threshold gives the same report as `audit`. Changing only the text preserves timing diagnostics by `auditGain_map`. Gain is a scheduled coefficient, so choose the threshold for your design and check intelligibility separately.
+
+### Require both playback and captions
+
+In the example above, the line plays for five ticks before the bell interrupts it. Three ticks reach half gain, one short of the four required. The caption covers all three, so timing passes while playback fails. With two voices the line reaches half gain for five ticks. Now the caption ends two ticks early. Extending it to tick 8 makes two voices sufficient.
+
+`Caption.auditPlayback` checks both requirements on one trace. The `timing` field gives the usual caption report. Each entry in `shortfalls` lists the booking index, total ticks played, qualifying ticks, requested ticks and maximum qualifying ticks with uninterrupted playback. When the request exceeds that maximum, adding voices cannot fix it. The function selecting occurrences for captions and the function specifying playback minimums are independent. Use a zero minimum to allow rejection.
+
+`auditPlayback_iff` proves that a passing report satisfies both the playback minimums and the caption audit. `minimumVoices` tests pool sizes from zero through peak demand for a fixed priority policy. `minimumVoices_spec` proves that it returns the smallest passing size or `none` if every size fails. A larger pool can expose new caption gaps, so the first passing size makes no guarantee about later sizes. For custom checks on playback durations, use `VoicePool.leastForDurations`.
+
+### Generate caption times from playback
+
+The line below reaches half gain at tick 3. A bell interrupts it at tick 6, leaving three qualifying ticks. The text needs seven ticks to read. Allowing two extra ticks on each side gives the display interval from tick 1 through tick 7. With only one extra tick on each side, the reader loses two ticks.
+
+```lean
+import Gamelib.Presentation.CaptionTiming
+open Gamelib
+
+def clips : List (Booking Unit String) :=
+  [⟨(),"line",⟨1,9,by decide⟩⟩, ⟨(),"bell",⟨6,8,by decide⟩⟩]
+def priority (task : String) := if task == "bell" then 1 else 0
+def text (v : VoicePool.Voice String) : Option String :=
+  if v.task == "line" then some "Go now!" else none
+def rows (margin : Nat) :=
+  Caption.timeRows ⟨1,priority⟩ () clips text String.length
+    (fun _ => ⟨4,4⟩) (fun _ => 1/2) margin margin
+
+#guard (rows 2).map (fun r => (r.booking,r.slot.start,r.slot.stop)) == [(0,1,8)]
+#guard (Caption.readingShortfalls String.length (rows 2)).isEmpty
+#guard (Caption.readingShortfalls String.length (rows 1)).map Prod.snd == [2]
+```
+
+`timeRows` takes a function that supplies optional content per occurrence and a reading time function in ticks. The example assigns one tick per Unicode code point. Supply your own metric for each language. A missing text choice or zero qualifying ticks produces no row. Check required playback separately with `auditPlayback`.
+
+`readingWindow` extends the end first, then moves the start earlier without crossing tick zero. `readingWindow_best` proves that this minimizes the reading deficit, then the total display time, then the advance before playback. `readingShortfalls` pairs each short row with its exact deficit.
+
+`timeRows_audit` proves that the generated rows pass `auditGain` with the same margins, thresholds and content selection. Each row gets its own timing decision. Extending one row can crowd the next, so check the combined panel with `Panel.check` using the same reading metric.
+
+### Adjust caption times to fit a shared panel
+
+The first caption must cover ticks 3 through 5 and needs seven ticks of reading time. Adding three ticks at the end would overlap the next caption at tick 8. On a single-line panel, the solver starts the first caption at tick 1 and ends it at tick 8.
+
+```lean
+import Gamelib.Presentation.CaptionSchedule
+open Gamelib
+
+def panel : Caption.Panel String Char where
+  limit := 1
+  tokens := String.toList
+  measure := List.length
+  ticks := String.length
+
+def speech : List (Caption String) :=
+  [⟨0,"Go now!",⟨3,6,by decide⟩⟩,⟨1,"OK",⟨8,12,by decide⟩⟩]
+
+#guard (panel.retime 2 3 7 speech).any fun rows =>
+  rows.map (fun r => (r.slot.start,r.slot.stop)) == [(1,8),(8,12)] && panel.check rows 7
+#guard (panel.retime 1 3 7 speech).isNone
+#guard ({panel with limit := 2}.retime 1 3 7 speech).isSome
+```
+
+Pass the maximum lead, maximum linger, panel width and mandatory intervals to `Panel.retime`. For intervals from playback, call `Caption.timeRows` with zero lead and linger first. This applies the allowances once. `Panel.Retimed.auditGain` proves that a zero-margin timing audit still passes after adjustment with the supplied margins.
+
+Each output keeps the booking, content and input order. The search tries the latest possible starts first and drops a partial selection when the panel cannot fit it. It tests only the shortest windows that meet each reading time and cover the mandatory interval. Every longer valid window contains such a window. The number of combinations can still grow exponentially with the number of captions.
+
+`Panel.retime_spec` proves that a result satisfies the timing and panel requirements. A result of `none` rules out every permitted timing and line break combination at that width. Splitting a caption, changing its text or moving its mandatory interval falls outside this search.
+
+### Size a panel for overlapping captions
+
+Two speakers share three lines. With room for two characters per line, each speaker needs two lines. A width of three lets the second speaker fit on one line during the overlap.
+
+```lean
+import Gamelib.Presentation.CaptionPanel
+open Gamelib
+
+def panel : Caption.Panel String Char where
+  limit := 3
+  tokens := String.toList
+  measure := List.length
+  ticks text := (text.length + 1) / 2
+
+def captions : List (Caption String) :=
+  [⟨0,"Wait",⟨0,5,by decide⟩⟩, ⟨1,"Go!",⟨3,6,by decide⟩⟩]
+
+#guard (panel.crowded captions 2).map (fun (w,_) => (w.start,w.stop)) == [(3,5)]
+#guard panel.minimumWidth captions 10 == some 3
+#guard panel.check captions 3
+#guard (panel.tooBrief captions).isEmpty
+```
+
+This example assumes a fixed-width font, a break after any character and two characters per tick. Supply your own tokens, legal lines (`allowed`), whole-line width metric (`measure`) and minimum display duration (`ticks`). The duration defaults to zero. It applies to each caption independently, so simultaneous speakers share screen space but have separate reading time checks.
+
+Use `tooBrief` for short display times and `unwrappable` for rows without a legal layout at a given width. `crowded` lists half-open intervals with all active rows and their line breaks. A row without a layout contributes zero lines to that report and fails `check`. An empty token list takes zero lines.
+
+`check_iff` proves that a passing check is equivalent to the existence of legal line breaks that meet the line budget at every tick and satisfy the duration checks. `minimumWidth_spec` proves the least passing width or rules out every width through the supplied screen limit. Run `Caption.audit` separately to check the same rows against audio playback.
+
+### Share a caption panel across locales
+
+Use the same booking indices and times for each language. Supply a value function that can vary by locale and occurrence. Here the two captions overlap, so each gets one of the two available lines during the overlap.
+
+```lean
+import Gamelib.Presentation.CaptionLocale
+import Gamelib.Presentation.CaptionSchedule
+open Gamelib
+
+def messages : Localization String Nat Unit where
+  locales := ["en","fr"]
+  keys := [0,1]
+  parameters k := if k == 0 then [()] else []
+  entries := [
+    (("en",0),[.slot ()]), (("en",1),[.literal "Go"]),
+    (("fr",0),[.slot ()]), (("fr",1),[.literal "Allez"])]
+
+def cues : List (Caption Nat) :=
+  [⟨0,0,⟨0,3,by decide⟩⟩,⟨1,1,⟨2,5,by decide⟩⟩]
+
+def track := fun locale =>
+  Caption.translate messages.prepare (fun _ _ _ => some "Ada") locale cues
+
+def panel (_ : String) : Caption.Panel String Char where
+  limit := 2
+  tokens := String.toList
+  measure := List.length
+
+#guard match Caption.Panel.sharedWidth panel track messages.locales 8 with
+  | .sized 5 => true
+  | _ => false
+
+#guard match Caption.Panel.sharedWidth panel track messages.locales 4 with
+  | .blocked [("fr",.ok rows)] => !(panel "fr" |>.crowded rows 4).isEmpty
+  | _ => false
+
+def timed (locale : String) := {panel locale with ticks := String.length}
+
+#guard match Caption.Panel.sharedRetime 0 2 timed track messages.locales 8 with
+  | .sized 5 [("en",en),("fr",fr)] =>
+    en.map (·.slot.stop) == [3,5] && fr.map (·.slot.stop) == [3,7]
+  | _ => false
+
+#guard match Caption.Panel.sharedRetime 0 1 timed track messages.locales 8 with
+  | .blocked [("fr",.ok _)] => true
+  | _ => false
+```
+
+`Caption.translate` returns the first failed row and its `TextError` for each locale. On success it preserves booking indices, windows and row order. Use `Localization.issues` to check the entire catalog, including keys absent from the scene.
+
+With the same audio schedule, pool and tolerances, run `Caption.audit` once on the source keys. `Caption.translate_audit_ok` proves that every successful translation gives the same timing verdict. Check layout and reading time for each locale. If dubbing changes playback, audit the new schedule separately.
+
+`sharedWidth` prepares each requested track once and searches through the inclusive width limit. Use the same width unit across locales. Each panel can supply its own font metric, break rules, line limit and minimum reading time. The result is `.empty` for no locales. A `.blocked` list retains input order and duplicates. Each entry holds either a translation error or the translated rows for further checks with `tooBrief`, `unwrappable` and `crowded`.
+
+`sharedWidth_spec` proves that the failure list identifies exactly the locales that cannot pass within the limit. A `.sized` result gives the least width that fits all supplied tracks. This guarantee covers the substitution values you supplied.
+
+### Adjust timing independently for each locale
+
+In the example above, the second caption has three mandatory ticks. At one tick per code point, “Go” fits and “Allez” needs two more ticks. With two ticks of linger, `sharedRetime` returns a common width of five. The English caption ends at tick 5 and the French one ends at tick 7. Allowing only one extra tick blocks French at every width.
+
+Pass the lead and linger limits, locale-specific panels, track function, locales and inclusive screen width. A `.sized` result includes the adjusted tracks in locale order. A `.blocked` entry with `.error` preserves the input error. An entry with `.ok` contains the original rows that could not fit with the permitted timing changes. Repeated locales remain in the output. No locales gives `.empty`.
+
+`sharedRetime_spec` proves that the width is minimal and each adjusted track satisfies its panel and timing constraints. For one track, use `minimumRetimedWidth` to find the width and `retime` to obtain the rows. Both width searches rely on the fact that any legal timing and wrapping at a given width still fits a wider panel.
+
+### Synchronize caption times across languages
+
+Two cues have a one-tick gap. The first language needs that tick to finish reading the first cue. The second language needs it to start reading the second cue. Each language fits one line independently. A shared timeline must show both captions during the gap.
+
+```lean
+import Gamelib.Presentation.CaptionSchedule
+open Gamelib
+
+inductive KeyId where
+  | first | last
+
+def cues : List (Caption KeyId) :=
+  [⟨0,.first,⟨0,1,by decide⟩⟩,⟨1,.last,⟨2,3,by decide⟩⟩]
+
+def panels (lines : Nat) :=
+  let p : Caption.Panel String Char :=
+    { limit := lines, tokens := String.toList, measure := List.length, ticks := String.length }
+  let en : KeyId → String | .first => "Go" | .last => "End"
+  let es : KeyId → String | .first => "Ve" | .last => "Fin"
+  let english := {p with ticks := fun s => if s == "Go" then 2 else 1}
+  let spanish := {p with ticks := fun s => if s == "Ve" then 1 else 3}
+  [english.onContent en, spanish.onContent es]
+
+#guard (panels 1).all fun p => (p.retime 1 1 3 cues).isSome
+#guard (Caption.Panel.retimeTogether 1 1 (panels 1) 3 cues).isNone
+#guard (Caption.Panel.minimumTogether 1 1 (panels 2) cues 8).any fun (width,rows) =>
+  width == 3 && rows.map (fun r => (r.slot.start,r.slot.stop)) == [(0,2),(1,4)]
+```
+
+The example assigns reading times per phrase. Use one cue list and a panel per language. `onContent` applies the panel's reading and wrapping rules through a total lookup function. Resolve missing translations before this step. Give repeated keys distinct occurrence data if the wording changes between uses. `check_onContent` proves that checking keys this way gives the same result as checking the rendered text.
+
+Pass the lead and linger limits, panels, width and cues to `retimeTogether`. To find the least width, pass the cues and then the inclusive screen limit to `minimumTogether`. Each panel may use different line breaks. The output keeps the original cue keys and gives them a single set of timestamps. With no panels there are no display constraints, so the minimum is zero and the original times remain valid.
+
+`minimumTogether_spec` proves that the returned width is minimal and the schedule works on every panel. A result of `none` rules out a shared schedule within the supplied limits. Use `sharedRetime` when the timestamps may vary by language.
+
+See [voice stealing](Audio.md#simulate-voice-stealing-on-an-audio-bus) to inspect rejected and interrupted sounds.

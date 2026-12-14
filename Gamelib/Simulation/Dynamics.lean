@@ -29,6 +29,46 @@ def runFrom (s : S) : List A → Option (Change S E)
     let tail ← runFrom next.state rest
     return ⟨tail.state, next.signals ++ tail.signals⟩
 
+/-- Process signals in emission order without retaining the full recording.
+A rejected input discards the result, including the accumulated value. -/
+def foldSignals {V : Type} (update : V → E → V) (s : S) (value : V) :
+    List A → Option (S × V)
+  | [] => some (s,value)
+  | a :: rest =>
+    match m.step s a with
+    | none => none
+    | some c => foldSignals update c.state (c.signals.foldl update value) rest
+
+theorem foldSignals_eq {V : Type} (update : V → E → V) (s : S) (value : V) (path : List A) :
+    m.foldSignals update s value path =
+      (m.runFrom s path).map (fun c => (c.state,c.signals.foldl update value)) := by
+  induction path generalizing s value with
+  | nil => rfl
+  | cons a rest ih =>
+    cases step : m.step s a with
+    | none => simp [runFrom,foldSignals,step]
+    | some c =>
+      cases tail : m.runFrom c.state rest <;>
+        simp [runFrom,foldSignals,step,ih,tail,List.foldl_append]
+
+/-- Resume a successful chunk with its final state and accumulated value. -/
+theorem foldSignals_append {V : Type} (update : V → E → V) (s : S) (value : V)
+    (xs ys : List A) :
+    m.foldSignals update s value (xs ++ ys) =
+      (m.foldSignals update s value xs).bind fun (t,v) => m.foldSignals update t v ys := by
+  induction xs generalizing s value with
+  | nil => rfl
+  | cons a rest ih =>
+    cases step : m.step s a <;> simp [foldSignals,step,ih]
+
+private def replayFrom (s : S) (path : List A) : Option (Change S E) :=
+  (m.foldSignals (fun rev e => e :: rev) s [] path).map fun (t,rev) => ⟨t,rev.reverse⟩
+
+@[csimp] private theorem runFrom_fast : @runFrom = @replayFrom := by
+  funext S A E game s path
+  rw [replayFrom,foldSignals_eq]
+  cases game.runFrom s path <;> simp
+
 def replay := m.runFrom m.initial
 
 theorem runFrom_initial (base s : S) (xs : List A) :
@@ -58,7 +98,7 @@ theorem run_append (s : S) (xs ys : List A) :
       | some d =>
         cases hu : m.runFrom d.state ys <;> simp [hu,List.append_assoc]
 
-/-- Replay without retaining signals or a stack frame per input. -/
+/-- Keep only the final state. Discard each step’s signals immediately. -/
 def endpoint (s : S) : List A → Option S
   | [] => some s
   | a::rest => match m.step s a with

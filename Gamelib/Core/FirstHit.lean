@@ -1,0 +1,497 @@
+import Gamelib.Core.Tickets
+import Gamelib.Core.Probability
+
+namespace Gamelib.FirstHit
+
+variable {A : Type} (hit : A → Bool)
+
+private def weight (event : A → Bool) (xs : List (A × Nat)) :=
+  (xs.map fun x => if event x.1 then x.2 else 0).sum
+
+private theorem split_weight (xs : List (A × Nat)) :
+    weight hit xs + weight (fun a => !hit a) xs = (xs.map Prod.snd).sum := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih =>
+    simp only [weight,List.map_cons,List.sum_cons] at ih ⊢
+    by_cases h : hit x.1 <;> simp [h] at ih ⊢ <;> omega
+
+private theorem probability_weight (d : Distribution A) :
+    d.probability hit = (weight hit d.entries : Rat) / ((d.entries.map Prod.snd).sum : Rat) :=
+  d.probability_eq_tickets hit
+
+private def total (d : Distribution A) := (d.entries.map Prod.snd).sum
+private def misses (d : Distribution A) := weight (fun a => !hit a) d.entries
+
+-- A success on this attempt can be followed by any unused suffix of tickets.
+private def build (start prior : Nat) : List (Distribution A) → Nat × List (Option Nat × Nat)
+  | [] => (1,[(none,prior)])
+  | d :: ds =>
+    let tail := build (start+1) (prior * misses hit d) ds
+    (total d * tail.1,(some start,prior * weight hit d.entries * tail.1) :: tail.2)
+
+private theorem build_total (start prior : Nat) (ds : List (Distribution A)) :
+    (build hit start prior ds).1 = (ds.map total).prod := by
+  induction ds generalizing start prior with
+  | nil => rfl
+  | cons d ds ih => simp [build,ih]
+
+private theorem total_pos (ds : List (Distribution A)) : 0 < (ds.map total).prod := by
+  induction ds with
+  | nil => simp
+  | cons d ds ih => exact Nat.mul_pos d.positive ih
+
+private theorem build_sum (start prior : Nat) (ds : List (Distribution A)) :
+    ((build hit start prior ds).2.map Prod.snd).sum = prior * (ds.map total).prod := by
+  induction ds generalizing start prior with
+  | nil => simp [build]
+  | cons d ds ih =>
+    simp only [build,build_total,List.map_cons,List.sum_cons,List.prod_cons,ih]
+    rw [← Nat.add_mul,← Nat.mul_add]
+    unfold misses
+    rw [split_weight,Nat.mul_assoc]
+    rfl
+
+/-- First matching attempt, numbered from one. Each table is conditional on
+missing all earlier attempts. None means the schedule ran out without a hit. -/
+def draw (ds : List (Distribution A)) : Distribution (Option Nat) :=
+  ⟨(build hit 1 1 ds).2,by rw [build_sum,Nat.one_mul]; exact total_pos ds⟩
+
+theorem draw_total (ds : List (Distribution A)) :
+    ((draw hit ds).entries.map Prod.snd).sum = (ds.map fun d => (d.entries.map Prod.snd).sum).prod := by
+  simp only [draw,build_sum,Nat.one_mul]
+  rfl
+
+private theorem build_keys (start prior : Nat) (ds : List (Distribution A)) :
+    ((build hit start prior ds).2.map Prod.fst) =
+      (List.range' start ds.length).map some ++ [none] := by
+  induction ds generalizing start prior with
+  | nil => rfl
+  | cons d ds ih => simp [build,ih,List.range']
+
+theorem draw_keys (ds : List (Distribution A)) :
+    ((draw hit ds).entries.map Prod.fst) = (List.range' 1 ds.length).map some ++ [none] :=
+  build_keys hit 1 1 ds
+
+/-- Failure through an inclusive deadline. A deadline past the last attempt
+counts only runs with no success. -/
+def unresolved (deadline : Nat) (out : Option Nat) : Bool := out.all (· > deadline)
+
+private theorem build_tail (start prior deadline : Nat) (ds : List (Distribution A)) :
+    let n := deadline + 1 - start
+    weight (unresolved deadline) (build hit start prior ds).2 =
+      prior * ((ds.take n).map (misses hit)).prod * ((ds.drop n).map total).prod := by
+  induction ds generalizing start prior with
+  | nil => simp [build,weight,unresolved]
+  | cons d ds ih =>
+    have consWeight (x : Option Nat × Nat) xs :
+        weight (unresolved deadline) (x::xs) =
+          (if unresolved deadline x.1 then x.2 else 0) + weight (unresolved deadline) xs := rfl
+    simp only [build,consWeight,build_total,ih]
+    by_cases later : deadline < start
+    · simp only [show deadline+1-start = 0 by omega,
+        show deadline+1-(start+1) = 0 by omega,show unresolved deadline (some start) = true by simp [unresolved,later],
+        ite_true,List.take_zero,List.map_nil,List.prod_nil,Nat.mul_one,List.drop_zero,
+        List.map_cons,List.prod_cons]
+      rw [← Nat.add_mul,← Nat.mul_add]
+      unfold misses
+      rw [split_weight,Nat.mul_assoc]
+      rfl
+    · simp only [show unresolved deadline (some start) = false by simp [unresolved,later],
+        Bool.false_eq_true,ite_false]
+      rw [show deadline+1-start = deadline+1-(start+1)+1 by omega]
+      simp [Nat.mul_assoc]
+
+private theorem ratio_cancel {b c : Nat} (a : Nat) (hb : 0 < b) (hc : 0 < c) :
+    ((a * c : Nat) : Rat) / ((b * c : Nat) : Rat) = (a : Rat) / (b : Rat) := by
+  have nz : (b : Rat) ≠ 0 := by simp [Nat.ne_of_gt hb]
+  have product : (b : Rat) * (c : Rat) ≠ 0 := by
+    rw [← Rat.natCast_mul,Ne,Rat.natCast_eq_zero_iff]
+    exact Nat.ne_of_gt (Nat.mul_pos hb hc)
+  rw [Rat.natCast_mul,Rat.natCast_mul]
+  have eq : ((a : Rat) / b) * ((b : Rat) * c) = (a : Rat) * c := by
+    rw [← Rat.mul_assoc,Rat.div_mul_cancel nz]
+  rw [← eq,Rat.mul_div_cancel product]
+
+/-- Probability of a first hit by the given attempt, using only the requested prefix. -/
+def probabilityBy (ds : List (Distribution A)) (deadline : Nat) : Rat :=
+  let early := ds.take deadline
+  let all := (early.map total).prod
+  let failed := (early.map (misses hit)).prod
+  ((all - failed : Nat) : Rat) / (all : Rat)
+
+theorem probabilityBy_eq (ds : List (Distribution A)) (deadline : Nat) :
+    probabilityBy hit ds deadline =
+      (draw hit ds).probability (fun out => !unresolved deadline out) := by
+  let d := draw hit ds
+  have mass : (d.entries.map Prod.snd).sum =
+      ((ds.take deadline).map total).prod * ((ds.drop deadline).map total).prod := by
+    rw [← List.prod_append,← List.map_append,List.take_append_drop]
+    exact draw_total hit ds
+  have tail : weight (unresolved deadline) d.entries =
+      ((ds.take deadline).map (misses hit)).prod * ((ds.drop deadline).map total).prod := by
+    simpa only [d,draw,Nat.add_sub_cancel,Nat.one_mul] using build_tail hit 1 1 deadline ds
+  have split := split_weight (unresolved deadline) d.entries
+  rw [mass,tail] at split
+  rw [probability_weight]
+  change _ = (weight (fun out => !unresolved deadline out) d.entries : Rat) /
+    ((d.entries.map Prod.snd).sum : Rat)
+  rw [mass,Nat.eq_sub_of_add_eq' split]
+  unfold probabilityBy
+  dsimp only
+  rw [← Nat.sub_mul]
+  exact (ratio_cancel _ (total_pos _) (total_pos _)).symm
+
+/-- First attempt by which every positive-weight run has succeeded. -/
+def guarantee : List (Distribution A) → Option Nat
+  | [] => none
+  | d :: ds => if misses hit d = 0 then some 1 else (guarantee ds).map (· + 1)
+
+private theorem guarantee_zero (ds : List (Distribution A)) (n : Nat) :
+    (guarantee hit ds).any (· ≤ n) ↔ ((ds.take n).map (misses hit)).prod = 0 := by
+  induction ds generalizing n with
+  | nil => simp [guarantee]
+  | cons d ds ih =>
+    cases n with
+    | zero =>
+      cases h : guarantee hit ds <;> by_cases z : misses hit d = 0 <;> simp [guarantee,z,h]
+    | succ n =>
+      by_cases z : misses hit d = 0
+      · simp [guarantee,z]
+      · simp [guarantee,z,Nat.mul_eq_zero]
+        specialize ih n
+        cases h : guarantee hit ds <;> simpa [h] using ih
+
+theorem guarantee_iff (ds : List (Distribution A)) (deadline : Nat) :
+    (guarantee hit ds).any (· ≤ deadline) ↔ probabilityBy hit ds deadline = 1 := by
+  rw [guarantee_zero]
+  have pos := total_pos (ds.take deadline)
+  unfold probabilityBy
+  dsimp only
+  generalize (List.map total (ds.take deadline)).prod = b at *
+  generalize (List.map (misses hit) (ds.take deadline)).prod = a
+  have nz : (b : Rat) ≠ 0 := by simp [Nat.ne_of_gt pos]
+  constructor
+  · rintro rfl
+    rw [Nat.sub_zero,← Rat.mul_div_cancel (a := 1) nz,Rat.one_mul]
+  · intro eq
+    have same := Rat.div_mul_cancel (a := ((b-a : Nat) : Rat)) nz
+    rw [eq,Rat.one_mul,Rat.natCast_inj] at same
+    omega
+
+/-- Expected attempts spent before success or exhaustion, counting all misses. -/
+def expectedAttempts (ds : List (Distribution A)) : Rat :=
+  (draw hit ds).expectation fun out => (out.getD ds.length : Rat)
+
+private theorem weight_mono {p q : A → Bool} (implies : ∀ a, p a → q a) (xs : List (A × Nat)) :
+    weight p xs ≤ weight q xs := by
+  induction xs with
+  | nil => exact Nat.le_refl _
+  | cons x xs ih =>
+    simp only [weight,List.map_cons,List.sum_cons] at ih ⊢
+    apply Nat.add_le_add _ ih
+    by_cases h : p x.1
+    · simp [h,implies _ h]
+    · simp [h]
+
+theorem probabilityBy_mono (ds : List (Distribution A)) {a b : Nat} (le : a ≤ b) :
+    probabilityBy hit ds a ≤ probabilityBy hit ds b := by
+  rw [probabilityBy_eq,probabilityBy_eq,probability_weight,probability_weight]
+  have pos := Rat.natCast_pos.mpr (draw hit ds).positive
+  apply Rat.not_lt.mp
+  rw [Rat.div_lt_iff pos,Rat.div_mul_cancel (Rat.ne_of_gt pos),
+    Rat.natCast_lt_natCast]
+  apply Nat.not_lt.mpr
+  apply weight_mono
+  intro out
+  cases out <;> simp [unresolved] <;> omega
+
+/-- Attempt zero is eligible. An absent result rules out the target at every deadline. -/
+def DeadlineSpec (ds : List (Distribution A)) (goal : Rat → Prop) : Option Nat → Prop
+  | none => ∀ k, ¬ goal (probabilityBy hit ds k)
+  | some n => n ≤ ds.length ∧ goal (probabilityBy hit ds n) ∧
+      ∀ k, goal (probabilityBy hit ds k) → n ≤ k
+
+-- Carry the denominator and the all-miss weight. Comparing scaled integers
+-- avoids constructing a new rational quotient at every step.
+private def seek (test : Nat → Nat → Bool) (elapsed all failed : Nat) :
+    List (Distribution A) → Option Nat
+  | [] => if test (all-failed) all then some elapsed else none
+  | d :: ds =>
+    if test (all-failed) all then some elapsed
+    else seek test (elapsed+1) (all * total d) (failed * misses hit d) ds
+
+private theorem seek_spec (test : Nat → Nat → Bool) (goal : Rat → Prop)
+    (check : ∀ a b : Nat, 0 < b → (test a b ↔ goal ((a : Rat) / b)))
+    (ds : List (Distribution A)) :
+    DeadlineSpec hit ds goal (seek hit test 0 1 1 ds) := by
+  suffices scan : ∀ (rest : List (Distribution A)) (n : Nat),
+      rest = ds.drop n → n ≤ ds.length →
+      (∀ k, goal (probabilityBy hit ds k) → n ≤ k) →
+      DeadlineSpec hit ds goal (seek hit test n ((ds.take n).map total).prod
+        ((ds.take n).map (misses hit)).prod rest) from
+    scan ds 0 (by simp) (Nat.zero_le _) (fun _ _ => Nat.zero_le _)
+  intro rest
+  induction rest with
+  | nil =>
+    intro n eq le prior
+    have len := congrArg List.length eq
+    simp at len
+    rw [seek]
+    split
+    · rename_i yes
+      exact ⟨le,(check _ _ (total_pos _)).mp yes,prior⟩
+    · rename_i no
+      intro k ok
+      have later := prior k ok
+      have same : ds.take k = ds.take n := by
+        rw [List.take_of_length_le (by omega),List.take_of_length_le (by omega)]
+      apply no
+      apply (check _ _ (total_pos _)).mpr
+      unfold probabilityBy at ok
+      rwa [same] at ok
+  | cons d rest ih =>
+    intro n eq le prior
+    rw [seek]
+    split
+    · rename_i yes
+      exact ⟨le,(check _ _ (total_pos _)).mp yes,prior⟩
+    · rename_i no
+      have len := congrArg List.length eq
+      simp at len
+      have tail : rest = ds.drop (n+1) := by
+        rw [← List.drop_drop,← eq]
+        rfl
+      have next : ds.take (n+1) = ds.take n ++ [d] := by
+        rw [List.take_add_one,← List.head?_drop,← eq]
+        rfl
+      have earlier : ∀ k, goal (probabilityBy hit ds k) → n+1 ≤ k := by
+        intro k ok
+        have := prior k ok
+        by_cases same : n = k
+        · subst k
+          exact (no ((check _ _ (total_pos _)).mpr ok)).elim
+        · omega
+      simpa only [next,List.map_append,List.prod_append,List.map_cons,List.map_nil,
+        List.prod_cons,List.prod_nil,Nat.mul_one] using ih (n+1) tail (by omega) earlier
+
+/-- First deadline at which the cumulative success probability reaches the target. -/
+def firstAtLeast (ds : List (Distribution A)) (target : Rat) :=
+  seek hit (fun a b => decide (target * (b : Rat) ≤ (a : Rat))) 0 1 1 ds
+
+/-- First deadline at which the cumulative success probability exceeds the target. -/
+def firstAbove (ds : List (Distribution A)) (target : Rat) :=
+  seek hit (fun a b => decide (target * (b : Rat) < (a : Rat))) 0 1 1 ds
+
+theorem firstAtLeast_spec (ds : List (Distribution A)) (target : Rat) :
+    DeadlineSpec hit ds (target ≤ ·) (firstAtLeast hit ds target) := by
+  apply seek_spec
+  intro a b pos
+  simp only [decide_eq_true_eq,← Rat.not_lt,Rat.div_lt_iff (Rat.natCast_pos.mpr pos)]
+
+theorem firstAbove_spec (ds : List (Distribution A)) (target : Rat) :
+    DeadlineSpec hit ds (target < ·) (firstAbove hit ds target) := by
+  apply seek_spec
+  intro a b pos
+  simp only [decide_eq_true_eq,Rat.lt_div_iff (Rat.natCast_pos.mpr pos)]
+
+private theorem deadline_iff {ds : List (Distribution A)} {goal : Rat → Prop}
+    {result : Option Nat} (spec : DeadlineSpec hit ds goal result)
+    (up : ∀ {a b}, goal a → a ≤ b → goal b) (n : Nat) :
+    result.any (· ≤ n) ↔ goal (probabilityBy hit ds n) := by
+  cases result with
+  | none => exact iff_of_false (by simp) (spec n)
+  | some k =>
+    rw [Option.any_some,decide_eq_true_eq]
+    exact ⟨fun le => up spec.2.1 (probabilityBy_mono hit ds le),spec.2.2 n⟩
+
+theorem firstAtLeast_iff (ds : List (Distribution A)) (target : Rat) (n : Nat) :
+    (firstAtLeast hit ds target).any (· ≤ n) ↔ target ≤ probabilityBy hit ds n :=
+  deadline_iff hit (firstAtLeast_spec hit ds target) (fun ok le => Rat.le_trans ok le) n
+
+theorem firstAbove_iff (ds : List (Distribution A)) (target : Rat) (n : Nat) :
+    (firstAbove hit ds target).any (· ≤ n) ↔ target < probabilityBy hit ds n :=
+  deadline_iff hit (firstAbove_spec hit ds target)
+    (fun ok le => Rat.not_le.mp fun bad => Rat.not_le.mpr ok (Rat.le_trans le bad)) n
+
+theorem probabilityBy_le_one (ds : List (Distribution A)) (deadline : Nat) :
+    probabilityBy hit ds deadline ≤ 1 := by
+  unfold probabilityBy
+  dsimp only
+  apply Rat.not_lt.mp
+  rw [Rat.lt_div_iff (Rat.natCast_pos.mpr (total_pos _)),Rat.one_mul,Rat.natCast_lt_natCast]
+  exact Nat.not_lt.mpr (Nat.sub_le ..)
+
+theorem firstAtLeast_one (ds : List (Distribution A)) :
+    firstAtLeast hit ds 1 = guarantee hit ds := by
+  have same (n : Nat) :
+      (firstAtLeast hit ds 1).any (· ≤ n) ↔ (guarantee hit ds).any (· ≤ n) := by
+    rw [firstAtLeast_iff,guarantee_iff]
+    exact ⟨Rat.le_antisymm (probabilityBy_le_one hit ds n),fun eq => by rw [eq]; exact Rat.le_refl⟩
+  cases x : firstAtLeast hit ds 1 <;> cases y : guarantee hit ds <;> simp [x,y] at same ⊢
+  · exact Nat.lt_irrefl _ (same _)
+  · exact Nat.lt_irrefl _ (same _)
+  · rename_i a b
+    exact Nat.le_antisymm ((same b).mpr (Nat.le_refl _)) ((same a).mp (Nat.le_refl _))
+
+/-- The cost is paid before drawing from the table, including on a hit. -/
+structure Attempt (A : Type) where
+  cost : Nat
+  table : Distribution A
+
+/-- Cost of the first n attempts, capped at the end of the schedule. -/
+def costThrough (steps : List (Attempt A)) (n : Nat) : Nat :=
+  ((steps.take n).map Attempt.cost).sum
+
+private def funded (done budget : Nat) : List (Attempt A) → Nat
+  | [] => done
+  | step :: steps =>
+    if step.cost ≤ budget then funded (done+1) (budget-step.cost) steps else done
+
+/-- Stop before the first unaffordable attempt. Free attempts remain available
+when the balance reaches zero. -/
+def affordable (steps : List (Attempt A)) (budget : Nat) : Nat := funded 0 budget steps
+
+private theorem funded_iff (steps : List (Attempt A)) (done budget n : Nat) :
+    done + n ≤ funded done budget steps ↔ n ≤ steps.length ∧ costThrough steps n ≤ budget := by
+  induction steps generalizing done budget n with
+  | nil => simp [funded,costThrough]; omega
+  | cons step steps ih =>
+    rw [funded]
+    split
+    · rename_i enough
+      cases n with
+      | zero =>
+        have h := (ih (done+1) (budget-step.cost) 0).mpr (by simp [costThrough])
+        simp [costThrough]
+        omega
+      | succ n =>
+        rw [show done + (n+1) = done+1+n by omega,ih]
+        simp [costThrough,Nat.le_sub_iff_add_le enough,Nat.add_comm]; omega
+    · cases n <;> simp [costThrough] <;> omega
+
+theorem affordable_iff (steps : List (Attempt A)) (budget n : Nat) :
+    n ≤ affordable steps budget ↔ n ≤ steps.length ∧ costThrough steps n ≤ budget := by
+  simpa only [Nat.zero_add,affordable] using funded_iff steps 0 budget n
+
+/-- Cumulative success probability when the next attempt must be paid in full. -/
+def probabilityWithin (steps : List (Attempt A)) (budget : Nat) : Rat :=
+  let n := affordable steps budget
+  probabilityBy hit ((steps.take n).map Attempt.table) n
+
+theorem probabilityWithin_eq (steps : List (Attempt A)) (budget : Nat) :
+    probabilityWithin hit steps budget =
+      probabilityBy hit (steps.map Attempt.table) (affordable steps budget) := by
+  simp only [probabilityWithin,probabilityBy,List.map_take,List.take_take,Nat.min_self]
+
+theorem probabilityWithin_mono (steps : List (Attempt A)) {a b : Nat} (le : a ≤ b) :
+    probabilityWithin hit steps a ≤ probabilityWithin hit steps b := by
+  rw [probabilityWithin_eq,probabilityWithin_eq]
+  apply probabilityBy_mono
+  obtain ⟨len,paid⟩ := (affordable_iff steps a _).mp (Nat.le_refl _)
+  exact (affordable_iff steps b _).mpr ⟨len,Nat.le_trans paid le⟩
+
+/-- Minimum starting balance to reach the target. Attempts must follow list order. -/
+def minimumBudget (steps : List (Attempt A)) (target : Rat) : Option Nat :=
+  (firstAtLeast hit (steps.map Attempt.table) target).map (costThrough steps)
+
+theorem minimumBudget_iff (steps : List (Attempt A)) (target : Rat) (budget : Nat) :
+    (minimumBudget hit steps target).any (· ≤ budget) ↔
+      target ≤ probabilityWithin hit steps budget := by
+  rw [probabilityWithin_eq,← firstAtLeast_iff,minimumBudget]
+  have spec := firstAtLeast_spec hit (steps.map Attempt.table) target
+  cases h : firstAtLeast hit (steps.map Attempt.table) target with
+  | none => rfl
+  | some n =>
+    rw [h] at spec
+    have len : n ≤ steps.length := by simpa using spec.1
+    simp [affordable_iff,len]
+
+theorem minimumBudget_spec (steps : List (Attempt A)) (target : Rat) :
+    match minimumBudget hit steps target with
+    | none => ∀ b, ¬ target ≤ probabilityWithin hit steps b
+    | some b => target ≤ probabilityWithin hit steps b ∧
+        ∀ other, target ≤ probabilityWithin hit steps other → b ≤ other := by
+  have eq := minimumBudget_iff hit steps target
+  cases h : minimumBudget hit steps target with
+  | none => simpa [h] using eq
+  | some b =>
+    simp only [h,Option.any_some,decide_eq_true_eq] at eq
+    exact ⟨(eq b).mp (Nat.le_refl _),fun other => (eq other).mpr⟩
+
+private def costs (steps : List (Attempt A)) :=
+  ((steps.map Attempt.cost).scanl (· + ·) 0).toArray
+
+private theorem cost_lookup (steps : List (Attempt A)) (n : Nat) :
+    ((costs steps)[min n steps.length]?).getD 0 = costThrough steps n := by
+  have short : min n steps.length ≤ (steps.map Attempt.cost).length := by simp only [List.length_map]; exact Nat.min_le_right _ _
+  have same : (steps.map Attempt.cost).take (min n steps.length) =
+      (steps.map Attempt.cost).take n := by
+    by_cases le : n ≤ steps.length
+    · rw [Nat.min_eq_left le]
+    · rw [Nat.min_eq_right (by omega), List.take_of_length_le (by simp),
+        List.take_of_length_le (by simp; omega)]
+  simp only [costs,List.getElem?_toArray,List.getElem?_scanl,ite_eq_left short,same,
+    Option.getD_some,costThrough,List.map_take,List.sum_eq_foldl]
+
+/-- Joint distribution of the first successful attempt and actual spending.
+A run with no hit pays for all funded attempts. -/
+def spending (steps : List (Attempt A)) (budget : Nat) : Distribution (Option Nat × Nat) :=
+  let paid := steps.take (affordable steps budget)
+  let sums := costs paid
+  let count := paid.length
+  (draw hit (paid.map Attempt.table)).map fun out =>
+    (out,(sums[min (out.getD count) count]?).getD 0)
+
+theorem spending_eq (steps : List (Attempt A)) (budget : Nat) :
+    let paid := steps.take (affordable steps budget)
+    spending hit steps budget =
+      (draw hit (paid.map Attempt.table)).map fun out =>
+        (out,costThrough paid (out.getD paid.length)) := by
+  unfold spending
+  dsimp only
+  simp only [cost_lookup]
+
+theorem spending_bound (steps : List (Attempt A)) (budget : Nat) :
+    ∀ entry ∈ (spending hit steps budget).entries, entry.1.2 ≤ budget := by
+  rw [spending_eq]
+  intro entry mem
+  obtain ⟨⟨out,w⟩,_,rfl⟩ := List.mem_map.mp mem
+  let n := affordable steps budget
+  let count := out.getD (steps.take n).length
+  have le : min count n ≤ n := Nat.min_le_right _ _
+  have paid := ((affordable_iff steps budget _).mp le).2
+  change costThrough (steps.take n) count ≤ budget
+  simpa only [costThrough,List.take_take] using paid
+
+/-- Mean cost, including runs that exhaust the affordable prefix without a hit. -/
+def expectedSpend (steps : List (Attempt A)) (budget : Nat) : Rat :=
+  (spending hit steps budget).expectation (fun out => (out.2 : Rat))
+
+theorem draw_probability (ds : List (Distribution A)) (n : Nat) (bound : ds.length ≤ n) :
+    (draw hit ds).probability Option.isSome = probabilityBy hit ds n := by
+  rw [probabilityBy_eq]
+  unfold Distribution.probability Distribution.expectation
+  dsimp only
+  apply congrArg (fun x : List Rat => x.sum / (((draw hit ds).entries.map Prod.snd).sum : Rat))
+  apply List.map_congr_left
+  rintro ⟨out,w⟩ mem
+  have key : out ∈ (draw hit ds).entries.map Prod.fst := List.mem_map_of_mem mem
+  rw [draw_keys] at key
+  cases out with
+  | none => simp [unresolved]
+  | some k =>
+    simp [List.mem_range'] at key
+    have le : k ≤ n := by omega
+    simp [unresolved,le]
+
+theorem spending_probability (steps : List (Attempt A)) (budget : Nat) :
+    (spending hit steps budget).probability (fun x => x.1.isSome) =
+      probabilityWithin hit steps budget := by
+  rw [spending_eq,probabilityWithin,← draw_probability hit _ _ (by
+    simp only [List.length_map,List.length_take]
+    exact Nat.min_le_left _ _)]
+  simp only [Distribution.probability,Distribution.expectation,Distribution.map,
+    List.map_map,Function.comp_def]
+
+end Gamelib.FirstHit

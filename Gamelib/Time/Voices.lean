@@ -1,3 +1,4 @@
+import Gamelib.Core.Grouping
 import Std.Data.TreeMap
 import Gamelib.Time.Capacity
 
@@ -33,11 +34,7 @@ variable (pool : VoicePool T)
 
 private def ahead (a b : Voice T) := decide (pool.priority b.task ≤ pool.priority a.task)
 
-private abbrev Batches (T : Type) := Std.TreeMap Nat (List (Voice T))
-
--- Insert from the right so simultaneous arrivals stay in booking order.
-private def batches (vs : List (Voice T)) : Batches T :=
-  vs.foldr (fun v m => m.alter v.slot.start (fun old => some (v :: old.getD []))) ∅
+private def batches (vs : List (Voice T)) := groupByKey (fun v => v.slot.start) vs
 
 private def arrivals (vs : List (Voice T)) (t : Nat) :=
   vs.filter fun v => v.slot.start == t
@@ -45,24 +42,14 @@ private def arrivals (vs : List (Voice T)) (t : Nat) :=
 private theorem lookup_batches (vs : List (Voice T)) :
     (fun t => (batches vs).getD t []) = arrivals vs := by
   funext t
-  induction vs with
-  | nil => rfl
-  | cons v vs ih =>
-    unfold batches at ih ⊢
-    simp only [List.foldr_cons,Std.TreeMap.getD_alter,Nat.compare_eq_eq]
-    by_cases h : v.slot.start = t <;> simp [arrivals,h,Std.TreeMap.getD_eq_getD_getElem?] at * <;> exact ih
+  exact groupByKey_lookup (fun v => v.slot.start) vs t
 
 /-- Distinct start ticks in ascending order. -/
 def times (vs : List (Voice T)) := (batches vs).keys
 
 private theorem mem_times (vs : List (Voice T)) (t : Nat) :
     t ∈ times vs ↔ ∃ v ∈ vs, v.slot.start = t := by
-  rw [times,Std.TreeMap.mem_keys]
-  induction vs with
-  | nil => simp [batches]
-  | cons v vs ih =>
-    unfold batches at ih ⊢
-    simp [Std.TreeMap.mem_alter,ih]; grind
+  rw [times,Std.TreeMap.mem_keys,batches,mem_groupByKey]
 
 private theorem times_sorted (vs : List (Voice T)) : (times vs).Pairwise (· < ·) :=
   (Std.TreeMap.ordered_keys (t := batches vs)).imp fun h => Nat.compare_eq_lt.mp h
@@ -531,11 +518,22 @@ private theorem lookup_cuts (trace : List (Frame T)) (i : Nat) :
     rw [List.foldr_cons,batch,List.find?_cons]
     cases h : f.lost.any (fun v => v.index == i) <;> simp [ih]
 
+private def playedDurations (vs : List (Voice T)) (trace : List (Frame T)) :=
+  let ends := cuts trace
+  vs.map fun v => (v,(ends[v.index]?).getD v.slot.stop - v.slot.start)
+
 /-- Durations in booking order on the selected bus. Zero means the voice was rejected. -/
 def durations : List (Voice T × Nat) :=
-  let ends := cuts (pool.frames bus bookings)
-  (requests bus bookings).map fun v =>
-    (v,(ends[v.index]?).getD v.slot.stop - v.slot.start)
+  playedDurations (requests bus bookings) (pool.frames bus bookings)
+
+/-- Cache booking order and start batches for duration queries across pools. -/
+def prepareDurations : VoicePool T → List (Voice T × Nat) :=
+  let vs := requests bus bookings
+  let schedule := index vs
+  fun candidate => playedDurations vs (schedule.frames candidate)
+
+theorem prepareDurations_eq :
+    prepareDurations bus bookings pool = pool.durations bus bookings := rfl
 
 private theorem index_unique {v w : Voice T} (a : v ∈ requests bus bookings)
     (b : w ∈ requests bus bookings) (same : v.index = w.index) : v = w := by
@@ -707,7 +705,7 @@ theorem duration_iff {v : Voice T} {n : Nat} (m : (v,n) ∈ pool.durations bus b
 
 theorem durations_order :
     (pool.durations bus bookings).map Prod.fst = requests bus bookings := by
-  simp [durations,List.map_map,Function.comp_def]
+  simp [durations,playedDurations,List.map_map,Function.comp_def]
 
 variable (need : Voice T → Nat)
 
@@ -870,6 +868,131 @@ theorem minimumFor_spec (priority : T → Nat) :
         · omega
         · have := (List.pairwise_cons.mp (List.pairwise_append.mp order).2.1).1 k later
           omega
+
+variable (weight : Voice T → Nat)
+
+private def lossScore (need weight : Voice T → Nat) (played : List (Voice T × Nat)) :=
+  ((played.filter fun (v,n) => n < need v).map fun (v,n) => weight v * (need v - n)).sum
+
+/-- Charge for each missing tick of requested playback. A weight of zero
+exempts an occurrence from the score without removing it from the bus. -/
+def shortfallCost : Nat :=
+  lossScore need weight (pool.durations bus bookings)
+
+theorem shortfallCost_eq :
+    pool.shortfallCost bus bookings need weight =
+      ((pool.shortfalls bus bookings need).map fun (v,n) => weight v * (need v - n)).sum := rfl
+
+theorem shortfallCost_zero_iff (positive : ∀ v ∈ requests bus bookings, 0 < weight v) :
+    pool.shortfallCost bus bookings need weight = 0 ↔ pool.Meets bus bookings need := by
+  rw [shortfallCost_eq,← shortfalls_empty_iff]
+  cases h : pool.shortfalls bus bookings need with
+  | nil => simp
+  | cons x xs =>
+    obtain ⟨v,n⟩ := x
+    have mem : (v,n) ∈ pool.shortfalls bus bookings need := by rw [h]; simp
+    obtain ⟨played,lt⟩ := List.mem_filter.mp mem
+    have pos := positive v (pool.duration_spec bus bookings played).1
+    have missing : n < need v := of_decide_eq_true lt
+    have fee := Nat.mul_pos pos (Nat.sub_pos_of_lt missing)
+    simp only [List.map_cons,List.sum_cons]
+    exact iff_of_false (by omega) (by simp)
+
+variable {P : Type} (limit : Nat) (policies : List P) (priority : P → T → Nat)
+
+/-- Compare named priority policies at a fixed voice limit. Index starts once,
+score each policy once and take the first minimum in input order. -/
+def bestPriority : Option (P × Nat) :=
+  let play := prepareDurations bus bookings
+  (policies.map fun p =>
+    (p,lossScore need weight (play ⟨limit,priority p⟩))).minOn? Prod.snd
+
+theorem bestPriority_spec :
+    let score := fun p => (VoicePool.mk limit (priority p)).shortfallCost bus bookings need weight
+    match bestPriority bus bookings need weight limit policies priority with
+    | none => policies = []
+    | some (p,total) => p ∈ policies ∧ total = score p ∧ ∀ q ∈ policies, total ≤ score q := by
+  intro score
+  let entries := policies.map fun p => (p,score p)
+  change match entries.minOn? Prod.snd with
+    | none => policies = []
+    | some (p,total) => p ∈ policies ∧ total = score p ∧ ∀ q ∈ policies, total ≤ score q
+  rw [List.minOn?_eq_ite]
+  by_cases h : entries ≠ []
+  · rw [dite_eq_left h]
+    have m : entries.minOn Prod.snd h ∈ entries := List.minOn_mem
+    obtain ⟨p,mem,eq⟩ := List.mem_map.mp m
+    rw [← eq]
+    refine ⟨mem,rfl,?_⟩
+    intro q mq
+    have best := List.apply_minOn_le_of_mem (f := Prod.snd)
+      (show (q,score q) ∈ entries from List.mem_map_of_mem mq)
+    rw [← eq] at best
+    exact best
+  · rw [dite_eq_right h]
+    simpa [entries] using h
+
+/-- Once every request fits, all higher limits give the same durations. -/
+theorem durations_full (enough : required bus bookings ≤ pool.limit) :
+    pool.durations bus bookings =
+      (requests bus bookings).map fun v => (v,v.slot.stop - v.slot.start) := by
+  have no := (pool.firstLoss_none_iff bus bookings).mpr enough
+  rw [firstLoss_eq] at no
+  rw [← pool.durations_order bus bookings,List.map_map]
+  conv => lhs; rw [← List.map_id (pool.durations bus bookings)]
+  apply List.map_congr_left
+  rintro ⟨v,n⟩ m
+  rcases (pool.duration_spec bus bookings m).2.2 with ⟨eq,_⟩ | ⟨f,mem,lost,_⟩
+  · simp [eq]
+  · have empty : f.lost = [] := by simpa using List.find?_eq_none.mp no f mem
+    simp [empty] at lost
+
+variable (policy : T → Nat) (test : List (Voice T × Nat) → Bool)
+
+/-- Find the first passing size even for a nonmonotone duration check.
+Above peak demand the duration list cannot change. -/
+def leastForDurations : Option Nat :=
+  let play := prepareDurations bus bookings
+  (List.range (required bus bookings + 1)).find? fun k => test (play ⟨k,policy⟩)
+
+theorem leastForDurations_spec :
+    let passes := fun k => test ((VoicePool.mk k policy).durations bus bookings)
+    match leastForDurations bus bookings policy test with
+    | none => ∀ k, ¬ passes k
+    | some n => passes n ∧ ∀ k, passes k → n ≤ k := by
+  intro passes
+  let peak := required bus bookings
+  change match (List.range (peak + 1)).find? passes with
+    | none => ∀ k, ¬ passes k
+    | some n => passes n ∧ ∀ k, passes k → n ≤ k
+  cases h : (List.range (peak + 1)).find? passes with
+  | none =>
+    intro k ok
+    have miss := List.find?_eq_none.mp h (min k peak) (List.mem_range.mpr (by omega))
+    apply miss
+    by_cases small : k ≤ peak
+    · rwa [Nat.min_eq_left small]
+    rw [Nat.min_eq_right (by omega)]
+    unfold passes at ok ⊢
+    rw [durations_full _ _ _ (Nat.le_refl peak)]
+    rw [durations_full _ _ _ (show peak ≤ k by omega)] at ok
+    exact ok
+  | some n =>
+    have bound := List.mem_range.mp (List.mem_of_find?_eq_some h)
+    obtain ⟨hit,before,after,eq,miss⟩ := List.find?_eq_some_iff_append.mp h
+    refine ⟨hit,fun k ok => ?_⟩
+    apply Nat.le_of_not_gt
+    intro lt
+    have mem := List.mem_range.mpr (Nat.lt_trans lt bound)
+    have sorted := List.pairwise_lt_range (n := peak + 1)
+    rw [eq,List.mem_append] at mem
+    rw [eq] at sorted
+    rcases mem with earlier | rest
+    · have := miss k earlier; simp [ok] at this
+    rcases List.mem_cons.mp rest with same | later
+    · omega
+    · have := (List.pairwise_cons.mp (List.pairwise_append.mp sorted).2.1).1 k later
+      omega
 
 end VoicePool
 end Gamelib

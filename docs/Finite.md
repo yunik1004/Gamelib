@@ -116,6 +116,284 @@ Give each player a list of choices and an independent distribution. `nash_iff` c
 
 For private information, give `Bayesian.strategic` a common prior, observation functions and named plans mapping observations to actions. The resulting contest compares ex ante payoffs over those plans. Supply all admissible plans before interpreting the check as exhaustive.
 
+## Compare rewards after a win
+
+A player receives a bonus on three of four winning tickets and on two of six losing tickets. The table also records the player's net coin change. Each row contains the win flag, the bonus flag and the coin change.
+
+```lean
+import Gamelib.Core.Probability
+open Gamelib
+
+abbrev Run := Bool × Bool × Int
+def runs : Distribution Run :=
+  ⟨[((true,true,6),3),((false,false,-3),4),
+    ((true,false,-2),1),((false,true,1),2)],by decide⟩
+
+def won (r : Run) := r.1
+def bonus (r : Run) := r.2.1
+def net (r : Run) : Rat := r.2.2
+
+#guard runs.probability bonus == 1/2
+#guard (runs.given won).map (·.probability bonus) == some (3/4)
+#guard (runs.given bonus).map (·.probability won) == some (3/5)
+#guard (runs.given won).map (·.expectation net) == some 4
+#guard (runs.given (fun r => r.2.2 > 6)).isNone
+#guard runs.ticketFor won 3 == some 7
+```
+
+`given` keeps matching rows in their original order and retains their weights. It returns `none` when their total weight is zero. A condition with no possible runs has no conditional mean. To replay ticket 3 from the winning table, use ticket 7 in the original table. `draw?_given` proves that the two lookups agree.
+
+`probability_given` divides the joint probability by the probability of the condition. `expectation_given` applies the same rule to scores, counting excluded runs as zero in the numerator. `bayes` reverses the condition when both events have positive probability. `given_given` proves that two successive filters give exactly the table for their conjunction.
+
+## Combine weighted draws
+
+A chest has a 3 in 4 chance of using the common table. The common table awards a key on one of four tickets. The rare table awards a key on two of three tickets.
+
+```lean
+import Gamelib.Core.Probability
+open Gamelib
+
+def rare : Distribution Bool := ⟨[(false,3),(true,1)],by decide⟩
+def key (isRare : Bool) : Distribution Bool :=
+  if isRare then ⟨[(true,2),(false,1)],by decide⟩
+  else ⟨[(true,1),(false,3)],by decide⟩
+
+#guard (rare.bind key).probability id == 17/48
+example : (rare.bind key).probability id = rare.expectation (fun r => (key r).probability id) :=
+  rare.probability_bind key id
+
+def chest := rare.bind key
+#guard (chest.productWith chest (· && ·)).probability id == (17/48)^2
+```
+
+Use `bind` when the first result selects the next table. Each table normalizes its own weights. Pooling the raw tickets would give the common and rare tables different influence from the intended 3 to 1 ratio. Use `productWith` for independent draws, such as checking whether two chests both award a key.
+
+`expectation_bind` and `expectation_productWith` give the same rules for rational scores. If you only need a mean, average each branch separately with `expectation` to avoid constructing the combined table.
+
+### Prove a mean stays constant over time
+
+A player holding one token can exchange it for zero or two tokens with equal odds. Both endpoints are final. The average token count stays the same after any fixed number of rounds.
+
+```lean
+import Gamelib.Core.Probability
+open Gamelib
+
+inductive Holding where
+  | empty | one | two
+  deriving DecidableEq
+
+def trade : Holding → Distribution Holding
+  | .one => ⟨[(.empty,1),(.two,1)],by decide⟩
+  | x => .certain x
+
+def tokens : Holding → Rat
+  | .empty => 0
+  | .one => 1
+  | .two => 2
+
+example (start : Distribution Holding) (rounds : Nat) :
+    (start.evolve trade rounds).expectation tokens = start.expectation tokens := by
+  apply Distribution.expectation_evolve_of_step
+  intro state
+  cases state <;> decide +kernel
+```
+
+The proof checks the mean for one transition from each state. Individual runs can lose the token. For a score whose mean changes, `expectation_evolve` expresses the final mean by averaging the score backward through the transitions.
+
+## Find a ticket for a recorded outcome
+
+A chest awards a map on tickets 3, 4 and 6. To exercise the second positive-weight map entry, request rank 2 among the matching tickets.
+
+```lean
+import Gamelib.Core.Tickets
+open Gamelib
+
+def chest : Distribution String :=
+  ⟨[("map",0),("coin",3),("map",2),("coin",1),("map",1)],by decide⟩
+
+def isMap (item : String) := item == "map"
+
+#guard chest.matchingTickets isMap == 3
+#guard chest.probability isMap == 3/7
+#guard chest.ticketFor isMap == some 3
+#guard chest.ticketFor isMap 2 == some 6
+#guard chest.draw? 6 == some "map"
+#guard chest.ticketsBefore isMap 6 == 2
+#guard chest.ticketFor isMap 3 == none
+#guard chest.draw? 7 == none
+```
+
+Tickets and ranks start at zero. A rank counts matching tickets, so a row of weight two occupies two ranks. `ticketFor` skips zero weights and scans rows without expanding them. An omitted rank selects the first match. Use the same table and row order for replay.
+
+`ticketFor_iff` proves that the returned ticket matches the event and that exactly the requested number of matches precede it. By `probability_pos_iff_draw`, an event has positive probability exactly when some valid ticket produces it. A generated ticket gives a reproducible test case. It does not tell you which ticket a player originally drew.
+
+## Merge repeated outcomes
+
+Two entries award the same item. Combine their weights before expanding the next draw.
+
+```lean
+import Gamelib.Core.Probability
+open Gamelib
+
+def prize : Distribution String :=
+  ⟨[("key",0),("coin",6),("key",4),("coin",2),("map",0)],by decide⟩
+
+#guard prize.compact.entries == [("key",1),("coin",2)]
+#guard prize.compact.probability (· == "coin") == 2/3
+example (score : String → Rat) :
+    prize.compact.expectation score = prize.expectation score :=
+  prize.expectation_compact score
+```
+
+`compact` orders outcomes by their first appearance, even if the first entry has weight zero. It drops outcomes with zero total weight and divides all remaining weights by their greatest common divisor. Keep the original table to replay recorded ticket numbers. In this example ticket zero selects a coin in the original table and a key in the smaller table.
+
+`compact_nodup` and `compact_positive` prove that each remaining outcome occurs once with positive weight. `probability_compact`, `expectation_compact` and `variance_compact` prove that event probabilities, expected scores and variances stay the same for any event or rational score.
+
+## Find the first success after repeated misses
+
+A chest drops a key with probability 1/4 on the first attempt. After a miss the next chest has a 1/2 chance. A second miss guarantees a key on the third attempt.
+
+```lean
+import Gamelib.Core.FirstHit
+open Gamelib
+
+def key (item : String) := item == "key"
+def chests : List (Distribution String) :=
+  [⟨[("key",1),("map",3)],by decide⟩,
+   ⟨[("key",1),("coin",1)],by decide⟩,
+   .certain "key"]
+
+#guard FirstHit.probabilityBy key chests 2 == 5/8
+#guard FirstHit.guarantee key chests == some 3
+#guard FirstHit.expectedAttempts key chests == 17/8
+#guard (FirstHit.draw key chests).entries == [(some 1,2),(some 2,3),(some 3,3),(none,0)]
+
+-- Resume after one miss. Attempt numbers now start at the next chest.
+#guard FirstHit.guarantee key (chests.drop 1) == some 2
+#guard FirstHit.probabilityBy key (chests.drop 1) 1 == 1/2
+
+-- Stop after two attempts even if neither chest dropped a key.
+#guard (FirstHit.draw key (chests.take 2)).probability Option.isNone == 3/8
+#guard FirstHit.expectedAttempts key (chests.take 2) == 7/4
+```
+
+Each table gives the odds conditional on missing every earlier attempt. The first hit stops the run. Use a [Markov chain](#separate-successful-runs-from-abandoned-attempts) when different kinds of misses change the next table or the process can restart.
+
+`FirstHit.draw` returns a distribution of one-based attempt numbers. The final `none` entry counts runs that exhausted the schedule. The empty schedule has only this outcome. Zero-weight entries keep their positions, including attempts after a guaranteed hit. `expectedAttempts` counts the attempts spent on all runs, including those that never succeed.
+
+The three tables above have 4, 2 and 1 tickets. Of the eight possible ticket sequences, two hit on the first attempt, three hit on the second and three hit on the third. `draw_total` proves that the weights sum to the product of the table totals. The calculation uses one entry per attempt plus the final miss. Large schedules can produce large integer weights.
+
+`probabilityBy` uses only the tables up to the inclusive deadline. A deadline of zero gives zero and a deadline beyond the last table uses the full schedule. `probabilityBy_eq` proves agreement with summing the qualifying outcomes of `draw`. By `guarantee_iff`, the guarantee falls on or before a deadline exactly when the probability by then equals one. A missing guarantee means some positive-weight runs can exhaust all attempts.
+
+### Find the earliest attempt for a target probability
+
+A key has a 1/4 chance on the first attempt. The second attempt can only drop a map. The third gives another 1/2 chance at the key. The cumulative probability stays at 1/4 through attempt two, then rises to 5/8.
+
+```lean
+import Gamelib.Core.FirstHit
+open Gamelib
+
+def key (item : String) := item == "key"
+def chests : List (Distribution String) :=
+  [⟨[("key",1),("map",3)],by decide⟩,
+   .certain "map",
+   ⟨[("key",1),("coin",1)],by decide⟩]
+
+#guard FirstHit.firstAtLeast key chests (1/4) == some 1
+#guard FirstHit.firstAbove key chests (1/4) == some 3
+#guard FirstHit.firstAtLeast key chests (5/8) == some 3
+#guard FirstHit.firstAbove key chests (5/8) == none
+#guard FirstHit.firstAtLeast key chests (9/10) == none
+#guard FirstHit.firstAtLeast key chests 0 == some 0
+```
+
+Use `firstAtLeast` for an inclusive target and `firstAbove` for a strict one. Both compare exact rational thresholds, starting at attempt zero with probability zero. Targets outside the unit interval follow the same comparisons. Negative targets pass immediately and targets above one never pass. The scan updates the total weight and the weight of all misses once per visited table. It stops at the first passing attempt.
+
+`firstAtLeast_spec` and `firstAbove_spec` prove minimality on success. A result of `none` rules out every deadline, including deadlines beyond the schedule. `probabilityBy_mono` proves that allowing more attempts cannot reduce the probability. By `firstAtLeast_one`, a target of one gives exactly the same deadline as `guarantee`.
+
+### Budget for a sequence of attempts
+
+The first chest costs two keys. The second is free after a miss. The third costs five keys and guarantees a map. With two keys the player can try twice. Six keys give the same chance of success because the third chest requires five more keys.
+
+```lean
+import Gamelib.Core.FirstHit
+open Gamelib
+
+def found (item : String) := item == "map"
+def route : List (FirstHit.Attempt String) :=
+  [⟨2,⟨[("map",1),("coin",3)],by decide⟩⟩,
+   ⟨0,⟨[("map",1),("coin",1)],by decide⟩⟩,
+   ⟨5,.certain "map"⟩]
+
+#guard FirstHit.affordable route 2 == 2
+#guard FirstHit.probabilityWithin found route 6 == 5/8
+#guard FirstHit.minimumBudget found route (5/8) == some 2
+#guard FirstHit.minimumBudget found route (3/4) == some 7
+#guard FirstHit.expectedSpend found route 7 == 31/8
+#guard (FirstHit.spending found route 2).entries ==
+  [((some 1,2),2),((some 2,2),3),((none,2),3)]
+```
+
+For [multiple resources and refunds](Economy.md#fund-repeated-attempts-with-several-resources), use `FirstHit.StockAttempt`. Here each attempt charges a nonnegative integer cost in one resource before the draw. The player stops at the first success, the first unaffordable attempt or the end of the list. A missed draw adds no resources. A free attempt can follow a zero balance. The player cannot skip an unaffordable step to reach a later free one.
+
+`minimumBudget` returns the smallest starting balance that reaches the target probability. A result of `none` rules out every budget. `minimumBudget_iff` proves that a balance covers this minimum exactly when `probabilityWithin` reaches the target.
+
+`spending` gives the joint distribution of the first successful attempt and actual cost. An outcome of `(none,2)` means that the player spent two keys without finding a map. With seven keys available, only the 3/8 of runs that miss twice pay for the third chest. The expected cost is 2 + 5 × 3/8 = 31/8 keys. `spending_bound` proves that no entry exceeds the budget. `spending_probability` proves that the success probability agrees with `probabilityWithin`.
+
+## Draw cards without replacement
+
+A four-card deck contains two keys and two maps. Draw two cards. Of the six pairs of positions, four contain one key and one contains both keys. The chance of finding at least one key is 5/6.
+
+```lean
+import Gamelib.Core.Deck
+open Gamelib
+
+def deck := ["key","map","key","map"]
+def opening := Deck.draw (· == "key") deck 2
+
+#guard Deck.probabilityAt (· == "key") deck 2 1 == some (2/3)
+#guard Deck.probabilityAt (· == "key") deck 2 3 == some 0
+#guard opening.map (·.entries) == some [(0,1),(1,4),(2,1)]
+#guard opening.map (·.probability (· ≥ 1)) == some (5/6)
+#guard opening.map (·.expectation (fun n => n)) == some 1
+#guard (Deck.draw (· == "key") deck 5).isNone
+```
+
+Use `Deck.draw` for a uniformly chosen set of positions. Each position can appear once. Equal values in different positions count separately. The result is a `Distribution Nat` of match counts. Drawing zero cards yields zero matches with probability one. An overdraw returns `none`. The distribution counts matches without tracking draw order or returning the remaining cards.
+
+`Deck.weights` keeps an entry for each count from zero through the hand size, including impossible counts with weight zero. For a valid hand of size H from N cards, let K = min(H, N − H). Compiled code uses O(N + H + 1) integer operations and O(K+1) working counters, plus the H+1 output entries. The cost of each multiplication and division grows with the size of the integers.
+
+Use `Deck.probabilityAt test deck H k` for the probability of exactly k matches. It returns `some 0` for an impossible count and `none` for an overdraw. It skips building the distribution. `Deck.probabilityAt_eq` proves agreement with `Deck.draw` for every input.
+
+Use `Deck.ways` for the number of hands with k matches. If M positions match and 0 ≤ k ≤ H, `Deck.ways_eq_binomial` gives the weight as C(M, k) × C(N − M, H − k), where C is `Deck.binomial`. For hands larger than half the deck, `Deck.weights` counts the positions left behind. By `Deck.complement_ways`, a hand with k matches leaves M − k matches when k ≤ M.
+
+Use `Deck.hands` only for small examples. It enumerates hands in the original card order. `Deck.weights_sum` proves that the weights sum to the number of hands. `Deck.probability_eq` proves that a predicate on the match count gives the same probability as counting all qualifying hands and dividing by the total.
+
+### Replay an ordered draw
+
+Record a zero-based position in the remaining deck for each draw. Attach original positions with `zipIdx` when copies have the same value. Here the first ticket selects the second key. The next ticket selects the map, now at position one.
+
+```lean
+import Gamelib.Core.Deck
+open Gamelib
+
+def deck := ["key","map","key","coin"]
+def log := [2,1]
+
+#guard Deck.deal deck.zipIdx log ==
+  some ⟨[("key",2),("map",1)],[("key",0),("coin",3)]⟩
+#guard Deck.ticketsFor (List.range deck.length) [2,1] == some log
+#guard Deck.ticketsFor deck ["key","map"] == some [0,0]
+#guard Deck.deal deck [2,3] == none
+#guard Deck.firstInvalid deck.length [2,3] == some (1,3)
+```
+
+`Deck.deal` consumes supplied tickets. For random draws, supply a uniform ticket from zero through the current deck length minus one on each step. A bad ticket rejects the whole log. `firstInvalid` returns the first failing draw index and its ticket, both zero-based.
+
+`Deck.deal_spec` proves that drawn and remaining cards together form a permutation of the original deck and that the remaining cards keep their relative order. `Deck.deal_append` lets you resume a replay from the remaining deck. Carry the existing position tags across turns.
+
+`Deck.ticketsFor` converts a requested draw order to tickets. For repeated values it takes the first available copy. A request for a missing or exhausted card returns `none`. Use original position IDs to recover the exact tickets, as proved by `Deck.recover_tickets`.
+
 ## Estimate progression and audit generated content
 
 ```lean

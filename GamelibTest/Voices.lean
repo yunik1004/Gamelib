@@ -145,4 +145,33 @@ private def compareMinimum (code : Nat) : Bool :=
 
 #guard (List.range 1728).all compareMinimum
 
+private def rank (preferHigh : Bool) (task : Nat) := if preferHigh then task else 1 - task
+private def full (v : VoicePool.Voice Nat) := v.slot.stop - v.slot.start
+private def weight (v : VoicePool.Voice Nat) := v.index + 1
+
+-- Count missed ticks directly for both policies, including repeated tasks.
+private def comparePolicies (code : Nat) : Bool :=
+  let sounds := [clip code,clip (code/12),clip (code/144)]
+  let budget := code / 1728
+  let score := fun policy =>
+    let frames := (VoicePool.mk budget (rank policy)).frames () sounds
+    (sounds.zipIdx.map fun (b,i) =>
+      (i+1) * ((List.range 4).countP fun t =>
+        b.slot.active t && !(VoicePool.snapshot frames t).any (·.index == i))).sum
+  let high := score true
+  let low := score false
+  VoicePool.bestPriority () sounds full weight budget [true,false] rank ==
+    some (decide (high ≤ low),min high low)
+
+example : ((List.range (1728*4)).all comparePolicies) = true := by native_decide
+
+#guard VoicePool.bestPriority () cutoff full weight 1 [] rank == none
+#guard VoicePool.bestPriority () cutoff full (fun _ => 0) 1 [false,true] rank == some (false,0)
+#guard VoicePool.bestPriority () cutoff full weight 0 [true,false] rank == some (true,11)
+#guard VoicePool.bestPriority false clips full weight 1 [false,true] rank == some (false,0)
+#guard VoicePool.bestPriority () ([] : List (Booking Unit Nat)) full weight 0 [true] rank ==
+  some (true,0)
+#guard solo.shortfallCost () cutoff full weight == 5
+#guard solo.shortfallCost () cutoff (fun v => full v + 1) weight == 11
+
 end GamelibTest.Voices

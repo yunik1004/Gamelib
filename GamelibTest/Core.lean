@@ -1,3 +1,4 @@
+import Gamelib.Core.Grouping
 import Gamelib.Core.Pareto
 import Gamelib.Core.Threshold
 import Gamelib.Core.Scale
@@ -61,6 +62,13 @@ private def rewardsByRound : Gamelib.Growth Nat := ⟨[1,4],10,3⟩
 #guard (List.range 6).map rewardsByRound.value == [1,4,10,30,90,270]
 #guard (Gamelib.Growth.mk ([] : List Nat) 7 1).value 0 == 7
 
+#guard Threshold.greatest? (fun _ => false) 0 == none
+#guard Threshold.greatest? (fun _ => true) 0 == some 0
+#guard Threshold.greatest? (fun n => n ≤ 10^30) (10^60) == some (10^30)
+#guard (List.range 65).all fun limit => (List.range 66).all fun target =>
+  let test := fun n => decide (n < target)
+  Threshold.greatest? test limit == (List.range (limit+1)).reverse.find? test
+
 #guard Threshold.find? (fun _ => false) 0 == none
 #guard Threshold.find? (fun _ => true) 0 == some 0
 #guard Threshold.find? (fun n => 10^30 ≤ n) (10^30) == some (10^30)
@@ -75,5 +83,10 @@ private def dominates (a b : Nat × Nat × String) : Bool :=
 #guard Pareto.frontier dominates
   [(3,3,"costly"),(1,2,"first"),(2,1,"other"),(1,2,"last"),(1,3,"slow")] ==
   [(2,1,"other"),(1,2,"last")]
+
+private def grouped := groupByKey Prod.fst [("b",1),("a",3),("b",2),("b",1)]
+#guard grouped.keys == ["a","b"]
+#guard grouped.getD "b" [] == [("b",1),("b",2),("b",1)]
+#guard grouped.getD "missing" [] == []
 
 end GamelibTest.Core

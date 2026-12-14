@@ -36,4 +36,75 @@ private def ui : Gamelib.System Bool Bool Unit := ⟨false, fun _ visible => som
 #guard (ui.violation [false,true] 1 [menu.accessible (fun _ => [confirm])]).map
   Trace.actions == some [true]
 
+#guard menu.actionArea false 0 true 7 (30,30) == some ⟨0,0,30,30⟩
+#guard (menu.actionArea true 0 true 7 (1,1)).isNone
+#guard (menu.actionArea true 1 true 8 (1,1)).isNone
+#guard (menu.actionArea false 3 true 7 (1,1)).isNone
+#guard (menu.actionArea false 0 false 7 (1,1)).isNone
+#guard (menu.actionArea false 0 true 8 (1,1)).isNone
+#guard (menu.actionArea false 9 true 7 (1,1)).isNone
+#guard ({menu with widgets := menu.widgets ++ menu.widgets}.actionArea false 0 true 7 (1,1)).isNone
+
+-- A second widget sends the same action but intercepts half the original hit area.
+private def splitPanel : Panel Nat Bool Unit Nat := ⟨⟨10,20,6,4⟩,[
+  { id := 1, frame := ⟨10,20,6,4⟩, handle := fun _ pt =>
+      if pt.2 == 20 then none else if pt.1 < 12 then some 8 else some 7 },
+  { id := 2, frame := ⟨14,20,2,4⟩, visible := id, handle := fun _ _ => some 7 }]⟩
+
+#guard (splitPanel.exposed false 1 (6,4)).isSome
+#guard (splitPanel.actionArea false 1 () 7 (6,4)).isNone
+#guard splitPanel.actionArea false 1 () 7 (4,3) == some ⟨12,21,4,3⟩
+#guard (splitPanel.actionArea true 1 () 7 (4,3)).isNone
+#guard splitPanel.actionArea true 1 () 7 (2,3) == some ⟨12,21,2,3⟩
+#guard splitPanel.actionArea true 1 () 8 (2,3) == some ⟨10,21,2,3⟩
+
+private def store : Gamelib.System Bool Nat Nat := ⟨false,fun s a =>
+  if a == 9 then some ⟨true,[9]⟩ else if s then none else some ⟨false,[a]⟩⟩
+
+private def buy : ActionProbe Nat Bool Nat Bool Nat :=
+  ⟨0,true,7,(3,3),fun out => !out.state && out.signals == [7]⟩
+private def openCart : ActionProbe Nat Bool Nat Bool Nat :=
+  ⟨2,true,9,(1,1),fun out => out.state && out.signals == [9]⟩
+private def wrong : ActionProbe Nat Bool Nat Bool Nat := { openCart with accepts := fun out => out.signals == [8] }
+private def cartClick : Input Unit Bool Point2 := ⟨(),true,(60,0)⟩
+
+#guard menu.checkAction store false buy matches .ok (⟨0,0,3,3⟩,⟨false,[7]⟩)
+#guard menu.checkAction store true buy matches .error .noArea
+#guard menu.checkAction store true openCart matches .ok (_,⟨true,[9]⟩)
+#guard menu.checkAction store false wrong matches .error (.unexpected _ ⟨true,[9]⟩)
+#guard menu.firstActionIssue store true (fun _ => [openCart,buy,wrong])
+  matches some (_, .noArea)
+#guard menu.findActionIssue store (fun _ => [wrong]) [] 0 matches .found []
+#guard menu.findActionIssue store (fun _ => [buy]) [] 1 matches .unreachable
+#guard menu.findActionIssue store (fun _ => [buy]) [cartClick] 0 matches .cutoff
+#guard menu.findActionIssue store (fun _ => [buy]) [cartClick] 1 matches .found [_]
+
+private def keys : Panel Nat Nat Unit Nat := ⟨⟨0,0,2,1⟩,[
+  {id := 0, frame := ⟨0,0,2,1⟩, handle := fun _ pt => some pt.1}]⟩
+
+private def right : ActionProbe Nat Unit Nat Nat Nat :=
+  ⟨0,(),1,(1,1),fun out => out.signals == [1]⟩
+
+#guard keys.checkAction (⟨0,fun _ _ => none⟩ : Gamelib.System Nat Nat Nat) 0 right
+  matches .error (.rejected ⟨1,0,1,1⟩)
+
+-- Three states, two actions, each step either rejects or selects one of three states.
+private def compareRoutes (code : Nat) :=
+  let dest := fun (s a : Nat) => (code / 4^(2*s+a)) % 4
+  let game : Gamelib.System Nat Nat Nat := ⟨0,fun s a =>
+    let d := dest s a
+    if d == 3 then none else some ⟨d,[a]⟩⟩
+  let clicks := [0,1].map fun x => (⟨(),(),(x,0)⟩ : Input Unit Unit Point2)
+  let paths : List (List (Input Unit Unit Point2)) := [[]] ++ clicks.map (fun i => [i]) ++
+    clicks.flatMap fun i => clicks.map fun j => [i,j]
+  let fails := fun (path : List (Input Unit Unit Point2)) => (path.foldl (fun s i =>
+    if s == 3 then 3 else dest s i.value.1) 0) |> fun s => s != 3 && dest s 1 == 3
+  let expected := paths.find? fails
+  match keys.findActionIssue game (fun _ => [right]) clicks 2 with
+  | .found path => fails path && expected.any (fun xs => List.length xs == path.length)
+  | .unreachable => expected.isNone
+  | _ => false
+
+example : (List.range 4096).all compareRoutes = true := by native_decide
+
 end GamelibTest.Access

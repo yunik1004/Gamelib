@@ -90,7 +90,7 @@ def toRequirement (rule : Check S) : Requirement S := ⟨rule.message,fun s => r
 
 end Check
 
-theorem eraseDups_nodup {K : Type} [DecidableEq K] (keys : List K) : keys.eraseDups.Nodup := by
+theorem eraseDups_nodup_of_lawful {K : Type} [BEq K] [LawfulBEq K] (keys : List K) : keys.eraseDups.Nodup := by
   suffices ∀ seen : List K, seen.Nodup →
       (List.eraseDupsBy.loop (· == ·) keys seen).Nodup from this [] (by simp)
   induction keys with
@@ -103,5 +103,8 @@ theorem eraseDups_nodup {K : Type} [DecidableEq K] (keys : List K) : keys.eraseD
       simp at h
       exact List.nodup_cons.mpr ⟨fun mem => h k mem rfl,unique⟩
     · exact ih seen unique
+
+theorem eraseDups_nodup {K : Type} [DecidableEq K] (keys : List K) : keys.eraseDups.Nodup :=
+  eraseDups_nodup_of_lawful keys
 
 end Gamelib
