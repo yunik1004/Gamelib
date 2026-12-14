@@ -1,58 +1,58 @@
-# 모듈 안내
+# Module guide
 
-[README](../README.md) · [검증 가이드](Verification.md) · [공개 진입점](../Gamelib.lean)
+[README](../README.md) · [Verification guide](Verification.md) · [Public imports](../Gamelib.lean)
 
-파일 경로에서 `.lean`을 빼고 `/`를 `.`으로 바꾸면 모듈 이름이 된다. 예를 들어 `Gamelib/Time/Schedule.lean`은 `import Gamelib.Time.Schedule`로 불러온다. 이 모듈의 `Gamelib.Window`는 `open Gamelib`을 쓰면 `Window`로 줄여 쓸 수 있다.
+To derive an import from a file path, drop `.lean` and replace each `/` with `.`. For `Gamelib/Time/Schedule.lean`, write `import Gamelib.Time.Schedule`. Add `open Gamelib` to refer to `Gamelib.Window` as `Window`.
 
-## 작업별 API
+## Choose an API by task
 
-| 작업 | API |
+| Task | API |
 |---|---|
-| 대상의 요구 조건 검사 | `Requirement`, `Specification.Valid` |
-| 연결된 대상의 속성 검사 | `Graph`, `Rule.needs`, `violations` |
-| 한 입력에 여러 판정이 겹치는 지점 찾기 | `Decision.labels`, `Decision.audit` |
-| 입력 기록에서 첫 실패 찾기 | `System.monitor`, `Failure` |
-| 모든 도달 상태에서 목표로 가는 경로 증명 | `Progress.faults`, `Progress.safe` |
-| 가능한 기록의 존재와 각 기록의 의무 이행 증명 | `Rulebook.Valid` |
+| Check requirements on an object | `Requirement`, `Specification.Valid` |
+| Check properties of related objects | `Graph`, `Rule.needs`, `violations` |
+| Find inputs that match multiple rows | `Decision.labels`, `Decision.audit` |
+| Find the first failure in an input trace | `System.monitor`, `Failure` |
+| Prove that every reachable state has a path to a goal | `Progress.faults`, `Progress.safe` |
+| Prove that at least one trace exists and each trace meets its obligations | `Rulebook.Valid` |
 
-## 파일별 API
+## Module index
 
-| 분야 | 모듈 | 제공 기능 |
+| Area | Module | Features |
 |---|---|---|
-| Core | [Foundation](../Gamelib/Core/Foundation.lean) | `Key`와 `Quantity`의 타입 구분, 속성, 요구 조건과 실행 검사 |
-| Core | [Structure](../Gamelib/Core/Structure.lean) | 개체, 구성 요소와 관계의 합성 |
-| Core | [Resources](../Gamelib/Core/Resources.lean) | 자원 차감과 잔액 보존, 정수 가중치 분포 |
-| Core | [Scale](../Gamelib/Core/Scale.lean) | 단위가 있는 비율, 반올림, 범위 제한, 기대값과 확률 |
-| Core | [History](../Gamelib/Core/History.lean) | 최초 값 유지, 복구 후보 선택, 일련번호, 임계값 통과와 백분위 |
-| Logic | [Basic](../Gamelib/Logic/Basic.lean) | 등록한 노드의 속성·관계 규칙과 위반 목록 |
-| Logic | [Specification](../Gamelib/Logic/Specification.lean) | 정적 요구 조건, 도달 목표, 불변식과 기록별 의무 |
-| Logic | [Decision](../Gamelib/Logic/Decision.lean) | 순서가 있는 판정표, 누락·중복·미사용 행 진단 |
-| Logic | [Ranking](../Gamelib/Logic/Ranking.lean) | 동률을 순서대로 해소하는 비교 함수 |
-| Logic | [Contract](../Gamelib/Logic/Contract.lean) | 전이 전후 상태와 이벤트 검사, 최초 실패 보고 |
-| Space | [Basic](../Gamelib/Space/Basic.lean) | 직사각형, 격자, 영역 선택과 정렬 |
-| Space | [Space3](../Gamelib/Space/Space3.lean) | 3차원 상자, 교차·접촉·관통, 부착점 배치 |
-| Space | [Navigation](../Gamelib/Space/Navigation.lean) | 제한 깊이 경로 탐색, 자극과 기억, 해금 조건, 상태 전이표 |
-| Time | [Spacetime](../Gamelib/Time/Spacetime.lean) | 닫힌 시간 구간, 시각이 있는 이벤트, 좌표 변환 |
-| Time | [Schedule](../Gamelib/Time/Schedule.lean) | 반열린 구간, 주기, 예약 충돌과 연속 유지 시간 |
-| Physics | [Motion](../Gamelib/Physics/Motion.lean) | 정수 좌표의 상자 겹침과 축 방향 경유점 이동 |
-| Interaction | [Basic](../Gamelib/Interaction/Basic.lean) | 입력 매핑, 반응과 지정 시간 내 입력 판정 |
-| Interaction | [Interface](../Gamelib/Interaction/Interface.lean) | 위젯 가시성, 포커스, 조작 영역 충돌과 최소 크기 |
-| Presentation | [Representation](../Gamelib/Presentation/Representation.lean) | 에셋, 색상, 시각·음향·애니메이션, 카메라와 레이아웃 |
-| Presentation | [Assembly](../Gamelib/Presentation/Assembly.lean) | 부품 경로와 장착 슬롯, 중복 ID·누락·순환 검사 |
-| Presentation | [Sequence](../Gamelib/Presentation/Sequence.lean) | 상대 시간 연출의 전개와 순서 검사 |
-| Simulation | [Dynamics](../Gamelib/Simulation/Dynamics.lean) | 상태 전이, 이벤트, 입력 재생과 도달 가능성 |
-| Simulation | [Workflow](../Gamelib/Simulation/Workflow.lean) | 경로 선택과 여러 효과의 일괄 적용 |
-| Simulation | [Exchange](../Gamelib/Simulation/Exchange.lean) | 중복 비용을 합산한 거래, 참가자별 제출 검사 |
-| Verification | [Progress](../Gamelib/Verification/Progress.lean) | 도달 상태에서 목표까지 가는 유한 경로 증명 |
-| Verification | [Allocation](../Gamelib/Verification/Allocation.lean) | 중복 점유 없는 배치 열거와 목표에서 역으로 계산한 순위 |
-| Verification | [Inspection](../Gamelib/Verification/Inspection.lean) | 이미지·메시의 측정값 기반 검사 |
-| Verification | [Rig](../Gamelib/Verification/Rig.lean) | 뼈대, 스킨, 애니메이션 클립과 키프레임 검사 |
+| Core | [Foundation](../Gamelib/Core/Foundation.lean) | Distinct `Key` and `Quantity` types, properties, requirements and executable checks |
+| Core | [Structure](../Gamelib/Core/Structure.lean) | Composition of entities, components and relations |
+| Core | [Resources](../Gamelib/Core/Resources.lean) | Resource spending, balance conservation and distributions with integer weights |
+| Core | [Scale](../Gamelib/Core/Scale.lean) | Rates with units, rounding, clamping, expected values and probabilities |
+| Core | [History](../Gamelib/Core/History.lean) | First-value retention, recovery candidates, sequence numbers, threshold crossings and percentiles |
+| Logic | [Basic](../Gamelib/Logic/Basic.lean) | Property and relation rules for registered nodes, with violation reports |
+| Logic | [Specification](../Gamelib/Logic/Specification.lean) | Static requirements, reachability goals, invariants and obligations per trace |
+| Logic | [Decision](../Gamelib/Logic/Decision.lean) | Ordered decision tables with checks for gaps, overlaps and unused rows |
+| Logic | [Ranking](../Gamelib/Logic/Ranking.lean) | Comparators with ordered tie breakers |
+| Logic | [Contract](../Gamelib/Logic/Contract.lean) | Checks on states before and after a transition, event checks and first-failure reports |
+| Space | [Basic](../Gamelib/Space/Basic.lean) | Rectangles, grids, region selection and alignment |
+| Space | [Space3](../Gamelib/Space/Space3.lean) | 3D boxes, intersections, contact, penetration and attachment points |
+| Space | [Navigation](../Gamelib/Space/Navigation.lean) | Depth-limited pathfinding, stimuli, memory, unlock conditions and transition tables |
+| Time | [Spacetime](../Gamelib/Time/Spacetime.lean) | Closed time intervals, timestamped events and coordinate transforms |
+| Time | [Schedule](../Gamelib/Time/Schedule.lean) | Half-open windows, periods, scheduling conflicts and continuous durations |
+| Physics | [Motion](../Gamelib/Physics/Motion.lean) | Box overlap on integer coordinates and axis-aligned movement between waypoints |
+| Interaction | [Basic](../Gamelib/Interaction/Basic.lean) | Input mappings, responses and timing checks |
+| Interaction | [Interface](../Gamelib/Interaction/Interface.lean) | Widget visibility, focus, overlapping hit areas and minimum sizes |
+| Presentation | [Representation](../Gamelib/Presentation/Representation.lean) | Assets, colors, visuals, audio, animation, cameras and layout |
+| Presentation | [Assembly](../Gamelib/Presentation/Assembly.lean) | Part paths, mounting slots and checks for duplicate IDs, missing parts and cycles |
+| Presentation | [Sequence](../Gamelib/Presentation/Sequence.lean) | Expansion and ordering of cues with relative timing |
+| Simulation | [Dynamics](../Gamelib/Simulation/Dynamics.lean) | State transitions, events, input replay and reachability |
+| Simulation | [Workflow](../Gamelib/Simulation/Workflow.lean) | Route selection and atomic batches of effects |
+| Simulation | [Exchange](../Gamelib/Simulation/Exchange.lean) | Transactions that combine repeated costs and check each participant's submission |
+| Verification | [Progress](../Gamelib/Verification/Progress.lean) | Proofs of finite paths from reachable states to a goal |
+| Verification | [Allocation](../Gamelib/Verification/Allocation.lean) | Enumeration of conflict-free assignments and backward rank calculation from a goal |
+| Verification | [Inspection](../Gamelib/Verification/Inspection.lean) | Checks on image and mesh measurements |
+| Verification | [Rig](../Gamelib/Verification/Rig.lean) | Skeleton, skin, animation clip and keyframe checks |
 
-## API를 고를 때 확인할 경계
+## API behavior and limits
 
-### 단위와 식별자
+### Units and identifiers
 
-`Key`, `Quantity`, `Rate`의 타입 인자는 같은 값이라도 용도가 다르면 구별해 준다. 단위를 나타내는 타입에 `DecidableEq`나 `Repr`을 정의할 필요는 없다. `Quantity`의 수치 타입에는 사용하는 연산에 맞는 인스턴스가 필요하다.
+Use type parameters on `Key`, `Quantity` and `Rate` to distinguish values with different meanings. You can use unit types without defining `DecidableEq` or `Repr` for them. For the numeric type in `Quantity`, supply the instances your operations require.
 
 ```lean
 import Gamelib.Core.Scale
@@ -68,29 +68,29 @@ def distance : Quantity Meter Rat := speed.apply elapsed
 #guard distance == ⟨9/2⟩
 ```
 
-### 시간, 공간과 입력
+### Time, space and input
 
-| API | 경계에서의 동작 |
+| API | Boundary behavior |
 |---|---|
-| `Interval.contains` | 시작과 끝을 모두 포함한다. |
-| `Window.active` | 종료 시점은 제외한다. |
-| `Rect.contains` | 왼쪽과 위쪽만 포함한다. |
-| `Motion.overlaps` | 두 상자가 양의 면적으로 겹쳐야 한다. 모서리 접촉이나 반폭·반높이가 0인 상자는 제외한다. |
-| `Walker.step` (`Gamelib.Motion`) | 실제 위치가 바뀌지 않으면 직전 방향을 유지한다. 이미 도착한 경유점은 목록에서 뺀다. |
-| `Box3.touches` / `Box3.penetrates` | 표면만 닿아도 `touches`는 참이다. `penetrates`는 세 축에서 모두 양의 길이로 겹쳐야 참이다. |
-| `Panel.binding` | 보이는 위젯 중 가장 위에 있는 위젯이 비활성 상태라면 아래 위젯에도 입력이 전달되지 않는다. |
+| `Interval.contains` | Includes both endpoints. |
+| `Window.active` | Includes the start and excludes the end. |
+| `Rect.contains` | Includes the left and top edges and excludes the right and bottom edges. |
+| `Motion.overlaps` | Requires positive overlap area. Edge contact and boxes with zero half-width or half-height do not count. |
+| `Walker.step` (`Gamelib.Motion`) | Keeps the previous direction if the position stays the same. Drops waypoints the walker has reached. |
+| `Box3.touches` / `Box3.penetrates` | Surface contact suffices for `touches`. For `penetrates`, the boxes must overlap by a positive length on all three axes. |
+| `Panel.binding` | A disabled widget blocks input to the widgets below it when it is the topmost visible widget at the input position. |
 
-### 탐색과 전이
+### Search and transitions
 
-- `Network.distance`는 한도와 같은 길이의 경로까지 찾는다. `none`은 그 한도 안에 경로가 없다는 뜻이다. 여러 목적지를 확인하는 `Network.unreachable`은 한 번의 너비 우선 탐색으로 찾지 못한 목적지를 입력 순서대로 돌려준다. 중복 목적지도 유지한다.
-- `Transitions.network`에는 선언한 간선이 모두 들어간다. 같은 상태와 행동에 여러 행이 있으면 `Transitions.step`은 첫 행만 실행한다. 그래프로 실행 가능성을 검증하기 전에 `deterministic`을 확인한다.
-- `Effect.batch`에서 한 연산이 실패하면 전체 변경과 이벤트를 폐기한다. `Workflow.dispatch`는 선택한 경로의 효과가 실패해도 다음 경로를 시도하지 않는다.
+- `Network.distance` includes paths whose length equals the limit. A result of `none` rules out paths within that limit. For multiple destinations, `Network.unreachable` runs one breadth-first search and returns the destinations it missed in input order, including duplicates.
+- `Transitions.network` includes every declared edge. If several rows match the same state and action, `Transitions.step` executes the first. Check `deterministic` before using graph reachability to infer which transitions can run.
+- If any operation in `Effect.batch` fails, the batch discards all changes and events. If the selected route's effect fails, `Workflow.dispatch` stops without trying the next route.
 
-### 에셋 검사
+### Asset checks
 
-호출하는 프로젝트에서 파일을 읽고 측정값을 `Inspection`에 전달한다. 검사 결과는 전달한 값에만 적용된다.
+Read asset files in your project and pass measurements to `Inspection`. The results apply only to the values you supply.
 
-- `Assembly.issues`는 순환이 있으면 처음 발견한 순환을 보고한다. `1 → 2 → 3 → 2`에서는 순환에 속한 `[2, 3, 2]`만 반환한다.
-- `ImageFacts.consistent`는 가시 영역이 이미지 안에 있는지, 가시 픽셀 수가 영역 크기와 맞는지 확인한다. 주색 픽셀 수는 불투명 픽셀 수 이하이고, 불투명 픽셀 수는 가시 픽셀 수 이하여야 한다. `transparentMargin`과 `color`는 모순된 측정값을 거부한다. `dimensions`는 가로와 세로만 비교한다.
-- `RigFacts.skin`은 잘못된 가중치, 빈 뼈대, 중복 이름, 없는 부모와 순환 참조를 거부한다. 부모와 자식의 입력 순서는 자유롭다.
-- `RigFacts.motion`은 변화가 있는 트랙의 키 시각 목록을 비교한다. 키가 두 개 이상이고 시각이 감소하지 않으며 마지막 시각이 클립 길이 이하여야 한다. 밀리초로 반올림한 키는 같은 시각을 가질 수 있다.
+- `Assembly.issues` reports the first cycle it finds. For `1 → 2 → 3 → 2`, the cycle is `[2, 3, 2]`.
+- `ImageFacts.consistent` checks that the visible region fits inside the image and that the visible pixel count fits the region. The dominant color count must be at most the opaque pixel count, which must be at most the visible pixel count. `transparentMargin` and `color` reject inconsistent measurements. `dimensions` compares width and height alone.
+- `RigFacts.skin` rejects invalid weights, empty skeletons, duplicate names, missing parents and cycles. You can list parents and children in either order.
+- `RigFacts.motion` compares key times across tracks that change. Each list must contain at least two times in nondecreasing order. The final time must fall within the clip duration. Rounding to milliseconds can give two keys the same time.

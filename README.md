@@ -1,33 +1,34 @@
 # Gamelib
 
-Gamelib은 Lean 4로 게임 규칙을 작성하고 검증하는 라이브러리다. 프로젝트에서 쓰는 상태와 입력 타입으로 판정표의 빈틈을 찾거나, 진행이 막힌 상태가 없는지 증명할 수 있다.
+Use Gamelib to write and verify game rules in Lean 4. With your own state and input types, you can find gaps in a decision table or prove that players can reach a goal from every reachable state.
 
-[모듈 안내](docs/Modules.md) · [검증 가이드](docs/Verification.md) · [개발 지침](AGENTS.md)
+[Module guide](docs/Modules.md) · [Verification guide](docs/Verification.md) · [Contributor instructions](AGENTS.md)
 
-## 다른 프로젝트에서 불러오기
+## Add Gamelib to a project
 
-[Lean 4.36.0](lean-toolchain)을 사용한다. Gamelib 자체에는 [외부 패키지 의존성](lakefile.toml)이 없다.
+Use [Lean 4.36.0](lean-toolchain). Gamelib has [no external package dependencies](lakefile.toml).
 
-프로젝트의 `lakefile.toml`에 아래 항목을 추가한다. `path`는 이 파일을 기준으로 Gamelib 저장소까지의 경로다. 두 프로젝트가 같은 상위 폴더에 있고 Gamelib 폴더 이름이 `gdl`이면 `../gdl`을 쓴다.
+Add Gamelib to your project's `lakefile.toml`. This example tracks `main`. To pin a release or commit, set `rev` to a tag or commit hash.
 
 ```toml
 [[require]]
 name = "gamelib"
-path = "../gdl"
+git = "https://github.com/yunik1004/Gamelib.git"
+rev = "main"
 ```
 
-프로젝트 루트에서 패키지 이름 `gamelib`으로 의존성을 갱신하고 모듈 이름 `Gamelib`으로 빌드한다.
+From your project root, update the package `gamelib` and build the library `Gamelib`.
 
 ```sh
 lake update gamelib
 lake build Gamelib
 ```
 
-## 시간 구간의 경계 검사
+## Check a time boundary
 
-`Window`는 시작 시점을 포함하고 종료 시점을 제외한다. 시각 10에는 두 번째 구간만 활성화된다.
+A `Window` includes its start and excludes its end. At time 10, only the second window is active.
 
-아래 코드를 `Check.lean`에 저장하고 `lake env lean Check.lean`을 실행한다.
+Save this example as `Check.lean` and run `lake env lean Check.lean`.
 
 ```lean
 import Gamelib
@@ -41,16 +42,16 @@ def second : Window := ⟨10, 20, by decide⟩
 #guard !first.overlap second
 ```
 
-일정 기능만 쓴다면 첫 줄을 `import Gamelib.Time.Schedule`로 바꿔도 된다. 종료 시점까지 입력을 받으려면 양 끝을 포함하는 [Interval](Gamelib/Time/Spacetime.lean)을 쓴다.
+For scheduling alone, replace the first line with `import Gamelib.Time.Schedule`. To accept input at both endpoints, use [Interval](Gamelib/Time/Spacetime.lean).
 
-## 라이브러리 개발
+## Develop Gamelib
 
-`lake build`는 [Gamelib](Gamelib.lean)만 빌드한다. 빌드와 [회귀 테스트](GamelibTest/)를 함께 실행하려면 저장소 루트에서 아래 명령을 쓴다.
+Run `lake build` to build [Gamelib](Gamelib.lean) alone. To build the library and run the [regression tests](GamelibTest/), run this command from the repository root.
 
 ```sh
 lake test
 ```
 
-빌드와 테스트 모두 Lean 경고를 오류로 처리한다. 개별 검사와 결과 해석은 [검증 가이드](docs/Verification.md)를 참조한다.
+Both commands treat Lean warnings as errors. See the [verification guide](docs/Verification.md) for individual tests and how to interpret their results.
 
-게임별 명세와 제작 도구는 `gamelib-examples`에서, 원문 대조와 표현력 평가는 `gamelib-benchmarks`에서 관리한다. 라이브러리 빌드와 테스트에는 이 저장소만 있으면 된다.
+You can build and test Gamelib with this checkout alone. We keep game specifications and authoring tools in `gamelib-examples`. We use `gamelib-benchmarks` to compare specifications against source material and evaluate expressiveness.

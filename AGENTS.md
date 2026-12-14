@@ -22,11 +22,11 @@ Both downstream projects import Gamelib. Keep their imports, paths and dependenc
 
 ## Documentation
 
-Write code comments and docstrings in English. Write the README and user guides in Korean. Update the relevant guide when you change an API or its guarantees.
+Write the README, AGENTS.md, user guides, code comments and docstrings in English. Update the relevant guide when you change an API or its guarantees.
 
 Apply `stop-slop` when editing prose. Lead with the task or result. Replace vague claims with the input, observed behavior and limits of the check. Cut repeated introductions and rhetorical questions. Keep technical qualifications. Distinguish a single trace from a finite sample or a proof about all reachable states. See the [verification guide](docs/Verification.md).
 
-Run each Lean snippet in a separate file. Check relative links and test dependency instructions in a temporary consumer project.
+Use the repository URL in installation examples. Avoid assumptions about local checkout names. Run each Lean snippet in a separate file. Check relative links and test dependency instructions in a temporary consumer project.
 
 ## Local checks
 
