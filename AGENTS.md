@@ -24,7 +24,7 @@ Both downstream projects import Gamelib. Keep their imports, paths and dependenc
 
 Write all documentation, code comments and docstrings in English. Update the relevant guide when you change an API or its guarantees.
 
-Keep the [README](README.md) focused on installation and one runnable example. Put API behavior and verification examples in `docs/`. Keep repository policies here and test coverage in the [test guide](GamelibTest/README.md).
+Start the [README](README.md) with a brief description. Use three sections, `Installation`, `Example` and `Documentation`. Keep one runnable snippet under `Example`. Put walkthroughs and API details in `docs/`. Keep repository policies here and test coverage in the [test guide](GamelibTest/README.md).
 
 Apply `stop-slop` when editing prose. Lead with the task or result. Replace vague claims with the input, observed behavior and limits of the check. Cut repeated introductions and rhetorical questions. Keep technical qualifications. Distinguish a single trace from a finite sample or a proof about all reachable states. See the [verification guide](docs/Verification.md).
 

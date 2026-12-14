@@ -70,6 +70,8 @@ def distance : Quantity Meter Rat := speed.apply elapsed
 
 ### Time, space and input
 
+For consecutive turns, use adjacent windows such as `[0, 10)` and `[10, 20)`. At tick 10, only the second turn is active. Use `Interval` when both endpoints should count.
+
 | API | Boundary behavior |
 |---|---|
 | `Interval.contains` | Includes both endpoints. |
