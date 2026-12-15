@@ -4,7 +4,7 @@
 
 Run each example in its own file with `lake env lean Check.lean`.
 
-[Reachability](#find-a-reachable-goal) · [Costs and deadlines](#find-the-cheapest-action-sequence) · [AI behavior](#resume-or-interrupt-a-running-behavior) · [Cycles](#detect-a-routine-that-keeps-running) · [Peak values](#find-the-maximum-reachable-value) · [Escape paths](#check-for-an-escape-from-every-reachable-state)
+[Reachability](#find-a-reachable-goal) · [Costs and deadlines](#find-the-cheapest-action-sequence) · [AI behavior](#resume-or-interrupt-a-running-behavior) · [Cycles](#detect-a-routine-that-keeps-running) · [Peak values](#find-the-maximum-reachable-value) · [Escape paths](#check-for-an-escape-from-every-reachable-state) · [Timetables](#revise-a-timetable-without-moving-past-appointments) · [Recovery](#check-recovery-after-a-trigger)
 
 ## Find a reachable goal
 

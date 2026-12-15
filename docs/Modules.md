@@ -1,6 +1,6 @@
 # Module guide
 
-[README](../README.md) · [Verification guide](Verification.md) · [Module index](#module-index) · [Public imports](../Gamelib.lean) · [Modeling guide](Modeling.md) · [Finite models](Finite.md)
+[README](../README.md) · [Verification guide](Verification.md) · [Choose an API](#choose-an-api-by-task) · [Module index](#module-index) · [Limits](#api-behavior-and-limits) · [Public imports](../Gamelib.lean) · [Modeling guide](Modeling.md) · [Finite models](Finite.md)
 
 To derive an import from a file path, drop `.lean` and replace each `/` with `.`. For `Gamelib/Time/Schedule.lean`, write `import Gamelib.Time.Schedule`. Add `open Gamelib` to refer to `Gamelib.Window` as `Window`.
 
@@ -160,7 +160,7 @@ For tap charts, `import Gamelib.Interaction.TapPlan` loads all four modules unde
 | Merge repeated outcomes and preserve probabilities | [`Distribution.compact`, `Distribution.probability_compact`](Finite.md#merge-repeated-outcomes) |
 | Check changing odds and guaranteed rewards after misses | [`FirstHit.draw`, `FirstHit.probabilityBy`, `FirstHit.guarantee`, `FirstHit.expectedAttempts`](Finite.md#find-the-first-success-after-repeated-misses) |
 | Draw a hand without replacement and count matches | [`Deck.draw`, `Deck.probabilityAt`, `Deck.weights`](Finite.md#draw-cards-without-replacement) |
-| Replay card draws and recover tickets from original positions | [`Deck.deal`, `Deck.firstInvalid`, `Deck.ticketsFor`](Finite.md#replay-an-ordered-draw)
+| Replay card draws and recover tickets from original positions | [`Deck.deal`, `Deck.firstInvalid`, `Deck.ticketsFor`](Finite.md#replay-an-ordered-draw) |
 | Compute the starting reserve for a plan | [`Budget.required`, `Budget.solvent_iff`](../Gamelib/Core/Resources.lean) |
 | Sum resource changes over repeated cycles | [`Orbit.Table.totals`, `Orbit.Totals.get?`](Economy.md#sum-production-and-consumption-over-many-cycles) |
 | Size a sustainable reserve or quantify recurring losses | [`Orbit.Totals.reserve`](Economy.md#size-a-reserve-for-repeated-production) |
@@ -449,275 +449,329 @@ For tap charts, `import Gamelib.Interaction.TapPlan` loads all four modules unde
 
 ## Module index
 
-| Area | Module | Features |
-|---|---|---|
-| AI | [Planning](../Gamelib/AI/Planning.lean) | Behavior trees, utility scores, shadowed branches and unit-cost plans |
-| AI | [Routine](../Gamelib/AI/Routine.lean) | Typed behavior memory, interruption, world replay and rejected action search |
-| Core | [Linear](../Gamelib/Core/Linear.lean) | Rational linear systems with one or more right-hand sides and residual checks |
-| Core | [BudgetIndex](../Gamelib/Core/BudgetIndex.lean) | Lowest price under an inclusive usage limit with stable ties |
-| Core | [Frontier](../Gamelib/Core/Frontier.lean) | Indexed selection of incomparable pairs with input order and tie guarantees |
-| Core | [Pareto](../Gamelib/Core/Pareto.lean) | Incomparable choices, tie handling and coverage under a preorder |
-| Core | [CompletionCost](../Gamelib/Core/CompletionCost.lean) | Independent reward schedules, completion costs and minimum budgets |
-| Core | [FirstHit](../Gamelib/Core/FirstHit.lean) | First success, deadlines, guarantees, minimum budgets and actual spending in weighted trials |
-| Core | [Deck](../Gamelib/Core/Deck.lean) | Uniform match counts, ordered draws, ticket recovery and invalid logs |
-| Core | [Probability](../Gamelib/Core/Probability.lean) | Conditional distributions, variance, independent draws, weighted composition and repeated transitions |
-| Core | [Charge](../Gamelib/Core/Charge.lean) | Nondecreasing costs with setup fees, blocks and marginal price tiers |
-| Core | [Checked](../Gamelib/Core/Checked.lean) | Validated values, scoped references and capacity bounds |
-| Core | [Foundation](../Gamelib/Core/Foundation.lean) | Distinct `Key` and `Quantity` types, closed intervals, properties, requirements and executable checks |
-| Core | [Structure](../Gamelib/Core/Structure.lean) | Composition of entities, components and relations |
-| Core | [Tickets](../Gamelib/Core/Tickets.lean) | Look up recorded tickets, locate ranked matches and prove event reachability |
-| Core | [Threshold](../Gamelib/Core/Threshold.lean) | Least and greatest passing inputs, witnesses and changes across constant intervals |
-| Core | [Resources](../Gamelib/Core/Resources.lean) | Resource spending, balance conservation, minimum reserves and distributions with integer weights |
-| Core | [Circular](../Gamelib/Core/Circular.lean) | Periodic scalar coordinates, normalization and shortest signed displacements |
-| Core | [ConditionalModifier](../Gamelib/Core/ConditionalModifier.lean) | Stat-dependent choices, transition tests and minimum reachable targets |
-| Core | [ModifierFrontier](../Gamelib/Core/ModifierFrontier.lean) | Shared choice traces, secondary stats and Pareto frontiers |
-| Core | [Modifier](../Gamelib/Core/Modifier.lean) | Ordered stat changes, state-dependent choices, shared budgets and attainable extremes |
-| Core | [Scale](../Gamelib/Core/Scale.lean) | Rates with units, ramps, geometric growth, rounding, clamping, expected values and probabilities |
-| Core | [History](../Gamelib/Core/History.lean) | First-value retention, recovery candidates, sequence numbers, threshold crossings, percentiles and the first unequal trace events |
-| Core | [Grouping](../Gamelib/Core/Grouping.lean) | Stable key grouping and first conflicting values for a shared key |
-| Logic | [Unlock](../Gamelib/Logic/Unlock.lean) | Permanent prerequisites, blocked producers and unreachable facts |
-| Logic | [Bands](../Gamelib/Logic/Bands.lean) | Natural-number ranges, cached nearest settings by key, conflicting pairs and exact decision table coverage |
-| Logic | [Basic](../Gamelib/Logic/Basic.lean) | Property rules, source and target counts, and checks on every linked node |
-| Logic | [Specification](../Gamelib/Logic/Specification.lean) | Composable specifications, reachability goals, invariants and sampled or exhaustive histories |
-| Logic | [Decision](../Gamelib/Logic/Decision.lean) | Ordered decision tables with checks for gaps, overlaps and unused rows |
-| Logic | [Ranking](../Gamelib/Logic/Ranking.lean) | Comparators with ordered tie breakers |
-| Logic | [Contract](../Gamelib/Logic/Contract.lean) | Checks on states before and after a transition, event checks and first-failure reports |
-| Space | [Clearance](../Gamelib/Space/Clearance.lean) | Search for a rectangle that avoids blockers or passes a point test |
-| Space | [Basic](../Gamelib/Space/Basic.lean) | Rectangle subtraction, grid points, region selection and alignment |
-| Space | [Framing](../Gamelib/Space/Framing.lean) | Fixed-size camera placement, projection and conflicting screen windows |
-| Space | [Occlusion](../Gamelib/Space/Occlusion.lean) | Nearest camera origins that keep required subjects clear of screen overlays |
-| Space | [Zoom](../Gamelib/Space/Zoom.lean) | Rational scales, HUD clearance and minimum camera movement across zoom changes |
-| Space | [Interpolation](../Gamelib/Space/Interpolation.lean) | Exact overlap intervals for moving and resizing screen rectangles |
-| Space | [CameraRoute](../Gamelib/Space/CameraRoute.lean) | Selected shots, full grids and shortest camera paths with pan, zoom and visibility constraints |
-| Space | [Rigid](../Gamelib/Space/Rigid.lean) | Rigid transforms, socket alignment, relative poses and distance preservation |
-| Space | [Rotation](../Gamelib/Space/Rotation.lean) | Rational quaternion rotations, composition, inversion and sign-aligned interpolation |
-| Space | [Space3](../Gamelib/Space/Space3.lean) | 3D boxes, intersections, contact, penetration and attachment points |
-| Space | [Navigation](../Gamelib/Space/Navigation.lean) | Depth-limited pathfinding, stimuli, memory, unlock conditions and transition tables |
-| Space | [Passage](../Gamelib/Space/Passage.lean) | Shortest routes for rectangular footprints with clearance checks along each move |
-| Space | [PhasePlan](../Gamelib/Space/PhasePlan.lean) | Grid routes with waiting, periodic layouts and player-triggered changes |
-| Space | [Traffic](../Gamelib/Space/Traffic.lean) | Linear obstacle motion, collision times and shortest safe routes |
-| Time | [Transition](../Gamelib/Time/Transition.lean) | Scene cuts across rolling budgets, cue windows, recurring beats and bounded delays |
-| Time | [Acquisition](../Gamelib/Time/Acquisition.lean) | Loads, releases, initial resources and rolling load budgets |
-| Time | [BookingIndex](../Gamelib/Time/BookingIndex.lean) | Repeated point queries in booking order and distinct endpoints per pool |
-| Time | [Capacity](../Gamelib/Time/Capacity.lean) | Load profiles, signed rate totals, peak demand, overload windows and priority admission per resource pool |
-| Time | [Allocation](../Gamelib/Time/Allocation.lean) | Optimal task selection and reusable cost and value tradeoffs |
-| Time | [ParallelRecharge](../Gamelib/Time/ParallelRecharge.lean) | Independent recharge timers, earliest reuse and peak outstanding uses |
-| Time | [Admission](../Gamelib/Time/Admission.lean) | Maximum number of complete windows in a shared pool, with deadline guarantees |
-| Time | [Playback](../Gamelib/Time/Playback.lean) | Maximum-value schedules for fixed windows on one resource |
-| Time | [Preparation](../Gamelib/Time/Preparation.lean) | Shared memory limits during preparation, waiting and playback |
-| Time | [Recharge](../Gamelib/Time/Recharge.lean) | Serial recharge, exact wait times, rejected requests and minimum capacity |
-| Time | [RechargePeriod](../Gamelib/Time/RechargePeriod.lean) | Exact range of feasible serial and parallel periods for a fixed capacity |
-| Time | [RechargeRegions](../Gamelib/Time/RechargeRegions.lean) | Joint feasibility and least-cost changes to period and capacity |
-| Time | [RechargeTuning](../Gamelib/Time/RechargeTuning.lean) | Shared periods and capacities for required successes, rejections and first failures |
-| Time | [WeightedAdmission](../Gamelib/Time/WeightedAdmission.lean) | Maximum total booking score under a fixed channel limit |
-| Time | [Channels](../Gamelib/Time/Channels.lean) | Minimum channel assignments for all fixed bookings in a pool |
-| Time | [Routing](../Gamelib/Time/Routing.lean) | Eligible channels, fixed pins, conflicts and minimum-cost routing |
-| Time | [Ducking](../Gamelib/Time/Ducking.lean) | Peak attenuation across playback requests and the first tick outside a required range |
-| Time | [Fade](../Gamelib/Time/Fade.lean) | Linear gain ramps, matched crossfades and surviving voice levels |
-| Time | [Clock](../Gamelib/Time/Clock.lean) | Independent cursors, pause and resume, loop phase and fades |
-| Time | [PausePlan](../Gamelib/Time/PausePlan.lean) | Shared pause windows and indexed lookups for elapsed playback and marker deadlines |
-| Time | [PlaybackRate](../Gamelib/Time/PlaybackRate.lean) | Fixed and changing playback speeds, fractional progress and event windows |
-| Time | [Runs](../Gamelib/Time/Runs.lean) | Continuous coverage, onset ticks and rolling counts across layers |
-| Time | [Coverage](../Gamelib/Time/Coverage.lean) | First uncovered tick across a list of half-open windows |
-| Time | [Spacetime](../Gamelib/Time/Spacetime.lean) | Timestamped events, filtered chronological merges and coordinate transforms |
-| Time | [VoicePlan](../Gamelib/Time/VoicePlan.lean) | Mandatory playback and weighted priority selection across scenes |
-| Time | [Voices](../Gamelib/Time/Voices.lean) | Priority admission, interruption, playback durations and snapshots on a shared bus |
-| Time | [Segments](../Gamelib/Time/Segments.lean) | Local booking windows, exit rules and global indices across segments |
-| Time | [BoundedRate](../Gamelib/Time/BoundedRate.lean) | Bounded resource levels under signed rates and resumable updates |
-| Time | [RateTarget](../Gamelib/Time/RateTarget.lean) | First state matches, inclusive deadlines and cumulative targets under signed rates |
-| Time | [TimedModifier](../Gamelib/Time/TimedModifier.lean) | Overlapping effects, admission logs, replacement, stack limits and first stat violations |
-| Time | [Agenda](../Gamelib/Time/Agenda.lean) | Frozen appointments, directed travel times, priority choices and conflict reports |
-| Time | [AgendaPlan](../Gamelib/Time/AgendaPlan.lean) | Mandatory and optional appointments, global cost minimization and minimal conflicts |
-| Time | [Schedule](../Gamelib/Time/Schedule.lean) | Half-open windows, periods, scheduling conflicts, rolling quotas, cooldowns and continuous durations |
-| Time | [TrackPeak](../Gamelib/Time/TrackPeak.lean) | Peak channel demand and first overload for tracks with shared or independent periods |
-| Time | [TrackBookings](../Gamelib/Time/TrackBookings.lean) | Clip recurring playback to a window and count simultaneous occurrences per bus |
-| Time | [Tracks](../Gamelib/Time/Tracks.lean) | Shared periods, independent first ticks, track conflicts and timed events in a window |
-| Time | [Pulse](../Gamelib/Time/Pulse.lean) | First common active tick and simultaneous counts for recurring half-open windows |
-| Time | [CycleIntersection](../Gamelib/Time/CycleIntersection.lean) | First simultaneous start and recurrence of multiple cycles |
-| Time | [Cadence](../Gamelib/Time/Cadence.lean) | Exact delay and period ranges for indexed event deadlines |
-| Physics | [Drag](../Gamelib/Physics/Drag.lean) | Rational bounds and tolerance checks for exponential damping |
-| Physics | [Contact](../Gamelib/Physics/Contact.lean) | 2D box normals, overlap depth and axial separation |
-| Physics | [Impact](../Gamelib/Physics/Impact.lean) | Frictionless response against a translating box and separation after impact |
-| Physics | [JointImpact](../Gamelib/Physics/JointImpact.lean) | Joint velocity bounds for simultaneous contacts and incompatible constraints |
-| Physics | [TickMotion](../Gamelib/Physics/TickMotion.lean) | Bounded collision sequences, exact remaining time and resumable motion |
-| Physics | [Capsule](../Gamelib/Physics/Capsule.lean) | Closest-axis direction and continuous contact for translating 3D capsules |
-| Physics | [Sweep](../Gamelib/Physics/Sweep.lean) | Quarter turns, continuous box overlap, indexed queries and reachable positions |
-| Physics | [Jump](../Gamelib/Physics/Jump.lean) | Discrete jump height, ceiling clearance and landing speeds |
-| Physics | [Landing](../Gamelib/Physics/Landing.lean) | Horizontal steering, end-of-tick and interpolated landings |
-| Physics | [Flight](../Gamelib/Physics/Flight.lean) | Solid obstacles along a jump path and clearance before touchdown |
-| Physics | [Friction](../Gamelib/Physics/Friction.lean) | Tangential impulses, moving surfaces and simultaneous face limits |
-| Physics | [Trajectory](../Gamelib/Physics/Trajectory.lean) | First overlap between moving boxes, including ties and changes of direction |
-| Physics | [MovingPlatform](../Gamelib/Physics/MovingPlatform.lean) | Relative crossings and first touchdown on translating spans |
-| Physics | [Ride](../Gamelib/Physics/Ride.lean) | Exact contact coordinates, carried positions and walking limits |
-| Physics | [RideCollision](../Gamelib/Physics/RideCollision.lean) | Solid overlap from fractional touchdown through the edge or deadline |
-| Physics | [Motion](../Gamelib/Physics/Motion.lean) | Box overlap on integer coordinates and axis-aligned movement between waypoints |
-| Interaction | [FocusScroll](../Gamelib/Interaction/FocusScroll.lean) | Shortest focus replays that expose scroll failures and their causes |
-| Interaction | [EditPreview](../Gamelib/Interaction/EditPreview.lean) | Timed draft previews, rollback, dialog IDs and save confirmation |
-| Interaction | [EditSession](../Gamelib/Interaction/EditSession.lean) | Tabbed drafts, discard confirmation, pending writes, save acknowledgements and first-error diagnostics |
-| Interaction | [Focus](../Gamelib/Interaction/Focus.lean) | Controller replay, modal focus scopes, required keys and focus restoration |
-| Interaction | [Analog](../Gamelib/Interaction/Analog.lean) | Axis calibration, dead zones, hysteresis and button changes from device samples |
-| Interaction | [Stick](../Gamelib/Interaction/Stick.lean) | Radial calibration and exclusive direction selection for two-axis controls |
-| Interaction | [StickTuning](../Gamelib/Interaction/StickTuning.lean) | Exact direction margins, nearest valid settings and conflicting transitions |
-| Interaction | [BufferTuning](../Gamelib/Interaction/BufferTuning.lean) | Lifetime and capacity ranges, nearest settings and conflicting recordings |
-| Interaction | [Buffer](../Gamelib/Interaction/Buffer.lean) | Bounded action queues, inclusive deadlines, cancellation and replay of executed actions |
-| Interaction | [DoubleTap](../Gamelib/Interaction/DoubleTap.lean) | Pair short releases by key, defer singles and preserve hold events |
-| Interaction | [DoubleTapTuning](../Gamelib/Interaction/DoubleTapTuning.lean) | Closest per-key tap timing and conflicting trial pairs |
-| Interaction | [DoubleTapTracks](../Gamelib/Interaction/DoubleTapTracks.lean) | Multi-key recordings, per-key forecasts and event order across keys |
-| Interaction | [Hold](../Gamelib/Interaction/Hold.lean) | Timed taps, holds, repeat schedules and cancellation across simultaneous keys |
-| Interaction | [HoldTuning](../Gamelib/Interaction/HoldTuning.lean) | Per-key timing ranges, shared repeating rules and conflicting press requirements |
-| Interaction | [Rhythm](../Gamelib/Interaction/Rhythm.lean) | Tempo changes, fractional BPM, signed beat origins and mixed cue charts |
-| Interaction | [TapPlan](../Gamelib/Interaction/TapPlan.lean) | All tap planning modules |
-| Interaction | [TapPlan.Basic](../Gamelib/Interaction/TapPlan/Basic.lean) | Timing parameters, trace construction and feasibility conditions |
-| Interaction | [TapPlan.Instant](../Gamelib/Interaction/TapPlan/Instant.lean) | Earliest available taps and failing row indices |
-| Interaction | [TapPlan.Spaced](../Gamelib/Interaction/TapPlan/Spaced.lean) | Per-key separation and maximum feasible gap |
-| Interaction | [TapPlan.Held](../Gamelib/Interaction/TapPlan/Held.lean) | Hold and recovery planning, maximum minimum hold |
-| Interaction | [TapReplay](../Gamelib/Interaction/TapReplay.lean) | Replay proofs for planned taps, closed rests and press consumption |
-| Interaction | [TimingAudit](../Gamelib/Interaction/TimingAudit.lean) | Per-key hold, release and press spacing checks for recordings |
-| Interaction | [HeldReplay](../Gamelib/Interaction/HeldReplay.lean) | Fresh presses, rest exclusions and complete replay proofs for held inputs |
-| Interaction | [Consumption](../Gamelib/Interaction/Consumption.lean) | Fresh presses, exclusive input ownership and partial rest judgments |
-| Interaction | [Labels](../Gamelib/Interaction/Labels.lean) | Localized control names, rendering failures and shortest paths to ambiguous labels |
-| Interaction | [Pointer](../Gamelib/Interaction/Pointer.lean) | Viewport scans, shared hit areas across layouts, replay preservation and shortest paths to failed action probes |
-| Interaction | [PointerArea](../Gamelib/Interaction/PointerArea.lean) | Fixed hit rectangles, failing coordinates and shortest pointer replays |
-| Interaction | [Access](../Gamelib/Interaction/Access.lean) | Input routing, action-specific hit regions, game responses and shortest failing replays, focus navigation and accessible names |
-| Interaction | [LightLayer](../Gamelib/Interaction/LightLayer.lean) | Linear-light compositing and threshold crossings for fading layers |
-| Interaction | [Contrast](../Gamelib/Interaction/Contrast.lean) | Luminance ranges, minimum ink opacity, fades, panels and visible widget diagnostics |
-| Interaction | [TextFade](../Gamelib/Interaction/TextFade.lean) | Readable intervals, missed ticks and panel diagnostics for scheduled text |
-| Interaction | [SRGB](../Gamelib/Interaction/SRGB.lean) | Byte decoding, rational luminance bounds and contrast verdicts |
-| Interaction | [Palette](../Gamelib/Interaction/Palette.lean) | Shared color roles, per-pair contrast audits and minimum edit count or cost |
-| Interaction | [Rebinding](../Gamelib/Interaction/Rebinding.lean) | Shared controls, conflicts, missing actions, weighted key changes and minimum distinct key cost |
-| Interaction | [Remap](../Gamelib/Interaction/Remap.lean) | Replay conversion with state-dependent bindings and transition costs |
-| Interaction | [Policy](../Gamelib/Interaction/Policy.lean) | Online key selection, shortest replay gaps and cumulative effort budgets |
-| Interaction | [Keymap](../Gamelib/Interaction/Keymap.lean) | Rebinding, replay conversion and shortest paths to missing actions |
-| Interaction | [Basic](../Gamelib/Interaction/Basic.lean) | State-dependent controllers, feedback memory, accepted inputs and timing checks |
-| Interaction | [ScrollClear](../Gamelib/Interaction/ScrollClear.lean) | Minimum scroll distance for multiple targets and fixed overlays |
-| Interaction | [ScrollMotion](../Gamelib/Interaction/ScrollMotion.lean) | Bounded scroll paths, earliest arrival and minimum speed for a focus deadline |
-| Interaction | [ScrollReplay](../Gamelib/Interaction/ScrollReplay.lean) | Interrupted focus motion, first failed input and shortest deadline misses |
-| Interaction | [ScrollTuning](../Gamelib/Interaction/ScrollTuning.lean) | Least common speed across recordings with interrupted focus changes |
-| Interaction | [Scroll](../Gamelib/Interaction/Scroll.lean) | Minimum scroll distances, viewport clipping and pointer coordinates |
-| Interaction | [Pagination](../Gamelib/Interaction/Pagination.lean) | Page capacity, cyclic navigation, preferred slots, stable ID lookup and list partition proofs |
-| Interaction | [Layout](../Gamelib/Interaction/Layout.lean) | Safe areas, aligned frames, minimum viewport sizes and spacing for rows and columns |
-| Interaction | [Interface](../Gamelib/Interaction/Interface.lean) | Widget visibility, focus, overlapping hit areas and minimum sizes |
-| Presentation | [Template](../Gamelib/Presentation/Template.lean) | Channel-specific references, inherited edits and parameter sampling |
-| Presentation | [Playback](../Gamelib/Presentation/Playback.lean) | Track changes, playback log audits and peak snapshots |
-| Presentation | [Lifecycle](../Gamelib/Presentation/Lifecycle.lean) | Playback, catalog checks, transition contracts and mounted appearance |
-| Presentation | [Wrapping](../Gamelib/Presentation/Wrapping.lean) | Minimum line counts, token preservation and shared box widths |
-| Presentation | [Localization](../Gamelib/Presentation/Localization.lean) | Translation coverage, slot counts and bounds on formatted text |
-| Presentation | [Attribution](../Gamelib/Presentation/Attribution.lean) | Exclusive cue counts and relative timing across overlapping response windows |
-| Presentation | [Attribution.Adjustment](../Gamelib/Presentation/Attribution/Adjustment.lean) | Early and late changes required by a fixed assignment |
-| Presentation | [Attribution.Basic](../Gamelib/Presentation/Attribution/Basic.lean) | Exclusive assignment, count checks and synchronization |
-| Presentation | [Attribution.Cost](../Gamelib/Presentation/Attribution/Cost.lean) | Minimum total changes and directional prices with optional endpoint limits |
-| Presentation | [Attribution.Diagnosis](../Gamelib/Presentation/Attribution/Diagnosis.lean) | Conflicting timing constraints, witness assignments and local repairs |
-| Presentation | [Attribution.Offsets](../Gamelib/Presentation/Attribution/Offsets.lean) | Group and channel timing bounds generated from cue rules |
-| Presentation | [Attribution.Slack](../Gamelib/Presentation/Attribution/Slack.lean) | Minimum worst-case timing changes under early and late limits |
-| Presentation | [CaptionFade](../Gamelib/Presentation/CaptionFade.lean) | Readable ticks, fade shortfalls and scheduling with uncut ramps |
-| Presentation | [CaptionGain](../Gamelib/Presentation/CaptionGain.lean) | Coverage, lead and linger for voices at or above a gain threshold |
-| Presentation | [CaptionLocale](../Gamelib/Presentation/CaptionLocale.lean) | Translation with per-occurrence substitutions and preserved timing |
-| Presentation | [CaptionPanel](../Gamelib/Presentation/CaptionPanel.lean) | Minimum panel width, line breaks, overlapping rows and per-caption reading time |
-| Presentation | [CaptionSchedule](../Gamelib/Presentation/CaptionSchedule.lean) | Joint timing, reading time and panel line limits |
-| Presentation | [CaptionSync](../Gamelib/Presentation/CaptionSync.lean) | Translation errors by occurrence and minimum width for a common schedule with optional fades |
-| Presentation | [CaptionTiming](../Gamelib/Presentation/CaptionTiming.lean) | Reading windows, minimum deficits and automatic timing from playback |
-| Presentation | [Captions](../Gamelib/Presentation/Captions.lean) | Caption timing against audible intervals with lead and linger allowances |
-| Presentation | [Markers](../Gamelib/Presentation/Markers.lean) | Local clip events, crossfade selection, stable playback order and adjacent update windows |
-| Presentation | [Animation](../Gamelib/Presentation/Animation.lean) | Validated keyframes, interpolation, looping, masked offsets and overrides |
-| Presentation | [Feedback](../Gamelib/Presentation/Feedback.lean) | Asset channels, closed cue recordings, counts and delays, audio loops, animation pulses and display budgets |
-| Presentation | [Merge](../Gamelib/Presentation/Merge.lean) | Three-way assembly merge, conflicting fields and final mount checks |
-| Presentation | [ContentRepair](../Gamelib/Presentation/ContentRepair.lean) | Select replacements that pass every mount rule for each shared ID |
-| Presentation | [Revision](../Gamelib/Presentation/Revision.lean) | Batch content edits, reversible part and mount changes, shared asset conflicts and final checks |
-| Presentation | [Representation](../Gamelib/Presentation/Representation.lean) | Assets, colors, visuals, audio, animation, cameras and layout |
-| Presentation | [Hierarchy](../Gamelib/Presentation/Hierarchy.lean) | All hierarchy and asset selection submodules |
-| Presentation | [Hierarchy.Paths](../Gamelib/Presentation/Hierarchy/Paths.lean) | Missing parents, path completion and optional branches under limits |
-| Presentation | [Hierarchy.Basic](../Gamelib/Presentation/Hierarchy/Basic.lean) | Instance assembly, catalog feasibility and audits |
-| Presentation | [Hierarchy.Diagnosis](../Gamelib/Presentation/Hierarchy/Diagnosis.lean) | Diagnose conflicts and minimize penalties across labeled groups, counts and budgets |
-| Presentation | [Hierarchy.Groups](../Gamelib/Presentation/Hierarchy/Groups.lean) | Screen relative mount rules and minimize tree cost under group constraints |
-| Presentation | [Hierarchy.Optimization](../Gamelib/Presentation/Hierarchy/Optimization.lean) | Minimum cost across layouts under count and resource limits |
-| Presentation | [Hierarchy.Repair](../Gamelib/Presentation/Hierarchy/Repair.lean) | Minimize preference penalties across layouts before pricing edits or other costs |
-| Presentation | [Hierarchy.Rebuild](../Gamelib/Presentation/Hierarchy/Rebuild.lean) | Minimum cost of changing an existing assembly |
-| Presentation | [Selection](../Gamelib/Presentation/Selection.lean) | All asset selection submodules |
-| Presentation | [Selection.Basic](../Gamelib/Presentation/Selection/Basic.lean) | Catalog eligibility, directed slot rules, viable IDs and direct attachments |
-| Presentation | [Selection.Counts](../Gamelib/Presentation/Selection/Counts.lean) | Whole-assembly checks, required counts and conflicting quotas |
-| Presentation | [Selection.Budgets](../Gamelib/Presentation/Selection/Budgets.lean) | Cost objectives, hard limits, flexible budget increases and per-unit count penalties |
-| Presentation | [Selection.Preferences](../Gamelib/Presentation/Selection/Preferences.lean) | Slot preferences, named requests and minimum penalties for missed rules or quotas |
-| Presentation | [Placement](../Gamelib/Presentation/Placement.lean) | World poses and joint diagnostics along assembly paths |
-| Presentation | [Assembly](../Gamelib/Presentation/Assembly.lean) | Part paths, checked mounts, attachment rules, duplicate IDs, missing parts and cycles |
-| Presentation | [Sequence](../Gamelib/Presentation/Sequence.lean) | Expansion and ordering of cues with relative timing |
-| Simulation | [Equilibrium](../Gamelib/Simulation/Equilibrium.lean) | Best-response vertices for finite two-player games and payoff checks at equilibrium |
-| Simulation | [Strategy](../Gamelib/Simulation/Strategy.lean) | Nash checks, pure equilibria, interior mixtures and private observations |
-| Simulation | [Bulletin](../Gamelib/Simulation/Bulletin.lean) | Ordered notices for public state changes and view reconstruction |
-| Simulation | [Claims](../Gamelib/Simulation/Claims.lean) | Eligibility, blocked inventory grants, retries and payment receipts |
-| Simulation | [Milestone](../Gamelib/Simulation/Milestone.lean) | First rewards, re-entry and loss of access at action boundaries |
-| Simulation | [Standing](../Gamelib/Simulation/Standing.lean) | Relationship axes, per-scene limits, cause history and change reports |
-| Simulation | [StandingIndex](../Gamelib/Simulation/StandingIndex.lean) | Indexed relationship updates, save validation and replay equivalence |
-| Simulation | [Reaction](../Gamelib/Simulation/Reaction.lean) | Ordered event delivery, exclusive writes and bounded cascades |
-| Simulation | [Session](../Gamelib/Simulation/Session.lean) | Packet order invariance, rejected turns, replay and checkpoint recovery |
-| Simulation | [Policy](../Gamelib/Simulation/Policy.lean) | Finite-horizon optimization, clear rates and balance histories |
-| Simulation | [Dialogue](../Gamelib/Simulation/Dialogue.lean) | Typed speakers, message keys, guarded replies, effects and endings |
-| Simulation | [Dynamics](../Gamelib/Simulation/Dynamics.lean) | State transitions, replay, system composition, projections, event summaries, trace audits, final transition inspection and reachability |
-| Simulation | [Workflow](../Gamelib/Simulation/Workflow.lean) | Route selection, retry limits and atomic batches of effects |
-| Simulation | [AttemptEfficiency](../Gamelib/Simulation/AttemptEfficiency.lean) | Optimal success with minimum mean spending |
-| Simulation | [AttemptMenu](../Gamelib/Simulation/AttemptMenu.lean) | Optimal draws after each result and least budget across policies |
-| Simulation | [AttemptPlan](../Gamelib/Simulation/AttemptPlan.lean) | State-dependent draws, budget-dependent choices, spending and completion costs |
-| Simulation | [StockAttempt](../Gamelib/Simulation/StockAttempt.lean) | Success probabilities, minimum opening stock and grants with fixed refunds, final balances and ticket replay with outcome-specific payouts |
-| Simulation | [Exchange](../Gamelib/Simulation/Exchange.lean) | Sequential exchanges, minimum opening stock and participant submission checks |
-| Tactic | [Tactic](../Gamelib/Tactic.lean), [Attr](../Gamelib/Tactic/Attr.lean) | Named simplification rules for `simp only [game_simps]` |
-| Verification | [LoopRoute](../Gamelib/Verification/LoopRoute.lean) | Shortest repeatable input loops and longest consecutive runs of qualifying steps |
-| Verification | [Ledger](../Gamelib/Verification/Ledger.lean) | Ordered exchanges, unexplained item counts and replay balances |
-| Verification | [LinearTime](../Gamelib/Verification/LinearTime.lean) | LTL counterexamples over finite models with optional fairness assumptions |
-| Verification | [Replay](../Gamelib/Verification/Replay.lean) | Proofs that finite loop evaluation agrees with infinite runs at every time |
-| Verification | [Response](../Gamelib/Verification/Response.lean) | Online controller synthesis, safe state sets and inconclusive searches |
-| Verification | [Stream](../Gamelib/Verification/Stream.lean) | LTL semantics on infinite runs and consistent temporal annotations |
-| Verification | [Recurrence](../Gamelib/Verification/Recurrence.lean) | Rank certificates that exclude infinite counterexamples |
-| Verification | [Witness](../Gamelib/Verification/Witness.lean) | Shortest paths, closed traps and infinite goal avoidance |
-| Verification | [Generation](../Gamelib/Verification/Generation.lean) | Playable starting states, rejected outcomes and conditional diversity |
-| Verification | [Matching](../Gamelib/Verification/Matching.lean) | Count bounds, pair constraints, minimum-cost assignments and proofs of infeasibility |
-| Verification | [Residency](../Gamelib/Verification/Residency.lean) | Peak memory, cumulative usage, loading costs, transition conflicts and weighted preferences |
-| Verification | [Repair](../Gamelib/Verification/Repair.lean) | Required requests, weighted preferences and a proof of minimum cost |
-| Verification | [Assignment](../Gamelib/Verification/Assignment.lean) | All assignment submodules |
-| Verification | [Assignment.Basic](../Gamelib/Verification/Assignment/Basic.lean) | Pairwise compatibility, row selection and conflict isolation |
-| Verification | [Assignment.Constraints](../Gamelib/Verification/Assignment/Constraints.lean) | Forced choices, distinct solutions, named restrictions and diagnosis |
-| Verification | [Assignment.Path](../Gamelib/Verification/Assignment/Path.lean) | Minimum-cost paths through rows with forbidden transitions |
-| Verification | [Assignment.Impact](../Gamelib/Verification/Assignment/Impact.lean) | Baseline and constrained costs, requests forcing a price increase and conflicts |
-| Verification | [Assignment.Optimization](../Gamelib/Verification/Assignment/Optimization.lean) | Final predicates, count rules, cost objectives and hard limits |
-| Verification | [Assignment.Components](../Gamelib/Verification/Assignment/Components.lean) | Additive optimization across independent groups with a final compatibility check |
-| Verification | [Assignment.Shared](../Gamelib/Verification/Assignment/Shared.lean) | Shared resource costs, distinct key limits and keys forced by candidate rows |
-| Verification | [Assignment.Limits](../Gamelib/Verification/Assignment/Limits.lean) | Budget conflicts and least-cost increases to flexible limits |
-| Verification | [Markov](../Gamelib/Verification/Markov.lean) | Competing outcomes, first-hit probabilities by deadline, hitting times and stationary distributions |
-| Verification | [Modal](../Gamelib/Verification/Modal.lean) | Focus paths, shortest nesting overflows and proofs of repeatable caller growth |
-| Verification | [MountWaivers](../Gamelib/Verification/MountWaivers.lean) | Shared exceptions across listed or reachable states and transition reports |
-| Verification | [Mounts](../Gamelib/Verification/Mounts.lean) | State-specific assembly rules and shortest failing mount transitions |
-| Verification | [Activation](../Gamelib/Verification/Activation.lean) | Shortest key sequences for game actions and device coverage across screens |
-| Verification | [Model](../Gamelib/Verification/Model.lean) | CTL on finite graphs, LTL and fairness on repeating traces, inductive safety certificates |
-| Verification | [CostRoute](../Gamelib/Verification/CostRoute.lean) | Dijkstra search, replay costs and checked lower bounds |
-| Verification | [Tradeoffs](../Gamelib/Verification/Tradeoffs.lean) | Pareto frontiers of replayable paths and optimal choices under changing budgets |
-| Verification | [Cover](../Gamelib/Verification/Cover.lean) | Exact cell coverage, rotated footprints and exhaustive placement search |
-| Verification | [CueWindow](../Gamelib/Verification/CueWindow.lean) | Relative feedback deadlines, ID reuse and bounded window counts |
-| Verification | [Cues](../Gamelib/Verification/Cues.lean) | Live cue windows, clock and recording consistency across inputs |
-| Verification | [Observation](../Gamelib/Verification/Observation.lean) | Shortest input failures, rejection diagnostics and differences in states or events |
-| Verification | [Ambiguity](../Gamelib/Verification/Ambiguity.lean) | Shortest indistinguishable input lists and uniqueness of successful recordings |
-| Verification | [Orbit](../Gamelib/Verification/Orbit.lean) | First repeat, stop reason and periodicity for deterministic transitions |
-| Verification | [TableAudit](../Gamelib/Verification/TableAudit.lean) | Exact table comparison and evidence for the first rejected row or a missing key |
-| Verification | [Save](../Gamelib/Verification/Save.lean) | Save restoration, encoding collisions and replay after conversion |
-| Verification | [Migration](../Gamelib/Verification/Migration.lean) | Save conversion, progress checks, continuation replay and chained upgrades |
-| Verification | [Recovery](../Gamelib/Verification/Recovery.lean) | Closed traps, conditional recovery, minimum escape distances and recovery inputs |
-| Verification | [StateSet](../Gamelib/Verification/StateSet.lean) | State membership and minimum input counts for bounded and exhaustive searches |
-| Verification | [Reachability](../Gamelib/Verification/Reachability.lean) | Shortest routes with fixed or state-dependent choices, maximum state values, depth certificates and unreachability proofs |
-| Verification | [Relocation](../Gamelib/Verification/Relocation.lean) | Ordered subtree moves, grants, consumption, roster changes and item balances |
-| Verification | [ReplayAudit](../Gamelib/Verification/ReplayAudit.lean) | Opening conditions, typed transition errors and shortest combined failures |
-| Verification | [SignalRoute](../Gamelib/Verification/SignalRoute.lean) | Shortest inputs matching an exact signal sequence and final state condition |
-| Verification | [Branch](../Gamelib/Verification/Branch.lean) | Peak transition scores, shortest paths and priority checks for reachable decision rows |
-| Verification | [Production](../Gamelib/Verification/Production.lean) | Minimal grants, shortest crafting plans, production cycles and inventory bounds |
-| Verification | [RecipeCost](../Gamelib/Verification/RecipeCost.lean) | Sequential recipe costs, inclusive budgets and global cost bounds |
-| Verification | [Dialogue](../Gamelib/Verification/Dialogue.lean) | Shortest paths to empty menus, ambiguous replies and missing inputs |
-| Verification | [DialogueEndings](../Gamelib/Verification/DialogueEndings.lean) | Ending reachability, repeatable choices and shortest and longest conversations |
-| Verification | [DialogueText](../Gamelib/Verification/DialogueText.lean) | Visible lines, reply labels and state-dependent text budgets |
-| Verification | [Economy](../Gamelib/Verification/Economy.lean) | Funded setup paths, unbounded gains and attainable balance ceilings |
-| Verification | [Balance](../Gamelib/Verification/Balance.lean) | Repeatable gains, startup costs, growth limits and payoff comparisons |
-| Verification | [Temporal](../Gamelib/Verification/Temporal.lean) | Response deadlines and progress on every path |
-| Verification | [Search](../Gamelib/Verification/Search.lean) | Shared inputs, bounded counterexamples, state checks and contract failures |
-| Verification | [Flow](../Gamelib/Verification/Flow.lean) | First-match transitions, duplicate actions, undeclared states, unreachable states and paths to goals |
-| Verification | [Progress](../Gamelib/Verification/Progress.lean) | Proofs of finite paths from reachable states to a goal |
-| Verification | [Allocation](../Gamelib/Verification/Allocation.lean) | Enumeration of conflict-free assignments and backward rank calculation from a goal |
-| Verification | [Inspection](../Gamelib/Verification/Inspection.lean) | Checks on image and mesh measurements |
-| Verification | [Rig](../Gamelib/Verification/Rig.lean) | Skeleton, skin, animation clip and keyframe checks |
+[AI](#ai-modules) · [Core](#core-modules) · [Interaction](#interaction-modules) · [Logic](#logic-modules) · [Physics](#physics-modules) · [Presentation](#presentation-modules) · [Simulation](#simulation-modules) · [Space](#space-modules) · [Tactic](#tactic-modules) · [Time](#time-modules) · [Verification](#verification-modules)
+
+### AI modules
+
+| Module | Features |
+|---|---|
+| [Planning](../Gamelib/AI/Planning.lean) | Behavior trees, utility scores, shadowed branches and unit-cost plans |
+| [Routine](../Gamelib/AI/Routine.lean) | Typed behavior memory, interruption, world replay and rejected action search |
+
+### Core modules
+
+| Module | Features |
+|---|---|
+| [BudgetIndex](../Gamelib/Core/BudgetIndex.lean) | Lowest price under an inclusive usage limit with stable ties |
+| [Charge](../Gamelib/Core/Charge.lean) | Nondecreasing costs with setup fees, blocks and marginal price tiers |
+| [Checked](../Gamelib/Core/Checked.lean) | Validated values, scoped references and capacity bounds |
+| [Circular](../Gamelib/Core/Circular.lean) | Periodic scalar coordinates, normalization and shortest signed displacements |
+| [CompletionCost](../Gamelib/Core/CompletionCost.lean) | Independent reward schedules, completion costs and minimum budgets |
+| [ConditionalModifier](../Gamelib/Core/ConditionalModifier.lean) | Stat-dependent choices, transition tests and minimum reachable targets |
+| [Deck](../Gamelib/Core/Deck.lean) | Uniform match counts, ordered draws, ticket recovery and invalid logs |
+| [FirstHit](../Gamelib/Core/FirstHit.lean) | First success, deadlines, guarantees, minimum budgets and actual spending in weighted trials |
+| [Foundation](../Gamelib/Core/Foundation.lean) | Distinct `Key` and `Quantity` types, closed intervals, properties, requirements and executable checks |
+| [Frontier](../Gamelib/Core/Frontier.lean) | Indexed selection of incomparable pairs with input order and tie guarantees |
+| [Grouping](../Gamelib/Core/Grouping.lean) | Stable key grouping and first conflicting values for a shared key |
+| [History](../Gamelib/Core/History.lean) | First-value retention, recovery candidates, sequence numbers, threshold crossings, percentiles and the first unequal trace events |
+| [Linear](../Gamelib/Core/Linear.lean) | Rational linear systems with one or more right-hand sides and residual checks |
+| [Modifier](../Gamelib/Core/Modifier.lean) | Ordered stat changes, state-dependent choices, shared budgets and attainable extremes |
+| [ModifierFrontier](../Gamelib/Core/ModifierFrontier.lean) | Shared choice traces, secondary stats and Pareto frontiers |
+| [Pareto](../Gamelib/Core/Pareto.lean) | Incomparable choices, tie handling and coverage under a preorder |
+| [Probability](../Gamelib/Core/Probability.lean) | Conditional distributions, variance, independent draws, weighted composition and repeated transitions |
+| [Resources](../Gamelib/Core/Resources.lean) | Resource spending, balance conservation, minimum reserves and distributions with integer weights |
+| [Scale](../Gamelib/Core/Scale.lean) | Rates with units, ramps, geometric growth, rounding, clamping, expected values and probabilities |
+| [Structure](../Gamelib/Core/Structure.lean) | Composition of entities, components and relations |
+| [Threshold](../Gamelib/Core/Threshold.lean) | Least and greatest passing inputs, witnesses and changes across constant intervals |
+| [Tickets](../Gamelib/Core/Tickets.lean) | Look up recorded tickets, locate ranked matches and prove event reachability |
+
+### Interaction modules
+
+| Module | Features |
+|---|---|
+| [Access](../Gamelib/Interaction/Access.lean) | Input routing, action-specific hit regions, game responses and shortest failing replays, focus navigation and accessible names |
+| [Analog](../Gamelib/Interaction/Analog.lean) | Axis calibration, dead zones, hysteresis and button changes from device samples |
+| [Basic](../Gamelib/Interaction/Basic.lean) | State-dependent controllers, feedback memory, accepted inputs and timing checks |
+| [Buffer](../Gamelib/Interaction/Buffer.lean) | Bounded action queues, inclusive deadlines, cancellation and replay of executed actions |
+| [BufferTuning](../Gamelib/Interaction/BufferTuning.lean) | Lifetime and capacity ranges, nearest settings and conflicting recordings |
+| [Consumption](../Gamelib/Interaction/Consumption.lean) | Fresh presses, exclusive input ownership and partial rest judgments |
+| [Contrast](../Gamelib/Interaction/Contrast.lean) | Luminance ranges, minimum ink opacity, fades, panels and visible widget diagnostics |
+| [DoubleTap](../Gamelib/Interaction/DoubleTap.lean) | Pair short releases by key, defer singles and preserve hold events |
+| [DoubleTapTracks](../Gamelib/Interaction/DoubleTapTracks.lean) | Multi-key recordings, per-key forecasts and event order across keys |
+| [DoubleTapTuning](../Gamelib/Interaction/DoubleTapTuning.lean) | Closest per-key tap timing and conflicting trial pairs |
+| [EditPreview](../Gamelib/Interaction/EditPreview.lean) | Timed draft previews, rollback, dialog IDs and save confirmation |
+| [EditSession](../Gamelib/Interaction/EditSession.lean) | Tabbed drafts, discard confirmation, pending writes, save acknowledgements and first-error diagnostics |
+| [Focus](../Gamelib/Interaction/Focus.lean) | Controller replay, modal focus scopes, required keys and focus restoration |
+| [FocusScroll](../Gamelib/Interaction/FocusScroll.lean) | Shortest focus replays that expose scroll failures and their causes |
+| [HeldReplay](../Gamelib/Interaction/HeldReplay.lean) | Fresh presses, rest exclusions and complete replay proofs for held inputs |
+| [Hold](../Gamelib/Interaction/Hold.lean) | Timed taps, holds, repeat schedules and cancellation across simultaneous keys |
+| [HoldTuning](../Gamelib/Interaction/HoldTuning.lean) | Per-key timing ranges, shared repeating rules and conflicting press requirements |
+| [Interface](../Gamelib/Interaction/Interface.lean) | Widget visibility, focus, overlapping hit areas and minimum sizes |
+| [Keymap](../Gamelib/Interaction/Keymap.lean) | Rebinding, replay conversion and shortest paths to missing actions |
+| [Labels](../Gamelib/Interaction/Labels.lean) | Localized control names, rendering failures and shortest paths to ambiguous labels |
+| [Layout](../Gamelib/Interaction/Layout.lean) | Safe areas, aligned frames, minimum viewport sizes and spacing for rows and columns |
+| [LightLayer](../Gamelib/Interaction/LightLayer.lean) | Linear-light compositing and threshold crossings for fading layers |
+| [Pagination](../Gamelib/Interaction/Pagination.lean) | Page capacity, cyclic navigation, preferred slots, stable ID lookup and list partition proofs |
+| [Palette](../Gamelib/Interaction/Palette.lean) | Shared color roles, per-pair contrast audits and minimum edit count or cost |
+| [Pointer](../Gamelib/Interaction/Pointer.lean) | Viewport scans, shared hit areas across layouts, replay preservation and shortest paths to failed action probes |
+| [PointerArea](../Gamelib/Interaction/PointerArea.lean) | Fixed hit rectangles, failing coordinates and shortest pointer replays |
+| [Policy](../Gamelib/Interaction/Policy.lean) | Online key selection, shortest replay gaps and cumulative effort budgets |
+| [Rebinding](../Gamelib/Interaction/Rebinding.lean) | Shared controls, conflicts, missing actions, weighted key changes and minimum distinct key cost |
+| [Remap](../Gamelib/Interaction/Remap.lean) | Replay conversion with state-dependent bindings and transition costs |
+| [Rhythm](../Gamelib/Interaction/Rhythm.lean) | Tempo changes, fractional BPM, signed beat origins and mixed cue charts |
+| [Scroll](../Gamelib/Interaction/Scroll.lean) | Minimum scroll distances, viewport clipping and pointer coordinates |
+| [ScrollClear](../Gamelib/Interaction/ScrollClear.lean) | Minimum scroll distance for multiple targets and fixed overlays |
+| [ScrollMotion](../Gamelib/Interaction/ScrollMotion.lean) | Bounded scroll paths, earliest arrival and minimum speed for a focus deadline |
+| [ScrollReplay](../Gamelib/Interaction/ScrollReplay.lean) | Interrupted focus motion, first failed input and shortest deadline misses |
+| [ScrollTuning](../Gamelib/Interaction/ScrollTuning.lean) | Least common speed across recordings with interrupted focus changes |
+| [SRGB](../Gamelib/Interaction/SRGB.lean) | Byte decoding, rational luminance bounds and contrast verdicts |
+| [Stick](../Gamelib/Interaction/Stick.lean) | Radial calibration and exclusive direction selection for two-axis controls |
+| [StickTuning](../Gamelib/Interaction/StickTuning.lean) | Exact direction margins, nearest valid settings and conflicting transitions |
+| [TapPlan](../Gamelib/Interaction/TapPlan.lean) | All tap planning modules |
+| [TapPlan.Basic](../Gamelib/Interaction/TapPlan/Basic.lean) | Timing parameters, trace construction and feasibility conditions |
+| [TapPlan.Held](../Gamelib/Interaction/TapPlan/Held.lean) | Hold and recovery planning, maximum minimum hold |
+| [TapPlan.Instant](../Gamelib/Interaction/TapPlan/Instant.lean) | Earliest available taps and failing row indices |
+| [TapPlan.Spaced](../Gamelib/Interaction/TapPlan/Spaced.lean) | Per-key separation and maximum feasible gap |
+| [TapReplay](../Gamelib/Interaction/TapReplay.lean) | Replay proofs for planned taps, closed rests and press consumption |
+| [TextFade](../Gamelib/Interaction/TextFade.lean) | Readable intervals, missed ticks and panel diagnostics for scheduled text |
+| [TimingAudit](../Gamelib/Interaction/TimingAudit.lean) | Per-key hold, release and press spacing checks for recordings |
+
+### Logic modules
+
+| Module | Features |
+|---|---|
+| [Bands](../Gamelib/Logic/Bands.lean) | Natural-number ranges, cached nearest settings by key, conflicting pairs and exact decision table coverage |
+| [Basic](../Gamelib/Logic/Basic.lean) | Property rules, source and target counts, and checks on every linked node |
+| [Contract](../Gamelib/Logic/Contract.lean) | Checks on states before and after a transition, event checks and first-failure reports |
+| [Decision](../Gamelib/Logic/Decision.lean) | Ordered decision tables with checks for gaps, overlaps and unused rows |
+| [Ranking](../Gamelib/Logic/Ranking.lean) | Comparators with ordered tie breakers |
+| [Specification](../Gamelib/Logic/Specification.lean) | Composable specifications, reachability goals, invariants and sampled or exhaustive histories |
+| [Unlock](../Gamelib/Logic/Unlock.lean) | Permanent prerequisites, blocked producers and unreachable facts |
+
+### Physics modules
+
+| Module | Features |
+|---|---|
+| [Capsule](../Gamelib/Physics/Capsule.lean) | Closest-axis direction and continuous contact for translating 3D capsules |
+| [Contact](../Gamelib/Physics/Contact.lean) | 2D box normals, overlap depth and axial separation |
+| [Drag](../Gamelib/Physics/Drag.lean) | Rational bounds and tolerance checks for exponential damping |
+| [Flight](../Gamelib/Physics/Flight.lean) | Solid obstacles along a jump path and clearance before touchdown |
+| [Friction](../Gamelib/Physics/Friction.lean) | Tangential impulses, moving surfaces and simultaneous face limits |
+| [Impact](../Gamelib/Physics/Impact.lean) | Frictionless response against a translating box and separation after impact |
+| [JointImpact](../Gamelib/Physics/JointImpact.lean) | Joint velocity bounds for simultaneous contacts and incompatible constraints |
+| [Jump](../Gamelib/Physics/Jump.lean) | Discrete jump height, ceiling clearance and landing speeds |
+| [Landing](../Gamelib/Physics/Landing.lean) | Horizontal steering, end-of-tick and interpolated landings |
+| [Motion](../Gamelib/Physics/Motion.lean) | Box overlap on integer coordinates and axis-aligned movement between waypoints |
+| [MovingPlatform](../Gamelib/Physics/MovingPlatform.lean) | Relative crossings and first touchdown on translating spans |
+| [Ride](../Gamelib/Physics/Ride.lean) | Exact contact coordinates, carried positions and walking limits |
+| [RideCollision](../Gamelib/Physics/RideCollision.lean) | Solid overlap from fractional touchdown through the edge or deadline |
+| [Sweep](../Gamelib/Physics/Sweep.lean) | Quarter turns, continuous box overlap, indexed queries and reachable positions |
+| [TickMotion](../Gamelib/Physics/TickMotion.lean) | Bounded collision sequences, exact remaining time and resumable motion |
+| [Trajectory](../Gamelib/Physics/Trajectory.lean) | First overlap between moving boxes, including ties and changes of direction |
+
+### Presentation modules
+
+| Module | Features |
+|---|---|
+| [Animation](../Gamelib/Presentation/Animation.lean) | Validated keyframes, interpolation, looping, masked offsets and overrides |
+| [Assembly](../Gamelib/Presentation/Assembly.lean) | Part paths, checked mounts, attachment rules, duplicate IDs, missing parts and cycles |
+| [Attribution](../Gamelib/Presentation/Attribution.lean) | Exclusive cue counts and relative timing across overlapping response windows |
+| [Attribution.Adjustment](../Gamelib/Presentation/Attribution/Adjustment.lean) | Early and late changes required by a fixed assignment |
+| [Attribution.Basic](../Gamelib/Presentation/Attribution/Basic.lean) | Exclusive assignment, count checks and synchronization |
+| [Attribution.Cost](../Gamelib/Presentation/Attribution/Cost.lean) | Minimum total changes and directional prices with optional endpoint limits |
+| [Attribution.Diagnosis](../Gamelib/Presentation/Attribution/Diagnosis.lean) | Conflicting timing constraints, witness assignments and local repairs |
+| [Attribution.Offsets](../Gamelib/Presentation/Attribution/Offsets.lean) | Group and channel timing bounds generated from cue rules |
+| [Attribution.Slack](../Gamelib/Presentation/Attribution/Slack.lean) | Minimum worst-case timing changes under early and late limits |
+| [CaptionFade](../Gamelib/Presentation/CaptionFade.lean) | Readable ticks, fade shortfalls and scheduling with uncut ramps |
+| [CaptionGain](../Gamelib/Presentation/CaptionGain.lean) | Coverage, lead and linger for voices at or above a gain threshold |
+| [CaptionLocale](../Gamelib/Presentation/CaptionLocale.lean) | Translation with per-occurrence substitutions and preserved timing |
+| [CaptionPanel](../Gamelib/Presentation/CaptionPanel.lean) | Minimum panel width, line breaks, overlapping rows and per-caption reading time |
+| [Captions](../Gamelib/Presentation/Captions.lean) | Caption timing against audible intervals with lead and linger allowances |
+| [CaptionSchedule](../Gamelib/Presentation/CaptionSchedule.lean) | Joint timing, reading time and panel line limits |
+| [CaptionSync](../Gamelib/Presentation/CaptionSync.lean) | Translation errors by occurrence and minimum width for a common schedule with optional fades |
+| [CaptionTiming](../Gamelib/Presentation/CaptionTiming.lean) | Reading windows, minimum deficits and automatic timing from playback |
+| [ContentRepair](../Gamelib/Presentation/ContentRepair.lean) | Select replacements that pass every mount rule for each shared ID |
+| [Feedback](../Gamelib/Presentation/Feedback.lean) | Asset channels, closed cue recordings, counts and delays, audio loops, animation pulses and display budgets |
+| [Hierarchy](../Gamelib/Presentation/Hierarchy.lean) | All hierarchy and asset selection submodules |
+| [Hierarchy.Basic](../Gamelib/Presentation/Hierarchy/Basic.lean) | Instance assembly, catalog feasibility and audits |
+| [Hierarchy.Diagnosis](../Gamelib/Presentation/Hierarchy/Diagnosis.lean) | Diagnose conflicts and minimize penalties across labeled groups, counts and budgets |
+| [Hierarchy.Groups](../Gamelib/Presentation/Hierarchy/Groups.lean) | Screen relative mount rules and minimize tree cost under group constraints |
+| [Hierarchy.Optimization](../Gamelib/Presentation/Hierarchy/Optimization.lean) | Minimum cost across layouts under count and resource limits |
+| [Hierarchy.Paths](../Gamelib/Presentation/Hierarchy/Paths.lean) | Missing parents, path completion and optional branches under limits |
+| [Hierarchy.Rebuild](../Gamelib/Presentation/Hierarchy/Rebuild.lean) | Minimum cost of changing an existing assembly |
+| [Hierarchy.Repair](../Gamelib/Presentation/Hierarchy/Repair.lean) | Minimize preference penalties across layouts before pricing edits or other costs |
+| [Lifecycle](../Gamelib/Presentation/Lifecycle.lean) | Playback, catalog checks, transition contracts and mounted appearance |
+| [Localization](../Gamelib/Presentation/Localization.lean) | Translation coverage, slot counts and bounds on formatted text |
+| [Markers](../Gamelib/Presentation/Markers.lean) | Local clip events, crossfade selection, stable playback order and adjacent update windows |
+| [Merge](../Gamelib/Presentation/Merge.lean) | Three-way assembly merge, conflicting fields and final mount checks |
+| [Placement](../Gamelib/Presentation/Placement.lean) | World poses and joint diagnostics along assembly paths |
+| [Playback](../Gamelib/Presentation/Playback.lean) | Track changes, playback log audits and peak snapshots |
+| [Representation](../Gamelib/Presentation/Representation.lean) | Assets, colors, visuals, audio, animation, cameras and layout |
+| [Revision](../Gamelib/Presentation/Revision.lean) | Batch content edits, reversible part and mount changes, shared asset conflicts and final checks |
+| [Selection](../Gamelib/Presentation/Selection.lean) | All asset selection submodules |
+| [Selection.Basic](../Gamelib/Presentation/Selection/Basic.lean) | Catalog eligibility, directed slot rules, viable IDs and direct attachments |
+| [Selection.Budgets](../Gamelib/Presentation/Selection/Budgets.lean) | Cost objectives, hard limits, flexible budget increases and per-unit count penalties |
+| [Selection.Counts](../Gamelib/Presentation/Selection/Counts.lean) | Whole-assembly checks, required counts and conflicting quotas |
+| [Selection.Preferences](../Gamelib/Presentation/Selection/Preferences.lean) | Slot preferences, named requests and minimum penalties for missed rules or quotas |
+| [Sequence](../Gamelib/Presentation/Sequence.lean) | Expansion and ordering of cues with relative timing |
+| [Template](../Gamelib/Presentation/Template.lean) | Channel-specific references, inherited edits and parameter sampling |
+| [Wrapping](../Gamelib/Presentation/Wrapping.lean) | Minimum line counts, token preservation and shared box widths |
+
+### Simulation modules
+
+| Module | Features |
+|---|---|
+| [AttemptEfficiency](../Gamelib/Simulation/AttemptEfficiency.lean) | Optimal success with minimum mean spending |
+| [AttemptMenu](../Gamelib/Simulation/AttemptMenu.lean) | Optimal draws after each result and least budget across policies |
+| [AttemptPlan](../Gamelib/Simulation/AttemptPlan.lean) | State-dependent draws, budget-dependent choices, spending and completion costs |
+| [Bulletin](../Gamelib/Simulation/Bulletin.lean) | Ordered notices for public state changes and view reconstruction |
+| [Claims](../Gamelib/Simulation/Claims.lean) | Eligibility, blocked inventory grants, retries and payment receipts |
+| [Dialogue](../Gamelib/Simulation/Dialogue.lean) | Typed speakers, message keys, guarded replies, effects and endings |
+| [Dynamics](../Gamelib/Simulation/Dynamics.lean) | State transitions, replay, system composition, projections, event summaries, trace audits, final transition inspection and reachability |
+| [Equilibrium](../Gamelib/Simulation/Equilibrium.lean) | Best-response vertices for finite two-player games and payoff checks at equilibrium |
+| [Exchange](../Gamelib/Simulation/Exchange.lean) | Sequential exchanges, minimum opening stock and participant submission checks |
+| [Milestone](../Gamelib/Simulation/Milestone.lean) | First rewards, re-entry and loss of access at action boundaries |
+| [Policy](../Gamelib/Simulation/Policy.lean) | Finite-horizon optimization, clear rates and balance histories |
+| [Reaction](../Gamelib/Simulation/Reaction.lean) | Ordered event delivery, exclusive writes and bounded cascades |
+| [Session](../Gamelib/Simulation/Session.lean) | Packet order invariance, rejected turns, replay and checkpoint recovery |
+| [Standing](../Gamelib/Simulation/Standing.lean) | Relationship axes, per-scene limits, cause history and change reports |
+| [StandingIndex](../Gamelib/Simulation/StandingIndex.lean) | Indexed relationship updates, save validation and replay equivalence |
+| [StockAttempt](../Gamelib/Simulation/StockAttempt.lean) | Success probabilities, minimum opening stock and grants with fixed refunds, final balances and ticket replay with outcome-specific payouts |
+| [Strategy](../Gamelib/Simulation/Strategy.lean) | Nash checks, pure equilibria, interior mixtures and private observations |
+| [Workflow](../Gamelib/Simulation/Workflow.lean) | Route selection, retry limits and atomic batches of effects |
+
+### Space modules
+
+| Module | Features |
+|---|---|
+| [Basic](../Gamelib/Space/Basic.lean) | Rectangle subtraction, grid points, region selection and alignment |
+| [CameraRoute](../Gamelib/Space/CameraRoute.lean) | Selected shots, full grids and shortest camera paths with pan, zoom and visibility constraints |
+| [Clearance](../Gamelib/Space/Clearance.lean) | Search for a rectangle that avoids blockers or passes a point test |
+| [Framing](../Gamelib/Space/Framing.lean) | Fixed-size camera placement, projection and conflicting screen windows |
+| [Interpolation](../Gamelib/Space/Interpolation.lean) | Exact overlap intervals for moving and resizing screen rectangles |
+| [Navigation](../Gamelib/Space/Navigation.lean) | Depth-limited pathfinding, stimuli, memory, unlock conditions and transition tables |
+| [Occlusion](../Gamelib/Space/Occlusion.lean) | Nearest camera origins that keep required subjects clear of screen overlays |
+| [Passage](../Gamelib/Space/Passage.lean) | Shortest routes for rectangular footprints with clearance checks along each move |
+| [PhasePlan](../Gamelib/Space/PhasePlan.lean) | Grid routes with waiting, periodic layouts and player-triggered changes |
+| [Rigid](../Gamelib/Space/Rigid.lean) | Rigid transforms, socket alignment, relative poses and distance preservation |
+| [Rotation](../Gamelib/Space/Rotation.lean) | Rational quaternion rotations, composition, inversion and sign-aligned interpolation |
+| [Space3](../Gamelib/Space/Space3.lean) | 3D boxes, intersections, contact, penetration and attachment points |
+| [Traffic](../Gamelib/Space/Traffic.lean) | Linear obstacle motion, collision times and shortest safe routes |
+| [Zoom](../Gamelib/Space/Zoom.lean) | Rational scales, HUD clearance and minimum camera movement across zoom changes |
+
+### Tactic modules
+
+| Module | Features |
+|---|---|
+| [Tactic](../Gamelib/Tactic.lean), [Attr](../Gamelib/Tactic/Attr.lean) | Named simplification rules for `simp only [game_simps]` |
+
+### Time modules
+
+| Module | Features |
+|---|---|
+| [Acquisition](../Gamelib/Time/Acquisition.lean) | Loads, releases, initial resources and rolling load budgets |
+| [Admission](../Gamelib/Time/Admission.lean) | Maximum number of complete windows in a shared pool, with deadline guarantees |
+| [Agenda](../Gamelib/Time/Agenda.lean) | Frozen appointments, directed travel times, priority choices and conflict reports |
+| [AgendaPlan](../Gamelib/Time/AgendaPlan.lean) | Mandatory and optional appointments, global cost minimization and minimal conflicts |
+| [Allocation](../Gamelib/Time/Allocation.lean) | Optimal task selection and reusable cost and value tradeoffs |
+| [BookingIndex](../Gamelib/Time/BookingIndex.lean) | Repeated point queries in booking order and distinct endpoints per pool |
+| [BoundedRate](../Gamelib/Time/BoundedRate.lean) | Bounded resource levels under signed rates and resumable updates |
+| [Cadence](../Gamelib/Time/Cadence.lean) | Exact delay and period ranges for indexed event deadlines |
+| [Capacity](../Gamelib/Time/Capacity.lean) | Load profiles, signed rate totals, peak demand, overload windows and priority admission per resource pool |
+| [Channels](../Gamelib/Time/Channels.lean) | Minimum channel assignments for all fixed bookings in a pool |
+| [Clock](../Gamelib/Time/Clock.lean) | Independent cursors, pause and resume, loop phase and fades |
+| [Coverage](../Gamelib/Time/Coverage.lean) | First uncovered tick across a list of half-open windows |
+| [CycleIntersection](../Gamelib/Time/CycleIntersection.lean) | First simultaneous start and recurrence of multiple cycles |
+| [Ducking](../Gamelib/Time/Ducking.lean) | Peak attenuation across playback requests and the first tick outside a required range |
+| [Fade](../Gamelib/Time/Fade.lean) | Linear gain ramps, matched crossfades and surviving voice levels |
+| [ParallelRecharge](../Gamelib/Time/ParallelRecharge.lean) | Independent recharge timers, earliest reuse and peak outstanding uses |
+| [PausePlan](../Gamelib/Time/PausePlan.lean) | Shared pause windows and indexed lookups for elapsed playback and marker deadlines |
+| [Playback](../Gamelib/Time/Playback.lean) | Maximum-value schedules for fixed windows on one resource |
+| [PlaybackRate](../Gamelib/Time/PlaybackRate.lean) | Fixed and changing playback speeds, fractional progress and event windows |
+| [Preparation](../Gamelib/Time/Preparation.lean) | Shared memory limits during preparation, waiting and playback |
+| [Pulse](../Gamelib/Time/Pulse.lean) | First common active tick and simultaneous counts for recurring half-open windows |
+| [RateTarget](../Gamelib/Time/RateTarget.lean) | First state matches, inclusive deadlines and cumulative targets under signed rates |
+| [Recharge](../Gamelib/Time/Recharge.lean) | Serial recharge, exact wait times, rejected requests and minimum capacity |
+| [RechargePeriod](../Gamelib/Time/RechargePeriod.lean) | Exact range of feasible serial and parallel periods for a fixed capacity |
+| [RechargeRegions](../Gamelib/Time/RechargeRegions.lean) | Joint feasibility and least-cost changes to period and capacity |
+| [RechargeTuning](../Gamelib/Time/RechargeTuning.lean) | Shared periods and capacities for required successes, rejections and first failures |
+| [Routing](../Gamelib/Time/Routing.lean) | Eligible channels, fixed pins, conflicts and minimum-cost routing |
+| [Runs](../Gamelib/Time/Runs.lean) | Continuous coverage, onset ticks and rolling counts across layers |
+| [Schedule](../Gamelib/Time/Schedule.lean) | Half-open windows, periods, scheduling conflicts, rolling quotas, cooldowns and continuous durations |
+| [Segments](../Gamelib/Time/Segments.lean) | Local booking windows, exit rules and global indices across segments |
+| [Spacetime](../Gamelib/Time/Spacetime.lean) | Timestamped events, filtered chronological merges and coordinate transforms |
+| [TimedModifier](../Gamelib/Time/TimedModifier.lean) | Overlapping effects, admission logs, replacement, stack limits and first stat violations |
+| [TrackBookings](../Gamelib/Time/TrackBookings.lean) | Clip recurring playback to a window and count simultaneous occurrences per bus |
+| [TrackPeak](../Gamelib/Time/TrackPeak.lean) | Peak channel demand and first overload for tracks with shared or independent periods |
+| [Tracks](../Gamelib/Time/Tracks.lean) | Shared periods, independent first ticks, track conflicts and timed events in a window |
+| [Transition](../Gamelib/Time/Transition.lean) | Scene cuts across rolling budgets, cue windows, recurring beats and bounded delays |
+| [VoicePlan](../Gamelib/Time/VoicePlan.lean) | Mandatory playback and weighted priority selection across scenes |
+| [Voices](../Gamelib/Time/Voices.lean) | Priority admission, interruption, playback durations and snapshots on a shared bus |
+| [WeightedAdmission](../Gamelib/Time/WeightedAdmission.lean) | Maximum total booking score under a fixed channel limit |
+
+### Verification modules
+
+| Module | Features |
+|---|---|
+| [Activation](../Gamelib/Verification/Activation.lean) | Shortest key sequences for game actions and device coverage across screens |
+| [Allocation](../Gamelib/Verification/Allocation.lean) | Enumeration of conflict-free assignments and backward rank calculation from a goal |
+| [Ambiguity](../Gamelib/Verification/Ambiguity.lean) | Shortest indistinguishable input lists and uniqueness of successful recordings |
+| [Assignment](../Gamelib/Verification/Assignment.lean) | All assignment submodules |
+| [Assignment.Basic](../Gamelib/Verification/Assignment/Basic.lean) | Pairwise compatibility, row selection and conflict isolation |
+| [Assignment.Components](../Gamelib/Verification/Assignment/Components.lean) | Additive optimization across independent groups with a final compatibility check |
+| [Assignment.Constraints](../Gamelib/Verification/Assignment/Constraints.lean) | Forced choices, distinct solutions, named restrictions and diagnosis |
+| [Assignment.Impact](../Gamelib/Verification/Assignment/Impact.lean) | Baseline and constrained costs, requests forcing a price increase and conflicts |
+| [Assignment.Limits](../Gamelib/Verification/Assignment/Limits.lean) | Budget conflicts and least-cost increases to flexible limits |
+| [Assignment.Optimization](../Gamelib/Verification/Assignment/Optimization.lean) | Final predicates, count rules, cost objectives and hard limits |
+| [Assignment.Path](../Gamelib/Verification/Assignment/Path.lean) | Minimum-cost paths through rows with forbidden transitions |
+| [Assignment.Shared](../Gamelib/Verification/Assignment/Shared.lean) | Shared resource costs, distinct key limits and keys forced by candidate rows |
+| [Balance](../Gamelib/Verification/Balance.lean) | Repeatable gains, startup costs, growth limits and payoff comparisons |
+| [Branch](../Gamelib/Verification/Branch.lean) | Peak transition scores, shortest paths and priority checks for reachable decision rows |
+| [CostRoute](../Gamelib/Verification/CostRoute.lean) | Dijkstra search, replay costs and checked lower bounds |
+| [Cover](../Gamelib/Verification/Cover.lean) | Exact cell coverage, rotated footprints and exhaustive placement search |
+| [Cues](../Gamelib/Verification/Cues.lean) | Live cue windows, clock and recording consistency across inputs |
+| [CueWindow](../Gamelib/Verification/CueWindow.lean) | Relative feedback deadlines, ID reuse and bounded window counts |
+| [Dialogue](../Gamelib/Verification/Dialogue.lean) | Shortest paths to empty menus, ambiguous replies and missing inputs |
+| [DialogueEndings](../Gamelib/Verification/DialogueEndings.lean) | Ending reachability, repeatable choices and shortest and longest conversations |
+| [DialogueText](../Gamelib/Verification/DialogueText.lean) | Visible lines, reply labels and state-dependent text budgets |
+| [Economy](../Gamelib/Verification/Economy.lean) | Funded setup paths, unbounded gains and attainable balance ceilings |
+| [Flow](../Gamelib/Verification/Flow.lean) | First-match transitions, duplicate actions, undeclared states, unreachable states and paths to goals |
+| [Generation](../Gamelib/Verification/Generation.lean) | Playable starting states, rejected outcomes and conditional diversity |
+| [Inspection](../Gamelib/Verification/Inspection.lean) | Checks on image and mesh measurements |
+| [Ledger](../Gamelib/Verification/Ledger.lean) | Ordered exchanges, unexplained item counts and replay balances |
+| [LinearTime](../Gamelib/Verification/LinearTime.lean) | LTL counterexamples over finite models with optional fairness assumptions |
+| [LoopRoute](../Gamelib/Verification/LoopRoute.lean) | Shortest repeatable input loops and longest consecutive runs of qualifying steps |
+| [Markov](../Gamelib/Verification/Markov.lean) | Competing outcomes, first-hit probabilities by deadline, hitting times and stationary distributions |
+| [Matching](../Gamelib/Verification/Matching.lean) | Count bounds, pair constraints, minimum-cost assignments and proofs of infeasibility |
+| [Migration](../Gamelib/Verification/Migration.lean) | Save conversion, progress checks, continuation replay and chained upgrades |
+| [Modal](../Gamelib/Verification/Modal.lean) | Focus paths, shortest nesting overflows and proofs of repeatable caller growth |
+| [Model](../Gamelib/Verification/Model.lean) | CTL on finite graphs, LTL and fairness on repeating traces, inductive safety certificates |
+| [Mounts](../Gamelib/Verification/Mounts.lean) | State-specific assembly rules and shortest failing mount transitions |
+| [MountWaivers](../Gamelib/Verification/MountWaivers.lean) | Shared exceptions across listed or reachable states and transition reports |
+| [Observation](../Gamelib/Verification/Observation.lean) | Shortest input failures, rejection diagnostics and differences in states or events |
+| [Orbit](../Gamelib/Verification/Orbit.lean) | First repeat, stop reason and periodicity for deterministic transitions |
+| [Production](../Gamelib/Verification/Production.lean) | Minimal grants, shortest crafting plans, production cycles and inventory bounds |
+| [Progress](../Gamelib/Verification/Progress.lean) | Proofs of finite paths from reachable states to a goal |
+| [Reachability](../Gamelib/Verification/Reachability.lean) | Shortest routes with fixed or state-dependent choices, maximum state values, depth certificates and unreachability proofs |
+| [RecipeCost](../Gamelib/Verification/RecipeCost.lean) | Sequential recipe costs, inclusive budgets and global cost bounds |
+| [Recovery](../Gamelib/Verification/Recovery.lean) | Closed traps, conditional recovery, minimum escape distances and recovery inputs |
+| [Recurrence](../Gamelib/Verification/Recurrence.lean) | Rank certificates that exclude infinite counterexamples |
+| [Relocation](../Gamelib/Verification/Relocation.lean) | Ordered subtree moves, grants, consumption, roster changes and item balances |
+| [Repair](../Gamelib/Verification/Repair.lean) | Required requests, weighted preferences and a proof of minimum cost |
+| [Replay](../Gamelib/Verification/Replay.lean) | Proofs that finite loop evaluation agrees with infinite runs at every time |
+| [ReplayAudit](../Gamelib/Verification/ReplayAudit.lean) | Opening conditions, typed transition errors and shortest combined failures |
+| [Residency](../Gamelib/Verification/Residency.lean) | Peak memory, cumulative usage, loading costs, transition conflicts and weighted preferences |
+| [Response](../Gamelib/Verification/Response.lean) | Online controller synthesis, safe state sets and inconclusive searches |
+| [Rig](../Gamelib/Verification/Rig.lean) | Skeleton, skin, animation clip and keyframe checks |
+| [Save](../Gamelib/Verification/Save.lean) | Save restoration, encoding collisions and replay after conversion |
+| [Search](../Gamelib/Verification/Search.lean) | Shared inputs, bounded counterexamples, state checks and contract failures |
+| [SignalRoute](../Gamelib/Verification/SignalRoute.lean) | Shortest inputs matching an exact signal sequence and final state condition |
+| [StateSet](../Gamelib/Verification/StateSet.lean) | State membership and minimum input counts for bounded and exhaustive searches |
+| [Stream](../Gamelib/Verification/Stream.lean) | LTL semantics on infinite runs and consistent temporal annotations |
+| [TableAudit](../Gamelib/Verification/TableAudit.lean) | Exact table comparison and evidence for the first rejected row or a missing key |
+| [Temporal](../Gamelib/Verification/Temporal.lean) | Response deadlines and progress on every path |
+| [Tradeoffs](../Gamelib/Verification/Tradeoffs.lean) | Pareto frontiers of replayable paths and optimal choices under changing budgets |
+| [Witness](../Gamelib/Verification/Witness.lean) | Shortest paths, closed traps and infinite goal avoidance |
 
 ## API behavior and limits
 

@@ -4,7 +4,7 @@
 
 Run each example in its own file with `lake env lean Check.lean`.
 
-[Bindings and replay](#bindings-and-replay) · [Live input and counterexamples](#live-input-and-counterexamples) · [Focus and dialogs](#focus-and-dialogs)
+[Bindings and replay](#bindings-and-replay) · [Live input and counterexamples](#live-input-and-counterexamples) · [Focus and dialogs](#focus-and-dialogs) · [Settings previews](#apply-or-discard-edits-across-tabs)
 
 ## Bindings and replay
 

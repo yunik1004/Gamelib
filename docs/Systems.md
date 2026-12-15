@@ -4,7 +4,7 @@
 
 Run each example in its own file with `lake env lean Check.lean`.
 
-[Replay and save data](#replay-and-save-data) · [Prerequisites and progress](#prerequisites-and-progress) · [Interface and contrast](#interface-and-contrast) · [Feedback and playback](#feedback-and-playback) · [Related guides](#related-guides)
+[Replay and save data](#replay-and-save-data) · [Prerequisites and progress](#prerequisites-and-progress) · [Interface and contrast](#interface-and-contrast) · [Feedback and playback](#feedback-and-playback) · [Related guides](#related-guides) · [Relationships](#settle-relationship-changes-at-scene-boundaries) · [Reward retries](#retry-a-reward-when-inventory-is-full) · [Checkpoints](#compare-saved-rows-with-a-trusted-checkpoint)
 
 ## Replay and save data
 
