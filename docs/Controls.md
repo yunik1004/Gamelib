@@ -1,6 +1,6 @@
 # Input and focus
 
-[Module guide](Modules.md) · [Verification guide](Verification.md) · [Modeling guide](Modeling.md) · [Interacting systems](Systems.md)
+[Module guide](Modules.md) · [Layout and scrolling](Layout.md) · [Verification guide](Verification.md) · [Modeling guide](Modeling.md) · [Interacting systems](Systems.md)
 
 Run each example in its own file with `lake env lean Check.lean`.
 
@@ -1122,6 +1122,96 @@ The replay presses at `(0,0)` to open the notification. The separate coordinate 
 `findAreaIssue_sound` proves that a reported replay is shortest and reaches the reported state. `.cutoff` excludes failures through the given input count. `.unreachable` excludes failures at every depth. `.invalidCertificate` gives no conclusion. Use [action probes](#find-a-button-that-stops-working) to check game responses after dispatch.
 
 ## Focus and dialogs
+
+### Apply or discard edits across tabs
+
+Keep a saved value and a draft while the player switches tabs. This menu edits the volume and caption preference together. A failed request leaves the draft intact. The player can retry without reentering either setting.
+
+```lean
+import Gamelib.Interaction.EditSession
+open Gamelib
+
+structure Options where
+  volume : Nat
+  captions : Bool
+  deriving DecidableEq
+
+inductive Tab where
+  | audio | text
+
+inductive Edit where
+  | volume (n : Nat)
+  | captions (on : Bool)
+
+def menu : EditSession Options Tab Edit where
+  edit tab draft input := match tab, input with
+    | .audio, .volume n => some {draft with volume := n}
+    | .text, .captions on => some {draft with captions := on}
+    | _, _ => none
+  valid draft := draft.volume ≤ 10
+
+def old : Options := ⟨5,false⟩
+def ui := menu.system old .audio
+def edits : List (EditSession.Input Tab Edit) :=
+  [.change (.volume 8),.switchTab .text,.change (.captions true)]
+def retry := edits ++ [.apply,.complete 1 false,.apply]
+
+#guard (ui.replay [.apply]).isNone
+#guard (ui.replay (edits ++ [.back,.discard])).any fun c => c.state.draft == old
+#guard (ui.replay (retry ++ [.complete 1 true])).isNone
+#guard (ui.replay (retry ++ [.complete 2 true])).any fun c =>
+  c.state.saved == Options.mk 8 true && !c.state.dirty &&
+    menu.audit old c.signals == some c.state.record
+
+#guard (menu.audit old [.request 1 ⟨8,true⟩,.committed 1 ⟨8,false⟩]).isNone
+```
+
+Use `edit` to reject unsupported input. Use `valid` for checks on the complete draft. `canApply` requires an open editor, a change and a valid draft. `revert` restores the last saved value without closing the menu.
+
+| Phase | Accepted inputs |
+|---|---|
+| `editing` | Edit, switch tabs, revert, submit a valid change or go back. Back opens confirmation for a dirty draft unless `confirmDiscard` is false. Otherwise it closes the editor and discards the draft. |
+| `confirming` | `keepEditing` retains the draft. `discard` restores the saved value and closes the editor. |
+| `pending` | Only `complete` with the active ticket. Success replaces the entire saved value. Both outcomes return to editing. |
+| `closed` | None. Use a new session to reopen the editor. |
+
+Handle the `request` event in the storage adapter. Send `complete` with the same ticket and the write outcome. If responses can outlive a session, pass the last issued ticket to `system` and `audit` when reopening. Reusing a ticket can let an old response match a new write.
+
+`saved_valid` proves that a valid starting value stays valid across all reachable states. `audit_replay` proves that replaying the emitted events reconstructs the saved value, ticket, outstanding request and closed flag. The audit accepts a log ending mid-request. Check `pending.isNone` when the write must have finished. The audit checks event consistency. It cannot establish whether a storage device wrote the data or whether a particular tab allowed the edit.
+
+### Diagnose a rejected save event
+
+Use `inspect` to find the first invalid event. Here the first write fails and the
+player retries with a new value. A late acknowledgement for ticket 1 arrives
+while ticket 2 is pending.
+
+```lean
+import Gamelib.Interaction.EditSession
+open Gamelib
+
+def menu : EditSession Nat Unit Nat where
+  edit := fun _ _ n => some n
+  valid := fun n => n ≤ 10
+
+def first : List (EditSession.Event Nat) := [.request 1 8, .failed 1, .request 2 9]
+def later : List (EditSession.Event Nat) := [.committed 1 8, .closed]
+
+#guard match (menu.inspect 5 first).bind (fun r => menu.inspectFrom r first.length later) with
+  | .error issue => issue.index == 3 && issue.reason == EditSession.LogIssue.wrongTicket 2 1 &&
+      issue.before.pending == some 9 && issue.before.saved == 5
+  | .ok _ => false
+```
+
+Pass the previous record and the number of events already read to `inspectFrom`.
+The index is zero-based across chunks. `inspectFrom_append` proves that splitting
+the log preserves the result. By `inspect_failure`, every prefix ending before
+the reported event passes `audit`, and every prefix containing it fails.
+
+`checkEvent` rejects events after closure first. It then checks whether a write
+is pending. A second request or a close must wait, and a reply needs an active
+request. Ticket checks precede value checks. A request must change the saved
+value and pass validation. A commit must match the pending value.
+A log may end with a pending write. The check cannot verify what reached storage.
 
 ### Find focus traps on one screen
 

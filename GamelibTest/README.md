@@ -41,6 +41,15 @@ lake build GamelibTest.Navigation
 | Layer order, occlusion, 3,750 comparisons with tick sampling and a trillion-tick fade | [LightLayer](LightLayer.lean) |
 | All 256 sRGB channel codes, contrast thresholds, opacity choices, 2,916 opaque and 2,500 translucent grid cases, fade boundaries and a state-dependent HUD failure | [Contrast](Contrast.lean) |
 | Shared roles, self-comparisons, missing choices, unresolved colors and 1,728 themes with per-color prices, weighted repairs, edit counts and conflict diagnoses checked by enumeration | [Palette](Palette.lean) |
+| Fixed overlays across screen edges, companion frames, large offsets and 11,025 comparisons with exhaustive two-axis searches | [ScrollClear](ScrollClear.lean) |
+| Cross-tab editing, validation, discard prompts, retries, stale acknowledgements and the first rejected event at every split of 4,096 four-event logs | [EditSession](EditSession.lean) |
+| Focus restoration behind a footer, missing targets, companion overflow, initial failures, restricted keys and depth cutoffs | [FocusScroll](FocusScroll.lean) |
+| Bounded scroll motion, clamped starts, zero speed and 5,760 comparisons with tick-by-tick reachability | [ScrollMotion](ScrollMotion.lean) |
+| Interrupted scrolls, rejected keys, deadline recovery, shortest misses and 3,125 comparisons with prefix replays | [ScrollReplay](ScrollReplay.lean) |
+| Nonmonotone scroll deadlines, incompatible recordings, quadrillion-pixel trips, repeated interruptions, resizing, fixed overlays and 13,320 comparisons with exhaustive speed searches | [ScrollTuning](ScrollTuning.lean) |
+| Focus scrolling, clipping, disabled overlays, translated clicks and 15,120 comparisons with all legal vertical offsets | [Scroll](Scroll.lean) |
+| Page boundaries, wraparound, short final pages, duplicate rows, 6,000 comparisons with direct stack placement and 5,832 ID lookups against page scans | [Pagination](Pagination.lean) |
+| Asymmetric insets, offset viewports, alignment, exact minimum dimensions, visible controls outside safe margins and 23,232 comparisons against all permitted stack gaps | [Layout](Layout.lean) |
 | Controller replay, nested dialogs, caller restoration, blocked moves, lost focus and required keys | [Focus](Focus.lean) |
 | Missing roots and parents, optional branches, a 24-endpoint chain and 48 independent paths under a slot limit | [HierarchyPaths](HierarchyPaths.lean) |
 | Nested asset instances, mixed group, count and budget conflicts across 32 label sets in both orders, 729 comparisons of assembly repairs against all shade pairs, 972 rebuilds ranked by preference penalty then edit cost, shared catalog IDs and per-instance details, 1,896 comparisons of early and final group checks including different paths to the same instance, changed source data, incorrect links, 48 optional paths under compatibility limits, three-way color conflicts, layout ties and fallback, 672 nested selections and rebuilds with shared budgets, counts and final checks, 128 subsets of a binary tree, a reversed chain of depth 32, 100 weighted rebuilds and 512 replacement versus removal comparisons | [Hierarchy](Hierarchy.lean) |

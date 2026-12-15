@@ -312,9 +312,21 @@ For tap charts, `import Gamelib.Interaction.TapPlan` loads all four modules unde
 | Check a hit area across neighboring regions | [`RegionPanel.actionArea`, `RegionPanel.actionWorks`, `Rect.findRegionPatch`](Controls.md#sample-rectangular-controls-at-their-edges) |
 | Locate the first failure in row order | [`Rect.firstRegionIssue`, `Rect.firstRegionIssue_spec`](Modeling.md#find-the-first-failing-pixel) |
 | Sample rectangular controls at their edges | [`RegionPanel.pointerInputs`, `RegionPanel.findPointerIssue`, `Rect.samplePoints`](Controls.md#sample-rectangular-controls-at-their-edges) |
+| Place widgets and check screen margins | [`Rect.inset`, `FrameSpec.place`, `FrameSpec.minimum`, `Panel.outsideSafe`](Layout.md#place-widgets-inside-a-safe-area) |
+| Stack notices or buttons and fit the largest permitted gap | [`StackLayout.place`, `StackLayout.required`, `StackLayout.fitGap`](Layout.md#stack-notices-or-menu-buttons) |
+| Turn pages and preserve selection after resizing | [`Pager.rows`, `Pager.select`, `Pager.address`, `StackLayout.pager`](Layout.md#page-through-a-list-and-keep-the-preferred-slot) |
+| Restore a saved selection or report duplicate IDs | [`Pager.locate`, `Pager.Location`](Layout.md#restore-selection-after-sorting-or-filtering) |
+| Scroll to a focused control and translate pointer input | [`ScrollView.reveal`, `Panel.revealFocus`, `Panel.scrolled`](Layout.md#scroll-to-a-focused-control) |
+| Keep a focused row and its hint clear of overlays | [`Panel.focusFrame`, `Panel.revealFocusClear`, `ScrollView.revealClear`](Layout.md#keep-a-focused-row-clear-of-fixed-overlays) |
+| Reproduce an obscured focus target after controller input | [`FocusScroll.findIssue`, `FocusScroll.diagnose`, `FocusScroll.resolve`](Layout.md#find-the-shortest-focus-replay-that-leaves-a-control-obscured) |
+| Set a scroll speed for a focus deadline | [`FocusScroll.motion`, `FocusScroll.arrival`, `FocusScroll.minimumSpeed`, `ScrollMotion.atTick`](Layout.md#set-a-scroll-speed-for-a-focus-deadline) |
+| Replay rapid focus changes and locate missed deadlines | [`FocusScroll.playback`, `FocusScroll.firstFault`, `FocusScroll.findMiss`](Layout.md#replay-interrupted-scrolling) |
+| Fit one scroll speed to several recordings | [`FocusScroll.fitSpeed`, `FocusScroll.PassesAll`](Layout.md#fit-one-scroll-speed-to-several-recordings) |
 | Search every pointer position across changing screens | [`Panel.pointerInputs`, `Panel.findPointerIssue`](Controls.md#search-every-pointer-position) |
 | Find a button that the game rejects or handles incorrectly | [`Panel.checkAction`, `Panel.firstActionIssue`, `Panel.findActionIssue`](Controls.md#find-a-button-that-stops-working) |
 | Find a hit area that triggers one action | [`Panel.actionArea`, `Rect.findPatch`](Modeling.md#find-a-region-that-triggers-one-action) |
+| Locate the first rejected save event across log chunks | [`EditSession.inspect`, `EditSession.inspectFrom`](Controls.md#diagnose-a-rejected-save-event) |
+| Apply or discard a draft across tabs and audit save events | [`EditSession.system`, `EditSession.canApply`, `EditSession.audit`](Controls.md#apply-or-discard-edits-across-tabs) |
 | Find unreachable widgets and focus traps by device | [`Panel.focusPaths`](Controls.md#find-focus-traps-on-one-screen) |
 | Verify access to each required action from every reachable focus position | [`Panel.activationPath`, `Panel.auditActions`](Controls.md#check-whether-a-device-can-perform-every-action) |
 | Minimize presses across several actions | [`Panel.actionSequence`](Controls.md#minimize-presses-for-a-sequence-of-actions) |
@@ -523,6 +535,8 @@ For tap charts, `import Gamelib.Interaction.TapPlan` loads all four modules unde
 | Physics | [Ride](../Gamelib/Physics/Ride.lean) | Exact contact coordinates, carried positions and walking limits |
 | Physics | [RideCollision](../Gamelib/Physics/RideCollision.lean) | Solid overlap from fractional touchdown through the edge or deadline |
 | Physics | [Motion](../Gamelib/Physics/Motion.lean) | Box overlap on integer coordinates and axis-aligned movement between waypoints |
+| Interaction | [FocusScroll](../Gamelib/Interaction/FocusScroll.lean) | Shortest focus replays that expose scroll failures and their causes |
+| Interaction | [EditSession](../Gamelib/Interaction/EditSession.lean) | Tabbed drafts, discard confirmation, pending writes, save acknowledgements and first-error diagnostics |
 | Interaction | [Focus](../Gamelib/Interaction/Focus.lean) | Controller replay, modal focus scopes, required keys and focus restoration |
 | Interaction | [Analog](../Gamelib/Interaction/Analog.lean) | Axis calibration, dead zones, hysteresis and button changes from device samples |
 | Interaction | [Stick](../Gamelib/Interaction/Stick.lean) | Radial calibration and exclusive direction selection for two-axis controls |
@@ -558,6 +572,13 @@ For tap charts, `import Gamelib.Interaction.TapPlan` loads all four modules unde
 | Interaction | [Policy](../Gamelib/Interaction/Policy.lean) | Online key selection, shortest replay gaps and cumulative effort budgets |
 | Interaction | [Keymap](../Gamelib/Interaction/Keymap.lean) | Rebinding, replay conversion and shortest paths to missing actions |
 | Interaction | [Basic](../Gamelib/Interaction/Basic.lean) | State-dependent controllers, feedback memory, accepted inputs and timing checks |
+| Interaction | [ScrollClear](../Gamelib/Interaction/ScrollClear.lean) | Minimum scroll distance for multiple targets and fixed overlays |
+| Interaction | [ScrollMotion](../Gamelib/Interaction/ScrollMotion.lean) | Bounded scroll paths, earliest arrival and minimum speed for a focus deadline |
+| Interaction | [ScrollReplay](../Gamelib/Interaction/ScrollReplay.lean) | Interrupted focus motion, first failed input and shortest deadline misses |
+| Interaction | [ScrollTuning](../Gamelib/Interaction/ScrollTuning.lean) | Least common speed across recordings with interrupted focus changes |
+| Interaction | [Scroll](../Gamelib/Interaction/Scroll.lean) | Minimum scroll distances, viewport clipping and pointer coordinates |
+| Interaction | [Pagination](../Gamelib/Interaction/Pagination.lean) | Page capacity, cyclic navigation, preferred slots, stable ID lookup and list partition proofs |
+| Interaction | [Layout](../Gamelib/Interaction/Layout.lean) | Safe areas, aligned frames, minimum viewport sizes and spacing for rows and columns |
 | Interaction | [Interface](../Gamelib/Interaction/Interface.lean) | Widget visibility, focus, overlapping hit areas and minimum sizes |
 | Presentation | [Template](../Gamelib/Presentation/Template.lean) | Channel-specific references, inherited edits and parameter sampling |
 | Presentation | [Playback](../Gamelib/Presentation/Playback.lean) | Track changes, playback log audits and peak snapshots |

@@ -1,0 +1,351 @@
+# Layout and scrolling
+
+[Module guide](Modules.md) · [Input and focus](Controls.md) · [Focus navigation](Controls.md#focus-and-dialogs) · [Pointer input](Controls.md#search-every-pointer-position)
+
+Use one coordinate system for each panel. Run each example in a separate file with `lake env lean Check.lean`.
+
+**Widget layout**
+
+- [Place widgets inside a safe area](#place-widgets-inside-a-safe-area)
+- [Stack notices or menu buttons](#stack-notices-or-menu-buttons)
+- [Page through a list and keep the preferred slot](#page-through-a-list-and-keep-the-preferred-slot)
+- [Restore selection after sorting or filtering](#restore-selection-after-sorting-or-filtering)
+
+**Focus and visibility**
+
+- [Scroll to a focused control](#scroll-to-a-focused-control)
+- [Keep a focused row clear of fixed overlays](#keep-a-focused-row-clear-of-fixed-overlays)
+- [Find the shortest focus replay that leaves a control obscured](#find-the-shortest-focus-replay-that-leaves-a-control-obscured)
+
+**Motion and deadlines**
+
+- [Set a scroll speed for a focus deadline](#set-a-scroll-speed-for-a-focus-deadline)
+- [Replay interrupted scrolling](#replay-interrupted-scrolling)
+- [Fit one scroll speed to several recordings](#fit-one-scroll-speed-to-several-recordings)
+
+## Place widgets inside a safe area
+
+Reserve 24 pixels on the left for a cutout and 16 at the bottom for system gestures. Center a dialog in the remaining area. Place a full-width notice at the top of that same area.
+
+```lean
+import Gamelib.Interaction.Layout
+open Gamelib
+
+def screen : Rect := ⟨0,0,800,480⟩
+def edges : Insets := { left := 24, bottom := 16 }
+def dialog : FrameSpec := ⟨.center 320,.center 160,edges⟩
+def notice : FrameSpec := { vertical := .leading 32, margins := edges }
+
+#guard dialog.minimum == some (344,176)
+#guard dialog.place screen == some ⟨252,152,320,160⟩
+#guard notice.place screen == some ⟨24,0,776,32⟩
+#guard dialog.place ⟨0,0,343,480⟩ == none
+
+def menu : Panel String Unit Unit Unit where
+  viewport := screen
+  widgets := [{ id := "back", frame := ⟨0,8,48,48⟩, handle := fun _ _ => some () }]
+
+#guard menu.valid
+#guard menu.outsideSafe () edges == ["back"]
+```
+
+Use `leading` for left or top and `trailing` for right or bottom. With an odd number of spare pixels, `center` leaves the extra pixel on the right or bottom. To nest a frame, pass the parent's output rectangle to the child's `place`. Coordinates include the parent's origin.
+
+`FrameSpec.place_iff` gives the exact width and height thresholds for one frame. A zero fixed size has no minimum and fails on every screen. A filled axis needs one pixel after margins. Two frames can still overlap. Check `Panel.conflicts` after placement.
+
+`Panel.outsideSafe` lists visible widgets in panel order, including disabled controls. If the margins consume the viewport, every visible widget fails. For a full-screen backdrop, filter the panel with `Panel.forGesture` to check only the controls that need safe margins.
+
+## Stack notices or menu buttons
+
+Three notices need 32, 48 and 32 pixels of height. With 12 pixels between notices, the stack needs 136 pixels. The available strip has only 127. Keep the heights and reduce the gap to seven pixels.
+
+```lean
+import Gamelib.Interaction.Layout
+open Gamelib
+
+def strip : Rect := ⟨24,16,320,127⟩
+def heights := [32,48,32]
+def notices : StackLayout := { gap := 12 }
+
+#guard notices.required heights == 136
+#guard notices.place strip heights == none
+#guard notices.fitGap strip heights == some 7
+
+def frames := do
+  let gap ← notices.fitGap strip heights
+  ({notices with gap}).place strip heights
+
+#guard frames == some [⟨24,16,320,32⟩,⟨24,55,320,48⟩,⟨24,110,320,32⟩]
+```
+
+Rows fill the parent width from the top down. Set `axis := .horizontal` to supply widths and fill the height from left to right. Pass a rectangle from `Rect.inset` or `FrameSpec.place` to reserve margins. Use each output rectangle as the parent for a smaller control.
+
+`StackLayout.place` leaves any spare pixels after the last item. It accepts an empty list even on an empty screen. A zero size fails the entire request. For fewer than two items, `fitGap` keeps the requested gap if the items fit. It returns `none` if even a zero gap fails.
+
+`place_valid` proves containment, order, sizes and minimum spacing. `disjoint` rules out overlaps even at zero spacing. By `place_iff`, failure rules out every layout with the same order, sizes along the chosen axis and minimum gap. `fitGap_iff` characterizes all feasible integer gaps up to the requested limit.
+
+## Page through a list and keep the preferred slot
+
+A menu reserves 248 pixels for a list. Seven rows of 32 pixels fit with six gaps of four pixels. With 16 items the last page has only two rows. Keep the preferred slot in menu state so returning to a full page restores the original position.
+
+```lean
+import Gamelib.Interaction.Pagination
+open Gamelib
+
+def stack : StackLayout := { gap := 4 }
+def area : Rect := ⟨13,9,200,248⟩
+def items := List.range 16
+def pages : Pager := { size := 7, wrap := true }
+
+#guard stack.pager area 32 true == some pages
+#guard pages.count items.length == 3
+#guard pages.rows items 2 == [14,15]
+#guard pages.select items.length 2 5 == some 15
+#guard pages.next items.length 2 == some 0
+#guard pages.select items.length 0 5 == some 5
+
+def resized := stack.pager {area with height := 247} 32
+#guard resized.map (fun p => p.address 15) == some (2,3)
+```
+
+All indices start at zero. `select` returns the absolute item index. After a resize, pass that index to the new pager's `address` to keep the same item in an unchanged list. After filtering or sorting, look up the item's stable ID first.
+
+`StackLayout.capacity_iff` characterizes every row count that fits. Use `.horizontal` for columns. `pager` returns `none` for zero-sized items or when even one item cannot fit. Set `wrap := true` to cycle at either end. Otherwise `next` and `previous` stay on the boundary page. Both reject invalid page indices, including every page of an empty list.
+
+`Pager.rows_partition` proves that concatenating the pages recovers the input list in order, including duplicates. `rows` returns an empty list for a missing page. It traverses the list up to the requested page. For a large indexed collection, use `count`, `address` and `select` with its length and indices.
+
+## Restore selection after sorting or filtering
+
+Save the selected item ID before rebuilding the menu. Here two entries have the same label, but the player selected item 10. Reversing the list moves that item to the second slot on the second page. Filtering it out leaves no selection.
+
+```lean
+import Gamelib.Interaction.Pagination
+open Gamelib
+
+def pages : Pager := { size := 2 }
+def items := [(10,"Lamp"),(20,"Lamp"),(30,"Map"),(40,"Key")]
+
+#guard pages.locate Prod.fst 10 items.reverse == Pager.Location.unique (1,1)
+#guard pages.locate Prod.fst 10 (items.drop 1) == Pager.Location.missing
+#guard pages.locate Prod.snd "Lamp" items == Pager.Location.ambiguous (0,0) (0,1)
+
+def restore (xs : List (Nat × String)) (saved : Nat) : Option (Nat × String) :=
+  match pages.locate Prod.fst saved xs with
+  | .unique (page,slot) => (pages.rows xs page)[slot]?
+  | .missing | .ambiguous .. => none
+
+#guard restore items.reverse 10 == some (10,"Lamp")
+```
+
+Use the new pager if the page size changed. `locate` scans the list once and stops at the second match. `locate_spec` identifies the first two matching positions when an ID repeats. Repeated IDs for unrelated items do not affect the result. `locate_unique_iff` proves that the reported page and slot are the only ones whose row has the saved ID.
+
+The example clears selection on either failure. If a menu needs a fallback, handle `missing` separately from `ambiguous`. To search only focusable controls, pass `panel.focusOrder state` as the list and `id` as the key function.
+
+## Scroll to a focused control
+
+Keep the full list in a content panel. After a focus move, pass the new widget ID to `revealFocus`. The example moves down 30 pixels to show the last row inside a 60-pixel window. The first row still has ten visible pixels.
+
+```lean
+import Gamelib.Interaction.Scroll
+open Gamelib
+
+def listPanel : Panel String Unit Unit Point2 where
+  viewport := ⟨0,0,120,90⟩
+  widgets := [
+    {id := "first", frame := ⟨0,0,120,40⟩, handle := fun _ p => some p},
+    {id := "last", frame := ⟨0,50,120,40⟩, handle := fun _ p => some p}]
+
+def screen : Rect := ⟨24,16,120,60⟩
+#guard listPanel.revealFocus screen () "last" (0,0) == some (0,30)
+
+def visibleList := listPanel.scrolled screen (0,30)
+#guard visibleList.valid
+#guard visibleList.widgets.map Widget.frame == [⟨24,16,120,10⟩,⟨24,36,120,40⟩]
+#guard visibleList.binding.resolve () ⟨(),(),(24,36)⟩ == some (0,50)
+#guard visibleList.binding.resolve () ⟨(),(),(24,26)⟩ == none
+```
+
+Use the original panel for keyboard navigation. The screen panel omits fully clipped widgets. Its handlers receive content coordinates. By `Panel.scrolled_binding`, a pointer over the document produces the same result as the corresponding content input, including when a disabled control blocks another. The blank space beyond a short document ignores input.
+
+Offsets measure pixels from the content origin. `ScrollView.window` clamps them to the document. `ScrollView.reveal` moves each axis only as far as needed to show a rectangle in full. It returns `none` for empty targets, targets outside the content or targets larger than the screen. `Panel.revealFocus` also requires a matching visible, enabled widget. These checks cover geometry. Use `Panel.actionArea` to check whether another widget intercepts clicks.
+
+## Keep a focused row clear of fixed overlays
+
+A list starts at screen position `(4,8)`. Its header and footer each cover 20 of the 100 visible rows of pixels. The focused button needs 20 pixels and its hint needs another 40. Together they fit at one offset.
+
+```lean
+import Gamelib.Interaction.ScrollClear
+open Gamelib
+
+def screen : Rect := ⟨4,8,100,100⟩
+def menu : Panel String Unit Unit Unit where
+  viewport := ⟨10,20,100,500⟩
+  widgets := [{id := "apply",frame := ⟨10,120,100,20⟩,handle := fun _ _ => some ()}]
+
+def bars : List Rect := [⟨4,8,100,20⟩,⟨4,88,100,20⟩]
+def hint : Rect := ⟨10,140,100,40⟩
+
+#guard menu.focusFrame () "apply" == some ⟨10,120,100,20⟩
+#guard menu.revealFocus screen () "apply" (0,0) == some (0,20)
+#guard menu.revealFocusClear screen () "apply" [] bars (0,0) == some (0,40)
+#guard menu.revealFocusClear screen () "apply" [hint] bars (0,0) == some (0,80)
+#guard menu.revealFocusClear screen () "apply" [{hint with height := 41}] bars (0,0) == none
+```
+
+Pass companion rectangles in content coordinates and active overlays in screen coordinates. A shared edge is allowed. Use `ScrollView.revealClear` directly for targets without widget IDs. The search considers fixed overlays at the final offset. It does not model moving overlays or the path of a scroll animation.
+
+`ScrollView.revealClear_spec` proves that a result minimizes the sum of horizontal and vertical travel. Several offsets can tie. If the search returns `none`, no legal offset shows all the targets clear of the supplied overlays. `Panel.revealFocusClear` also returns `none` when the ID is missing from `Panel.focusOrder`. Check `Panel.focusFrame` first to distinguish that case.
+
+## Find the shortest focus replay that leaves a control obscured
+
+The last button ends at the bottom of the document. A fixed footer covers its last ten pixels. Scrolling farther would expose blank space beyond the document, so the controller can focus the button but the player cannot see all of it.
+
+```lean
+import Gamelib.Interaction.Focus
+import Gamelib.Interaction.FocusScroll
+open Gamelib
+
+def menu : Panel Nat Unit Unit Unit where
+  viewport := ⟨0,0,80,120⟩
+  widgets := [0,1,2].map fun i =>
+    {id := i,frame := ⟨0,i*50,80,20⟩,handle := fun _ _ => none}
+
+def game : Gamelib.System Unit Unit Unit := ⟨(),fun _ _ => none⟩
+def plan : FocusPlan Nat Unit String Unit where
+  moves := fun _ => [⟨0,"down",1⟩,⟨1,"down",2⟩]
+  activate := fun _ _ _ => none
+
+def layout : FocusScroll Unit Nat where
+  screen := fun _ => ⟨4,8,80,60⟩
+  overlays := fun _ _ => [⟨4,58,80,10⟩]
+
+#guard match menu.controller game plan 0 with
+  | .error _ => false
+  | .ok ui =>
+    let path := ["down","down"]
+    layout.findIssue menu ui ["down"] 2 == RouteResult.found path &&
+    layout.diagnose menu ui path == some (((),2),ScrollIssue.obscured)
+```
+
+Use `resolve` with the current offset after each accepted input. Supply the screen for the new state, any companion frames in content coordinates and the active overlays in screen coordinates. The result distinguishes three failures.
+
+| Issue | Meaning |
+|---|---|
+| `unavailable` | No visible, enabled widget matches the focused ID. |
+| `noRoom` | No legal offset shows the whole group even with the overlays removed. |
+| `obscured` | The group fits, but every placement intersects an overlay. |
+
+`findIssue` checks the initial focus and successful replays over the supplied keys. It can search just the game state and focused ID because `resolve_iff` proves that the starting offset affects the chosen position but never the existence of a solution. This assumes immediate scrolling with no speed limit.
+
+`findIssue_sound` guarantees a shortest failing replay for `found`. A result of `unreachable` excludes all failing replays over those keys. A `cutoff` excludes failures only through the supplied depth. An `invalidCertificate` gives no guarantee. Use `diagnose` on a returned path to inspect the final state, ID and cause. It returns `none` for rejected inputs and for a displayable endpoint.
+
+## Set a scroll speed for a focus deadline
+
+A button ends at content row 120. A footer covers the bottom 10 pixels of a 60-pixel window. From the top of the document the menu must scroll 70 pixels. At 16 pixels per tick the player waits five ticks. A four-tick deadline requires at least 18 pixels per tick.
+
+```lean
+import Gamelib.Interaction.ScrollMotion
+open Gamelib
+
+def menu : Panel String Unit Unit Unit where
+  viewport := ⟨0,0,80,160⟩
+  widgets := [{id := "apply",frame := ⟨0,100,80,20⟩,handle := fun _ _ => none}]
+
+def layout : FocusScroll Unit String where
+  screen := fun _ => ⟨4,8,80,60⟩
+  overlays := fun _ _ => [⟨4,58,80,10⟩]
+
+#guard layout.arrival menu ((),"apply") (0,0) 16 == some 5
+#guard layout.minimumSpeed menu ((),"apply") (0,0) 4 == some 18
+#guard match layout.motion menu ((),"apply") (0,0) with
+  | .error _ => false
+  | .ok trip => trip.atTick 16 4 == (0,64) && trip.atTick 16 5 == (0,70)
+```
+
+Use `motion` after a focus change. It clamps the current offset to the new screen limits before measuring the trip. `atTick` spends the shared pixel budget on horizontal movement first, then vertical movement. It stops at the destination. An already visible group takes zero ticks even at zero speed. A positive distance with zero speed or a zero deadline has no finite solution. If the group cannot fit at any offset, `motion` returns a `ScrollIssue` and both timing queries return `none`.
+
+`arrival_iff` and `minimumSpeed_iff` cover every integer path that stays in bounds and respects the combined per-tick limit. `motion_path` proves that the sampled trip meets those bounds and displays the group as soon as the budget permits. The screen, targets and overlays stay fixed during the trip. Targets may be obscured before arrival. For another input during motion, pass the sampled offset to the next call.
+
+## Replay interrupted scrolling
+
+A player moves toward the bottom button for two ticks, then returns to the top. At ten pixels per tick, the list has moved 20 pixels when the second input arrives. The top button needs two ticks to reappear. A one-tick deadline fails.
+
+```lean
+import Gamelib.Interaction.ScrollReplay
+open Gamelib
+
+def menu : Panel Nat Unit Unit Unit where
+  viewport := ⟨0,0,80,120⟩
+  widgets := [0,1].map fun i =>
+    {id := i,frame := ⟨0,i*100,80,20⟩,handle := fun _ _ => none}
+
+def layout : FocusScroll Unit Nat where
+  screen := fun _ => ⟨0,0,80,60⟩
+
+def ui : Gamelib.System (Unit × Nat) Nat Nat where
+  initial := ((),0)
+  step _ k := if k ≤ 1 then some ⟨((),k),[k]⟩ else none
+
+def down : ScrollInput Nat := { key := 1, ticks := 2, required := false }
+def back : ScrollInput Nat := { key := 0, ticks := 1 }
+def run := layout.playback menu 10 ui (0,0)
+
+#guard (run.replay [down,back]).any fun out =>
+  out.state.offset == (0,10) && out.signals == [1,0]
+#guard layout.firstFault menu 10 ui (0,0) [down,back] == some (1,ScrollFault.late (some 2))
+#guard layout.firstFault menu 10 ui (0,0) [down,{back with ticks := 2}] == none
+#guard layout.findMiss menu 10 ui (0,0) [down,back] 2 == RouteResult.found [down,back]
+```
+
+Pass a focus controller to `playback`. Each `ScrollInput` applies a key and then allows the view to move for `ticks`. Set `required := false` to pass over an item. If no offset can display it, the view keeps its position within the new screen limits. The initial frame clamps the supplied offset without checking a deadline. Use `motion` to check the initial focus separately.
+
+`playback_projection` proves that dropping timing and scroll state preserves controller acceptance, final focus and emitted signals. A missed deadline leaves the controller running. Each frame records only its own fault. Use `firstFault` for the earliest zero-based input index, even if later keys restore visibility.
+
+| Fault | Meaning |
+|---|---|
+| `rejected` | The controller rejected the key. Replay stops. |
+| `geometry reason` | No destination works. Inspect the `ScrollIssue` for the cause. |
+| `late (some n)` | The item needs a total of `n` ticks from this input's starting offset. |
+| `late none` | The view needs to move and the speed is zero. |
+
+`findMiss` searches accepted sequences over the supplied input choices. It returns a shortest failing sequence by number of inputs. The search tracks offsets because earlier interruptions affect later deadlines. A cutoff excludes misses only through the input limit. The estimate for each step assumes the sampled starting position and the current layout. A different earlier route may change the time needed.
+
+## Fit one scroll speed to several recordings
+
+A menu can scroll 60 pixels. One recording requires the bottom button within six ticks. Another lets the player move toward the bottom for two ticks before requiring the top button again within one tick.
+
+At zero speed the second recording passes because the list never moves. At ten pixels per tick the player travels 20 pixels down and can recover only ten. At 60 pixels per tick the list can return from the bottom in one tick. The lowest common speed is 60, even though the individual minima are ten and zero.
+
+```lean
+import Gamelib.Interaction.ScrollTuning
+open Gamelib
+
+def menu : Panel Nat Unit Unit Unit where
+  viewport := ⟨0,0,80,120⟩
+  widgets := [0,1].map fun i =>
+    {id := i,frame := ⟨0,i*100,80,20⟩,handle := fun _ _ => none}
+
+def layout : FocusScroll Unit Nat where
+  screen := fun _ => ⟨0,0,80,60⟩
+
+def ui : Gamelib.System (Unit × Nat) Nat Nat where
+  initial := ((),0)
+  step _ k := if k ≤ 1 then some ⟨((),k),[k]⟩ else none
+
+def bottom : List (ScrollInput Nat) := [⟨1,6,true⟩]
+def back : List (ScrollInput Nat) := [⟨1,2,false⟩,⟨0,1,true⟩]
+def tune := layout.fitSpeed menu ui (0,0)
+
+#guard tune [bottom] == some 10
+#guard tune [back] == some 0
+#guard tune [bottom,back] == some 60
+#guard tune [bottom,[⟨1,2,false⟩,⟨0,0,true⟩]] == none
+```
+
+Each recording starts from the same controller state and offset. `fitSpeed_spec` proves that the returned speed is the least nonnegative integer for which `firstFault` reports no issue on any recording. A rejected key rules out the entire set. An empty set accepts zero. Use `firstFault` on individual recordings to diagnose a candidate.
+
+When an optional move stops short, the search uses both ends of that trip to bound the speed needed at later deadlines. It adds the time allowed by each intervening input and clamps both reference points after each resize. It skips ahead as soon as a deadline rules out a range of speeds.
+
+In the example, increasing the speed by one pixel per tick moves the list two pixels farther down but buys just one pixel of return travel until the list reaches the bottom. The search can skip the failing speeds between ten and 60.
+
+The search can still examine consecutive speeds if neither endpoint rules out a range. The sum of the content width and height bounds the search. At that speed every move with a positive tick allowance can reach its destination. Zero-tick inputs never move.

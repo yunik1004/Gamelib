@@ -45,8 +45,17 @@ import Gamelib.Interaction.DoubleTapTracks
 import Gamelib.Interaction.Contrast
 import Gamelib.Interaction.LightLayer
 import Gamelib.Interaction.TextFade
+import Gamelib.Interaction.EditSession
 import Gamelib.Interaction.Focus
+import Gamelib.Interaction.FocusScroll
 import Gamelib.Interaction.Interface
+import Gamelib.Interaction.Layout
+import Gamelib.Interaction.Pagination
+import Gamelib.Interaction.Scroll
+import Gamelib.Interaction.ScrollClear
+import Gamelib.Interaction.ScrollMotion
+import Gamelib.Interaction.ScrollReplay
+import Gamelib.Interaction.ScrollTuning
 import Gamelib.Interaction.Keymap
 import Gamelib.Interaction.Labels
 import Gamelib.Interaction.Palette
