@@ -133,7 +133,7 @@ Use `auditStep` for all issues on a supplied transition. It calls `Assembly.audi
 
 ### Detect duplicated or lost attachments
 
-A transfer can leave the same lantern in both hands. Comparing the old left hand with the new right hand alone would miss the duplicate. List all possible locations on both sides of the transfer.
+A transfer can leave the same lantern in both hands. Comparing the old left hand with the new right hand alone would miss the duplicate. Use `attachmentLedger` to scan the entire outfit after each input. Use `ledger` to restrict the check to specific slots.
 
 ```lean
 import Gamelib.Verification.Mounts
@@ -148,11 +148,9 @@ def outfit : MountPlan Bool Unit Unit String String Unit Unit Unit where
   rules _ := []
   changes _ _ _ := []
 
-def hands : List (MountPath String String) :=
-  [⟨"body",["left"]⟩,⟨"body",["right"]⟩]
-
 def game : System Bool Unit Unit := ⟨false,fun _ _ => some ⟨true,[]⟩⟩
-def lamps := outfit.ledger (fun _ => hands) Asset.id (fun _ => [])
+def lamps := outfit.attachmentLedger (fun _ => "body")
+  (fun a => if a.id == "lamp" then some a.id else none) (fun _ => [])
 
 #guard lamps.items false == ["lamp"]
 #guard lamps.items true == ["lamp","lamp"]
@@ -164,9 +162,239 @@ def checks := outfit.replayAudit.combine (lamps.audit ["lamp"])
 
 `Assembly.mountedItems` counts each distinct path once. Two different paths to one asset contribute two placements. Choose `Asset.id` to track IDs or a key such as `fun a => (a.id,a.content.color)` to track tinted variants. Supply [exchanges for events](Economy.md#reconcile-item-counts-with-events) that grant or remove items.
 
-Only listed, resolved paths contribute. Include optional slots even when empty. The [combined audit](Verification.md#search-several-checks-in-one-pass) checks the mount plan first, then compares counts with the declared starting list and the event history. A broken link or missing required item gives `.inl`. A count mismatch or unpaid cost gives `.inr`. If both fail at the same step, the mount error takes priority.
+`Assembly.attachmentPaths` walks occupied slots in depth-first declaration order and excludes the root. If a bag contains another lamp, the check counts it even when the design never names the pocket. Returning `none` for the bag skips its own count and still visits its contents. Shared subtrees contribute once per placement, so a small catalog can produce many paths.
+
+The walk stops at the number of parts, which bounds the depth of an acyclic assembly. A missing root or any structural issue yields an empty list. Require the root with a mount rule at `[]` if its absence should fail the check. For a fixed list of paths, use `outfit.ledger (fun _ => hands) Asset.id (fun _ => [])` and include optional slots even when empty.
+
+The [combined audit](Verification.md#search-several-checks-in-one-pass) checks the mount plan first, then compares counts with the declared starting list and the event history. A broken link or missing required item gives `.inl`. A count mismatch or unpaid cost gives `.inr`. If both fail at the same step, the mount error takes priority.
 
 After an exhaustive check with complete input coverage, apply `ReplayAudit.combine_valid` to separate the results. `MountPlan.replayAudit_valid` covers each reachable assembly and transition. `Ledger.balance_of_valid` relates the declared opening inventory to the final counts of every successful replay.
+
+### Check inventory across several characters
+
+A courier hands a lamp to a guide. The handoff changes the holder and preserves the party total. The design requires both characters to remain present, even when neither holds a lamp.
+
+```lean
+import Gamelib.Verification.Mounts
+open Gamelib
+
+def team : MountPlan Bool Unit Unit String String Unit Unit Unit where
+  parts moved :=
+    [⟨⟨"courier","",()⟩,if moved then [] else [⟨"hand","lamp"⟩]⟩,
+     ⟨⟨"guide","",()⟩,if moved then [⟨"hand","lamp"⟩] else []⟩,
+     ⟨⟨"lamp","",()⟩,[]⟩]
+  accept _ _ := true
+  rules _ := []
+  compare _ _ _ := true
+  changes _ _ _ := []
+
+def handoff : System Bool Unit Unit := ⟨false,fun _ _ => some ⟨true,[]⟩⟩
+def owners (_ : Bool) := ["courier","guide"]
+def checkTeam (p : MountPlan Bool Unit Unit String String Unit Unit Unit) :=
+  p.attachmentAudit owners (fun a => some a.id) (fun _ => []) ["lamp"]
+
+#guard (checkTeam team).findIssue handoff [()] 2 == .unreachable
+
+def missing : MountPlan Bool Unit Unit String String Unit Unit Unit :=
+  {team with parts := fun s => if s then (team.parts s).drop 1 else team.parts s}
+
+#guard (checkTeam missing).diagnose handoff [()] ==
+  some (.inl (.after (.atPath "courier" [] (.missingPart "courier"))))
+```
+
+Use `attachmentAudit` to require each listed root, check the original mount rules and reconcile the pooled inventory. The missing courier has empty hands, so the inventory alone would still balance. For one required owner, pass `fun _ => ["courier"]`.
+
+Choose the owner list from the design for each state. Deriving it from the parts you inspect can hide a missing character. An empty list requires no owners. Repeated IDs count once. Distinct roots count as separate instances, so listing both a character and their backpack counts the backpack contents twice. Use path rules to require a particular holder.
+
+`MountPlan.attachmentAudit_valid` separates the three guarantees. After an exhaustive search covering all enabled inputs, `MountPlan.attachment_balance` proves that each successful replay ends with all required owners present and the sum of their counts equal to the opening stock adjusted by events.
+
+Use `team.ownerAudit owners select entries opening` when the event stream specifies who should receive each item. Supply owner and item pairs in `opening` and record each handoff with [`Exchange.transfer`](Economy.md#verify-the-sender-and-recipient). A silent handoff then fails even if the party total stays constant. `MountPlan.owner_balance` relates the ordered events to each owner's final holdings for every successful replay of a valid audit. Moving an item between slots on the same character leaves their count unchanged. Use a [placement audit](#check-the-destination-slot-of-a-move) to verify the recorded slot.
+
+### Check the destination slot of a move
+
+A courier puts a lamp in a bag. The event names the front pocket. The courier still owns the lamp if it lands in the back pocket, so check the full path.
+
+```lean
+import Gamelib.Verification.Mounts
+open Gamelib
+
+abbrev Place := MountPath String String
+def hand : Place := ⟨"courier",["hand"]⟩
+def pocket (name : String) : Place := ⟨"courier",["bag",name]⟩
+
+def outfit (destination : String) : MountPlan Bool Unit Unit String String Unit Unit Unit where
+  parts moved :=
+    [⟨⟨"courier","",()⟩,⟨"bag","pack"⟩ :: (if moved then [] else [⟨"hand","lamp"⟩])⟩,
+     ⟨⟨"pack","",()⟩,if moved then [⟨destination,"lamp"⟩] else []⟩,
+     ⟨⟨"lamp","",()⟩,[]⟩]
+  accept _ _ := true
+  rules _ := []
+  compare _ _ _ := true
+  changes _ _ _ := []
+
+def stow : System Bool Unit Unit :=
+  ⟨false,fun moved _ => if moved then none else some ⟨true,[()]⟩⟩
+
+def checkMove (destination : String) :=
+  (outfit destination).placementAudit (fun _ => ["courier"])
+    (fun a => if a.id == "lamp" then some a.id else none)
+    (fun _ => [.transfer hand (pocket "front") "lamp" 1]) [(hand,"lamp")]
+
+#guard (checkMove "front").findIssue stow [()] 2 == .unreachable
+#guard (checkMove "back").findIssue stow [()] 1 == .found [()]
+#guard (checkMove "back").diagnose stow [()] ==
+  some (.inr (.count (pocket "back","lamp") 0 1))
+```
+
+`placementLedger` tracks each selected item by root and slot sequence. `placementAudit` also checks required owners and mount rules. For exchanges that include grants or costs, record the changed path of each selected item. For pure moves, [move the whole container](#move-a-container-with-its-contents). The ledger checks the final positions after each accepted input. It checks affordability at each exchange within the input. Use separate inputs if intermediate placements must satisfy mount rules.
+
+`MountPlan.placement_stock` gives the exact count at a path. A listed owner's nonempty path contributes one when it resolves to the selected item in a valid assembly, within the assembly depth bound. Other paths contribute zero. For a valid audit, `MountPlan.placement_balance` proves that the opening placements and ordered exchanges reproduce the final counts on every successful replay.
+
+### Move a container with its contents
+
+Ada hands Bo a pack containing a lamp. Record one move for the pack. The lamp must arrive in the same pocket, even when both characters still have the expected number of bags.
+
+```lean
+import Gamelib.Verification.Relocation
+open Gamelib
+
+abbrev Move := Relocation String String
+def roots := ["ada","bo"]
+def give : Move := ⟨⟨"ada",["back"]⟩,⟨"bo",["hand"]⟩⟩
+def pocket : MountPath String String := ⟨"bo",["hand","inside"]⟩
+
+def loadout (lost : Bool) : MountPlan Bool Unit Move String String Unit Unit Unit where
+  parts moved :=
+    [⟨⟨"ada","",()⟩,if moved then [] else [⟨"back","pack"⟩]⟩,
+     ⟨⟨"bo","",()⟩,if moved then [⟨"hand","pack"⟩] else []⟩,
+     ⟨⟨"pack","",()⟩,if moved && lost then [] else [⟨"inside","lamp"⟩]⟩,
+     ⟨⟨"lamp","",()⟩,[]⟩]
+  accept _ _ := true
+  rules _ := []
+  compare _ _ _ := true
+  changes _ _ _ := []
+
+def game : System Bool Unit Move :=
+  ⟨false,fun moved _ => if moved then none else some ⟨true,[give]⟩⟩
+def checkKit (lost : Bool) :=
+  (loadout lost).relocationAudit roots Asset.id (fun move => [move])
+
+#guard (checkKit false).findIssue game [()] 2 == .unreachable
+#guard (checkKit true).findIssue game [()] 1 == .found [()]
+#guard (checkKit true).diagnose game [()] == some (.inr (.inventory (.count (pocket,"lamp") 1 0)))
+```
+
+`relocationAudit` checks the listed roots and mount rules first. It reads the starting placements from the model. Use opening mount rules to require specific contents. Choose `Asset.id` to detect substitutions or include appearance properties in the key to check those too. The check covers all attachments under a fixed set of owners.
+
+Each move replaces the source path prefix and preserves the remaining slots. The next move sees the updated paths. Moving to the same slot requires an existing source. Moving a root, moving into a descendant, using a missing parent or filling an occupied slot fails at the zero-based move index within the input. Inventory errors compare the predicted placements with the observed ones after the input. Mount rules apply at input boundaries.
+
+Use `Relocation.check` directly on complete placement lists with one entry per occupied path. `Relocation.check_iff` proves that success requires the same placements and multiplicities in any order. `MountPlan.relocation_preserves_items` proves that a valid audit preserves the initial item counts in every reachable state. Use [ordered edits](#mix-moves-with-grants-and-consumption) to add grants or consumption to a container move.
+
+### Mix moves with grants and consumption
+
+Ada gives Bo a pack. Bo uses the lamp inside and receives a map in the same pocket. The game records three edits in order. The pack move carries the lamp to Bo's pocket.
+
+```lean
+import Gamelib.Verification.Relocation
+open Gamelib
+
+abbrev Place := MountPath String String
+abbrev Edit := PlacementEdit String String String
+def bag : Place := ⟨"ada",["back"]⟩
+def hand : Place := ⟨"bo",["hand"]⟩
+def pocket : Place := ⟨"bo",["hand","inside"]⟩
+def before := [(bag,"pack"),(MountPath.mk "ada" ["back","inside"],"lamp")]
+def after := [(hand,"pack"),(pocket,"map")]
+def give : Edit := .move ⟨bag,hand⟩
+def edits : List Edit := [give,.consume pocket "lamp",.grant pocket "map"]
+
+#guard PlacementEdit.check ["ada","bo"] before after edits == none
+#guard PlacementEdit.check ["ada","bo"] before [] [give,.consume hand "pack"] ==
+  some (.nonempty 1 hand)
+#guard PlacementEdit.check ["ada","bo"] before after [give,.grant pocket "map"] ==
+  some (.occupied 1 pocket)
+```
+
+Use `plan.editAudit roots Asset.id editsForSignal` to check all accepted inputs. Return an ordered list of edits for each signal. The audit reads the initial placements from the model and checks mount rules at input boundaries. It requires a fixed roster and includes every attachment under each listed root. For direct calls to `PlacementEdit.check`, supply complete snapshots with one item per occupied path.
+
+Grant a container before granting its contents. Move or consume its children before consuming the container. A consumption must name the current item at the specified path. The first invalid edit reports its zero-based index within the input. After all edits, the check compares predicted and observed paths and item keys in any order.
+
+`PlacementEdit.run_moves` proves that a sequence of moves behaves like `Relocation.run`. For every successful replay under a valid audit, `MountPlan.edit_balance` proves that each item's final count plus consumption equals its starting count plus grants.
+
+### Check joins and departures during a handoff
+
+Bo joins before Ada hands over a pack. Ada can leave once the transfer succeeds. Both the pack and its contents must appear under Bo's hand.
+
+```lean
+import Gamelib.Verification.Relocation
+open Gamelib
+
+abbrev Event := RosterEdit String String String
+def bag : MountPath String String := ⟨"ada",["back"]⟩
+def hand : MountPath String String := ⟨"bo",["hand"]⟩
+def give : Event := .equipment (.move ⟨bag,hand⟩)
+def owners (moved : Bool) := if moved then ["bo"] else ["ada"]
+
+def team : MountPlan Bool Bool Event String String Unit Unit Unit where
+  parts moved :=
+    [⟨⟨if moved then "bo" else "ada","",()⟩,
+       [⟨if moved then "hand" else "back","pack"⟩]⟩,
+     ⟨⟨"pack","",()⟩,[⟨"inside","lamp"⟩]⟩,
+     ⟨⟨"lamp","",()⟩,[]⟩]
+  accept _ _ := true
+  rules _ := []
+  compare _ _ _ := true
+  changes _ _ _ := []
+
+def game : System Bool Bool Event where
+  initial := false
+  step moved safe :=
+    if moved then none
+    else some ⟨true,if safe then [.join "bo",give,.leave "ada"]
+                     else [.join "bo",.leave "ada",give]⟩
+
+def checks := team.rosterAudit owners Asset.id (fun e => [e])
+#guard checks.diagnose game [true] == none
+#guard checks.findIssue game [true,false] 1 == .found [false]
+#guard checks.diagnose game [false] == some (.inr (.stillEquipped 1 bag))
+```
+
+`rosterAudit` reads the initial roster and placements from the model. Supply the active owner IDs for each state. Order and duplicate IDs in this list do not affect membership. Each listed owner must exist in the assembly. Parts outside the roster can remain in the catalog.
+
+The individual `.join` and `.leave` edits require empty hands. Use a [loadout](#bring-equipment-into-and-out-of-the-party) to record an equipped arrival or departure in one event. Before departure, transfer or consume all attachments. Repeated joins and departures of absent owners fail at the offending edit. The index starts at zero for each input and includes equipment edits. The final roster must agree with the recorded changes even if nobody carries anything.
+
+`RosterEdit.check_iff` characterizes agreement of both the roster and the complete placement list. For each successful replay under a valid audit, `MountPlan.roster_members` accounts for joins and departures per owner. `MountPlan.roster_balance` accounts for grants and consumption per item across changes of ownership.
+
+### Bring equipment into and out of the party
+
+A recruit arrives with a pack and a lamp. List the lamp first if that matches the design sheet. Both paths are relative to the recruit.
+
+```lean
+import Gamelib.Verification.Relocation
+open Gamelib
+
+def kit : Loadout String String :=
+  [(["back","inside"],"lamp"),(["back"],"pack")]
+
+inductive Event where
+  | arrive | depart
+
+def edits : Event → List (RosterEdit String String String)
+  | .arrive => RosterEdit.joinWith "ada" kit
+  | .depart => RosterEdit.leaveWith "ada" kit
+
+#guard RosterEdit.check [] ["ada"] [] (kit.placements "ada") (edits .arrive) == none
+#guard RosterEdit.check ["ada"] [] (kit.placements "ada") [] (edits .depart) == none
+#guard RosterEdit.check ["ada"] [] (kit.placements "ada") []
+  (RosterEdit.leaveWith "ada" [(["back"],"pack")]) ==
+    some (.equipment (.nonempty 0 ⟨"ada",["back"]⟩))
+```
+
+Pass `edits` to `plan.rosterAudit owners Asset.id edits`. Use the expected equipment for each event. If a recruit gives away the lamp before leaving, remove it from the departure list.
+
+`joinWith` joins the owner and grants items in increasing path depth. `leaveWith` consumes items in reverse order and then removes the owner. Both keep duplicate entries so the check can report a repeated path. An empty list describes an unequipped owner. An empty path names the owner and fails as an item location. Diagnostic indices count the expanded edits from zero.
+
+The item balance counts arriving equipment as grants and departing equipment as consumption. `RosterEdit.run_joinWith` and `RosterEdit.run_leaveWith` account for the exact changes to the placement list. `RosterEdit.leaveWith_exact` proves that a successful departure lists every item the owner carried at departure, including repeated item keys at distinct paths.
 
 ### Require a matching asset in either hand
 

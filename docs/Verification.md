@@ -175,6 +175,114 @@ def checks := capacity.combine sound
 
 `combine_findIssue_spec` proves that a found path is shortest across the checks. `findIssue_last` identifies the failing transition or opening state. A cutoff excludes failures through the limit. If the listed inputs cover every enabled action, `findIssue_unreachable` establishes `Valid` for the opening and every reachable transition. Apply `combine_valid` to recover each component's guarantee.
 
+### Inspect the first stop in a recording
+
+Use `ReplayAudit.inspect` to see where a recording stopped. In this game a pickup adds one token. The second pickup exceeds capacity. After two tokens the game rejects further pickups.
+
+```lean
+import Gamelib.Verification.ReplayAudit
+open Gamelib
+
+def collect : System Nat Unit String :=
+  ⟨0,fun n _ => if n < 2 then some ⟨n+1,["token"]⟩ else none⟩
+
+def limit (maxTokens : Nat) : ReplayAudit Nat Unit String String where
+  initial n := if n > maxTokens then some "opening stock" else none
+  step _ _ out := if out.state > maxTokens then some "full" else none
+
+#guard (limit 1).inspect collect [()] == .passed 1
+#guard (limit 1).inspect collect [(),(),()] == .failed 1 1 () 2 ["token"] "full"
+#guard (limit 2).inspect collect [(),(),()] == .rejected 2 2 ()
+#guard (limit 1).inspect {collect with initial := 2} [] == .opening 2 "opening stock"
+```
+
+Input indices start at zero. The report stops at the first failure or rejection.
+
+| Report | What it records |
+|---|---|
+| `.passed state` | Every input ran and all checks passed. |
+| `.opening state error` | The initial check failed before any input. |
+| `.rejected index before action` | The game rejected this input after a clean prefix. |
+| `.failed index before action after signals error` | The game accepted the input and the check failed. The signals belong to that input alone. |
+
+`report.diagnostic` gives the same result as `diagnose`, which returns `none` for both a rejection and a complete pass. `inspect_passed_iff` proves that a pass requires a successful replay ending in the reported state and no diagnostic. `inspect_spec` connects the reported input and snapshots to the game. For a failure at index `i`, `inspect_failed_prefix` proves that `path.take (i+1)` yields the same report. For a shortest path from `findIssue`, `findIssue_inspect` places the error at the opening or the final input.
+
+### Find a specific first error or rejection
+
+A direct jump skips a checkpoint. Walking first allows a jump, but the landing sound then goes missing. Use `findStop` to reproduce the sound error even though a different failure needs fewer inputs.
+
+```lean
+import Gamelib.Verification.ReplayAudit
+open Gamelib
+
+inductive Input where
+  | walk | jump
+  deriving DecidableEq
+
+def course : System Nat Input String where
+  initial := 0
+  step s a := match s,a with
+    | 0,.walk => some ⟨1,["step"]⟩
+    | 0,.jump => some ⟨2,["land"]⟩
+    | 1,.jump => some ⟨2,[]⟩
+    | _,_ => none
+
+def rules : ReplayAudit Nat Input String String where
+  step s a out :=
+    if a == .jump && s == 0 then some "checkpoint"
+    else if out.signals.isEmpty then some "sound"
+    else none
+
+def keys : List Input := [.jump,.walk]
+def silent : StopFilter Nat Input String String := .diagnostic (· == "sound")
+
+#guard rules.findIssue course keys 2 == .found [.jump]
+#guard rules.findStop course silent keys 2 == .found [.walk,.jump]
+#guard rules.findStop course silent [.jump] 2 == .unreachable
+#guard rules.findStop course {rejected := fun _ _ => true} keys 2 == .found [.walk,.walk]
+
+def recording : List Input := [.walk,.jump,.walk]
+#guard (rules.inspect course recording).trim recording == [.walk,.jump]
+```
+
+A filter selects the first stop on each path. A rejected input or an earlier error closes the branch even when the filter ignores it. Combined audits still give the first check priority on ties. To include later errors, [filter the full recording](#report-failures-after-the-first-error).
+
+`StopFilter.diagnostic` tests opening and transition errors. For more context, supply `opening`, `failed` or `rejected` predicates. Omitted predicates return false. The search visits states by shortest distance, so predicates can inspect the current state and immediate result. Include any relevant history in the state.
+
+`findStop_spec` proves shortest length among matches using the listed inputs. A cutoff excludes matches through the search limit. `ReplayReport.trim` drops unused inputs after the first stop. `inspect_trim` proves replaying this prefix yields the same report, and `findStop_trim` proves that a found path has no unused inputs.
+
+### Report failures after the first error
+
+A pickup has no sound. The next pickup also exceeds capacity. Use `ReplayAudit.collect` to keep every check's diagnostic at each step and `timeline` to continue after a failure.
+
+```lean
+import Gamelib.Verification.ReplayAudit
+open Gamelib
+
+def pickup : System Nat Unit String :=
+  ⟨0,fun n _ => if n < 2 then some ⟨n+1,[]⟩ else none⟩
+
+def sound : ReplayAudit Nat Unit String String where
+  step _ _ out := if out.signals.contains "pickup" then none else some "silent"
+
+def capacity : ReplayAudit Nat Unit String String where
+  step _ _ out := if out.state > 1 then some "full" else none
+
+def checks := ReplayAudit.collect [sound,capacity]
+#guard checks.timeline pickup [(),(),(),()] ==
+  [.failed 0 0 () 1 [] ["silent"],.failed 1 1 () 2 [] ["silent","full"],.rejected 2 2 ()]
+
+def overflow := checks.filterMap (fun errors => errors.find? (· == "full"))
+#guard overflow.findIssue pickup [()] 2 == .found [(),()]
+#guard overflow.inspect pickup [(),()] == .failed 1 1 () 2 [] "full"
+```
+
+`collect` preserves declaration order and duplicate messages. Checks must use the same diagnostic type. To mix types, map each diagnostic into a shared type with `check.filterMap (fun d => some (tag d))`. Use `combine` when you only need the first diagnostic at a given input.
+
+`timeline` records opening errors, then every failed transition and the first rejection. It skips successful inputs. A rejection ends the recording because there is no next state. An empty timeline means the entire recording passed. `timeline_failed_iff` relates each reported transition to its input index, the state reached before it and the signals it emitted.
+
+`filterMap` skips errors mapped to `none`. In the example, the first pickup still advances the game. `filterMap_findIssue` proves that a found path is shortest among paths containing a selected error. Use `findStop` when earlier errors should disqualify the path.
+
 ### Reproduce an exact event sequence
 
 A single input can emit several signals. Other inputs may move the player without emitting anything. Use `System.signalRoute` when the event order and final state both matter.

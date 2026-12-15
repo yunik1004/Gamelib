@@ -4,7 +4,7 @@ namespace Gamelib
 structure Timed (Time Event : Type) where
   atTime : Time
   event : Event
-  deriving Repr
+  deriving Repr, DecidableEq
 
 abbrev Timeline (Time Event : Type) := List (Timed Time Event)
 abbrev Region (Point : Type) := Point → Prop

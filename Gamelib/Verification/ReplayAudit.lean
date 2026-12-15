@@ -121,3 +121,570 @@ theorem findIssue_unreachable {actions : List A} {limit : Nat}
 
 end ReplayAudit
 end Gamelib
+
+namespace Gamelib
+
+/-- The first stop in an audit. Input indices start at zero. A failed step
+reports only the signals emitted by that input. -/
+inductive ReplayReport (S A E D : Type) where
+  | passed (state : S)
+  | opening (state : S) (error : D)
+  | rejected (index : Nat) (before : S) (action : A)
+  | failed (index : Nat) (before : S) (action : A) (after : S) (signals : List E) (error : D)
+  deriving Repr, DecidableEq
+
+def ReplayReport.diagnostic {S A E D : Type} : ReplayReport S A E D → Option D
+  | .opening _ err | .failed _ _ _ _ _ err => some err
+  | _ => none
+
+namespace ReplayAudit
+variable {S A E D : Type} (p : ReplayAudit S A E D) (game : System S A E)
+
+private def inspectFrom (s : S) (index : Nat) : List A → ReplayReport S A E D
+  | [] => .passed s
+  | a :: rest =>
+    match game.step s a with
+    | none => .rejected index s a
+    | some out =>
+      match p.step s a out with
+      | some err => .failed index s a out.state out.signals err
+      | none => inspectFrom out.state (index+1) rest
+
+/-- Replay once, distinguishing a rejected input from a complete, clean run. -/
+def inspect (path : List A) : ReplayReport S A E D :=
+  match p.initial game.initial with
+  | some err => .opening game.initial err
+  | none => p.inspectFrom game game.initial 0 path
+
+theorem inspect_diagnostic (path : List A) :
+    (p.inspect game path).diagnostic = p.diagnose game path := by
+  have aux (s : S) (i : Nat) (xs : List A) :
+      (p.inspectFrom game s i xs).diagnostic = game.firstInputIssue p.issue s xs := by
+    induction xs generalizing s i with
+    | nil => rfl
+    | cons a rest ih =>
+      cases h : game.step s a with
+      | none => simp [inspectFrom,h,ReplayReport.diagnostic,System.firstInputIssue,issue]
+      | some out =>
+        cases k : p.step s a out <;>
+          simp [inspectFrom,h,k,System.firstInputIssue,issue,ih] <;> rfl
+  cases h : p.initial game.initial <;> simp [inspect,diagnose,h,aux] <;> rfl
+
+/-- All earlier inputs replay successfully and pass the transition checks. -/
+def AtInput (s : S) (offset : Nat) (path : List A) (index : Nat) (before : S) (action : A) : Prop :=
+  ∃ prior rest signals, path = prior ++ action :: rest ∧ index = offset + prior.length ∧
+    game.runFrom s prior = some ⟨before,signals⟩ ∧ game.firstInputIssue p.issue s prior = none
+
+private theorem atInput_next {s : S} {a : A} {out : Change S E} {offset index : Nat}
+    {path : List A} {before : S} {action : A}
+    (step : game.step s a = some out) (clear : p.step s a out = none)
+    (later : p.AtInput game out.state (offset+1) path index before action) :
+    p.AtInput game s offset (a :: path) index before action := by
+  obtain ⟨prior,rest,signals,rfl,rfl,run,ok⟩ := later
+  refine ⟨a :: prior,rest,out.signals ++ signals,rfl,?_,?_,?_⟩
+  · simp only [List.length_cons]; omega
+  · simp [System.runFrom,step,run]
+  · simp [System.firstInputIssue,issue,step,clear,ok]
+
+private theorem inspectFrom_spec (s : S) (i : Nat) (xs : List A) :
+    match p.inspectFrom game s i xs with
+    | .opening .. => False
+    | .passed t => ∃ signals, game.runFrom s xs = some ⟨t,signals⟩
+    | .rejected n t a => p.AtInput game s i xs n t a ∧ game.step t a = none
+    | .failed n t a u es d => p.AtInput game s i xs n t a ∧
+      game.step t a = some ⟨u,es⟩ ∧ p.step t a ⟨u,es⟩ = some d := by
+  induction xs generalizing s i with
+  | nil => exact ⟨[],rfl⟩
+  | cons a rest ih =>
+    have here : p.AtInput game s i (a :: rest) i s a := ⟨[],rest,[],rfl,rfl,rfl,rfl⟩
+    rw [inspectFrom]
+    cases step : game.step s a with
+    | none => exact ⟨here,step⟩
+    | some out =>
+      cases h : p.step s a out with
+      | some err => simp only [h]; exact ⟨here,step,trivial⟩
+      | none =>
+        have tail := ih out.state (i+1)
+        cases r : p.inspectFrom game out.state (i+1) rest <;> simp [h,r] at tail ⊢
+        · obtain ⟨signals,run⟩ := tail
+          exact ⟨out.signals ++ signals,by simp [System.runFrom,step,run]⟩
+        · exact ⟨p.atInput_next game step h tail.1,tail.2⟩
+        · exact ⟨p.atInput_next game step h tail.1,tail.2⟩
+/-- A recorded stop follows a clean prefix. The reported action, state and
+signals agree with the system at that input. -/
+theorem inspect_spec (path : List A) :
+    match p.inspect game path with
+    | .opening s err => s = game.initial ∧ p.initial s = some err
+    | .passed t => p.diagnose game path = none ∧ ∃ signals, game.replay path = some ⟨t,signals⟩
+    | .rejected n t a => p.initial game.initial = none ∧
+      p.AtInput game game.initial 0 path n t a ∧ game.step t a = none
+    | .failed n t a u es d => p.initial game.initial = none ∧
+      p.AtInput game game.initial 0 path n t a ∧
+      game.step t a = some ⟨u,es⟩ ∧ p.step t a ⟨u,es⟩ = some d := by
+  have diag := p.inspect_diagnostic game path
+  have spec := p.inspectFrom_spec game game.initial 0 path
+  cases h : p.initial game.initial with
+  | some err => simp [inspect,h]
+  | none =>
+    simp only [inspect,h] at diag ⊢
+    cases r : p.inspectFrom game game.initial 0 path <;> rw [r] at diag spec
+    · exact ⟨diag.symm,spec⟩
+    · contradiction
+    · exact ⟨trivial,spec⟩
+    · exact ⟨trivial,spec⟩
+
+theorem inspect_passed_iff (path : List A) (state : S) :
+    p.inspect game path = .passed state ↔
+      p.diagnose game path = none ∧ ∃ signals, game.replay path = some ⟨state,signals⟩ := by
+  have spec := p.inspect_spec game path
+  constructor
+  · intro passed
+    rw [passed] at spec
+    exact spec
+  · rintro ⟨clear,signals,run⟩
+    have diag := (p.inspect_diagnostic game path).trans clear
+    cases h : p.inspect game path <;> rw [h] at spec diag
+    · obtain ⟨_,_,other⟩ := spec
+      simp [run] at other
+      rw [other.1.symm]
+    · contradiction
+    · obtain ⟨_,⟨prior,rest,history,rfl,_,ok,_⟩,reject⟩ := spec
+      simp [System.replay,System.run_append,ok,System.runFrom,reject] at run
+    · contradiction
+
+private theorem inspectFrom_append {prior : List A} {s : S} {out : Change S E}
+    (run : game.runFrom s prior = some out)
+    (clear : game.firstInputIssue p.issue s prior = none) (index : Nat) (rest : List A) :
+    p.inspectFrom game s index (prior ++ rest) =
+      p.inspectFrom game out.state (index + prior.length) rest := by
+  induction prior generalizing index s out with
+  | nil => simp [System.runFrom] at run; subst out; rfl
+  | cons a xs ih =>
+    cases step : game.step s a with
+    | none => simp [System.runFrom,step] at run
+    | some next =>
+      cases tail : game.runFrom next.state xs with
+      | none => simp [System.runFrom,step,tail] at run
+      | some last =>
+        simp [System.runFrom,step,tail] at run
+        subst out
+        cases h : p.step s a next with
+        | some => simp [System.firstInputIssue,issue,step,h] at clear
+        | none =>
+          simp [System.firstInputIssue,issue,step,h] at clear
+          simp [inspectFrom,step,h,ih tail clear,Nat.add_assoc,Nat.add_comm 1]
+
+/-- Trim a recording immediately after its first failing input without
+changing the diagnostic, snapshots or emitted signals. -/
+theorem inspect_failed_prefix {path : List A} {n : Nat} {s t : S} {a : A} {es : List E} {d : D}
+    (hit : p.inspect game path = .failed n s a t es d) :
+    n < path.length ∧ p.inspect game (path.take (n+1)) = .failed n s a t es d := by
+  have spec := p.inspect_spec game path
+  rw [hit] at spec
+  obtain ⟨start,⟨prior,rest,signals,rfl,rfl,run,ok⟩,step,bad⟩ := spec
+  constructor
+  · simp
+  · rw [inspect,start]
+    simp [List.take_append,List.take_of_length_le]
+    rw [p.inspectFrom_append game run ok]
+    simp [inspectFrom,step,bad]
+
+theorem findIssue_inspect [DecidableEq S] [Hashable S] [DecidableEq A]
+    {actions : List A} {limit : Nat} {path : List A}
+    (found : p.findIssue game actions limit = .found path) :
+    (path = [] ∧ ∃ err, p.inspect game path = .opening game.initial err) ∨
+    ∃ n s a t es d, p.inspect game path = .failed n s a t es d ∧ n+1 = path.length := by
+  have cert := p.findIssue_spec game actions limit
+  rw [found] at cert
+  obtain ⟨⟨allowed,bad⟩,_,shortest⟩ := cert
+  rw [← p.inspect_diagnostic] at bad
+  cases hit : p.inspect game path with
+  | passed | rejected => rw [hit] at bad; contradiction
+  | opening s err =>
+    have spec := p.inspect_spec game path
+    rw [hit] at spec
+    obtain ⟨rfl,start⟩ := spec
+    have le := shortest [] ⟨by simp,by simp [diagnose,start]⟩
+    exact .inl ⟨by simpa using le,err,rfl⟩
+  | failed n s a t es d =>
+    obtain ⟨bound,same⟩ := p.inspect_failed_prefix game hit
+    have le := shortest (path.take (n+1)) ⟨fun x h => allowed x (List.mem_of_mem_take h),by
+      rw [← p.inspect_diagnostic,same]; rfl⟩
+    rw [List.length_take] at le
+    exact .inr ⟨n,s,a,t,es,d,rfl,by omega⟩
+
+end ReplayAudit
+end Gamelib
+
+namespace Gamelib
+
+/-- Select the first stop in a replay. Each predicate depends only on
+the current state, attempted input and immediate result. -/
+structure StopFilter (S A E D : Type) where
+  opening : S → D → Bool := fun _ _ => false
+  rejected : S → A → Bool := fun _ _ => false
+  failed : S → A → Change S E → D → Bool := fun _ _ _ _ => false
+
+namespace StopFilter
+variable {S A E D : Type}
+
+def accepts (f : StopFilter S A E D) : ReplayReport S A E D → Bool
+  | .passed _ => false
+  | .opening s err => f.opening s err
+  | .rejected _ s a => f.rejected s a
+  | .failed _ s a t es err => f.failed s a ⟨t,es⟩ err
+
+def diagnostic (test : D → Bool) : StopFilter S A E D where
+  opening _ := test
+  failed _ _ _ := test
+
+theorem diagnostic_accepts (test : D → Bool) (r : ReplayReport S A E D) :
+    (diagnostic test).accepts r = r.diagnostic.any test := by
+  cases r <;> rfl
+
+end StopFilter
+
+namespace ReplayAudit
+variable {S A E D : Type} (p : ReplayAudit S A E D) (game : System S A E)
+  (f : StopFilter S A E D)
+
+-- A matching stop reaches the absorbing goal. Other stops close the branch.
+private def monitor : System (Option S) A Unit :=
+  ⟨some game.initial,fun current a =>
+    match current with
+    | none => some ⟨none,[]⟩
+    | some s =>
+      match game.step s a with
+      | none => if f.rejected s a then some ⟨none,[]⟩ else none
+      | some out =>
+        match p.step s a out with
+        | none => some ⟨some out.state,[]⟩
+        | some err => if f.failed s a out err then some ⟨none,[]⟩ else none⟩
+
+private theorem monitor_hit (path : List A) :
+    (p.monitor game f).endpoint none path = some none := by
+  induction path with
+  | nil => rfl
+  | cons _ _ ih => exact ih
+
+private theorem monitor_iff (s : S) (i : Nat) (path : List A) :
+    (p.monitor game f).endpoint (some s) path = some none ↔
+      f.accepts (p.inspectFrom game s i path) := by
+  induction path generalizing s i with
+  | nil => simp [System.endpoint,inspectFrom,StopFilter.accepts]
+  | cons a rest ih =>
+    rw [System.endpoint,inspectFrom]
+    have done := p.monitor_hit game f rest
+    cases step : game.step s a with
+    | none =>
+      cases h : f.rejected s a <;> simp [monitor,step,h,StopFilter.accepts] at done ⊢
+      exact done
+    | some out =>
+      cases issue : p.step s a out with
+      | none => simpa [monitor,step,issue] using ih out.state (i+1)
+      | some err =>
+        cases h : f.failed s a out err <;> simp [monitor,step,issue,h,StopFilter.accepts] at done ⊢
+        exact done
+
+variable [DecidableEq S] [Hashable S] [DecidableEq A]
+
+/-- Find a shortest path whose first stop matches the filter. A different
+failure or rejection blocks the rest of that path. -/
+def findStop (actions : List A) (limit : Nat) : RouteResult A :=
+  match p.initial game.initial with
+  | some err => if f.opening game.initial err then .found [] else .unreachable
+  | none => (p.monitor game f).findRoute actions limit Option.isNone
+
+theorem findStop_spec (actions : List A) (limit : Nat) :
+    RouteResult.Spec (fun path => (∀ a ∈ path, a ∈ actions) ∧ f.accepts (p.inspect game path))
+      limit (p.findStop game f actions limit) := by
+  cases h : p.initial game.initial with
+  | some err =>
+    cases sel : f.opening game.initial err <;>
+      simp [findStop,inspect,h,sel,StopFilter.accepts,RouteResult.Spec]
+  | none =>
+    simp only [findStop,inspect,h]
+    apply RouteResult.Spec.transfer ((p.monitor game f).findRoute_sound rfl)
+    intro path
+    unfold System.Reaches
+    rw [← p.monitor_iff game f game.initial 0 path,System.endpoint_eq]
+    simp [System.replay,Option.map_eq_some_iff,
+      show (p.monitor game f).initial = some game.initial from rfl]
+
+theorem findStop_diagnostic (test : D → Bool) (actions : List A) (limit : Nat) :
+    RouteResult.Spec (fun path => (∀ a ∈ path, a ∈ actions) ∧ (p.diagnose game path).any test)
+      limit (p.findStop game (.diagnostic test) actions limit) := by
+  simpa only [StopFilter.diagnostic_accepts,inspect_diagnostic] using
+    p.findStop_spec game (.diagnostic test) actions limit
+
+end ReplayAudit
+end Gamelib
+
+namespace Gamelib
+
+/-- Keep the attempted inputs through the first stop, including a rejection. -/
+def ReplayReport.trim {S A E D : Type} (report : ReplayReport S A E D) (path : List A) : List A :=
+  match report with
+  | .passed _ => path
+  | .opening .. => []
+  | .rejected n .. | .failed n .. => path.take (n+1)
+
+namespace ReplayAudit
+variable {S A E D : Type} (p : ReplayAudit S A E D) (game : System S A E)
+
+theorem inspect_trim (path : List A) :
+    p.inspect game ((p.inspect game path).trim path) = p.inspect game path := by
+  have spec := p.inspect_spec game path
+  cases hit : p.inspect game path with
+  | passed => exact hit
+  | opening s err =>
+    rw [hit] at spec
+    obtain ⟨rfl,bad⟩ := spec
+    simp [inspect,bad]
+  | failed => exact (p.inspect_failed_prefix game hit).2
+  | rejected =>
+    rw [hit] at spec
+    obtain ⟨start,⟨prior,rest,signals,rfl,rfl,run,ok⟩,step⟩ := spec
+    rw [inspect,start]
+    simp [ReplayReport.trim,List.take_append,List.take_of_length_le]
+    rw [p.inspectFrom_append game run ok]
+    simp [inspectFrom,step]
+
+theorem findStop_trim [DecidableEq S] [Hashable S] [DecidableEq A]
+    {f : StopFilter S A E D} {actions : List A} {limit : Nat} {path : List A}
+    (found : p.findStop game f actions limit = .found path) :
+    (p.inspect game path).trim path = path := by
+  have cert := p.findStop_spec game f actions limit
+  rw [found] at cert
+  obtain ⟨⟨allowed,hit⟩,_,shortest⟩ := cert
+  have sub : ((p.inspect game path).trim path) <+: path := by
+    cases p.inspect game path <;> simp [ReplayReport.trim,List.take_prefix]
+  have le := shortest _ ⟨fun a h => allowed a (sub.mem h),by rw [p.inspect_trim]; exact hit⟩
+  exact sub.eq_of_length (Nat.le_antisymm sub.length_le le)
+
+end ReplayAudit
+end Gamelib
+
+namespace Gamelib.ReplayAudit
+variable {S A E D F : Type} (p : ReplayAudit S A E D) (game : System S A E)
+
+/-- Keep and transform selected diagnostics. Skipped errors do not stop
+inspection or search. Rejected inputs still end the path. -/
+def filterMap (select : D → Option F) : ReplayAudit S A E F where
+  initial s := (p.initial s).bind select
+  step s a out := (p.step s a out).bind select
+
+private def batch (ds : List D) : Option (List D) :=
+  if ds.isEmpty then none else some ds
+
+/-- Run every check on the same snapshot. Preserve declaration order
+and repeated diagnostics, including ties at the opening. -/
+def collect (checks : List (ReplayAudit S A E D)) : ReplayAudit S A E (List D) where
+  initial s := batch (checks.filterMap (fun check => check.initial s))
+  step s a out := batch (checks.filterMap (fun check => check.step s a out))
+
+private theorem batch_none (ds : List D) : batch ds = none ↔ ds = [] := by
+  cases ds <;> simp [batch]
+
+theorem collect_valid (checks : List (ReplayAudit S A E D)) :
+    (collect checks).Valid game ↔ ∀ check ∈ checks, check.Valid game := by
+  simp only [Valid,collect,batch_none,List.filterMap_eq_nil_iff]
+  grind
+
+private def scan (s : S) (i : Nat) (acc : List (ReplayReport S A E D)) :
+    List A → List (ReplayReport S A E D)
+  | [] => acc.reverse
+  | a :: rest =>
+    match game.step s a with
+    | none => (ReplayReport.rejected i s a :: acc).reverse
+    | some out =>
+      let next := match p.step s a out with
+        | none => acc
+        | some err => .failed i s a out.state out.signals err :: acc
+      scan out.state (i+1) next rest
+
+/-- Record opening and transition errors in chronological order. Keep
+checking after each error until the path ends or an input is rejected.
+A final rejection is included. Successful inputs produce no entries. -/
+def timeline (path : List A) : List (ReplayReport S A E D) :=
+  p.scan game game.initial 0
+    ((p.initial game.initial).map (.opening game.initial ·)).toList path
+
+private theorem scan_acc (s : S) (i : Nat) (path : List A) (acc : List (ReplayReport S A E D)) :
+    p.scan game s i acc path = acc.reverse ++ p.scan game s i [] path := by
+  induction path generalizing s i acc with
+  | nil => simp [scan]
+  | cons a rest ih =>
+    rw [scan,scan]
+    cases step : game.step s a with
+    | none => simp
+    | some out =>
+      cases h : p.step s a out with
+      | none => simpa [h] using ih out.state (i+1) acc
+      | some err =>
+        simp only [h]
+        rw [ih _ _ (_ :: acc),ih _ _ [_]]
+        simp
+
+private theorem scan_cons (s : S) (i : Nat) (a : A) (rest : List A) :
+    p.scan game s i [] (a :: rest) =
+      match game.step s a with
+      | none => [.rejected i s a]
+      | some out =>
+        match p.step s a out with
+        | none => p.scan game out.state (i+1) [] rest
+        | some d => .failed i s a out.state out.signals d :: p.scan game out.state (i+1) [] rest := by
+  rw [scan]
+  cases game.step s a with
+  | none => rfl
+  | some out =>
+    cases h : p.step s a out with
+    | none => simp [h]
+    | some err =>
+      simp only [h]
+      rw [p.scan_acc game _ _ _ [_]]
+      rfl
+
+theorem timeline_first (path : List A) :
+    (p.timeline game path).head? =
+      match p.inspect game path with
+      | .passed _ => none
+      | report => some report := by
+  have aux (s : S) (i : Nat) (xs : List A) :
+      (p.scan game s i [] xs).head? =
+        match p.inspectFrom game s i xs with
+        | .passed _ => none
+        | report => some report := by
+    induction xs generalizing s i with
+    | nil => rfl
+    | cons a rest ih =>
+      rw [scan_cons,inspectFrom]
+      cases game.step s a with
+      | none => rfl
+      | some out =>
+        cases h : p.step s a out <;> simp [h,ih]
+  rw [timeline,scan_acc,inspect]
+  cases p.initial game.initial <;> simp [aux]
+
+theorem timeline_nil_iff (path : List A) :
+    p.timeline game path = [] ↔ ∃ s, p.inspect game path = .passed s := by
+  rw [← List.head?_eq_none_iff,p.timeline_first]
+  cases p.inspect game path <;> simp
+
+/-- A filtered audit diagnoses the first selected error in the full timeline. -/
+theorem filterMap_diagnose (select : D → Option F) (path : List A) :
+    (p.filterMap select).diagnose game path =
+      ((p.timeline game path).filterMap fun r => r.diagnostic.bind select).head? := by
+  have aux (s : S) (i : Nat) (xs : List A) :
+      game.firstInputIssue (p.filterMap select).issue s xs =
+        ((p.scan game s i [] xs).filterMap fun r => r.diagnostic.bind select).head? := by
+    induction xs generalizing s i with
+    | nil => rfl
+    | cons a rest ih =>
+      rw [System.firstInputIssue,scan_cons]
+      cases step : game.step s a with
+      | none => rfl
+      | some out =>
+        cases h : p.step s a out with
+        | none => simpa [issue,filterMap,h] using ih out.state (i+1)
+        | some d =>
+          cases pick : select d with
+          | none =>
+            simpa [issue,filterMap,h,List.filterMap_cons,ReplayReport.diagnostic,pick]
+              using ih out.state (i+1)
+          | some => simp [issue,filterMap,h,ReplayReport.diagnostic,pick]
+  rw [timeline,scan_acc,diagnose]
+  cases h : p.initial game.initial with
+  | none => simpa [filterMap,h] using aux game.initial 0 path
+  | some d =>
+    cases pick : select d with
+    | none => simpa [filterMap,h,List.filterMap_cons,ReplayReport.diagnostic,pick]
+        using aux game.initial 0 path
+    | some => simp [filterMap,h,ReplayReport.diagnostic,pick]
+
+/-- Search for any selected diagnostic, even when earlier checks failed. -/
+theorem filterMap_findIssue [DecidableEq S] [Hashable S] [DecidableEq A]
+    (select : D → Option F) (actions : List A) (limit : Nat) :
+    RouteResult.Spec (fun path => (∀ a ∈ path, a ∈ actions) ∧
+      ∃ report ∈ p.timeline game path, (report.diagnostic.bind select).isSome)
+      limit ((p.filterMap select).findIssue game actions limit) := by
+  apply ((p.filterMap select).findIssue_spec game actions limit).transfer
+  intro path
+  rw [filterMap_diagnose]
+  simp [Option.isSome_iff_ne_none]
+
+/-- Every failing accepted input appears, even after earlier failures.
+Only the inputs before the reported index must replay successfully. -/
+theorem timeline_failed_iff (path : List A) (n : Nat) (s : S) (a : A) (t : S) (es : List E) (d : D) :
+    .failed n s a t es d ∈ p.timeline game path ↔
+      (∃ prior rest signals, path = prior ++ a :: rest ∧ n = prior.length ∧
+        game.replay prior = some ⟨s,signals⟩) ∧
+      game.step s a = some ⟨t,es⟩ ∧ p.step s a ⟨t,es⟩ = some d := by
+  have aux (u : S) (i : Nat) (xs : List A) :
+      .failed n s a t es d ∈ p.scan game u i [] xs ↔
+        (∃ prior rest signals, xs = prior ++ a :: rest ∧ n = i + prior.length ∧
+          game.runFrom u prior = some ⟨s,signals⟩) ∧
+        game.step s a = some ⟨t,es⟩ ∧ p.step s a ⟨t,es⟩ = some d := by
+    induction xs generalizing u i with
+    | nil => simp [scan]
+    | cons x xs ih =>
+      rw [scan_cons]
+      constructor
+      · intro mem
+        cases step : game.step u x with
+        | none => simp [step] at mem
+        | some out =>
+          have later (h : .failed n s a t es d ∈ p.scan game out.state (i+1) [] xs) :
+              (∃ prior rest signals, x :: xs = prior ++ a :: rest ∧ n = i + prior.length ∧
+                game.runFrom u prior = some ⟨s,signals⟩) ∧
+              game.step s a = some ⟨t,es⟩ ∧ p.step s a ⟨t,es⟩ = some d := by
+            obtain ⟨⟨prior,rest,signals,rfl,rfl,run⟩,hit⟩ := (ih _ _).mp h
+            exact ⟨⟨x :: prior,rest,out.signals ++ signals,rfl,by simp; omega,
+              by simp [System.runFrom,step,run]⟩,hit⟩
+          cases fault : p.step u x out with
+          | none => exact later (by simpa [step,fault] using mem)
+          | some err =>
+            simp only [step,fault,List.mem_cons] at mem
+            rcases mem with eq | tail
+            · cases eq
+              exact ⟨⟨[],xs,[],rfl,rfl,rfl⟩,step,fault⟩
+            · exact later tail
+      · rintro ⟨⟨prior,rest,signals,eq,pos,run⟩,hit,bad⟩
+        cases prior with
+        | nil =>
+          simp [System.runFrom] at run
+          simp at eq pos
+          obtain ⟨rfl,rfl⟩ := eq
+          obtain ⟨rfl,rfl⟩ := run
+          simp [pos,hit,bad]
+        | cons y ys =>
+          simp at eq pos
+          obtain ⟨rfl,rfl⟩ := eq
+          cases step : game.step u x with
+          | none => simp [System.runFrom,step] at run
+          | some out =>
+            cases tail : game.runFrom out.state ys with
+            | none => simp [System.runFrom,step,tail] at run
+            | some last =>
+              simp [System.runFrom,step,tail] at run
+              have mem := (ih out.state (i+1)).mpr
+                ⟨⟨ys,rest,last.signals,rfl,by omega,by rw [tail,← run.1]⟩,hit,bad⟩
+              cases fault : p.step u x out <;> simp [fault,mem]
+  rw [timeline,scan_acc]
+  cases p.initial game.initial <;> simp [aux,System.replay]
+
+end Gamelib.ReplayAudit
+
+namespace Gamelib.ReplayAudit
+
+/-- Treat the first signal of each accepted transition as its diagnostic.
+Use with systems that emit only violations. -/
+def firstSignal {S A E : Type} : ReplayAudit S A E E where
+  step _ _ out := out.signals.head?
+
+theorem firstSignal_valid {S A E : Type} (game : System S A E) :
+    firstSignal.Valid game ↔
+      ∀ s, game.Reachable s → ∀ a out, game.step s a = some out → out.signals = [] := by
+  simp [Valid,firstSignal]
+
+end Gamelib.ReplayAudit

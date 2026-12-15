@@ -18,6 +18,9 @@ For nested assets, `import Gamelib.Presentation.Hierarchy.Paths` loads path oper
 
 | Task | API |
 |---|---|
+| Locate the first rejected input or failed transition | [`ReplayAudit.inspect`, `ReplayReport`](Verification.md#inspect-the-first-stop-in-a-recording) |
+| Reproduce a specific error or rejected input | [`ReplayAudit.findStop`, `StopFilter`](Verification.md#find-a-specific-first-error-or-rejection) |
+| Collect simultaneous and later errors in a replay | [`ReplayAudit.collect`, `timeline`, `filterMap`](Verification.md#report-failures-after-the-first-error) |
 | Check several opening and transition rules in one search | [`ReplayAudit.combine`](Verification.md#search-several-checks-in-one-pass) |
 | Reproduce a recorded sequence of signals | [`System.signalRoute`](Verification.md#reproduce-an-exact-event-sequence) |
 | Select an event channel or reconstruct inputs from observed steps | [`System.mapSignals`, `Observation.capture`, `Observation.reproduce`](Verification.md#reproduce-selected-events-or-complete-steps) |
@@ -83,6 +86,7 @@ For nested assets, `import Gamelib.Presentation.Hierarchy.Paths` loads path oper
 | Task | API |
 |---|---|
 | Replay recorded payouts and check the final inventory | [`FirstHit.replayStock`, `FirstHit.replayStock_spec`](Economy.md#replay-recorded-payouts) |
+| Check transfers against individual balances | [`Ledger.byOwner`, `Exchange.transfer`](Economy.md#verify-the-sender-and-recipient) |
 | Reconcile inventory snapshots with ordered grants and costs | [`Ledger.findIssue`, `Exchange.discrepancy?`](Economy.md#reconcile-item-counts-with-events) |
 | Track balances when payouts vary by outcome | [`FirstHit.stockOutcomes`, `FirstHit.PayoutAttempt`](Economy.md#track-balances-when-payouts-vary-by-outcome) |
 | Fund repeated attempts with several resources and refunds | [`FirstHit.minimumStock`, `FirstHit.minimumGrant`, `FirstHit.stockDraw`, `Exchange.affordablePrefix`](Economy.md#fund-repeated-attempts-with-several-resources) |
@@ -125,7 +129,13 @@ For nested assets, `import Gamelib.Presentation.Hierarchy.Paths` loads path oper
 |---|---|
 | Check mounted assets, palettes and allowed slots | [`Assembly.audit`, `VisualRule`](Assets.md#check-a-character-and-its-mounted-assets) |
 | Check attachment and appearance changes across game states | [`MountPlan.findIssue`, `Assembly.auditChange`](Assets.md#check-a-carried-item-across-game-states) |
-| Detect lost or duplicated attachments | [`MountPlan.ledger`](Assets.md#detect-duplicated-or-lost-attachments) |
+| Detect lost or duplicated attachments | [`MountPlan.attachmentLedger`, `MountPlan.ledger`](Assets.md#detect-duplicated-or-lost-attachments) |
+| Verify handoffs and required owners | [`MountPlan.attachmentAudit`, `MountPlan.ownerAudit`](Assets.md#check-inventory-across-several-characters) |
+| Verify recorded moves between slots | [`MountPlan.placementAudit`, `MountPlan.placementLedger`](Assets.md#check-the-destination-slot-of-a-move) |
+| Move a container with all nested items | [`MountPlan.relocationAudit`, `Relocation.check`](Assets.md#move-a-container-with-its-contents) |
+| Mix container moves, grants and consumption | [`MountPlan.editAudit`, `PlacementEdit.check`](Assets.md#mix-moves-with-grants-and-consumption) |
+| Check party changes and equipment together | [`MountPlan.rosterAudit`, `RosterEdit.check`](Assets.md#check-joins-and-departures-during-a-handoff) |
+| Declare equipment on arrival or departure | [`Loadout`, `RosterEdit.joinWith`, `RosterEdit.leaveWith`](Assets.md#bring-equipment-into-and-out-of-the-party) |
 | Count matching slots or distinct asset IDs across alternatives | [`MountQuota`, `Assembly.auditQuotas`, `Assembly.explainQuota`](Assets.md#require-a-matching-asset-in-either-hand) |
 | Check details under every matching mount | [`MountGroup`, `Assembly.auditGroups`](Assets.md#check-details-under-every-matching-mount) |
 | Break preference ties across layouts | [`AssetPlan.repairLayouts`, `AssetPlan.repairRebuild`](Assets.md#break-preference-ties-across-layouts) |
@@ -252,6 +262,11 @@ For nested assets, `import Gamelib.Presentation.Hierarchy.Paths` loads path oper
 | Keep fixed channels and limit the cost of reassignments | [`Booking.routePreferred`, `Booking.routeWithin`](Audio.md#keep-channel-changes-within-budget) |
 | Track feedback across repeated rejections | [`System.withFeedback`, `System.acceptedInputs`](Audio.md#suppress-repeated-warnings-after-a-rejection) |
 | Find missing feedback on accepted or rejected inputs | [`System.findInputIssue`, `System.firstInputIssue`](Audio.md#check-feedback-on-accepted-and-rejected-inputs) |
+| Minimize elapsed ticks to a feedback failure | [`CueProgram.earliestIssue`, `failureTime`](Systems.md#find-the-earliest-failure-in-game-time) |
+| Check pauses and multi-tick inputs | [`CueProgram.watchBatches`, `runTicks`, `ReplayAudit.firstSignal`](Systems.md#advance-several-feedback-ticks-per-input) |
+| Search repeating games with bounded feedback windows | [`CueProgram.watch`, `findTickIssue`](Systems.md#check-feedback-in-a-repeating-game) |
+| Generate response windows from gameplay events | [`CueProgram.replayAudit`, `CueSession`](Systems.md#generate-feedback-rules-from-actual-triggers) |
+| Catch late or duplicated feedback during gameplay | [`CuePlan.liveIssues`, `CuePlan.replayAudit`](Systems.md#check-feedback-while-a-game-runs) |
 | Check timing and repetition of feedback | [`CueRule.satisfied`, `Quota.violations`](../Gamelib/Presentation/Feedback.lean) |
 | Assign one recorded output to one trigger | [`CuePlan.assign`](Systems.md#assign-each-cue-to-one-trigger) |
 | Synchronize UI, sound and effects | [`CuePlan.synchronize`, `CuePlan.minimumSlack`, `CuePlan.explainSync`, `Matching.solvePairs`](Systems.md#synchronize-ui-sound-and-effects) |
@@ -423,6 +438,8 @@ For nested assets, `import Gamelib.Presentation.Hierarchy.Paths` loads path oper
 | Verification | [CostRoute](../Gamelib/Verification/CostRoute.lean) | Dijkstra search, replay costs and checked lower bounds |
 | Verification | [Tradeoffs](../Gamelib/Verification/Tradeoffs.lean) | Pareto frontiers of replayable paths and optimal choices under changing budgets |
 | Verification | [Cover](../Gamelib/Verification/Cover.lean) | Exact cell coverage, rotated footprints and exhaustive placement search |
+| Verification | [CueWindow](../Gamelib/Verification/CueWindow.lean) | Relative feedback deadlines, ID reuse and bounded window counts |
+| Verification | [Cues](../Gamelib/Verification/Cues.lean) | Live cue windows, clock and recording consistency across inputs |
 | Verification | [Observation](../Gamelib/Verification/Observation.lean) | Shortest input failures, rejection diagnostics and differences in states or events |
 | Verification | [Ambiguity](../Gamelib/Verification/Ambiguity.lean) | Shortest indistinguishable input lists and uniqueness of successful recordings |
 | Verification | [Orbit](../Gamelib/Verification/Orbit.lean) | First repeat, stop reason and periodicity for deterministic transitions |
@@ -430,6 +447,7 @@ For nested assets, `import Gamelib.Presentation.Hierarchy.Paths` loads path oper
 | Verification | [Migration](../Gamelib/Verification/Migration.lean) | Save conversion, progress checks, continuation replay and chained upgrades |
 | Verification | [Recovery](../Gamelib/Verification/Recovery.lean) | Closed traps, minimum escape distances and recovery inputs |
 | Verification | [Reachability](../Gamelib/Verification/Reachability.lean) | Shortest routes, maximum state values, depth certificates and unreachability proofs |
+| Verification | [Relocation](../Gamelib/Verification/Relocation.lean) | Ordered subtree moves, grants, consumption, roster changes and item balances |
 | Verification | [ReplayAudit](../Gamelib/Verification/ReplayAudit.lean) | Opening conditions, typed transition errors and shortest combined failures |
 | Verification | [SignalRoute](../Gamelib/Verification/SignalRoute.lean) | Shortest inputs matching an exact signal sequence and final state condition |
 | Verification | [Branch](../Gamelib/Verification/Branch.lean) | Peak transition scores, shortest paths and priority checks for reachable decision rows |

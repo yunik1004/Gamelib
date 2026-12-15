@@ -57,4 +57,42 @@ private def compare : Bool := Id.run do
 
 #guard compare
 
+private def move (a b : Nat) := Exchange.transfer a b "gem" 1
+
+#guard Exchange.discrepancy? [(0,"gem")] [(2,"gem")] [move 0 1,move 1 2] == none
+#guard Exchange.discrepancy? [(0,"gem")] [(2,"gem")] [move 1 2,move 0 1] ==
+  some (.unfunded 0)
+#guard Exchange.discrepancy? [(0,"gem")] [(0,"gem")] [move 0 0] == none
+#guard Exchange.discrepancy? [] [] [move 0 0] == some (.unfunded 0)
+#guard Exchange.discrepancy? [] [] [Exchange.transfer 0 1 "gem" 0] == none
+
+#guard Id.run do
+  for a in [:4] do
+    for b in [:4] do
+      for n in [:5] do
+        for first in [:4] do
+          for second in [:4] do
+            let items := fun x y => List.replicate x (false,0) ++ List.replicate y (true,0)
+            let result := Exchange.discrepancy? (items a b) (items first second)
+              [Exchange.transfer false true 0 n]
+            if result.isNone != (a == first + n && b + n == second) then return false
+  return true
+
+-- Exhaust all reported and observed endpoints for one gem and three players.
+#guard Id.run do
+  for source in [:3] do
+    for target in [:3] do
+      for sender in [:3] do
+        for recipient in [:3] do
+          let issue := Exchange.discrepancy? [(source,"gem")] [(target,"gem")]
+            [move sender recipient]
+          if source != sender then
+            if issue != some (.unfunded 0) then return false
+          else if target != recipient then
+            let expected := if sender == recipient then LedgerIssue.count (sender,"gem") 1 0
+              else .count (target,"gem") 0 1
+            if issue != some expected then return false
+          else if issue.isSome then return false
+  return true
+
 end GamelibTest.Ledger

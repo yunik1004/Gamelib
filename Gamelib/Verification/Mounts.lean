@@ -126,4 +126,199 @@ def ledger (paths : S → List (MountPath I K)) (identify : Asset I D → T)
     (entries : E → List (Exchange T)) : Ledger S E T :=
   ⟨fun s => (p.parts s).mountedItems (paths s) identify,entries⟩
 
+/-- Track selected attachments anywhere below a root. An invalid assembly
+contributes no stock. Combine with replayAudit for structural diagnostics. -/
+def attachmentLedger (root : S → I) (select : Asset I D → Option T)
+    (entries : E → List (Exchange T)) : Ledger S E T where
+  items s :=
+    let parts := p.parts s
+    (parts.mountedItems (parts.attachmentPaths (root s)) select).filterMap id
+  entries := entries
+
+theorem mem_attachmentLedger (root : S → I) (select : Asset I D → Option T)
+    (entries : E → List (Exchange T)) (s : S) (k : T) :
+    k ∈ (p.attachmentLedger root select entries).items s ↔
+      (p.parts s).issues = [] ∧ ∃ path, path ≠ [] ∧ path.length ≤ (p.parts s).length ∧
+        ∃ asset, (p.parts s).resolve (root s) path = some asset ∧ select asset = some k := by
+  simp only [attachmentLedger,List.mem_filterMap,id_eq,Assembly.mem_mountedItems]
+  constructor
+  · rintro ⟨_,⟨q,mem,asset,hit,rfl⟩,selected⟩
+    obtain ⟨valid,same,ne,bound⟩ := (p.parts s).attachmentPaths_bound mem
+    rw [same] at hit
+    exact ⟨valid,q.path,ne,bound,asset,hit,selected⟩
+  · rintro ⟨valid,path,ne,bound,asset,hit,selected⟩
+    exact ⟨_,⟨_,(p.parts s).attachmentPaths_complete valid hit ne bound,asset,hit,rfl⟩,selected⟩
+
+/-- Require each listed root before checking the existing mount rules. -/
+def requireRoots (roots : S → List I) : MountPlan S A E I K D R C :=
+  {p with rules := fun s =>
+    ((roots s).map fun i => {root := i, path := []}) ++ p.rules s}
+
+variable (roots : S → List I) (game : System S A E)
+
+theorem requireRoots_audit (s : S) :
+    (p.requireRoots roots).audit s = [] ↔ p.audit s = [] ∧
+      ∀ i ∈ roots s, ((p.parts s).findPart i).isSome := by
+  simp [audit,requireRoots,Assembly.audit_iff,List.mem_append,or_imp,forall_and,
+    Assembly.Meets,Option.isSome_iff_exists]
+  grind
+
+theorem requireRoots_valid :
+    (p.requireRoots roots).replayAudit.Valid game ↔ p.replayAudit.Valid game ∧
+      ∀ s, game.Reachable s → ∀ i ∈ roots s, ((p.parts s).findPart i).isSome := by
+  rw [replayAudit_valid,replayAudit_valid]
+  simp only [ValidStep,requireRoots_audit]
+  constructor
+  · rintro ⟨states,steps⟩
+    refine ⟨⟨fun s h => (states s h).1,?_⟩,fun s h => (states s h).2⟩
+    intro s h a out step
+    obtain ⟨before,after,pairs⟩ := steps s h a out step
+    exact ⟨before.1,after.1,pairs⟩
+  · rintro ⟨⟨states,steps⟩,present⟩
+    refine ⟨fun s h => ⟨states s h,present s h⟩,?_⟩
+    intro s h a out step
+    obtain ⟨before,after,pairs⟩ := steps s h a out step
+    exact ⟨⟨before,present s h⟩,⟨after,present _ (.next h step)⟩,pairs⟩
+
+variable (select : Asset I D → Option T) (entries : E → List (Exchange T))
+
+/-- Pool placements across owners. Repeated root IDs contribute once.
+Distinct roots define separate instances even when they share parts. -/
+def pooledLedger : Ledger S E T where
+  items s := (roots s).eraseDups.flatMap fun i =>
+    (p.attachmentLedger (fun _ => i) select entries).items s
+  entries := entries
+
+theorem mem_pooledLedger (s : S) (k : T) :
+    k ∈ (p.pooledLedger roots select entries).items s ↔
+      ∃ i ∈ roots s, k ∈ (p.attachmentLedger (fun _ => i) select entries).items s := by
+  simp [pooledLedger,List.mem_flatMap]
+
+variable [DecidableEq T] (opening : List T)
+
+/-- Check roots and mount rules before reconciling pooled stock. -/
+def attachmentAudit :=
+  (p.requireRoots roots).replayAudit.combine ((p.pooledLedger roots select entries).audit opening)
+
+theorem attachmentAudit_valid :
+    (p.attachmentAudit roots select entries opening).Valid game ↔
+      p.replayAudit.Valid game ∧
+      (∀ s, game.Reachable s → ∀ i ∈ roots s, ((p.parts s).findPart i).isSome) ∧
+      ((p.pooledLedger roots select entries).audit opening).Valid game := by
+  rw [attachmentAudit,ReplayAudit.combine_valid,requireRoots_valid,and_assoc]
+
+theorem pooledStock (s : S) (k : T) :
+    (p.pooledLedger roots select entries).stock s k =
+      ((roots s).eraseDups.map fun i =>
+        (p.attachmentLedger (fun _ => i) select entries).stock s k).sum :=
+  List.count_flatMap
+
+/-- Every successful replay ends with all listed owners present and their
+combined counts equal to the opening inventory adjusted by ordered events. -/
+theorem attachment_balance [DecidableEq S] [Hashable S] [DecidableEq A]
+    {actions : List A} {limit : Nat}
+    (clear : (p.attachmentAudit roots select entries opening).findIssue game actions limit =
+      .unreachable)
+    (covers : ∀ s, game.Reachable s → ∀ a c, game.step s a = some c → a ∈ actions)
+    {path : List A} {out : Change S E} (run : game.replay path = some out) :
+    (∀ i ∈ roots out.state, ((p.parts out.state).findPart i).isSome) ∧
+      Exchange.run (Exchange.inventory opening) (out.signals.flatMap entries) =
+        some (fun k => ((roots out.state).eraseDups.map fun i =>
+          (p.attachmentLedger (fun _ => i) select entries).stock out.state k).sum) := by
+  have valid := ReplayAudit.findIssue_unreachable _ game clear covers
+  obtain ⟨_,present,stock⟩ := (p.attachmentAudit_valid roots game select entries opening).mp valid
+  refine ⟨present _ (game.run_reachable .start (actions := path) run),?_⟩
+  rw [← funext (p.pooledStock roots select entries out.state)]
+  exact Ledger.balance_of_valid _ game stock run
+
+end Gamelib.MountPlan
+
+namespace Gamelib.MountPlan
+variable {S A E I K D R C T : Type} [DecidableEq I] [DecidableEq K]
+  (p : MountPlan S A E I K D R C) (roots : S → List I)
+  (select : Asset I D → Option T) (entries : E → List (Exchange (I × T)))
+
+/-- Track which owner holds each selected attachment. -/
+def ownerLedger : Ledger S E (I × T) :=
+  Ledger.byOwner roots (fun i => (p.attachmentLedger (fun _ => i) select (fun _ => [])).items)
+    entries
+
+theorem ownerLedger_items (pooled : E → List (Exchange T)) (s : S) :
+    ((p.ownerLedger roots select entries).items s).map Prod.snd =
+      (p.pooledLedger roots select pooled).items s :=
+  Ledger.byOwner_items roots _ entries s
+
+variable [DecidableEq T] (opening : List (I × T))
+
+/-- Require the listed owners and check every handoff against the event stream. -/
+def ownerAudit :=
+  (p.requireRoots roots).replayAudit.combine ((p.ownerLedger roots select entries).audit opening)
+
+theorem owner_balance (game : System S A E)
+    (valid : (p.ownerAudit roots select entries opening).Valid game)
+    {path : List A} {out : Change S E} (run : game.replay path = some out) :
+    Exchange.run (Exchange.inventory opening) (out.signals.flatMap entries) =
+      some (fun (i,k) => if i ∈ roots out.state then
+        (p.attachmentLedger (fun _ => i) select (fun _ => [])).stock out.state k else 0) := by
+  have stock := ((ReplayAudit.combine_valid _ _ game).mp valid).2
+  refine (Ledger.balance_of_valid _ game stock run).trans ?_
+  congr 1
+  funext pair
+  exact Ledger.byOwner_stock roots _ entries out.state pair.1 pair.2
+
+end Gamelib.MountPlan
+
+namespace Gamelib.MountPlan
+variable {S A E I K D R C T : Type} [DecidableEq I] [DecidableEq K]
+  (p : MountPlan S A E I K D R C) (roots : S → List I)
+  (select : Asset I D → Option T) (entries : E → List (Exchange (MountPath I K × T)))
+
+/-- Use the full root and slot path as the account for each selected item. -/
+def placementLedger : Ledger S E (MountPath I K × T) :=
+  Ledger.byOwner (fun s => (roots s).eraseDups.flatMap (p.parts s).attachmentPaths)
+    (fun q s => ((p.parts s).resolve q.root q.path |>.bind select).toList) entries
+
+variable [DecidableEq T]
+
+/-- A placement holds at most one selected item. Empty paths name owners
+and do not contribute to their own inventories. -/
+theorem placement_stock (s : S) (q : MountPath I K) (k : T) :
+    (p.placementLedger roots select entries).stock s (q,k) =
+      if (p.parts s).issues = [] ∧ q.root ∈ roots s ∧ q.path ≠ [] ∧
+        q.path.length ≤ (p.parts s).length ∧
+        ((p.parts s).resolve q.root q.path).bind select = some k then 1 else 0 := by
+  unfold placementLedger
+  rw [Ledger.byOwner_stock]
+  have count (x : Option T) : x.toList.count k = if x = some k then 1 else 0 := by
+    cases x with
+    | none => simp
+    | some v => by_cases eq : v = k <;> simp [eq]
+  rw [count]
+  split
+  · rename_i mem
+    obtain ⟨i,hi,hq⟩ := List.mem_flatMap.mp mem
+    obtain ⟨valid,same,ne,bound⟩ := (p.parts s).attachmentPaths_bound hq
+    have listed : q.root ∈ roots s := same.symm ▸ List.mem_eraseDups.mp hi
+    simp [valid,listed,ne,bound]
+  · rename_i absent
+    symm
+    apply ite_eq_right
+    rintro ⟨valid,listed,ne,bound,hit⟩
+    obtain ⟨asset,resolved,_⟩ := Option.bind_eq_some_iff.mp hit
+    exact absent (List.mem_flatMap.mpr ⟨q.root,List.mem_eraseDups.mpr listed,
+      (p.parts s).attachmentPaths_complete valid resolved ne bound⟩)
+
+variable (opening : List (MountPath I K × T))
+
+/-- Check recorded movements between slots, including moves within one owner. -/
+def placementAudit :=
+  (p.requireRoots roots).replayAudit.combine ((p.placementLedger roots select entries).audit opening)
+
+theorem placement_balance (game : System S A E)
+    (valid : (p.placementAudit roots select entries opening).Valid game)
+    {path : List A} {out : Change S E} (run : game.replay path = some out) :
+    Exchange.run (Exchange.inventory opening) (out.signals.flatMap entries) =
+      some ((p.placementLedger roots select entries).stock out.state) :=
+  Ledger.balance_of_valid _ game ((ReplayAudit.combine_valid _ _ game).mp valid).2 run
+
 end Gamelib.MountPlan

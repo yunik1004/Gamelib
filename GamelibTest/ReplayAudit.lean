@@ -49,4 +49,145 @@ private def compare : Bool := Id.run do
 
 #guard compare
 
+#guard initial.inspect game [true,false] == .opening 0 0
+#guard late.inspect game [] == .passed 0
+#guard late.inspect game [false,false] == .passed 2
+#guard late.inspect game [false,true,false] == .failed 1 1 true 3 [1] "late"
+#guard (late.combine early).inspect game [true,false] == .failed 0 0 true 2 [0] (.inr 2)
+#guard (early.combine early).inspect game [true] == .failed 0 0 true 2 [0] (.inl 2)
+#guard early.inspect game [false,true,false,true] == .rejected 2 3 false
+#guard early.inspect game [false,true] == .passed 3
+#guard late.inspect {game with initial := 3} [false] == .rejected 0 3 false
+
+-- Compute the first failing or rejected index directly from running totals.
+#guard Id.run do
+  for mask in [:16] do
+    let audit : ReplayAudit Nat Bool Nat Nat :=
+      {step := fun _ _ c => if mask.testBit (c.state-1) then some c.state else none}
+    for len in [:7] do
+      for bits in [:(2^len)] do
+        let path := (List.range len).map bits.testBit
+        let mut state := 0
+        let mut expected : ReplayReport Nat Bool Nat Nat := .passed 0
+        for (jump,i) in path.zipIdx do
+          if state >= 3 then
+            expected := .rejected i state jump
+            break
+          let next := state + (if jump then 2 else 1)
+          if mask.testBit (next-1) then
+            expected := .failed i state jump next [state] next
+            break
+          state := next
+          expected := .passed next
+        if audit.inspect game path != expected then return false
+  return true
+
+private def onlyLate : StopFilter Nat Bool Nat (String ⊕ Nat) :=
+  .diagnostic (fun err => err == .inl "late")
+private def rejectJump : StopFilter Nat Bool Nat Nat where
+  rejected _ a := a
+
+#guard (late.combine early).findStop game onlyLate keys 1 == .cutoff
+#guard (late.combine early).findStop game onlyLate keys 2 == .found [false,true]
+#guard (late.combine early).findStop game onlyLate [true] 4 == .unreachable
+#guard early.findStop game rejectJump keys 3 == .found [false,true,true]
+#guard early.findStop game rejectJump keys 2 == .cutoff
+#guard early.findStop game rejectJump [false] 4 == .unreachable
+#guard initial.findStop game rejectJump keys 0 == .unreachable
+#guard initial.findStop game (.diagnostic (· == 0)) [] 0 == .found []
+#guard (early.combine early).findStop game (.diagnostic (· == .inr 2)) keys 5 == .unreachable
+#guard late.findStop game {failed := fun s _ out _ => s == 2 && out.signals == [2]}
+  keys 2 == .found [true,false]
+
+private def trim (xs : List Bool) := (early.inspect game xs).trim xs
+#guard trim [false,true,true,false] == [false,true,true]
+#guard trim [true,false] == [true]
+#guard trim [false,true] == [false,true]
+#guard (initial.inspect game keys).trim keys == []
+
+-- Compare search results with all paths through the first possible rejection.
+private def paths : Nat → List (List Bool)
+  | 0 => [[]]
+  | n+1 => (paths n).flatMap fun xs => [false :: xs,true :: xs]
+
+#guard Id.run do
+  let recordings := (List.range 5).flatMap paths
+  for mask in [:16] do
+    let rule : ReplayAudit Nat Bool Nat Nat :=
+      {step := fun _ _ out => if mask.testBit (out.state-1) then some out.state else none}
+    for target in [:16] do
+      let filter : StopFilter Nat Bool Nat Nat :=
+        {failed := fun _ _ _ err => target.testBit (err-1)
+         rejected := fun _ jump => target.testBit (if jump then 1 else 0)}
+      let selected := fun xs => filter.accepts (rule.inspect game xs)
+      let expected := recordings.find? selected
+      for limit in [:5] do
+        match rule.findStop game filter keys limit,expected with
+        | .found xs,some ys =>
+          if !selected xs || xs.length != ys.length || xs.length > limit then return false
+        | .unreachable,none => pure ()
+        | .cutoff,none => if limit == 4 then return false
+        | .cutoff,some ys => if ys.length <= limit then return false
+        | _,_ => return false
+  return true
+
+-- The invalid shortcut reaches the same state as two clean inputs.
+private def shortcut : ReplayAudit Nat Bool Nat String where
+  step s jump out :=
+    if s == 0 && jump then some "shortcut"
+    else if s == 2 && out.state == 4 then some "landing"
+    else none
+
+#guard shortcut.findStop game (.diagnostic (· == "landing")) [true,false] 2 == .cutoff
+#guard shortcut.findStop game (.diagnostic (· == "landing")) [true,false] 3 ==
+  .found [false,false,true]
+#guard shortcut.findStop game (.diagnostic (· == "landing")) [true] 3 == .unreachable
+#guard shortcut.findStop game {rejected := fun s _ => s == 4} keys 5 == .unreachable
+
+private def simultaneous := ReplayAudit.collect [initial,early,early]
+#guard simultaneous.timeline game [true,false,true,false] ==
+  [.opening 0 [0],.failed 0 0 true 2 [0] [2,2],.rejected 2 3 true]
+#guard early.timeline game [false] == []
+#guard early.timeline game [false,true,false,true] == [.rejected 2 3 false]
+#guard (ReplayAudit.collect ([] : List (ReplayAudit Nat Bool Nat Nat))).timeline game [true] == []
+
+private def allChecks := ReplayAudit.collect [shortcut,late]
+private def landing := allChecks.filterMap (fun ds => ds.find? (· == "landing"))
+#guard allChecks.timeline game [true,true,true] ==
+  [.failed 0 0 true 2 [0] ["shortcut"],.failed 1 2 true 4 [2] ["landing","late"],
+   .rejected 2 4 true]
+#guard landing.findIssue game [true] 2 == .found [true,true]
+#guard landing.inspect game [true,true] == .failed 1 2 true 4 [2] "landing"
+#guard (simultaneous.filterMap (fun ds => ds.find? (· == 2))).findIssue game keys 1 ==
+  .found [true]
+
+-- Compare all timed reports with a direct scan of each input recording.
+#guard Id.run do
+  for mask in [:16] do
+    let rule : ReplayAudit Nat Bool Nat Nat :=
+      {step := fun _ _ out => if mask.testBit (out.state-1) then some out.state else none}
+    for len in [:6] do
+      for xs in paths len do
+        let mut expected : List (ReplayReport Nat Bool Nat Nat) := []
+        let mut state := 0
+        for (jump,i) in xs.zipIdx do
+          if state >= 3 then
+            expected := .rejected i state jump :: expected
+            break
+          let next := state + (if jump then 2 else 1)
+          if mask.testBit (next-1) then
+            expected := .failed i state jump next [state] next :: expected
+          state := next
+        if rule.timeline game xs != expected.reverse then return false
+  return true
+
+private def mixed : ReplayAudit Nat Bool Nat (List (String ⊕ Nat)) :=
+  ReplayAudit.collect [late.filterMap (some ∘ Sum.inl),early.filterMap (some ∘ Sum.inr)]
+#guard mixed.timeline game [true,false,true] ==
+  [.failed 0 0 true 2 [0] [.inr 2],.failed 1 2 false 3 [2] [.inl "late"],.rejected 2 3 true]
+#guard (mixed.filterMap (fun ds => ds.find? (· == .inl "late"))).findIssue game [true] 2 ==
+  .found [true,true]
+#guard (mixed.filterMap (fun _ => (none : Option Unit))).timeline game [true,false,true] ==
+  [.rejected 2 3 true]
+
 end GamelibTest.ReplayAudit

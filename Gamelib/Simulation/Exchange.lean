@@ -44,6 +44,27 @@ theorem balance (e : Exchange K) (s out : Stock K) (h : e.settle s = some out) (
     omega
   · contradiction
 
+/-- Debit the sender before crediting the same quantity to the recipient.
+A self-transfer still requires the sender to hold the items. -/
+def transfer {I : Type} (sender recipient : I) (item : K) (quantity : Nat) :
+    Exchange (I × K) :=
+  ⟨[((sender,item),quantity)],[((recipient,item),quantity)]⟩
+
+theorem transfer_settle {I : Type} [DecidableEq I] (sender recipient : I)
+    (item : K) (quantity : Nat) (s : Stock (I × K)) :
+    (transfer sender recipient item quantity).settle s =
+      if quantity ≤ s (sender,item) then
+        some (fun key => s key - (if (sender,item) = key then quantity else 0) +
+          (if (recipient,item) = key then quantity else 0))
+      else none := by
+  simp [transfer,settle,amount]
+  split
+  · congr 1
+    funext key
+    by_cases a : (sender,item) = key <;> by_cases b : (recipient,item) = key <;>
+      simp [a,b]
+  · rfl
+
 /-- Run the exchanges in order. Each step must be affordable before crediting its outputs. -/
 def run (s : Stock K) : List (Exchange K) → Option (Stock K)
   | [] => some s

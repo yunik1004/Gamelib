@@ -194,3 +194,48 @@ theorem replay_balance {actions : List A} {limit : Nat}
 
 end Ledger
 end Gamelib
+
+namespace Gamelib.Ledger
+variable {I S E K : Type} [DecidableEq I] (owners : S → List I)
+  (holdings : I → S → List K) (entries : E → List (Exchange (I × K)))
+
+/-- Keep each owner's balance separate. Repeated owner IDs contribute once. -/
+def byOwner : Ledger S E (I × K) where
+  items s := (owners s).eraseDups.flatMap fun i => (holdings i s).map (i, ·)
+  entries := entries
+
+theorem byOwner_items (s : S) :
+    ((byOwner owners holdings entries).items s).map Prod.snd =
+      (owners s).eraseDups.flatMap fun i => holdings i s := by
+  simp [byOwner,List.map_flatMap,Function.comp_def]
+
+variable [DecidableEq K]
+
+private theorem count_tagged (i j : I) (k : K) (xs : List K) :
+    ((xs.map (j, ·)).count (i,k)) = if i = j then xs.count k else 0 := by
+  induction xs with
+  | nil => simp
+  | cons x xs ih =>
+    by_cases h : i = j
+    · subst j
+      by_cases e : x = k <;> simp [ih,e]
+    · simp [ih,h,Ne.symm h]
+
+theorem byOwner_stock (s : S) (i : I) (k : K) :
+    (byOwner owners holdings entries).stock s (i,k) =
+      if i ∈ owners s then (holdings i s).count k else 0 := by
+  have aux (ids : List I) (unique : ids.Nodup) :
+      (ids.flatMap fun j => (holdings j s).map (j, ·)).count (i,k) =
+        if i ∈ ids then (holdings i s).count k else 0 := by
+    induction ids with
+    | nil => simp
+    | cons j rest ih =>
+      obtain ⟨absent,tail⟩ := List.nodup_cons.mp unique
+      rw [List.flatMap_cons,List.count_append,count_tagged,ih tail]
+      by_cases same : i = j
+      · subst j
+        simp [absent]
+      · simp [same]
+  simpa [byOwner,stock,Exchange.inventory] using aux _ (eraseDups_nodup (owners s))
+
+end Gamelib.Ledger

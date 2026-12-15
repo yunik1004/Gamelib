@@ -734,3 +734,90 @@ theorem issues_eq_nil_of_rank (rank : I → Nat)
       simp [present p mem m hm]
 
 end Gamelib.Assembly
+
+namespace Gamelib.Assembly
+variable {I S D : Type} [DecidableEq I] [DecidableEq S] (parts : Assembly I S D)
+
+private def branches (root : I) : List (S × I) :=
+  match parts.findPart root with
+  | none => []
+  | some p => p.children.map fun m => (m.slot,m.child)
+
+private theorem branch_of_child {root next : I} {slot : S}
+    (hit : parts.child root slot = some next) :
+    (slot,next) ∈ parts.branches root := by
+  unfold child at hit
+  cases h : parts.findPart root with
+  | none => simp [h] at hit
+  | some p =>
+    cases k : p.children.find? (fun m => m.slot == slot) with
+    | none => simp [h,k] at hit
+    | some m =>
+      have eq : m.slot = slot := by simpa using List.find?_some k
+      simp [h,k] at hit
+      rw [branches,h]
+      exact List.mem_map.mpr ⟨m,List.mem_of_find?_eq_some k,by simp [eq,hit]⟩
+
+private def walkPaths (root : I) : Nat → List (List S)
+  | 0 => []
+  | n+1 => (parts.branches root).flatMap fun (slot,next) =>
+    [slot] :: (walkPaths next n).map (slot :: ·)
+
+private theorem walkPaths_complete {root : I} {path : List S} {asset : Asset I D}
+    (hit : parts.resolve root path = some asset) (nonempty : path ≠ []) (n : Nat)
+    (bound : path.length ≤ n) : path ∈ parts.walkPaths root n := by
+  induction n generalizing root path with
+  | zero => simp_all
+  | succ n ih =>
+    cases path with
+    | nil => contradiction
+    | cons slot tail =>
+      cases h : parts.child root slot with
+      | none => simp [resolve,List.foldlM_cons,h] at hit
+      | some next =>
+        have rest : parts.resolve next tail = some asset := by
+          simpa [resolve,List.foldlM_cons,h] using hit
+        rw [walkPaths]
+        refine List.mem_flatMap.mpr ⟨(slot,next),parts.branch_of_child h,?_⟩
+        by_cases empty : tail = []
+        · simp [empty]
+        · exact List.mem_cons_of_mem _ (List.mem_map.mpr
+            ⟨tail,ih rest empty (by simpa using bound),rfl⟩)
+
+/-- Enumerate placements below a root in slot order. Skip invalid assemblies
+before expanding shared subtrees. The root itself is excluded. -/
+def attachmentPaths (root : I) : List (MountPath I S) :=
+  if parts.issues = [] then
+    (parts.walkPaths root parts.length).map fun path => ⟨root,path⟩
+  else []
+
+theorem attachmentPaths_complete {root : I} {path : List S} {asset : Asset I D}
+    (valid : parts.issues = []) (hit : parts.resolve root path = some asset)
+    (nonempty : path ≠ []) (bound : path.length ≤ parts.length) :
+    ⟨root,path⟩ ∈ parts.attachmentPaths root := by
+  rw [attachmentPaths,ite_eq_left valid]
+  exact List.mem_map.mpr ⟨path,parts.walkPaths_complete hit nonempty _ bound,rfl⟩
+
+omit [DecidableEq S] in
+private theorem walkPaths_bound {root : I} {path : List S} {n : Nat}
+    (mem : path ∈ parts.walkPaths root n) : path ≠ [] ∧ path.length ≤ n := by
+  induction n generalizing root path with
+  | zero => simp [walkPaths] at mem
+  | succ n ih =>
+    rw [walkPaths] at mem
+    obtain ⟨⟨slot,next⟩,_,h⟩ := List.mem_flatMap.mp mem
+    rcases List.mem_cons.mp h with rfl | more
+    · simp
+    · obtain ⟨tail,sub,rfl⟩ := List.mem_map.mp more
+      simpa using (ih sub).2
+
+theorem attachmentPaths_bound {root : I} {p : MountPath I S}
+    (mem : p ∈ parts.attachmentPaths root) :
+    parts.issues = [] ∧ p.root = root ∧ p.path ≠ [] ∧ p.path.length ≤ parts.length := by
+  unfold attachmentPaths at mem
+  split at mem
+  · obtain ⟨path,h,rfl⟩ := List.mem_map.mp mem
+    exact ⟨by assumption,rfl,parts.walkPaths_bound h⟩
+  · contradiction
+
+end Gamelib.Assembly

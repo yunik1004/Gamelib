@@ -145,6 +145,8 @@ import Gamelib.Verification.Balance
 import Gamelib.Verification.Branch
 import Gamelib.Verification.CostRoute
 import Gamelib.Verification.Cover
+import Gamelib.Verification.Cues
+import Gamelib.Verification.CueWindow
 import Gamelib.Verification.Dialogue
 import Gamelib.Verification.DialogueEndings
 import Gamelib.Verification.DialogueText
@@ -168,6 +170,7 @@ import Gamelib.Verification.Production
 import Gamelib.Verification.RecipeCost
 import Gamelib.Verification.Progress
 import Gamelib.Verification.Reachability
+import Gamelib.Verification.Relocation
 import Gamelib.Verification.ReplayAudit
 import Gamelib.Verification.SignalRoute
 import Gamelib.Verification.Recovery

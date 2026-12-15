@@ -129,14 +129,17 @@ namespace CuePlan
 variable {E C I : Type} [DecidableEq E] [DecidableEq C] [DecidableEq I]
   (plan : CuePlan E C I)
 
-private def ruleIssues (through : Nat) (trace : Timeline Nat (Cue E C I))
-    (r : CueRule E C I) (i : Nat) : List (CueIssue I) :=
+private def variantIssues (r : CueRule E C I) (i : Nat) : List (CueIssue I) :=
   let variants := r.variants.eraseDups.filterMap fun v =>
     (plan.catalog.issue v r.channel).map (.variant i v ·)
   let empty := if r.variants.isEmpty && r.count.first > 0 then [CueIssue.noVariants i] else []
+  variants ++ empty
+
+private def ruleIssues (through : Nat) (trace : Timeline Nat (Cue E C I))
+    (r : CueRule E C I) (i : Nat) : List (CueIssue I) :=
   let deadline := r.trigger.atTime + r.delay.last
   let n := trace.countP r.accepts
-  variants ++ empty ++ (if deadline > through then [.unfinished i deadline]
+  plan.variantIssues r i ++ (if deadline > through then [.unfinished i deadline]
     else if r.count.contains n then [] else [.count i n])
 
 private def eventIssues (through : Nat) (c : Timed Nat (Cue E C I)) (i : Nat) :
@@ -191,7 +194,7 @@ private theorem rule_ok (through : Nat) (trace : Timeline Nat (Cue E C I))
       simp [CueRule.accepts,empty])
     have := (r.satisfied_iff trace).mp passed
     omega
-  unfold ruleIssues
+  unfold ruleIssues variantIssues
   simp only [List.append_eq_nil_iff,List.filterMap_eq_nil_iff,List.mem_eraseDups,
     Option.map_eq_none_iff]
   unfold CueRule.satisfied at *
@@ -217,6 +220,62 @@ theorem issues_iff (through : Nat) (trace : Timeline Nat (Cue E C I)) :
   · intro h
     obtain ⟨rs,cs⟩ := (plan.accepts_iff through trace).mp h
     exact ⟨rs,fun c hc => ⟨(cs c hc).1,plan.bound h c hc,(cs c hc).2⟩⟩
+
+private def liveRuleIssues (through : Nat) (trace : Timeline Nat (Cue E C I))
+    (r : CueRule E C I) (i : Nat) : List (CueIssue I) :=
+  if r.trigger.atTime + r.delay.last ≤ through then plan.ruleIssues through trace r i
+  else
+    let n := trace.countP r.accepts
+    plan.variantIssues r i ++ (if n > r.count.last then [.count i n] else [])
+
+/-- Check an ongoing recording through the last fully observed tick.
+Enforce caps immediately and minimum counts at the inclusive deadline. -/
+def liveIssues (through : Nat) (trace : Timeline Nat (Cue E C I)) : List (CueIssue I) :=
+  (plan.rules.zipIdx.flatMap fun (r,i) => plan.liveRuleIssues through trace r i) ++
+  (trace.zipIdx.flatMap fun (c,i) => plan.eventIssues through c i)
+
+def LiveRule (through : Nat) (trace : Timeline Nat (Cue E C I)) (r : CueRule E C I) : Prop :=
+  (∀ v ∈ r.variants, plan.catalog.issue v r.channel = none) ∧
+    (r.variants = [] → r.count.first = 0) ∧
+    trace.countP r.accepts ≤ r.count.last ∧
+    (r.trigger.atTime + r.delay.last ≤ through → r.count.first ≤ trace.countP r.accepts)
+
+private theorem liveRule_ok (through : Nat) (trace : Timeline Nat (Cue E C I))
+    (r : CueRule E C I) (i : Nat) :
+    plan.liveRuleIssues through trace r i = [] ↔ plan.LiveRule through trace r := by
+  unfold liveRuleIssues LiveRule
+  split
+  · rw [rule_ok,CueRule.satisfied_iff]
+    have zero (empty : r.variants = []) : trace.countP r.accepts = 0 :=
+      List.countP_eq_zero.mpr (by simp [CueRule.accepts,empty])
+    grind
+  · unfold variantIssues
+    simp only [List.append_eq_nil_iff,List.filterMap_eq_nil_iff,List.mem_eraseDups,
+      Option.map_eq_none_iff]
+    split <;> split <;> simp <;> grind
+
+theorem liveIssues_iff (through : Nat) (trace : Timeline Nat (Cue E C I)) :
+    plan.liveIssues through trace = [] ↔
+      (∀ r ∈ plan.rules, plan.LiveRule through trace r) ∧
+      ∀ c ∈ trace, c.atTime ≤ through ∧ plan.catalog.issue c.event.asset c.event.channel = none ∧
+        ∃ r ∈ plan.rules, r.accepts c := by
+  unfold liveIssues
+  rw [List.append_eq_nil_iff,indexed _ _ _ (plan.liveRule_ok through trace),
+    indexed _ _ _ (plan.event_ok through)]
+
+theorem liveIssues_closed {through : Nat}
+    (closed : ∀ r ∈ plan.rules, r.trigger.atTime + r.delay.last ≤ through)
+    (trace : Timeline Nat (Cue E C I)) :
+    plan.liveIssues through trace = plan.issues through trace := by
+  unfold liveIssues issues
+  congr 1
+  simp only [List.flatMap_def]
+  apply congrArg List.flatten
+  apply List.map_congr_left
+  rintro ⟨r,i⟩ mem
+  have hr : r ∈ plan.rules := by
+    simpa using List.mem_map_of_mem (f := Prod.fst) mem
+  simp [liveRuleIssues,closed r hr]
 
 end CuePlan
 end Gamelib

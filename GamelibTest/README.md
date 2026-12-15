@@ -38,9 +38,10 @@ lake build GamelibTest.Navigation
 | Fixed fees, block boundaries and 2,000 comparisons with per-unit tier prices | [Charge](Charge.lean) |
 | Linear and nonlinear budget repairs across 729 combinations of fixed, flexible and omitted limits, budget conflicts across 320 combinations of labels and required counts, simultaneous limits, combined slot prices, shared resource costs, per-unit penalties and ties across 2,048 cases, minimum penalty across 729 combinations of required, optional and omitted counts, count conflicts across 64 rule sets, 2,048 quota searches with and without pruning against ordered triples, forced counts and distinct resource bounds across 64 slots, weighted rule repair across 8,192 cases, conflicts across 64 request sets in both slot orders, catalog feasibility, directed relations, viable IDs, conflicts, least-cost choices and mounted paths across all 512 three-slot eligibility masks | [Selection](Selection.lean) |
 | Link counts, checked mounts, shared parts, slot restrictions, visual rules and ordered comparisons across paths | [Relations](Relations.lean) |
-| Opening errors, rejection, priority on ties and shortest combined failures across 256 check pairs | [ReplayAudit](ReplayAudit.lean) |
-| Item count mismatches, ordered grants and costs, rejected actions and 1,024 signed balance comparisons | [Ledger](Ledger.lean) |
-| Handoffs, event-dependent appearance changes, invalid snapshots and 216 tint and slot combinations | [Mounts](Mounts.lean) |
+| 1,008 full timelines, simultaneous errors, 1,280 filtered searches, first stops across 2,032 recordings and checks, opening errors, rejection, priority on ties and shortest combined failures across 256 check pairs | [ReplayAudit](ReplayAudit.lean) |
+| Item count mismatches, ordered grants and costs, rejected actions, 1,280 transfers and 1,024 signed balance comparisons | [Ledger](Ledger.lean) |
+| 576 loadout order pairs, joins, departures, ordered grants, consumption, nonempty containers, handoffs, nested moves, missing parents, occupied slots, recursive moves and lost contents | [Relocation](Relocation.lean) |
+| Incorrect destination slots, silent handoffs, incorrect recipients, missing owners, nested duplicates, shared attachments, invalid snapshots and 216 tint and slot combinations | [Mounts](Mounts.lean) |
 | Composed requirements, empty history samples and coverage proofs | [Specification](Specification.lean) |
 | Fixed and maximum-scale point and region searches against all origins in 12,800 cases each, partially hidden controls and all 512 unit-blocker arrangements on a three-by-three grid | [Clearance](Clearance.lean) |
 | Doorway clearance, long moves and four footprints across 512 wall layouts | [Passage](Passage.lean) |
@@ -98,6 +99,8 @@ lake build GamelibTest.Navigation
 | Units, stable key grouping, conflicting values, Pareto ties, rounding, weights, history, reserves, ramps, growth and 4,290 threshold searches | [Core](Core.lean) |
 | Natural-number range intersections, closest values by key, conflicting pairs, duplicate row names, decision priority and specification validity | [Logic](Logic.lean) |
 | Retries, repeated costs, participant order, batch failures and the first contract violation | [Contracts](Contracts.lean) |
+| Minimum elapsed time, pauses, multi-tick inputs, rolling cue deadlines, duplicate and expired IDs, repeated input loops and closed trace comparisons | [CueWindow](CueWindow.lean) |
+| Dynamic trigger IDs, overlapping windows, repeated sounds, signal mismatches, clock rollback and shortest missing responses | [Cues](Cues.lean) |
 | Asset channels, clip and loop boundaries, text limits, cue conflicts, rolling quotas and cooldowns | [Feedback](Feedback.lean) |
 | Time boundaries, overlapping widgets, disabled controls, repeated warnings, missing hints and event order | [Interaction](Interaction.lean) |
 | Grid spacing, 3D boxes and attachment points | [Space](Space.lean) |

@@ -42,6 +42,31 @@ Each list entry represents one item. Order does not affect counts. `entries` tur
 
 `Ledger.findIssue_spec` and `findIssue_last` prove that the shortest failing replay ends at the reported discrepancy. Rejected inputs stop a branch. A cutoff covers the supplied depth. If the input list covers every enabled action and the search returns `.unreachable`, `Ledger.replay_balance` proves the complete event history of any successful replay settles to the observed final inventory.
 
+### Verify the sender and recipient
+
+A player gives a gem to a teammate. If the gem stays with the sender, the team still has one gem. Use `Ledger.byOwner` to check each player's balance against the transfer.
+
+```lean
+import Gamelib.Verification.Ledger
+open Gamelib
+
+def trade : Ledger Bool Unit (String × String) :=
+  Ledger.byOwner (fun _ => ["Ada","Bo"])
+    (fun owner moved => if owner == (if moved then "Bo" else "Ada") then ["gem"] else [])
+    (fun _ => [.transfer "Ada" "Bo" "gem" 1])
+
+def handoff (moved : Bool) : System Bool Unit Unit :=
+  ⟨false,fun _ _ => some ⟨moved,[()]⟩⟩
+
+#guard trade.diagnose (handoff true) [()] == none
+#guard trade.diagnose (handoff false) [()] == some (.count ("Ada","gem") 0 1)
+#guard trade.diagnose (handoff true) [(),()] == some (.unfunded 0)
+```
+
+`Exchange.transfer` charges the sender before crediting the recipient. A transfer to the same owner still requires enough stock. For grants and costs, use `(owner,item)` as the exchange key. The ledger compares counts after each accepted action. It checks affordability in event order, so a recipient can pass an item on within that action.
+
+`Ledger.byOwner_stock` gives each listed owner's count and zero for anyone outside the list. Repeating a name does not double the balance. The roster determines which holdings you observe. Check membership separately if the rules forbid temporary transfers through unlisted owners. For mounted items, see [character inventories](Assets.md#check-inventory-across-several-characters).
+
 ## Find repeatable gains
 
 ```lean
