@@ -153,6 +153,27 @@ Supply a `Hold` per physical control. For multiple players, use a pair of player
 
 `System.pipe` passes the first system's signals to the second system as inputs. If either system rejects a step, the combined step fails. `System.pipe_replay` proves equivalence with running both recordings in succession. Use `buttons.replay` separately to inspect the gestures when a menu rejects one.
 
+### Isolate one key in a recording
+
+A player holds jump from tick 0. Pressing dash at tick 3 delivers the scheduled jump hold. Cancellation at tick 6 clears both keys and discards any undelivered repeats. Dropping the dash press would also drop the update at tick 3.
+
+```lean
+import Gamelib.Interaction.Hold
+open Gamelib
+
+def buttons := Hold.system fun (_ : String) =>
+  {delay := 3, period := some ⟨2,by decide⟩}
+def raw : Timeline Nat (Hold.Input String) :=
+  [⟨0,.key ⟨"jump",true⟩⟩,⟨3,.key ⟨"dash",true⟩⟩,⟨6,.cancel⟩]
+def jump := raw.map (Hold.isolateInput "jump")
+
+#guard jump == [⟨0,.key ⟨"jump",true⟩⟩,⟨3,.tick⟩,⟨6,.cancel⟩]
+#guard (buttons.replay jump).any fun out =>
+  out.state.held.isEmpty && out.signals == [⟨3,"jump",.hold⟩]
+```
+
+`Hold.isolateInput` replaces other keys' changes with ticks and retains cancellations. `Hold.isolate_run` proves that replay from the isolated state yields the original final clock, held entries for that key and all its signals in order. Both runs reject the same backward timestamps. The theorem applies to any initial state and input list.
+
 ### Fit hold delays and repeat periods
 
 A menu should preview an item on a three-tick press and start scrolling on a four-tick press. Each `Hold.Trial` describes one press from rest through release. Count the first hold and each repeat, including events due at release. A tap counts as zero. Both count bounds are inclusive. Omit `maximum` to allow any count at or above `minimum`.
@@ -258,6 +279,209 @@ After a first release at tick `t` with gap `n`, the single becomes due at `t + n
 A late update delivers singles at their original deadlines. Tied singles follow first-release order and precede other gestures due at the same time in that update. Cancellation clears pending singles and held keys, including events due since the last update. A backward timestamp rejects the step.
 
 `DoubleTap.replay_count` proves the tap count for any accepted recording without cancellation. Count one per pending or emitted single and two per double to recover the number of taps recognized by `Hold.system`.
+
+### Inspect pending taps for one key
+
+The first dash release schedules a single at tick 4. A jump press at tick 4 delivers that single before cancellation at tick 5. Replace the jump press with a tick to preserve that update.
+
+```lean
+import Gamelib.Interaction.DoubleTap
+open Gamelib
+
+def buttons := DoubleTap.system (fun (_ : String) => {delay := 6}) (fun _ => some 3)
+def raw : Timeline Nat (Hold.Input String) :=
+  [⟨0,.key ⟨"dash",true⟩⟩,⟨0,.key ⟨"dash",false⟩⟩,
+   ⟨4,.key ⟨"jump",true⟩⟩,⟨5,.cancel⟩]
+
+#guard (buttons.replay (raw.take 2)).any fun out =>
+  out.state.2 == [⟨4,"dash"⟩] && out.signals.isEmpty
+#guard (buttons.replay (raw.map (Hold.isolateInput "dash"))).any fun out =>
+  out.state.2.isEmpty && out.signals == [⟨4,"dash",.single⟩]
+```
+
+`DoubleTap.isolate_replay` proves that replacing other keys' changes with ticks preserves the selected key's gesture order, timestamps, held entries and pending deadlines. Both replays reject the same backward timestamps. `DoubleTap.isolate_run` extends the result to any starting state projected with `DoubleTap.isolateState`. Both results keep the full clock, including every cancellation.
+
+### Remove intermediate ticks from a replay
+
+A pending single is due at tick 4. The update at tick 4 delivers it before cancellation at tick 5. The earlier update at tick 1 can be removed.
+
+```lean
+import Gamelib.Interaction.DoubleTap
+open Gamelib
+
+def controls := DoubleTap.system (fun (_ : String) => {delay := 6}) (fun _ => some 3)
+def raw : Timeline Nat (Hold.Input String) :=
+  [⟨0,.key ⟨"dash",true⟩⟩,⟨0,.key ⟨"dash",false⟩⟩,
+   ⟨1,.tick⟩,⟨4,.tick⟩,⟨5,.cancel⟩]
+
+#guard DoubleTap.compact raw == raw.take 2 ++ raw.drop 3
+#guard (controls.replay (DoubleTap.compact raw)).any fun out =>
+  out.signals == [⟨4,"dash",.single⟩]
+
+example : controls.replay (DoubleTap.compact raw) = controls.replay raw :=
+  DoubleTap.replay_compact _ _ _
+```
+
+`DoubleTap.compact` drops a tick when its timestamp falls between the current clock and the next update, including either endpoint, and that update does not cancel input. It keeps the final tick and the last tick before each cancellation. For replay from a saved state `s`, use `compactFrom s.1.now`.
+
+`replay_compact` and `compactFrom_eq` prove equality of the entire replay result, including rejection of backward timestamps. A signal can reach the caller on a later update with its original timestamp. Keep the original recording when testing delivery on a particular frame.
+
+### Fit a double-tap gap and a single-tap deadline
+
+A dash should trigger on two releases three ticks apart. Releases five ticks apart should stay separate. Players should wait at most four ticks for a single. These requirements leave one choice for dash.
+
+```lean
+import Gamelib.Interaction.DoubleTapTuning
+open Gamelib
+
+def trials : List (DoubleTap.Trial String String) :=
+  [⟨"fast","dash",.pair 3⟩,⟨"slow","dash",.separate 5⟩,
+   ⟨"response","dash",.singleWithin 4⟩,⟨"instant","menu",.singleAt 0⟩]
+
+def current (_ : String) := some 6
+
+#guard match DoubleTap.tune current trials with
+  | .ok gap => gap "dash" == some 3 && gap "menu" == none && gap "jump" == some 6
+  | .error _ => false
+
+#guard match DoubleTap.tune current (⟨"faster","dash",.singleWithin 3⟩ :: trials) with
+  | .error (a,b) => [a.id,b.id].contains "fast" && [a.id,b.id].contains "faster"
+  | .ok _ => false
+```
+
+`DoubleTap.tune` minimizes the change in single-tap latency independently for each key. Latency is zero for `none` and `n + 1` ticks for `some n`. Use `singleWithin t` for a maximum delay and `singleAt t` for an exact delay from release. Pairing releases three ticks apart requires at least four ticks of latency. A three-tick deadline conflicts with that pair even if every other trial is removed.
+
+`tune_spec` proves optimality or identifies two incompatible trials for the same key. `replay_pair` and `replay_single` prove the event times for isolated zero-duration taps starting at tick zero.
+
+### Choose which taps form a double
+
+Four taps arrive on the same key at ticks 0, 3, 5 and 5. The first should stay single, the middle two should pair, and the last should start a new single. The gap must be less than three ticks and at least two ticks.
+
+```lean
+import Gamelib.Interaction.DoubleTapTuning
+open Gamelib Gamelib.DoubleTap
+
+def groups : List (Group String) :=
+  [{id := "first", delay := 0},
+   {id := "middle", delay := 3, second := some 2},
+   {id := "last", delay := 0}]
+
+def trials := Group.trialsFor "dash" groups
+
+#guard trials == [⟨"first","dash",.separate 3⟩,⟨"middle","dash",.pair 2⟩]
+#guard match tune (fun _ => some 6) trials with
+  | .error _ => false
+  | .ok gap =>
+    let wait := latency (gap "dash")
+    let raw := Group.inputs "dash" wait 0 groups
+    let expected := Group.forecast "dash" wait 0 groups
+    let controls := DoubleTap.system (fun _ => {delay := 5}) gap
+    gap "dash" == some 2 && (controls.replay raw).any fun result =>
+      result.state == expected.state && result.signals == expected.signals &&
+      expected.signals.map (fun e => (e.atTime,e.event.2)) ==
+        [(3,.single),(5,.double),(8,.single)]
+```
+
+Each `delay` measures ticks from the previous group's last release, starting at the recording's initial tick. Set `second := some d` for a double with releases `d` ticks apart. After a double, the very next tap can start a group on that same tick. The final single imposes no constraint on the gap.
+
+Combine recordings by appending their trial lists. Give each group a distinct ID so a conflict points to the two groups involved.
+
+`Group.forecast` computes the signal times and final state for the requested grouping. A single fires at its release time plus the latency. A double fires on the second release. The final tick clears pending singles. An incompatible gap can produce a different grouping, so use the fitted gap when forecasting.
+
+`Group.forecast_iff` proves that the controller matches the forecast exactly when the trials hold. `Group.tune_forecast` gives this guarantee for any successful fit that includes the trials. The proofs cover any number of zero-duration taps on one key starting from an idle controller.
+
+### Check press durations against a tap sequence
+
+A single tap ends at tick 3. The next press starts at tick 5 and ends at tick 8. The first single comes due at tick 7, while the key is down. The next update delivers that single with timestamp 7. The releases at ticks 8 and 10 form a double.
+
+```lean
+import Gamelib.Interaction.DoubleTapTuning
+open Gamelib Gamelib.DoubleTap
+
+def groups : List (Group String) :=
+  [{id := "first", delay := 3}, {id := "pair", delay := 5, second := some 2}]
+def lengths (id : String) : Group.Durations :=
+  if id == "first" then {first := 3} else {first := 3, second := 2}
+def hold (_ : String) : Hold := {delay := 4}
+def gap (_ : String) := some 3
+
+#guard match Group.recording hold gap "dash" lengths groups 0 with
+  | .error _ => false
+  | .ok raw =>
+    ((DoubleTap.system hold gap).replay raw).any fun out =>
+      out.signals.map (fun e => (e.atTime,e.event.2)) == [(7,.single),(10,.double)]
+
+#guard match Group.recording hold gap "dash" (fun _ => ⟨1,3⟩) groups 0 with
+  | .error (stroke,.overlap) => stroke.id == "pair" && stroke.second
+  | _ => false
+```
+
+`Group.recording` keeps the release times fixed and moves each press earlier by its duration. Each press must start at or after the previous release, or at or after the initial tick for the first press. A press may begin on the same tick as the preceding release. If a duration exceeds the available interval, the first error is `.overlap`. Otherwise a duration at least as long as the hold delay gives `.hold`. Use `Hold.system` or `DoubleTap.system` directly for recordings that intentionally contain holds.
+
+`Group.Stroke.record_spec` identifies the first invalid press. A successful recording checks the press durations only. `Group.recording_eq` proves that the resulting single-key replay preserves all signals and the final state of the zero-duration version. `Group.recording_iff` proves that this replay matches the forecast exactly when the release trials hold.
+
+### Replay overlapping keys
+
+Two buttons can be down at once. Here the player presses both at tick zero, releases jump at tick 2 and releases dash at tick 4. Both singles fall due at tick 6. Jump fires first because its release entered the pending list first.
+
+```lean
+import Gamelib.Interaction.DoubleTapTracks
+open Gamelib Gamelib.DoubleTap
+
+def hold (_ : String) : Hold := {delay := 5}
+def gap (key : String) := if key == "jump" then some 3 else some 1
+
+def tracks : List (KeyTrack String Nat) :=
+  [{key := "dash", groups := [{id := 0, delay := 4}], durations := fun _ => ⟨4,0⟩},
+   {key := "jump", groups := [{id := 1, delay := 2}], durations := fun _ => ⟨2,0⟩}]
+
+#guard match KeyTrack.audit hold gap tracks with
+  | .ok none => true
+  | _ => false
+
+def jump : Output String := ⟨6,"jump",.single⟩
+def dash : Output String := ⟨6,"dash",.single⟩
+
+#guard match KeyTrack.compare hold gap tracks [dash,jump] with
+  | .ok (some d) => d.index == 0 && d.expected == some dash && d.actual == some jump
+  | _ => false
+```
+
+Use one track per key. The optional `start` offsets the entire track. Durations default to zero. `KeyTrack.combine` rejects a duplicate key or an invalid press in declaration order. It sorts raw inputs by tick, retaining each track's final tick. Simultaneous inputs keep track order and their order within the track. `KeyTrack.play` runs this sequence through one controller.
+
+Pass `KeyTrack.trials tracks` to `DoubleTap.tune` to fit all keys. Use `audit` to compare each key's timestamps and gestures to its forecast. It reports the first failing track in declaration order and the first difference within that key. Use `compare` to require a specific order across keys. Both return `.ok none` on a match. `TraceDiff.find_spec` proves that all events before the zero-based difference index match. A missing expected or actual event means that side ended first.
+
+### Fit and verify overlapping keys
+
+Use `KeyTrack.fit` to choose gaps that reproduce each key’s forecast in a combined replay. The dash releases below are three ticks apart, so pairing them requires a single-tap latency of at least four ticks. Jump must respond immediately.
+
+```lean
+import Gamelib.Interaction.DoubleTapTracks
+open Gamelib Gamelib.DoubleTap
+
+def tracks : List (KeyTrack String String) :=
+  [{key := "dash", groups := [{id := "double", delay := 1, second := some 3}]},
+   {key := "jump", groups := [{id := "jump", delay := 2}]}]
+
+def hold (_ : String) : Hold := {delay := 5}
+def old (_ : String) := some 1
+
+#guard match KeyTrack.fit hold old tracks [⟨"instant","jump",.singleAt 0⟩] with
+  | .ok next => next "dash" == some 3 && next "jump" == none
+  | .error _ => false
+
+#guard match KeyTrack.fit hold old tracks [⟨"fast","dash",.singleWithin 3⟩] with
+  | .error (.conflict a b) => [a.id,b.id].contains "double" && [a.id,b.id].contains "fast"
+  | _ => false
+```
+
+Pass `[]` when there are no extra requirements. `fit` checks timing conflicts first, then recording errors such as duplicate keys and overlapping presses on the same key. A `.conflict` identifies two requirements that no setting can satisfy. A `.recording` error identifies the duplicate key or rejected stroke.
+
+`KeyTrack.fit_exists_iff` gives the two conditions for success. The tracks must form a valid recording with distinct keys, and some assignment of gaps must meet every timing requirement. `KeyTrack.fit_iff` proves that the chosen gaps minimize the latency change for each key and reproduce the forecasts in the combined replay.
+
+`KeyTrack.play_track` proves that each track meeting its own timing requirements produces its predicted events, even if another track misses its target. A track that finishes early has no more gestures pending. Later ticks can advance its clock without adding events. The proof covers any number of tracks.
+
+Compiled `fit` checks the strokes directly and skips sorting and replay. Lean proves that this returns the same result as the full check and that `fit` cannot return `.mismatch`. Use `KeyTrack.audit` to diagnose a manually chosen gap and `KeyTrack.compare` to check the order of different keys' events at the same tick.
 
 ### Buffer an action until it becomes available
 

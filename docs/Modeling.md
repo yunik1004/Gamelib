@@ -110,6 +110,247 @@ Keep story interpretations, authored mappings and design priorities in the proje
 
 ## Movement and collision
 
+### Follow a subject inside map bounds
+
+A camera shows 40 by 30 world units. The map begins at (10, 20). Put the player at screen coordinate (20, 15) where possible. Near the map's right and bottom edges, the camera stops and the player moves toward the corner.
+
+```lean
+import Gamelib.Space.Framing
+open Gamelib
+
+def rig : CameraRig := ⟨⟨10,20,100,60⟩,(40,30)⟩
+
+#guard (rig.follow (72,54) (20,15)).toOption == some (52,39)
+#guard (rig.follow (109,79) (20,15)).toOption == some (70,50)
+#guard (rig.camera (70,50)).projection.apply (109,79) == some (39,29)
+#guard (rig.camera (70,50)).projection.apply (110,79) == none
+```
+
+The result is the top-left world coordinate of the viewport. Use integer coordinates at one fixed scale. `follow_spec` proves that the viewport stays in bounds and minimizes the sum of horizontal and vertical distances between the subject and the anchor. A zero dimension or a viewport larger than the map makes placement impossible. A point outside the map can still guide the camera. `project_iff` characterizes the points that have screen coordinates. The right and bottom edges are excluded.
+
+### Keep several subjects inside screen windows
+
+Reserve space around the edges for the HUD. The player and the exit must fit entirely inside the remaining window. Pass the previous camera origin to minimize movement. While the current view meets all constraints, the camera stays still.
+
+```lean
+import Gamelib.Space.Framing
+open Gamelib CameraRig
+
+def rig : CameraRig := ⟨⟨10,20,100,60⟩,(40,30)⟩
+def safe : Rect := ⟨5,4,30,22⟩
+def player : Target String := ⟨"player",⟨41,32,4,4⟩,safe⟩
+def exitZone : Target String := ⟨"exit",⟨68,51,3,3⟩,safe⟩
+
+#guard (rig.frame [player] (22,23)).toOption == some (22,23)
+#guard (rig.frame [player,exitZone] (22,23)).toOption == some (36,28)
+#guard match rig.frame [player,{exitZone with world.x := 69}] (22,23) with
+  | .error ⟨.horizontal,.target a,.target b⟩ => a.id == "exit" && b.id == "player"
+  | _ => false
+```
+
+Moving the exit one unit right requires an origin of at least 37 on the horizontal axis. Keeping the player inside the window requires an origin of at most 36. The error identifies the axis and two incompatible constraints. A constraint can conflict with itself. `.bounds` represents the map limit. Each subject can use its own screen window, including the full `rig.screen`. Both the subject and its window need positive dimensions, and each window must fit on screen.
+
+`CameraRig.frame_spec` proves that the chosen origin is the unique nearest feasible one by Manhattan distance, or that no feasible origin exists. `CameraRig.Fits.project` proves that every point of a required subject projects inside its window. These checks cover geometry at a fixed scale. Use `frameClear` for screen overlays.
+
+### Keep subjects clear of the HUD
+
+A map panel covers columns 2 and 3 of a five-column screen. The marker at world point (4, 4) would land in column 2 at the preferred origin. Moving the camera one unit right puts the marker in column 1.
+
+```lean
+import Gamelib.Space.Occlusion
+open Gamelib
+
+def rig : CameraRig := ⟨⟨0,0,9,9⟩,(5,5)⟩
+def marker : CameraRig.Target String := ⟨"exit",⟨4,4,1,1⟩,rig.screen⟩
+def panel : Rect := ⟨2,0,2,5⟩
+
+#guard (rig.frameClear [marker] [panel] (2,2)).toOption == some (some (3,2))
+#guard (rig.camera (3,2)).projection.apply (4,4) == some (1,2)
+#guard (rig.frameClear [marker] [rig.screen] (2,2)).toOption == some none
+```
+
+Give `frameClear` the required subjects, opaque screen rectangles and preferred camera origin. A rectangle with zero width or height covers nothing. Overlays may extend beyond the screen. Touching an edge leaves the subject visible.
+
+| Result | Meaning |
+|---|---|
+| `.error conflict` | The map and subject windows already conflict before the HUD is applied. |
+| `.ok none` | The subjects fit together, but the HUD covers part of at least one subject at every feasible origin. |
+| `.ok (some p)` | The camera can use origin `p`. No unobscured placement has a smaller Manhattan distance to the preferred origin. |
+
+`blockedOrigins` computes the rectangle of camera positions where one subject overlaps one panel. If the ordinary framing result is blocked, the search tests combinations of its coordinates and positions just outside these rectangles. Candidate count depends on subject and overlay counts, independently of map area. Several placements can tie for the minimum.
+
+`frameClear_spec` proves the three outcomes. `Unobscured.project` proves that every point of each subject projects inside its assigned window and outside all overlays. The model treats each listed overlay as opaque. It does not test depth or transparency in the world.
+
+### Choose a zoom level
+
+Two markers span eight world units. A six-pixel screen can show both at half scale. At quarter scale the viewport would extend past the map.
+
+```lean
+import Gamelib.Space.Zoom
+open Gamelib Gamelib.CameraRig
+
+def rig : CameraRig := ⟨⟨0,0,20,10⟩,(6,4)⟩
+def markers : List (Target Nat) :=
+  [⟨0,⟨2,1,1,1⟩,rig.screen⟩,⟨1,⟨9,1,1,1⟩,rig.screen⟩]
+def levels : List Zoom := [{value := 1}, {value := 1/4}, {value := 1/2}]
+def shot := rig.autoZoom markers [] (0,0) 1 levels
+
+#guard (shot.map fun s => s.zoom.value) == some (1/2)
+#guard (shot.bind fun s => (s.camera rig).projection.apply (9,1)) == some (4,0)
+```
+
+Give `autoZoom` a preferred world origin, a desired number of pixels per world unit and a list of positive scales. It tries levels in order of absolute distance from the desired scale. Ties follow list order. At the first feasible scale it minimizes Manhattan distance to the preferred origin. An empty list returns `none`.
+
+Keep map bounds and subjects in world units. Specify screen size, windows and overlays in pixels. At a reduced scale of a/b, `Shot.origin` counts steps of 1/a world units or 1/b pixels. Use `Shot.worldOrigin` for exact world coordinates. The solver checks entire rectangles before `Shot.camera` rounds projected points down to pixels.
+
+`autoZoom_spec` proves optimal scale distance and placement on this grid. Failure rules out every listed level on its grid. `Shot.Valid.project` proves that each required world point lands inside its window and outside the HUD.
+
+### Track a subject across zoom changes
+
+Pass the previous shot to `trackZoom` to keep its fractional world origin. Here a panel forces the camera to x = 2/3. When the panel closes, the camera stays put. At unit scale the nearest legal origin is x = 1.
+
+```lean
+import Gamelib.Space.Zoom
+open Gamelib Gamelib.CameraRig
+
+def rig : CameraRig := ⟨⟨0,0,6,6⟩,(3,3)⟩
+def marker : Target Nat := ⟨0,⟨1,0,1,1⟩,rig.screen⟩
+def panel : Rect := ⟨2,0,1,3⟩
+def levels : List Zoom := [{value := 3/2}, {value := 1}]
+def first := rig.autoZoom [marker] [panel] (0,0) (3/2) levels
+def second := first.bind fun s => rig.trackZoom [marker] [] s (3/2) levels
+def third := second.bind fun s => rig.trackZoom [marker] [] s 1 levels
+
+#guard first.map Shot.worldOrigin == some (2/3,0)
+#guard second == first
+#guard third.map Shot.worldOrigin == some (1,0)
+```
+
+`trackZoom` uses the same scale priorities as `autoZoom`. It minimizes the movement of the top-left corner at the selected scale. The solver checks up to four grid points around the old origin as starting positions for `frameClear`. A blocked starting position can lead to a distant solution.
+
+`trackZoom_spec` proves the scale and movement guarantees for one transition. `Zoom.track_still` proves that a valid origin stays fixed when tracking at the same scale. To limit zoom changes, pass only the levels allowed for the current frame.
+
+### Limit camera movement per frame
+
+Use `trackWithin` to cap the Manhattan distance between consecutive camera origins. For a speed in world units per second, multiply by the elapsed seconds to get the limit. Here the old origin is x = 2/3. At unit scale the closest origin is x = 1. At double scale the camera can move to x = 1/2.
+
+```lean
+import Gamelib.Space.Zoom
+open Gamelib Gamelib.CameraRig
+
+def rig : CameraRig := ⟨⟨0,0,6,6⟩,(3,3)⟩
+def marker : Target Nat := ⟨0,⟨1,0,1,1⟩,rig.screen⟩
+def old : Shot := ⟨{value := 3/2},(2,0)⟩
+def levels : List Zoom := [{value := 1}, {value := 2}]
+def move (limit : Rat) := rig.trackWithin [marker] [] old 1 limit levels
+
+#guard move (1/3) == .placed ⟨{value := 1},(1,0)⟩
+#guard move (1/6) == .placed ⟨{value := 2},(1,0)⟩
+#guard move 0 == .overLimit ⟨{value := 2},(1,0)⟩
+#guard rig.trackWithin [marker] [rig.screen] old 1 10 levels == .noFit
+```
+
+| Result | Guarantee from `trackWithin_spec` |
+| --- | --- |
+| `.placed s` | The shot meets the inclusive limit and has the closest feasible scale to the request. It minimizes movement at that scale. |
+| `.overLimit s` | Every valid shot exceeds the limit. Use `old.panDistance s` to read the minimum required distance across all listed scales. |
+| `.noFit` | No listed scale can frame all subjects clear of the HUD, even with unlimited movement. |
+
+Only `.placed` authorizes a move. A negative limit excludes even stationary shots. Equal scale distances favor the first eligible entry. Use `panOptions` to inspect the minimum movement at each feasible scale. `Shot.panDistance_world` relates the distance to the exact fractional world coordinates. Use `Shot.obstructions` below to check visibility between endpoints.
+
+### Find HUD crossings between shots
+
+Both endpoint shots keep the marker clear of the panel. As the camera pans right, the marker moves left across the panel. Zooming in during the pan extends the overlap.
+
+```lean
+import Gamelib.Space.Interpolation
+open Gamelib Gamelib.CameraRig
+
+def rig : CameraRig := ⟨⟨0,0,20,10⟩,(10,6)⟩
+def marker : Target Nat := ⟨7,⟨8,1,1,1⟩,rig.screen⟩
+def panel : Rect := ⟨4,0,1,6⟩
+def first : Shot := ⟨{value := 1},(0,0)⟩
+def last : Shot := ⟨{value := 1},(8,0)⟩
+def zoomed : Shot := ⟨{value := 2},(16,0)⟩
+
+def spans (stop : Shot) :=
+  (first.obstructions stop [marker] [panel]).map fun o =>
+    (o.target.id,o.span.enter,o.span.leave)
+
+#guard first.check rig [marker] [panel]
+#guard last.check rig [marker] [panel]
+#guard !rig.checkTransition first last [marker] [panel]
+#guard spans last == [(7,3/8,5/8)]
+#guard spans zoomed == [(7,3/8,5/7)]
+```
+
+Use `Shot.check` to test a single authored shot. `checkTransition_iff` proves that `rig.checkTransition` requires two valid endpoints and HUD clearance throughout the open interval.
+
+For details, call `Shot.obstructions` with the same subjects and overlays. It reports every pair with positive overlap area in subject order, then overlay order. Each interval excludes its boundaries. Multiply the fractions by the transition duration to get elapsed times. Use `span.witness` to inspect a point inside the overlap.
+
+`Shot.obstructions_empty_iff` proves that an empty report rules out overlap at every rational time strictly between 0 and 1. The solver intersects linear inequalities for the projected rectangle edges before rounding to screen pixels. It assumes fixed world subjects, fixed panels and linear motion of each projected edge. Interpolating world origin and zoom independently can produce curved screen paths outside this model.
+
+For moving or resizing panels, give `Tween.overlap` two pairs of screen rectangles. `Tween.overlap_iff` connects the returned interval to the rectangles at any rational time. Edge contact and empty rectangles have zero overlap area.
+
+### Route a camera around a panel
+
+The direct pan crosses a panel. Generate candidate shots around its corners and search for the fewest transitions that keep the subject visible.
+
+```lean
+import Gamelib.Space.CameraRoute
+open Gamelib Gamelib.CameraRig
+
+def rig : CameraRig := ⟨⟨0,0,20,10⟩,(10,6)⟩
+def marker : Target Nat := ⟨0,⟨8,4,1,1⟩,rig.screen⟩
+def panel : Rect := ⟨4,1,1,3⟩
+def shot (x y : Nat) : Shot := ⟨{value := 1},(x,y)⟩
+def start := shot 0 2
+def finish := shot 8 2
+def via := rig.detours [marker] [panel] [start.zoom]
+def route := rig.cameraRoute [marker] [panel] {} start finish
+
+#guard route [] 3 == .unreachable
+#guard route via 2 == .cutoff
+#guard route via 3 == .found [shot 3 0,shot 5 0,finish]
+```
+
+The returned list contains each arrival, including the destination. Starting at a valid destination takes zero transitions. Invalid endpoints give `.unreachable` at any depth.
+
+`CameraLimits.pan` caps the Manhattan distance in world units per transition. `zoomChange` caps the absolute change in pixels per world unit. Both limits are inclusive and default to unrestricted. `checkLeg` checks these limits and runs `checkTransition` for a single pair of shots.
+
+`detours` proposes valid shots just outside the corners of each blocked region at the supplied scales. Add your own shots to bridge long gaps or follow a particular route. A tight pan limit can require extra intermediate shots along a straight line.
+
+`cameraRoute_spec` proves that a found path uses the fewest transitions among the supplied choices. Each leg respects the limits and keeps the subject clear of the HUD under linear screen interpolation. A cutoff excludes paths through the given depth. An unreachable result excludes all paths using these choices. Other camera positions may still work. An invalid certificate gives no conclusion.
+
+### Search every valid camera origin
+
+A four-unit pan limit prevents the camera from reaching any of the corner shots in one step. Searching every legal origin finds a route through two other points.
+
+```lean
+import Gamelib.Space.CameraRoute
+open Gamelib Gamelib.CameraRig
+
+def rig : CameraRig := ⟨⟨0,0,20,10⟩,(10,6)⟩
+def marker : Target Nat := ⟨0,⟨8,4,1,1⟩,rig.screen⟩
+def panel : Rect := ⟨4,1,1,3⟩
+def shot (x y : Nat) : Shot := ⟨{value := 1},(x,y)⟩
+def levels := [(shot 0 2).zoom]
+def limits : CameraLimits := {pan := some 4}
+def via := rig.detours [marker] [panel] levels
+
+#guard rig.cameraRoute [marker] [panel] limits (shot 0 2) (shot 8 2) via 3 == .unreachable
+#guard rig.gridRoute [marker] [panel] limits (shot 0 2) (shot 8 2) levels 3 ==
+  .found [shot 2 0,shot 6 0,shot 8 2]
+```
+
+`gridRoute_spec` covers every origin on the specified intermediate zoom grids. The start and destination can use other scales. An empty scale list permits a direct transition or staying at the destination. A cutoff rules out all paths within the transition limit. The search checks direct travel before expanding the grid.
+
+Use `frameBox` for the rectangle of origins satisfying map and window constraints at unit scale. `clearRegions` removes the origins blocked by overlays. `Rect.uncovered` performs this subtraction without visiting individual points. `gridShots` applies the same calculation at each requested scale and lists every surviving shot. `mem_gridShots` proves that membership is equivalent to a listed scale and a valid shot.
+
+With a pan limit, `gridRoute` keeps the valid regions as rectangles. At each shot it skips scales beyond the zoom limit and clips each remaining rectangle to the square within the pan limit on both axes. It rounds the lower edges up and the upper edges down on each destination grid. The final Manhattan distance and HUD checks remove invalid steps. The destination is always considered separately.
+
+For example, a one-unit pan at unit scale requires at most nine grid positions around each visited origin, regardless of map size. Without a pan limit, the search expands every valid position at the listed scales and can check a quadratic number of transitions. Use `cameraRoute` when you only need to compare selected positions.
+
 ### Test a doorway with different footprints
 
 The wall at x = 2 leaves one open row at y = 1. Both actors fit at the start and destination. Only the shorter one can cross.
@@ -283,6 +524,75 @@ Pass the full trace and the keys held before it started. Event IDs are zero-base
 Prompts claim presses in list order. Each takes the earliest unused press of its key between start and stop, including both endpoints. An early or late press consumes the attempt. The target includes both endpoints. A prompt without a press stays pending until its stop tick. The result lists unused fresh presses observed by the supplied tick. `Judgments.unique` proves that assigned IDs never repeat.
 
 Use `KeyChange.quiet` for a rest. A key held on entry fails the rest even if the first event at the boundary releases it. Check the complete interval before awarding a rest.
+
+### Judge inputs in beats
+
+At 137 BPM, beat 4 falls between milliseconds 1751 and 1752. A quarter beat of tolerance on either side accepts milliseconds 1643 through 1861. The observation span runs from beat 3 through beat 5, so a press at 1642 consumes the attempt as an early input.
+
+```lean
+import Gamelib.Interaction.Rhythm
+open Gamelib
+
+def song : Tempo := { bpm := 137, ticksPerMinute := 60000 }
+def cue := song.prompt? "tap" (Tempo.around 4 1) (Tempo.around 4 (1/4))
+def inputs : Timeline Nat (KeyChange String) :=
+  [⟨1642,"tap",true⟩,⟨1643,"tap",false⟩,⟨1752,"tap",true⟩]
+
+#guard cue.map (fun p => (p.target.first,p.target.last)) == some (1643,1861)
+#guard (Prompt.judge cue.toList inputs 2200).results == [(.early,some 0)]
+#guard song.due 137 == 60000
+```
+
+`Tempo` uses a constant BPM and zero-based beats. Set `origin` to the signed tick position of beat zero. For a 48 kHz sample clock use 2,880,000 ticks per minute. `Tempo.ofBpm?` rejects nonpositive tempos and zero resolution. `timeAt` returns the exact rational tick position. `due` rounds up once at the requested beat and clips negative results to zero.
+
+`window?` converts a closed beat span to the nonnegative ticks inside it. Use the result with `KeyChange.quiet` for a rest. A span between samples or entirely before tick zero yields `none`. `prompt?` also rejects targets that extend outside the observation span. Check for `none` when loading a chart so an invalid cue cannot silently disappear. `prompt_iff` proves these acceptance conditions and `prompt_spec` relates both tick ranges to the original beat spans.
+
+### Change tempo inside a judgment window
+
+The song slows from 120 to 60 BPM at beat 4. The quarter beat before the change lasts 125 ms. The quarter beat after it lasts 250 ms. A symmetric tolerance in beats therefore gives an asymmetric window in milliseconds.
+
+```lean
+import Gamelib.Interaction.Rhythm
+open Gamelib
+
+def intro : Tempo := { bpm := 120, ticksPerMinute := 60000 }
+def chart := (intro.toMap.change 4 60).change 6 240
+def tap := chart.prompt? "tap" (Tempo.around 4 1) (Tempo.around 4 (1/4))
+
+#guard chart.timeAt 4 == 2000
+#guard tap.map (fun p => (p.target.first,p.target.last)) == some (1875,2250)
+#guard chart.beatAt 4250 == 7
+#guard (intro.toMap.schedule [⟨6,240⟩,⟨4,60⟩]).toOption.map (·.due 7) == some 4250
+```
+
+`TempoMap.change` keeps the exact time of the supplied beat and replaces the tempo from there onward. Apply changes in beat order to keep earlier segments. Fractional beats and BPMs work even when a change falls between ticks. `timeAt` and `beatAtTime` are exact inverses. Use `due` when you need a whole tick for playback.
+
+For chart data, pass a list of beat/BPM pairs to `schedule`. It sorts by beat and uses the last entry at each beat. Any zero or negative BPM rejects the whole list. The error includes every invalid pair in input order. `schedule_ok` proves the acceptance rule. The resulting map supports the same `window?` and `prompt?` checks as a constant tempo.
+
+### Judge presses and rests in one chart
+
+A rest checks the key state across its entire span. In this example, releasing the key at tick 900 leaves it up before the rest starts at tick 1000.
+
+```lean
+import Gamelib.Interaction.Rhythm
+open Gamelib
+
+def music : Tempo := { bpm := 120, ticksPerMinute := 60000 }
+def rows : List (BeatCue String) :=
+  [.press "tap" (Tempo.around 1 (1/2)) (Tempo.around 1 (1/4)),
+   .rest "tap" ⟨2,3,by decide⟩]
+def inputs : Timeline Nat (KeyChange String) := [⟨500,"tap",true⟩,⟨900,"tap",false⟩]
+
+#guard match BeatCue.compile music.toMap rows with
+  | .error _ => false
+  | .ok cs =>
+    (InputCue.judge cs inputs 1499).results == [(.hit,some 0),(.pending,none)] &&
+    (InputCue.judge cs inputs 1500).results == [(.hit,some 0),(.hit,none)]
+```
+
+`BeatCue.compile` returns every invalid row index in input order, starting at zero. A valid chart produces one cue per row. You can also construct `InputCue.press` and `InputCue.rest` directly in ticks.
+
+Pass the full trace, current tick and any initially held keys to `InputCue.judge`. A rest fails as soon as the key is held on entry or pressed during the observed part of the rest. It succeeds only after observing the final tick. Rests consume no presses. If two cues overlap, the same press can fail a rest and satisfy a press prompt. `press_ids` proves that adding rests preserves the sequence of assigned press IDs.
 
 ### Find an exposed input area
 

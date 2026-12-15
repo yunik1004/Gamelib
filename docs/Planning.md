@@ -58,6 +58,32 @@ Here `native_decide` trusts Lean's compiled evaluation for the concrete search r
 
 Stateless `Behavior` trees restart at the root each tick. A sequence stops on failure or a running action. A selector stops on success or a running action. Utility scores skip disabled choices and favor the first maximum. Check `shadowed` and `invalidActions` over the states you want to cover.
 
+## Choose actions at each state
+
+Use `findRouteBy` when the available actions depend on the current state. Here each action names the next room. Only the current room's exits need to be checked.
+
+```lean
+import Gamelib.Verification.Reachability
+open Gamelib
+
+def rooms : Gamelib.System Nat Nat Empty :=
+  ⟨0, fun _ destination => some ⟨destination,[]⟩⟩
+
+def exits : Nat → List Nat
+  | 0 => [1,2]
+  | 1 => [0]
+  | 2 => [3]
+  | _ => []
+
+#guard rooms.findRouteBy exits 2 (· == 3) == .found [2,3]
+#guard rooms.findRouteBy exits 1 (· == 3) == .cutoff
+#guard rooms.findRouteBy exits 3 (· == 4) == .unreachable
+```
+
+`System.findRouteBy_sound` gives the same shortest path and exclusion guarantees as `findRoute`, relative to the choices available at each step. A transition must also succeed in `System.step`. `System.ReachesBy` records both conditions. An empty list closes that branch. The initial state can still satisfy the goal with an empty path.
+
+Use this search to reduce branching only when the choice function covers every transition you want to consider. For example, [camera routing](Modeling.md#search-every-valid-camera-origin) proves that every legal step lies inside its local search region.
+
 ## List reachable states
 
 Use `System.checkedStates` to compute a set of states for another check. A menu with three pages reaches its last page after two presses. Further presses leave the state unchanged.
@@ -233,6 +259,41 @@ Dijkstra search expands the lowest known cost first. Equal costs follow discover
 
 `System.checkCost` replays a proposed solution and checks a distance table against the allowed transitions. `System.cheapest_sound` proves the result guarantees. Use `System.findRoute` when each action counts as one step and the limit should bound path length.
 
+### Price actions available at each state
+
+Each station offers different departures. The direct trip costs 9. Changing trains costs 4 and takes two turns. A one-turn deadline forces the direct trip.
+
+```lean
+import Gamelib.Verification.CostRoute
+open Gamelib
+
+def train : Gamelib.System Nat Nat Empty :=
+  ⟨0,fun _ stop => some ⟨stop,[]⟩⟩
+
+def departures : Nat → List Nat
+  | 0 => [1,3]
+  | 1 => [3]
+  | _ => []
+
+def fare (s stop : Nat) (_ : Change Nat Empty) :=
+  if s == 0 && stop == 3 then 9 else 2
+
+def trip (turns : Nat) :=
+  train.cheapestWithinBy fare (fun _ _ _ => 1) turns departures (· == 3) 4
+
+#guard train.cheapestBy fare departures (· == 3) 2 == .found 4 [1,3]
+#guard trip 2 == .found 4 [1,3]
+#guard trip 1 == .found 9 [3]
+#guard trip 0 == .unreachable
+#guard train.pricedFromBy fare departures 0 0 [1,2,3] == none
+```
+
+`cheapestBy` takes a function from the current state to a list of actions. `pricedFromBy` checks membership before applying each transition. `checkCostBy` checks both the replay and the lower bounds against the same choices.
+
+`cheapestWithinBy` also takes a second cost function and an inclusive budget. The choice function receives the original state. To vary the choices with usage, call `cheapestBy` on `System.capped` and inspect the state and usage pair.
+
+`cheapestBy_sound` and `cheapestWithinBy_sound` use `CostRoute.Spec`. Each guarantee applies to paths that satisfy the local action lists and the transition rules. The budgeted version also requires total usage within the cap. The expansion limit still bounds search work, so a cutoff leaves feasibility open.
+
 ### Minimize energy under a deadline
 
 Two services reach a hub. The local service costs one energy unit and takes eight ticks. The express costs five and takes four ticks. From the hub, a transfer costs two more units and takes three ticks.
@@ -307,7 +368,11 @@ def ticks (_ : Bool) (a : Trip) (_ : Change Bool Unit) :=
 
 Waiting returns to the same state, spends time and saves no energy. The search drops it. At each state, a label records a price, a usage and a path. A new label survives only if no existing label costs at most as much on both measures. If waiting changes later options, include the clock in the state.
 
-`tradeoffs_sound` proves that every returned plan replays, no two returned plans dominate each other, and every feasible path has a returned alternative at least as good on both measures. Equal pairs share one representative. `FrontierSpec.bestWithin` proves that the cheapest plan within an inclusive budget is optimal among all feasible paths.
+At a given state, equal price and usage keep the first arrival. The search orders surviving labels by usage. As usage increases, price must decrease. To check a new arrival, the search looks up the highest usage that still fits. If its price is low enough, that label covers the new arrival. Otherwise the search inserts the arrival and removes any labels it dominates.
+
+The verifier builds separate budget indexes from the proposed labels and finished plans. It checks coverage of the initial state, transitions and goal paths. It also replays every returned plan. The number of paths to replay and the number of available actions per state still affect total runtime.
+
+`tradeoffs_sound` proves that every returned plan replays, no two returned plans dominate each other, and every feasible path has a returned alternative at least as good on both measures. The final [two-cost filter](Economy.md#minimize-two-costs) keeps one representative per equal pair. `FrontierSpec.bestWithin` proves that the cheapest plan within an inclusive budget is optimal among all feasible paths.
 
 `FrontierSpec.pair_iff` characterizes the cost pairs in a complete result. A pair appears exactly when some replay achieves it and no replay improves one measure without worsening the other.
 
@@ -333,6 +398,62 @@ def fare (t : Nat) (finish : Bool) (_ : Change Nat Unit) :=
 In the second search, waiting once makes the trip free. Waiting twice cannot reduce the fare further. Both immediate departure and a single wait remain in the result.
 
 The limit counts expansions of non-goal labels, including labels replaced later. A complete empty list rules out every goal path. A cutoff leaves the frontier unknown. An invalid certificate gives no guarantee. The number of incomparable labels can be large. Use `cheapestWithin` when you only need one deadline and want a lower bound on cutoff.
+
+### Reuse local choices across budgets
+
+A route through room 1 saves energy, but takes two turns. The direct route to room 3 takes one turn. Room 2 has no exit, so any route through it fails even though the transition function accepts every destination.
+
+```lean
+import Gamelib.Verification.Tradeoffs
+open Gamelib
+
+def rooms : Gamelib.System Nat Nat Empty :=
+  ⟨0,fun _ destination => some ⟨destination,[]⟩⟩
+
+def exits : Nat → List Nat
+  | 0 => [1,2,3]
+  | 1 => [3]
+  | _ => []
+
+def energy (s next : Nat) (_ : Change Nat Empty) :=
+  if s == 0 && next == 3 then 9 else 2
+
+def routes := rooms.tradeoffsBy energy (fun _ _ _ => 1) exits (· == 3) 3
+
+#guard match routes with
+  | .complete plans =>
+    plans.length == 2 &&
+    Tradeoff.bestWithin plans 1 == some ⟨9,1,[3]⟩ &&
+    Tradeoff.bestWithin plans 2 == some ⟨4,2,[1,3]⟩ &&
+    (Tradeoff.bestWithin plans 0).isNone
+  | _ => false
+```
+
+`tradeoffsBy_sound` proves coverage for every successful replay that uses an allowed action at each state. `FrontierBySpec.pair_iff` identifies the attainable cost pairs on the frontier. `FrontierBySpec.bestWithin` proves optimality at any inclusive budget, including budgets chosen after the search. Store the result once and query it with `Tradeoff.bestWithin`.
+
+The expansion limit counts only labels the search expands. A cheaper arrival that also uses no more time can replace a queued label before its turn. Skipping that old entry costs no expansion. A cutoff leaves the set of alternatives unknown.
+
+### Query many budgets
+
+Build a `Tradeoff.index` once when a menu or a balance test asks about the same plans at many budgets. The index returns the cheapest affordable plan, including the original action list.
+
+```lean
+import Gamelib.Verification.Tradeoffs
+open Gamelib
+
+def plans : List (Tradeoff Nat) :=
+  [⟨9,1,[3]⟩,⟨4,2,[1,3]⟩,⟨2,5,[1,2,3]⟩]
+def costs := Tradeoff.index plans
+
+#guard costs.minimum == some 1
+#guard costs.lookup 0 == none
+#guard costs.lookup 2 == some ⟨4,2,[1,3]⟩
+#guard costs.lookup 5 == some ⟨2,5,[1,2,3]⟩
+```
+
+`Tradeoff.lookup_index` proves agreement with `Tradeoff.bestWithin` for every list and budget. If several affordable choices have the same lowest price, the earliest in the input wins. An empty index has no minimum and returns `none` for every budget.
+
+For other types, use `BudgetIndex.build price usage choices` with two natural-number measures. `BudgetIndex.minimum_iff` characterizes feasibility. `BudgetIndex.lookup_any_le` proves that the selected price meets a second cap exactly when some input meets both caps. Building the index takes O(n log n) time and stores O(n) entries. Each lookup follows one branch at each level of a balanced tree in O(log n) time. For a single query, `Tradeoff.bestWithin` takes one linear scan after filtering.
 
 ## Resume or interrupt a running behavior
 

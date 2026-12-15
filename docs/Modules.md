@@ -70,9 +70,14 @@ For cue recordings, `import Gamelib.Presentation.Attribution.Basic` provides exc
 | Limit slip against a moving surface | [`Friction.tangent`, `TickMotion.respondWith`](Platforming.md#apply-friction-at-impact) |
 | Verify the minimum input count for each state | [`System.checkedDepths`, `System.checkDepths`, `System.depthIssues`, `System.DepthSpec.minimal`](Planning.md#count-the-fewest-inputs-to-each-state) |
 | List states reachable within a limit or at any depth | [`System.checkedStates`, `StateReport`](Planning.md#list-reachable-states) |
+| Choose actions at each state | [`System.findRouteBy`](Planning.md#choose-actions-at-each-state) |
 | Separate a search cutoff from an unreachable goal | [`System.findRoute`](Planning.md#find-a-reachable-goal) |
 | Minimize action costs that depend on state and emitted events | [`System.cheapest`, `System.checkCost`](Planning.md#find-the-cheapest-action-sequence) |
+| Price actions available at each state | [`System.cheapestBy`, `System.cheapestWithinBy`](Planning.md#price-actions-available-at-each-state) |
 | Minimize one cost while limiting another | [`System.cheapestWithin`, `System.capped`](Planning.md#minimize-energy-under-a-deadline) |
+| Minimize two natural-number costs | [`Pareto.frontier₂`](Economy.md#minimize-two-costs) |
+| Compare paths with state-dependent choices across budgets | [`System.tradeoffsBy`, `FrontierBySpec.bestWithin`](Planning.md#reuse-local-choices-across-budgets) |
+| Query many budgets | [`BudgetIndex.build`, `Tradeoff.index`](Planning.md#query-many-budgets) |
 | Reuse time and energy alternatives across budgets | [`System.tradeoffs`, `Tradeoff.bestWithin`](Planning.md#compare-time-and-energy-across-deadlines) |
 | Resume AI actions or interrupt them when priorities change | [`Routine.sequence`, `Routine.selector`, `Routine.system`](Planning.md#resume-or-interrupt-a-running-behavior) |
 | Find the shortest replay exceeding a consecutive input cap | [`System.findRunOver`](Planning.md#check-a-limit-on-consecutive-inputs) |
@@ -83,6 +88,15 @@ For cue recordings, `import Gamelib.Presentation.Attribution.Basic` provides exc
 | Find a trapping input or the shortest escape keys from each reachable state | [`System.recovery`, `System.recoveryKeys`](Planning.md#check-for-an-escape-from-every-reachable-state) |
 | Check whether every screen has a way back without a purchase | [`System.recoveryWith`, `System.worstRecoveryWith`, `System.permitting`](Planning.md#check-for-a-way-back-without-a-purchase) |
 | Reproduce the longest minimum escape | [`System.worstRecovery`, `System.recoveryPath`](Planning.md#find-the-longest-return-to-a-goal) |
+| Follow a subject inside map bounds | [`CameraRig.follow`, `CameraRig.camera`](Modeling.md#follow-a-subject-inside-map-bounds) |
+| Keep several subjects inside screen windows | [`CameraRig.frame`, `CameraRig.frame_spec`](Modeling.md#keep-several-subjects-inside-screen-windows) |
+| Keep subjects clear of the HUD | [`CameraRig.frameClear`, `Unobscured.project`](Modeling.md#keep-subjects-clear-of-the-hud) |
+| Limit movement and diagnose a missed camera shot | [`CameraRig.trackWithin`, `panOptions`](Modeling.md#limit-camera-movement-per-frame) |
+| Find HUD crossings between shots | [`CameraRig.checkTransition`, `Shot.obstructions`, `Tween.overlap`](Modeling.md#find-hud-crossings-between-shots) |
+| Search every valid camera origin | [`CameraRig.gridRoute`, `gridShots`, `clearRegions`](Modeling.md#search-every-valid-camera-origin) |
+| Route a camera around a panel | [`CameraRig.cameraRoute`, `detours`](Modeling.md#route-a-camera-around-a-panel) |
+| Follow a subject from a fractional camera origin | [`CameraRig.trackZoom`, `Zoom.track_still`](Modeling.md#track-a-subject-across-zoom-changes) |
+| Choose a zoom level and camera origin | [`CameraRig.autoZoom`, `Shot.camera`](Modeling.md#choose-a-zoom-level) |
 | Check whether an actor fits through a doorway | [`FloorPlan.route`, `FloorPlan.follow`](Modeling.md#test-a-doorway-with-different-footprints) |
 | Plan around timed doors and pressure plates | [`PhasePlan.route`, `PhasePlan.follow`](Modeling.md#wait-for-a-timed-door) |
 | Avoid obstacles that move during the turn | [`Traffic.route`, `Traffic.conflicts`](Modeling.md#route-past-moving-obstacles) |
@@ -143,6 +157,17 @@ For cue recordings, `import Gamelib.Presentation.Attribution.Basic` provides exc
 
 | Task | API |
 |---|---|
+| Resolve nested sockets and preserve a world pose across parents | [`Assembly.placeAt`, `Assembly.preparePlacements`, `Rigid3.attach`, `Rigid3.relativeTo`](Assets.md#place-a-nested-attachment-in-world-space) |
+| Sample a 3D orientation and rotate attachment offsets | [`Rotation3.mix`, `Rotation3.rotate`, `Rotation3.compose`](Assets.md#rotate-a-model-and-its-attachment-points) |
+| Interpolate a heading across zero or preserve whole turns | [`Circular.wrap`, `Circular.delta`, `Animation.Layer.circular`](Assets.md#rotate-across-zero-or-keep-full-turns) |
+| Choose one marker source during a crossfade | [`Animation.MarkerTrack.leader`, `Animation.MarkerTrack.events`](Assets.md#choose-one-footstep-track-during-a-crossfade) |
+| Emit clip markers across loops, cuts and skipped ticks | [`Animation.Clip.markers`, `Animation.Layer.events`](Assets.md#emit-footsteps-across-playback-updates) |
+| Reuse a pause schedule across frames | [`PausePlan.index`, `PausePlan.Index.apply`](Assets.md#reuse-a-pause-schedule-across-frames) |
+| Pause selected tracks across overlapping intervals | [`PausePlan.prepare`, `PausePlan.apply`](Assets.md#pause-selected-tracks-on-a-shared-timeline) |
+| Switch speed while retaining fractional progress | [`PlaybackClock.change`, `PlaybackClock.events`](Assets.md#switch-speeds-during-playback) |
+| Change pose and marker speed together | [`PlaybackRate.sourceAt`, `PlaybackRate.events`](Assets.md#change-playback-speed) |
+| Seek within clips and replay a layer stack | [`Animation.Clip.index`](Assets.md#rotate-a-model-and-its-attachment-points), [`Animation.prepareLayers`, `Animation.Playback.poseAt`](Assets.md#layer-a-landing-over-a-walk-cycle) |
+| Layer a masked animation over a loop and interrupt it | [`Animation.prepare`, `Animation.Layer`, `Animation.poseAt`](Assets.md#layer-a-landing-over-a-walk-cycle) |
 | Rank themes by the cost of unmet preferences | [`Assembly.preferVariants`, `Assembly.VariantReport`](Assets.md#keep-mounted-assets-in-one-theme) |
 | Replay the first use of an exception | [`MountPlan.findWaiverUse`, `findWaiverChange`, `waiverChanges`](Assets.md#replay-the-first-use-of-an-exception) |
 | Review exceptions across game states | [`MountPlan.reviewWaivers`, `reviewReachable`, `activeWaivers`, `activeReachable`, `withWaivers`](Assets.md#review-exceptions-across-game-states) |
@@ -232,10 +257,18 @@ For cue recordings, `import Gamelib.Presentation.Attribution.Basic` provides exc
 | Keep a menu direction near a sector boundary | [`Analog.Stick.system`, `Stick.next`, `Stick.next_zero`](Controls.md#keep-a-menu-direction-near-a-sector-boundary) |
 | Fit a direction margin to recorded inputs | [`Stick.limits`, `Stick.tune`, `Stick.closest`](Controls.md#fit-a-direction-margin-to-recorded-inputs) |
 | Distinguish a tap from a held button | [`Hold.system`, `Hold.between`, `System.pipe`](Controls.md#distinguish-a-tap-from-a-held-button) |
+| Isolate one key in a recording | [`Hold.isolateInput`, `Hold.isolate_run`, `System.runFrom_project`](Controls.md#isolate-one-key-in-a-recording) |
 | Fit hold delays and repeat periods | [`Hold.Trial.limit`, `Hold.tune`, `Hold.observed`](Controls.md#fit-hold-delays-and-repeat-periods) |
 | Fit a shared delay and period together | [`Hold.tuneRepeating`, `Hold.schedule`](Controls.md#fit-a-shared-delay-and-period-together) |
 | Constrain a repeating event by its deadlines | [`Cadence.Schedule.fit`, `Schedule.periods`, `Schedule.delays`](Controls.md#constrain-a-repeating-event-by-its-deadlines) |
 | Wait for a second tap | [`DoubleTap.system`, `DoubleTap.replay_count`](Controls.md#wait-for-a-second-tap) |
+| Inspect pending taps for one key | [`DoubleTap.isolate_replay`, `DoubleTap.isolate_run`](Controls.md#inspect-pending-taps-for-one-key) |
+| Remove intermediate ticks from a replay | [`DoubleTap.compact`, `compactFrom_eq`, `replay_compact`](Controls.md#remove-intermediate-ticks-from-a-replay) |
+| Fit double-tap gaps and single-tap deadlines | [`DoubleTap.tune`, `DoubleTap.tune_spec`](Controls.md#fit-a-double-tap-gap-and-a-single-tap-deadline) |
+| Choose which taps form a double | [`DoubleTap.Group.trialsFor`, `Group.forecast`, `Group.tune_forecast`](Controls.md#choose-which-taps-form-a-double) |
+| Check press durations against a tap sequence | [`DoubleTap.Group.recording`, `Group.recording_iff`](Controls.md#check-press-durations-against-a-tap-sequence) |
+| Replay overlapping keys and check event order | [`DoubleTap.KeyTrack.audit`, `KeyTrack.compare`, `TraceDiff.find`](Controls.md#replay-overlapping-keys) |
+| Fit and verify overlapping keys | [`DoubleTap.KeyTrack.fit`, `fit_exists_iff`, `fit_iff`, `play_track`](Controls.md#fit-and-verify-overlapping-keys) |
 | Buffer an action until it becomes available | [`InputBuffer.system`, `InputBuffer.replay_correct`](Controls.md#buffer-an-action-until-it-becomes-available) |
 | Tune a buffer without changing a replay | [`InputBuffer.profile`, `InputBuffer.Bounds.combine`](Controls.md#tune-a-buffer-without-changing-a-replay) |
 | Resolve conflicts between buffer recordings | [`InputBuffer.Bounds.tune`, `Band.fit`](Controls.md#resolve-conflicts-between-buffer-recordings) |
@@ -307,15 +340,19 @@ For cue recordings, `import Gamelib.Presentation.Attribution.Basic` provides exc
 | Size a bus for indefinite playback | [`Cadence.Timing.peakDemand`, `Timing.firstDemand`, `Timing.peakDemand_le_iff`](Audio.md#size-a-bus-for-indefinite-playback) |
 | Combine tracks with different periods | [`Cadence.Mix.onBus`, `Mix.startCount`, `Mix.firstDemand`](Audio.md#combine-tracks-with-different-periods) |
 | Find the first simultaneous start | [`Cycle.intersect`, `Cycle.common`, `Cadence.Mix.alignedStarts`](Audio.md#find-the-first-simultaneous-start) |
+| Change tempo inside a judgment window | [`TempoMap.change`, `TempoMap.schedule`](Modeling.md#change-tempo-inside-a-judgment-window) |
+| Judge presses and rests in one chart | [`BeatCue.compile`, `InputCue.judge`](Modeling.md#judge-presses-and-rests-in-one-chart) |
+| Judge inputs and rests in beats | [`Tempo.due`, `Tempo.window?`, `Tempo.prompt?`](Modeling.md#judge-inputs-in-beats) |
 | Align a scene change with musical beats | [`TransitionRule.earliestOn?`, `TransitionRule.earliestAligned?`, `TransitionRule.onCycle`](Audio.md#align-a-scene-change-with-musical-beats) |
 | Start preparation before a beat | [`TransitionRule.plan?`, `TransitionRule.requestFor?`, `TransitionRule.withLead`](Audio.md#start-preparation-before-a-beat) |
 | Hold a prepared scene until the beat | [`TransitionRule.bufferedPlan?`, `TransitionRule.minimumHold?`, `TransitionRule.Plan.waitAfter`](Audio.md#hold-a-prepared-scene-until-the-beat) |
 | Find the first overlap of recurring windows | [`Cycle.Pulse.firstCommon`, `Cycle.peakPulse`, `Cadence.Mix.peakPulses`](Audio.md#find-the-first-overlap-of-recurring-windows) |
 | Size a bus when only some tracks can peak together | [`Cadence.Mix.overlapCount`, `Cycle.Pulse.overlaps`](Audio.md#size-a-bus-when-only-some-tracks-can-peak-together) |
 | Size an audio bus and identify overlapping clips | [`Capacity.peak`, `Capacity.overloadWindows`](Audio.md#limit-overlapping-sounds-and-effects) |
+| Check music ducking during interrupted playback | [`VoicePool.ducks`, `Duck.Request.fixedAttack`, `Duck.attenuation`, `Duck.firstGap`, `Duck.firstExcess`](Audio.md#duck-music-during-playback) |
 | Size a voice pool and identify the first dropped clip | [`VoicePool.required`, `VoicePool.firstLoss`, `VoicePool.prepare`, `VoicePool.frames`](Audio.md#simulate-voice-stealing-on-an-audio-bus) |
 | Require playback above a gain threshold | [`VoicePool.gainMinimum`, `VoicePool.gainDurations`](Audio.md#require-playback-above-a-gain-threshold) |
-| Crossfade two clips | [`Fade.crossfade`, `VoicePool.gains`](Audio.md#crossfade-two-clips) |
+| Crossfade two clips | [`Fade.crossfade`, `Fade.above`, `VoicePool.gains`](Audio.md#crossfade-two-clips) |
 | Carry playback across scene transitions | [`Booking.Segment.compile`](Audio.md#carry-playback-across-scene-transitions) |
 | Share one priority policy across scenes | [`VoicePool.Scenario`, `VoicePool.bestAcross`](Audio.md#share-one-priority-policy-across-scenes) |
 | Compare sound priorities at a fixed voice limit | [`VoicePool.bestPriority`, `VoicePool.shortfallCost`](Audio.md#choose-priorities-for-a-fixed-voice-limit) |
@@ -325,6 +362,8 @@ For cue recordings, `import Gamelib.Presentation.Attribution.Basic` provides exc
 | Pack every clip into the fewest channels | [`Booking.channels`](Audio.md#play-every-clip-with-the-fewest-channels) |
 | Assign eligible channels or isolate a conflict | [`Booking.routeChannels`, `Booking.channelConflict`](Audio.md#route-clips-to-eligible-channels) |
 | Keep fixed channels and limit the cost of reassignments | [`Booking.routePreferred`, `Booking.routeWithin`](Audio.md#keep-channel-changes-within-budget) |
+| Count pulses after alpha blending | [`LightLayer.composite`, `LightLayer.bounds`, `LightLayer.above`](Audio.md#count-pulses-after-alpha-blending) |
+| Count distinct pulses and limit starts in a rolling window | [`Window.runs`, `Window.onsets`, `Window.onsetOverloads`](Audio.md#count-distinct-pulses-across-layers) |
 | Track feedback across repeated rejections | [`System.withFeedback`, `System.acceptedInputs`](Audio.md#suppress-repeated-warnings-after-a-rejection) |
 | Find missing feedback on accepted or rejected inputs | [`System.findInputIssue`, `System.firstInputIssue`](Audio.md#check-feedback-on-accepted-and-rejected-inputs) |
 | Find a selected first feedback failure by time and input count | [`CueProgram.earliestIssue`, `earliestIssueWithin`, `issueTradeoffs`, `failureTime`](Systems.md#find-the-earliest-failure-in-game-time) |
@@ -356,6 +395,8 @@ For cue recordings, `import Gamelib.Presentation.Attribution.Basic` provides exc
 | AI | [Planning](../Gamelib/AI/Planning.lean) | Behavior trees, utility scores, shadowed branches and unit-cost plans |
 | AI | [Routine](../Gamelib/AI/Routine.lean) | Typed behavior memory, interruption, world replay and rejected action search |
 | Core | [Linear](../Gamelib/Core/Linear.lean) | Rational linear systems with one or more right-hand sides and residual checks |
+| Core | [BudgetIndex](../Gamelib/Core/BudgetIndex.lean) | Lowest price under an inclusive usage limit with stable ties |
+| Core | [Frontier](../Gamelib/Core/Frontier.lean) | Indexed selection of incomparable pairs with input order and tie guarantees |
 | Core | [Pareto](../Gamelib/Core/Pareto.lean) | Incomparable choices, tie handling and coverage under a preorder |
 | Core | [CompletionCost](../Gamelib/Core/CompletionCost.lean) | Independent reward schedules, completion costs and minimum budgets |
 | Core | [FirstHit](../Gamelib/Core/FirstHit.lean) | First success, deadlines, guarantees, minimum budgets and actual spending in weighted trials |
@@ -368,18 +409,26 @@ For cue recordings, `import Gamelib.Presentation.Attribution.Basic` provides exc
 | Core | [Tickets](../Gamelib/Core/Tickets.lean) | Look up recorded tickets, locate ranked matches and prove event reachability |
 | Core | [Threshold](../Gamelib/Core/Threshold.lean) | Least and greatest passing inputs, witnesses and changes across constant intervals |
 | Core | [Resources](../Gamelib/Core/Resources.lean) | Resource spending, balance conservation, minimum reserves and distributions with integer weights |
+| Core | [Circular](../Gamelib/Core/Circular.lean) | Periodic scalar coordinates, normalization and shortest signed displacements |
 | Core | [Scale](../Gamelib/Core/Scale.lean) | Rates with units, ramps, geometric growth, rounding, clamping, expected values and probabilities |
-| Core | [History](../Gamelib/Core/History.lean) | First-value retention, recovery candidates, sequence numbers, threshold crossings and percentiles |
+| Core | [History](../Gamelib/Core/History.lean) | First-value retention, recovery candidates, sequence numbers, threshold crossings, percentiles and the first unequal trace events |
 | Core | [Grouping](../Gamelib/Core/Grouping.lean) | Stable key grouping and first conflicting values for a shared key |
 | Logic | [Unlock](../Gamelib/Logic/Unlock.lean) | Permanent prerequisites, blocked producers and unreachable facts |
-| Logic | [Bands](../Gamelib/Logic/Bands.lean) | Natural-number ranges, nearest settings by key, conflicting pairs and exact decision table coverage |
+| Logic | [Bands](../Gamelib/Logic/Bands.lean) | Natural-number ranges, cached nearest settings by key, conflicting pairs and exact decision table coverage |
 | Logic | [Basic](../Gamelib/Logic/Basic.lean) | Property rules, source and target counts, and checks on every linked node |
 | Logic | [Specification](../Gamelib/Logic/Specification.lean) | Composable specifications, reachability goals, invariants and sampled or exhaustive histories |
 | Logic | [Decision](../Gamelib/Logic/Decision.lean) | Ordered decision tables with checks for gaps, overlaps and unused rows |
 | Logic | [Ranking](../Gamelib/Logic/Ranking.lean) | Comparators with ordered tie breakers |
 | Logic | [Contract](../Gamelib/Logic/Contract.lean) | Checks on states before and after a transition, event checks and first-failure reports |
 | Space | [Clearance](../Gamelib/Space/Clearance.lean) | Search for a rectangle that avoids blockers or passes a point test |
-| Space | [Basic](../Gamelib/Space/Basic.lean) | Rectangles, grids, region selection and alignment |
+| Space | [Basic](../Gamelib/Space/Basic.lean) | Rectangle subtraction, grid points, region selection and alignment |
+| Space | [Framing](../Gamelib/Space/Framing.lean) | Fixed-size camera placement, projection and conflicting screen windows |
+| Space | [Occlusion](../Gamelib/Space/Occlusion.lean) | Nearest camera origins that keep required subjects clear of screen overlays |
+| Space | [Zoom](../Gamelib/Space/Zoom.lean) | Rational scales, HUD clearance and minimum camera movement across zoom changes |
+| Space | [Interpolation](../Gamelib/Space/Interpolation.lean) | Exact overlap intervals for moving and resizing screen rectangles |
+| Space | [CameraRoute](../Gamelib/Space/CameraRoute.lean) | Selected shots, full grids and shortest camera paths with pan, zoom and visibility constraints |
+| Space | [Rigid](../Gamelib/Space/Rigid.lean) | Rigid transforms, socket alignment, relative poses and distance preservation |
+| Space | [Rotation](../Gamelib/Space/Rotation.lean) | Rational quaternion rotations, composition, inversion and sign-aligned interpolation |
 | Space | [Space3](../Gamelib/Space/Space3.lean) | 3D boxes, intersections, contact, penetration and attachment points |
 | Space | [Navigation](../Gamelib/Space/Navigation.lean) | Depth-limited pathfinding, stimuli, memory, unlock conditions and transition tables |
 | Space | [Passage](../Gamelib/Space/Passage.lean) | Shortest routes for rectangular footprints with clearance checks along each move |
@@ -398,10 +447,14 @@ For cue recordings, `import Gamelib.Presentation.Attribution.Basic` provides exc
 | Time | [RechargeTuning](../Gamelib/Time/RechargeTuning.lean) | Shared periods and capacities for required successes, rejections and first failures |
 | Time | [Channels](../Gamelib/Time/Channels.lean) | Minimum channel assignments for all fixed bookings in a pool |
 | Time | [Routing](../Gamelib/Time/Routing.lean) | Eligible channels, fixed pins, conflicts and minimum-cost routing |
+| Time | [Ducking](../Gamelib/Time/Ducking.lean) | Peak attenuation across playback requests and the first tick outside a required range |
 | Time | [Fade](../Gamelib/Time/Fade.lean) | Linear gain ramps, matched crossfades and surviving voice levels |
 | Time | [Clock](../Gamelib/Time/Clock.lean) | Independent cursors, pause and resume, loop phase and fades |
+| Time | [PausePlan](../Gamelib/Time/PausePlan.lean) | Shared pause windows and indexed lookups for elapsed playback and marker deadlines |
+| Time | [PlaybackRate](../Gamelib/Time/PlaybackRate.lean) | Fixed and changing playback speeds, fractional progress and event windows |
+| Time | [Runs](../Gamelib/Time/Runs.lean) | Continuous coverage, onset ticks and rolling counts across layers |
 | Time | [Coverage](../Gamelib/Time/Coverage.lean) | First uncovered tick across a list of half-open windows |
-| Time | [Spacetime](../Gamelib/Time/Spacetime.lean) | Timestamped events and coordinate transforms |
+| Time | [Spacetime](../Gamelib/Time/Spacetime.lean) | Timestamped events, filtered chronological merges and coordinate transforms |
 | Time | [VoicePlan](../Gamelib/Time/VoicePlan.lean) | Mandatory playback and weighted priority selection across scenes |
 | Time | [Voices](../Gamelib/Time/Voices.lean) | Priority admission, interruption, playback durations and snapshots on a shared bus |
 | Time | [Segments](../Gamelib/Time/Segments.lean) | Local booking windows, exit rules and global indices across segments |
@@ -435,13 +488,17 @@ For cue recordings, `import Gamelib.Presentation.Attribution.Basic` provides exc
 | Interaction | [BufferTuning](../Gamelib/Interaction/BufferTuning.lean) | Lifetime and capacity ranges, nearest settings and conflicting recordings |
 | Interaction | [Buffer](../Gamelib/Interaction/Buffer.lean) | Bounded action queues, inclusive deadlines, cancellation and replay of executed actions |
 | Interaction | [DoubleTap](../Gamelib/Interaction/DoubleTap.lean) | Pair short releases by key, defer singles and preserve hold events |
+| Interaction | [DoubleTapTuning](../Gamelib/Interaction/DoubleTapTuning.lean) | Closest per-key tap timing and conflicting trial pairs |
+| Interaction | [DoubleTapTracks](../Gamelib/Interaction/DoubleTapTracks.lean) | Multi-key recordings, per-key forecasts and event order across keys |
 | Interaction | [Hold](../Gamelib/Interaction/Hold.lean) | Timed taps, holds, repeat schedules and cancellation across simultaneous keys |
 | Interaction | [HoldTuning](../Gamelib/Interaction/HoldTuning.lean) | Per-key timing ranges, shared repeating rules and conflicting press requirements |
-| Interaction | [Consumption](../Gamelib/Interaction/Consumption.lean) | Fresh presses, exclusive input ownership and quiet intervals |
+| Interaction | [Rhythm](../Gamelib/Interaction/Rhythm.lean) | Tempo changes, fractional BPM, signed beat origins and mixed cue charts |
+| Interaction | [Consumption](../Gamelib/Interaction/Consumption.lean) | Fresh presses, exclusive input ownership and partial rest judgments |
 | Interaction | [Labels](../Gamelib/Interaction/Labels.lean) | Localized control names, rendering failures and shortest paths to ambiguous labels |
 | Interaction | [Pointer](../Gamelib/Interaction/Pointer.lean) | Viewport scans, shared hit areas across layouts, replay preservation and shortest paths to failed action probes |
 | Interaction | [PointerArea](../Gamelib/Interaction/PointerArea.lean) | Fixed hit rectangles, failing coordinates and shortest pointer replays |
 | Interaction | [Access](../Gamelib/Interaction/Access.lean) | Input routing, action-specific hit regions, game responses and shortest failing replays, focus navigation and accessible names |
+| Interaction | [LightLayer](../Gamelib/Interaction/LightLayer.lean) | Linear-light compositing and threshold crossings for fading layers |
 | Interaction | [Contrast](../Gamelib/Interaction/Contrast.lean) | Luminance ranges, minimum ink opacity, fades, panels and visible widget diagnostics |
 | Interaction | [TextFade](../Gamelib/Interaction/TextFade.lean) | Readable intervals, missed ticks and panel diagnostics for scheduled text |
 | Interaction | [SRGB](../Gamelib/Interaction/SRGB.lean) | Byte decoding, rational luminance bounds and contrast verdicts |
@@ -472,6 +529,8 @@ For cue recordings, `import Gamelib.Presentation.Attribution.Basic` provides exc
 | Presentation | [CaptionSync](../Gamelib/Presentation/CaptionSync.lean) | Translation errors by occurrence and minimum width for a common schedule with optional fades |
 | Presentation | [CaptionTiming](../Gamelib/Presentation/CaptionTiming.lean) | Reading windows, minimum deficits and automatic timing from playback |
 | Presentation | [Captions](../Gamelib/Presentation/Captions.lean) | Caption timing against audible intervals with lead and linger allowances |
+| Presentation | [Markers](../Gamelib/Presentation/Markers.lean) | Local clip events, crossfade selection, stable playback order and adjacent update windows |
+| Presentation | [Animation](../Gamelib/Presentation/Animation.lean) | Validated keyframes, interpolation, looping, masked offsets and overrides |
 | Presentation | [Feedback](../Gamelib/Presentation/Feedback.lean) | Asset channels, closed cue recordings, counts and delays, audio loops, animation pulses and display budgets |
 | Presentation | [Merge](../Gamelib/Presentation/Merge.lean) | Three-way assembly merge, conflicting fields and final mount checks |
 | Presentation | [ContentRepair](../Gamelib/Presentation/ContentRepair.lean) | Select replacements that pass every mount rule for each shared ID |
@@ -490,6 +549,7 @@ For cue recordings, `import Gamelib.Presentation.Attribution.Basic` provides exc
 | Presentation | [Selection.Counts](../Gamelib/Presentation/Selection/Counts.lean) | Whole-assembly checks, required counts and conflicting quotas |
 | Presentation | [Selection.Budgets](../Gamelib/Presentation/Selection/Budgets.lean) | Cost objectives, hard limits, flexible budget increases and per-unit count penalties |
 | Presentation | [Selection.Preferences](../Gamelib/Presentation/Selection/Preferences.lean) | Slot preferences, named requests and minimum penalties for missed rules or quotas |
+| Presentation | [Placement](../Gamelib/Presentation/Placement.lean) | World poses and joint diagnostics along assembly paths |
 | Presentation | [Assembly](../Gamelib/Presentation/Assembly.lean) | Part paths, checked mounts, attachment rules, duplicate IDs, missing parts and cycles |
 | Presentation | [Sequence](../Gamelib/Presentation/Sequence.lean) | Expansion and ordering of cues with relative timing |
 | Simulation | [Equilibrium](../Gamelib/Simulation/Equilibrium.lean) | Best-response vertices for finite two-player games and payoff checks at equilibrium |
@@ -498,7 +558,7 @@ For cue recordings, `import Gamelib.Presentation.Attribution.Basic` provides exc
 | Simulation | [Session](../Gamelib/Simulation/Session.lean) | Packet order invariance, rejected turns, replay and checkpoint recovery |
 | Simulation | [Policy](../Gamelib/Simulation/Policy.lean) | Finite-horizon optimization, clear rates and balance histories |
 | Simulation | [Dialogue](../Gamelib/Simulation/Dialogue.lean) | Typed speakers, message keys, guarded replies, effects and endings |
-| Simulation | [Dynamics](../Gamelib/Simulation/Dynamics.lean) | State transitions, replay, system composition, event summaries, final transition inspection and reachability |
+| Simulation | [Dynamics](../Gamelib/Simulation/Dynamics.lean) | State transitions, replay, system composition, projections, event summaries, final transition inspection and reachability |
 | Simulation | [Workflow](../Gamelib/Simulation/Workflow.lean) | Route selection, retry limits and atomic batches of effects |
 | Simulation | [AttemptEfficiency](../Gamelib/Simulation/AttemptEfficiency.lean) | Optimal success with minimum mean spending |
 | Simulation | [AttemptMenu](../Gamelib/Simulation/AttemptMenu.lean) | Optimal draws after each result and least budget across policies |
@@ -544,7 +604,7 @@ For cue recordings, `import Gamelib.Presentation.Attribution.Basic` provides exc
 | Verification | [Migration](../Gamelib/Verification/Migration.lean) | Save conversion, progress checks, continuation replay and chained upgrades |
 | Verification | [Recovery](../Gamelib/Verification/Recovery.lean) | Closed traps, minimum escape distances and recovery inputs |
 | Verification | [StateSet](../Gamelib/Verification/StateSet.lean) | State membership and minimum input counts for bounded and exhaustive searches |
-| Verification | [Reachability](../Gamelib/Verification/Reachability.lean) | Shortest routes, maximum state values, depth certificates and unreachability proofs |
+| Verification | [Reachability](../Gamelib/Verification/Reachability.lean) | Shortest routes with fixed or state-dependent choices, maximum state values, depth certificates and unreachability proofs |
 | Verification | [Relocation](../Gamelib/Verification/Relocation.lean) | Ordered subtree moves, grants, consumption, roster changes and item balances |
 | Verification | [ReplayAudit](../Gamelib/Verification/ReplayAudit.lean) | Opening conditions, typed transition errors and shortest combined failures |
 | Verification | [SignalRoute](../Gamelib/Verification/SignalRoute.lean) | Shortest inputs matching an exact signal sequence and final state condition |

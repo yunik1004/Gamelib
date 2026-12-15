@@ -287,6 +287,28 @@ def budget := Exchange.amount [("ore",1),("tool",1)]
 
 For other design tradeoffs, pass a reflexive, transitive comparison to `Pareto.frontier`. It keeps incomparable choices in input order and retains the last of several equivalent choices.
 
+### Minimize two costs
+
+Compare recipes by coin cost and crafting time. A recipe drops out if another costs no more and takes no longer. When both measures tie, the last recipe wins.
+
+```lean
+import Gamelib.Core.Frontier
+open Gamelib
+
+structure Recipe where
+  name : String
+  coins : Nat
+  ticks : Nat
+
+def recipes : List Recipe :=
+  [⟨"kiln",2,8⟩,⟨"press",5,3⟩,⟨"oven",5,8⟩,⟨"mold",2,8⟩]
+
+#guard (Pareto.frontier₂ Recipe.coins Recipe.ticks recipes).map Recipe.name ==
+  ["press","mold"]
+```
+
+`Pareto.frontier₂_eq` proves that this returns the same list as `Pareto.frontier (Pareto.noMore price usage)`, including order and ties. It builds a [budget index](Planning.md#query-many-budgets) and queries it once per row. With constant-time measures and arithmetic, selection takes O(n log n) time. This bound covers filtering an existing list. It excludes generating or verifying the recipes.
+
 ### Trade off grants against crafting steps
 
 Use `Exchange.supplyFrontier` when a faster route can justify a larger grant. A player can gather one token per action and spend two tokens on a pass. With no starting inventory, granting one token saves one action.

@@ -4,7 +4,7 @@
 
 Run each example in its own file with `lake env lean Check.lean`.
 
-[Inventory rules and mounts](#inventory-rules-and-mounts) · [Catalog selection](#catalog-selection) · [Loading and scene transitions](Transitions.md) · [Nested assets and revisions](#nested-assets-and-revisions)
+[Inventory rules and mounts](#inventory-rules-and-mounts) · [Animation layers](#layer-a-landing-over-a-walk-cycle) · [Catalog selection](#catalog-selection) · [Loading and scene transitions](Transitions.md) · [Nested assets and revisions](#nested-assets-and-revisions)
 
 ## Inventory rules and mounts
 
@@ -940,6 +940,317 @@ def checks : List (MountPair Nat Nat VisualRelation) :=
 Use one `MountPair` to compare two paths, even across different roots in the same assembly. Both paths must resolve. Each failed comparison includes both paths, both resolved IDs and the rule. Structural errors take precedence. Use `VisualRelation.same` or `VisualRelation.different` with `.id`, `.geometry`, `.material` or `.color`. For other relations, supply a function that takes a rule and two assets in left-to-right order.
 
 `auditPairs_iff` proves that an empty report requires a valid structure and all comparisons to hold. `MountPair.allPairs` compares each earlier position with each later one, including repeated paths. The theorem `auditPairs_allPairs_iff` connects this check to Lean's `List.Pairwise`. An empty or singleton list generates no pairs. Use `Assembly.audit` to require individual paths regardless of group size.
+
+## Layer a landing over a walk cycle
+
+Keep the walk cycle running while a landing lowers the hips. A jump at tick 3 cancels the landing. The arm continues to follow the walk throughout.
+
+```lean
+import Gamelib.Presentation.Animation
+open Gamelib Gamelib.Animation
+
+inductive Channel where
+  | hips | arm
+  deriving DecidableEq
+
+def pose (height angle : Rat) : Channel → Rat
+  | .hips => height
+  | .arm => angle
+
+def walk : Animation Nat (Channel → Rat) :=
+  ⟨[⟨0,pose 10 0⟩,⟨2,pose 12 20⟩,⟨3,pose 11 10⟩]⟩
+def landing : Animation Nat (Channel → Rat) :=
+  ⟨[⟨0,pose 0 0⟩,⟨1,pose (-3) 5⟩,⟨3,pose 0 0⟩]⟩
+
+def trace : Option (List (Rat × Rat)) := do
+  let cycle ← walk.prepare 4
+  let impact ← landing.prepare 4
+  let base : Layer Channel :=
+    {clip := cycle, slot := ⟨0,12,by decide⟩, looping := true, mode := .override}
+  let lower : Layer Channel :=
+    {clip := impact, slot := ⟨1,5,by decide⟩, mode := .additive,
+     mask := (· == .hips), cut := some 3}
+  let playback := prepareLayers [base,lower]
+  return (List.range 5).map fun t =>
+    let p := playback.poseAt (pose 0 0) t
+    (p .hips,p .arm)
+
+#guard trace == some [(10,0),(11,10),(9,20),(11,10),(10,0)]
+```
+
+At tick 2 the walk sets the hips to 12 and the arm to 20. The landing adds −3 to the hips. The mask excludes its arm offset of 5. At tick 3 the cut removes the landing immediately. The walk reaches its last key and wraps at tick 4.
+
+`Animation.prepare` accepts exactly the clips that pass `Animation.fits` for their actual frame count. Use strictly increasing local key times starting at zero and ending before the duration. Preparation returns `none` for malformed clips. `Clip.sample` accepts a local tick within the clip. It preserves every key and holds the final pose until the end. Choose `.linear` for scalar interpolation or `.hold` for stepped changes. A loop jumps back to the first key without interpolating across the seam.
+
+`poseAt` applies layers in list order. An override moves the current value toward the key value. An additive layer adds an offset. Both scale the change by the layer weight times its scheduled fade gain. Each mask selects channels independently. Choose a consistent unit per channel.
+
+For repeated playback, call `prepareLayers` once and reuse `playback.poseAt` with the current base pose and global tick. Each layer stores an array of keys. Binary search locates its active segment even when ticks arrive out of order. The playback evaluates the segment and fade once per active layer for each pose. Bind the returned `Pose` before reading several channels. Call it as a function or pass `p.read` where a channel function is required. `prepareLayers_poseAt` proves equality with `poseAt` for every channel. Rebuild the playback when the layer list or its settings change.
+
+The slot and optional cut use global ticks with exclusive ends. A one-shot also ends when the clip runs out. A loop repeats inside its slot. The fade spans the scheduled slot and keeps its timing when a cut interrupts playback. `Layer.before_cut` proves that setting a future cut preserves earlier poses. `poseAt_masked` proves that a stack leaves any channel excluded by every mask unchanged.
+
+### Emit footsteps across playback updates
+
+Use local markers for sounds or effects tied to a clip. The walk below repeats every four ticks starting at global tick 10. An update from tick 11 to tick 17 crosses a loop boundary. A cut at tick 16 cancels the second right step.
+
+```lean
+import Gamelib.Presentation.Markers
+open Gamelib Gamelib.Animation
+
+def walk : Animation Nat (Unit → Rat) := ⟨[⟨0,fun _ => 0⟩,⟨2,fun _ => 1⟩]⟩
+
+def steps : Option (Timeline Nat String) := do
+  let clip ← walk.prepare 4
+  let markers ← (clip.markers [⟨2,"right"⟩,⟨0,"left"⟩,⟨2,"dust"⟩]).toOption
+  let layer : Layer Unit := {
+    clip, slot := ⟨10,30,by decide⟩, looping := true, mode := .override, cut := some 16 }
+  return layer.events markers 10 11 ++ layer.events markers 11 17
+
+#guard steps == some [⟨10,"left"⟩,⟨12,"right"⟩,⟨12,"dust"⟩,⟨14,"left"⟩]
+```
+
+`Clip.markers` accepts local ticks from zero up to the exclusive clip duration. Markers can fall between pose keys. On failure the error contains every invalid entry in input order. Prepare the markers once and reuse them with the layer. The example converts the error to `none` for brevity.
+
+`Layer.events markers start stop` includes the start tick and excludes the stop tick. Equal or reversed endpoints yield an empty list. Pass the same endpoint twice while paused. To resume, use the previous stop as the next start. `events_append` proves that adjacent updates give the same list as a single update. The function calculates the first relevant repetition by division and sorts emitted events by global tick. Ties preserve declaration order, including duplicates.
+
+The slot, loop setting, clip duration and cut determine which ticks play. `events_at` relates every returned tick to `localTick`. Masks, fades and zero pose weight leave markers active.
+
+### Change playback speed
+
+At 1.5× speed, playback tick 2 reaches source tick 3. The pose skips tick 2, but the step at tick 2 still plays before the dust effect at tick 3.
+
+```lean
+import Gamelib.Presentation.Markers
+import Gamelib.Time.PlaybackRate
+open Gamelib Gamelib.Animation
+
+def rate : PlaybackRate := .mk 3 2
+#guard (List.range 5).map rate.sourceAt == [0,1,3,4,6]
+
+def cues : Option (Timeline Nat String) := do
+  let walk : Animation Nat (Unit → Rat) := ⟨[⟨0,fun _ => 0⟩]⟩
+  let clip ← walk.prepare 4
+  let markers ← (clip.markers [⟨3,"dust"⟩,⟨2,"step"⟩]).toOption
+  let layer : Layer Unit := { clip, slot := ⟨0,4,by decide⟩, mode := .override }
+  return rate.events (layer.events markers) 2 3
+
+#guard cues == some [⟨2,"step"⟩,⟨2,"dust"⟩]
+```
+
+Pass `rate.sourceAt t` to `Playback.poseAt` and keep slots, cuts and fades in source ticks. Use absolute playback ticks from zero so fractional progress carries across updates. For runtime input, `PlaybackRate.ofTicks?` rejects a zero numerator or denominator. Pause by holding the playback clock still.
+
+`rate.events` takes a half-open playback interval and queries only the corresponding source interval. It also accepts `MarkerTrack.events tracks`. A marker fires on the first tick that reaches or passes it, even if the pose has already left the slot. Holding a pose for several ticks never repeats its markers. `due_le_iff` proves the timing rule. `events_append` and `events_ordered` preserve the source reader’s guarantees about splitting updates and event order.
+
+### Switch speeds during playback
+
+Start at half speed. At playback tick 1 the clip has advanced half a source tick. Switching to 1.5× carries that half tick forward, so the next update reaches source tick 2 and delivers both markers.
+
+```lean
+import Gamelib.Time.PlaybackRate
+open Gamelib
+
+def slow : PlaybackRate := .mk 1 2
+def clock := slow.clock.change 1 (.mk 3 2)
+def cues (a b : Nat) : Timeline Nat String :=
+  let xs : Timeline Nat String := [⟨0,"start"⟩,⟨1,"step"⟩,⟨2,"dust"⟩]
+  xs.filter fun e => a ≤ e.atTime && e.atTime < b
+
+#guard clock.position 1 == 1/2
+#guard clock.sourceAt 2 == 2
+#guard clock.events cues 0 2 == [⟨0,"start"⟩]
+#guard clock.events cues 2 3 == [⟨2,"step"⟩,⟨2,"dust"⟩]
+```
+
+`clock.change b rate` keeps the old schedule through tick `b` and replaces all later speed changes. Apply changes in time order to keep each segment. A second change at the same tick replaces the first. The clock stores the exact rational position at each switch. Looking up earlier ticks can traverse later changes, without scanning the intervening ticks.
+
+Use `clock.events (layer.events markers)` or `clock.events (MarkerTrack.events tracks)` with the same playback windows as before. For a window ending at or before `b + 1`, `PlaybackClock.events_before` proves that the switch leaves the event list unchanged. Supply `Layer.events_inside` or `MarkerTrack.events_inside` to establish that the reader respects its window.
+
+### Pause selected tracks on a shared timeline
+
+Use `PausePlan` to hold a character pose while the music and interface keep running. The two pauses below overlap. Together they stop five steps, from wall tick 1 through the step ending at tick 6.
+
+```lean
+import Gamelib.Time.PausePlan
+open Gamelib
+
+def pauses := PausePlan.prepare [⟨3,6,by decide⟩,⟨1,4,by decide⟩]
+def slow : PlaybackRate := .mk 1 2
+def character := pauses.apply (slow.clock.change 2 (.mk 3 2))
+
+#guard (List.range 9).map pauses.elapsed == [0,1,1,1,1,1,1,2,3]
+#guard character.position 6 == 1/2
+#guard character.due 1 == 7
+#guard character.position 8 == 5/2
+```
+
+A window `[a,b)` blocks each step from `t` to `t+1` for `a ≤ t < b`. Markers due at `a` still fire. The pose stays fixed through `b`, so the next marker can fire at `b+1` at the earliest. `PausePlan.events_hold` proves that the event window `[a+1,b+1)` is empty whenever the pauses cover every step.
+
+Prepare the windows once in any order. Overlaps and duplicates count once. Apply the plan to each affected clock after scheduling its speed changes in playback ticks. Read poses and events from the resulting clock in wall ticks. In the example the switch at playback tick 2 moves to wall tick 7. Unaffected tracks keep their original clocks.
+
+`elapsed_step` relates the interval calculation to advancing one tick at a time. `due_le_iff` identifies the first wall tick that reaches each playback tick. Both lookups scan windows up to the requested time and skip gaps by arithmetic.
+
+### Reuse a pause schedule across frames
+
+Build one index per plan when many tracks or frames share the same pauses. The index stores one entry per input window. Building it takes a single pass over the prepared plan. Each lookup uses binary search, including when windows overlap or share an endpoint.
+
+```lean
+import Gamelib.Time.PausePlan
+open Gamelib
+
+def plan := PausePlan.prepare [⟨2,5,by decide⟩,⟨4,7,by decide⟩]
+def idx := plan.index
+def track := idx.apply (PlaybackRate.mk 1 1).clock
+
+#guard idx.paused 6 && !idx.paused 7
+#guard idx.elapsed 7 == 2
+#guard track.due 2 == 2
+#guard track.due 3 == 8
+example (c : PlaybackClock) : idx.apply c = plan.apply c := idx.apply_eq c
+```
+
+Here the pose reaches source tick 2 just as the pause starts. Its marker fires at wall tick 2. The clock holds that pose through wall tick 7 and reaches source tick 3 at wall tick 8. Use `Index.apply_eq` to transfer a proof about the original clock to the indexed one.
+
+### Choose one footstep track during a crossfade
+
+Group the walk and run footsteps so that only the stronger layer supplies them. Keep independent effects such as dust on their own timeline.
+
+```lean
+import Gamelib.Presentation.Markers
+open Gamelib Gamelib.Animation
+
+def motion : Animation Nat (Unit → Rat) := ⟨[⟨0,fun _ => 0⟩]⟩
+
+def transition : Option (Timeline Nat String × Timeline Nat String) := do
+  let c ← motion.prepare 2
+  let steps ← (c.markers [⟨0,"step"⟩]).toOption
+  let strides ← (c.markers [⟨0,"stride"⟩]).toOption
+  let dust ← (c.markers [⟨1,"dust"⟩]).toOption
+  let walk : Layer Unit := {
+    clip := c, slot := ⟨0,8,by decide⟩, mode := .override, looping := true, fade := ⟨0,4⟩ }
+  let run : Layer Unit := {
+    clip := c, slot := ⟨4,12,by decide⟩, mode := .override, looping := true, fade := ⟨4,0⟩ }
+  let tracks : List (MarkerTrack Unit String) := [⟨walk,steps⟩,⟨run,strides⟩]
+  return (MarkerTrack.events tracks 4 10,run.events dust 4 10)
+
+#guard transition == some ([⟨4,"step"⟩,⟨6,"step"⟩,⟨8,"stride"⟩],
+                           [⟨5,"dust"⟩,⟨7,"dust"⟩,⟨9,"dust"⟩])
+```
+
+At tick 6 both layers have half weight. The walk wins because it appears first. By tick 8 only the run is active. Dust starts at tick 5 even while the walk supplies footsteps.
+
+`MarkerTrack.leader` returns the zero-based index of the first track with the highest positive strength. Strength is the layer weight times its fade gain during playback and zero outside playback. A cut removes the track at the cut tick. Masks and blend modes do not affect selection. If all strengths are zero, the result is `none`.
+
+`MarkerTrack.events` keeps every marker from the leader in declaration order. If the leader has no marker on a tick, the group emits nothing on that tick. Selection happens independently at each tick, so a change of leader can still produce steps on consecutive ticks. Use `leader_spec`, `events_at` and `events_append` to reason about ties, emitted markers and adjacent updates.
+
+For groups with multiple tracks, each query stores one selection per distinct candidate tick and sorts only the events it keeps. The scan stops at the first track with strength one. The cache lasts for one query. Split a long recording into adjacent updates to bound its memory use.
+
+### Rotate across zero or keep full turns
+
+Set `Layer.circular` for each absolute channel that should take the shortest path. A heading in degrees has period 360. A phase measured in turns has period 1. Leave the channel at `none` to preserve the number of turns in the keys.
+
+```lean
+import Gamelib.Presentation.Animation
+open Gamelib Gamelib.Animation
+
+def degrees : Circular := {period := 360}
+def heading : Animation Nat (Unit → Rat) :=
+  ⟨[⟨0,fun _ => 350⟩,⟨4,fun _ => 10⟩]⟩
+
+def headings : Option (List Rat) := do
+  let clip ← heading.prepare 5
+  let layer : Layer Unit := {
+    clip, slot := ⟨0,5,by decide⟩, mode := .override
+    circular := fun _ => some degrees }
+  return (List.range 5).map fun t =>
+    degrees.wrap (layer.apply t (fun _ => 350) ())
+
+#guard headings == some [350,355,0,5,10]
+#guard degrees.delta 10 350 == -20
+#guard degrees.delta 0 180 == -180
+```
+
+Linear sampling takes the shortest arc between successive keys. A weighted override also takes the shortest arc from the current pose to the sampled target. At exactly half a turn, `Circular.delta` chooses the negative direction. `Circular.shortest` compares the displacement with every whole-turn shift of the target.
+
+The output stays relative to the base pose, so the last sample in the example is 370 before wrapping. Use `Circular.wrap` for display or equality checks. A zero weight preserves the original value. At full weight, `Layer.circular_override` proves that the wrapped result equals the wrapped target.
+
+Additive layers always interpolate signed offsets directly. For two full spins, use offsets from 0 to 720 degrees. Wrap the result after applying the layers.
+
+### Rotate a model and its attachment points
+
+Sample a quaternion clip once per tick. Apply that rotation to the model axes and to each offset from the pivot. This example turns the forward axis from positive Z to negative Z around positive Y. The roof stays upright.
+
+```lean
+import Gamelib.Space.Rotation
+import Gamelib.Presentation.Animation
+open Gamelib
+
+def forward : Vector3 := ⟨0,0,1⟩
+def roof : Vector3 := ⟨0,1,0⟩
+def socket := (Vec3.mk 0 2 3).toVector
+
+def axes : Option (List (Vector3 × Vector3 × Vector3)) := do
+  let finish ← Rotation3.ofUnit ⟨0,0,-1,0⟩
+  let keys : Animation Nat Rotation3 := ⟨[⟨0,Rotation3.identity⟩,⟨4,finish⟩]⟩
+  let clip ← keys.prepare 5
+  let idx := clip.index
+  return (List.finRange idx.duration).map fun t =>
+    let r := idx.sample Rotation3.mix t
+    (r.rotate forward,r.rotate roof,r.rotate socket)
+
+#guard axes.bind (fun xs => xs[2]?) == some (⟨1,0,0⟩,roof,⟨3,2,0⟩)
+#guard axes.bind (fun xs => xs[4]?) == some (⟨0,0,-1⟩,roof,⟨0,2,-3⟩)
+```
+
+For single clips, `clip.index` builds the same search structure independently of the interpolation function. Construction takes linear time and space in the key count. Each lookup uses logarithmically many key comparisons. `Clip.index_sample` proves that indexed and sequential sampling agree for any interpolation function and every valid local tick.
+
+Use scalar-first Hamilton components `(w,x,y,z)`. `Rotation3.ofUnit` checks for squared length exactly one. Rounded export values can fail this check. `Rotation3.ofQuaternion` accepts any nonzero quaternion. Rotation divides out its squared length and returns rational coordinates. Structural equality compares stored components, so opposite signs compare unequal even though they rotate vectors identically.
+
+`Rotation3.mix` aligns signs and linearly interpolates the components. With equal-length keys the resulting rotation follows normalized linear interpolation. Unequal lengths give the larger key more influence. Angular speed can vary. At a half turn the first nonzero component of each key is made positive to resolve the tie. Reversing the sign of either key preserves every rotated vector. Use intermediate keys to specify a longer path.
+
+`a.compose b` applies `b` first. `compose_rotate`, `inverse_rotate` and `rotate_norm` prove the order, the inverse operation and preservation of squared length. A rotation acts on offsets about the origin. Use `Rigid3.point` to include translation.
+
+### Place a nested attachment in world space
+
+A rover carries a mast with a lamp at its tip. The lamp model has its origin one unit below its mounting point. The rover faces positive X, so the four-unit offset along local Z moves the lamp along world X.
+
+```lean
+import Gamelib.Presentation.Placement
+open Gamelib
+
+def parts : Assembly String String Unit :=
+  [⟨⟨"rover","",()⟩,[⟨"top","mast"⟩]⟩,
+   ⟨⟨"mast","",()⟩,[⟨"tip","lamp"⟩]⟩,
+   ⟨⟨"lamp","",()⟩,[]⟩]
+
+def joint : String → String → String → Option Joint3
+  | "rover","top","mast" => some {socket := {position := ⟨0,2,0⟩}}
+  | "mast","tip","lamp" => some {
+      socket := {position := ⟨0,0,4⟩}, pivot := {position := ⟨0,1,0⟩} }
+  | _,_,_ => none
+
+def rover : Rigid3 := {position := ⟨10,0,0⟩, rotation := {q := ⟨1,0,1,0⟩}}
+def lamp := parts.placeAt joint "rover" rover ["top","tip"]
+
+#guard lamp.toOption.any fun (asset,pose) =>
+  asset.id == "lamp" && pose.position == ⟨14,1,0⟩ &&
+    pose.point ⟨0,1,0⟩ == ⟨14,2,0⟩
+
+def plan := parts.preparePlacements "rover" [["top"],["top","tip"],["unknown"]]
+def positions (world : Rigid3) :=
+  (plan.run joint world).map fun r => r.toOption.map (·.2.position)
+
+#guard positions rover == [some ⟨10,2,0⟩,some ⟨14,1,0⟩,none]
+#guard positions {} == [some ⟨0,2,0⟩,some ⟨0,1,4⟩,none]
+```
+
+A joint specifies a socket in the parent model and a pivot in the child model. Both can have a position and a rotation. The pivot defaults to the child's origin and identity orientation. `Rigid3.attach` aligns the frames by composing the parent pose, the socket and the inverse pivot. `Assembly.placeAt_child` proves that every point expressed in the pivot frame lands at the corresponding socket point.
+
+`Assembly.placeAt` checks the entire assembly for structural issues before walking the requested path. It distinguishes a missing root, a missing slot and a missing joint. Only traversed edges need joint data. Two slots can reference the same asset and give it different world poses. `placeAt_sound` ties the result to `Assembly.resolve`. Use the returned asset ID and pose to continue along a longer path. `placeAt_append` proves this gives the same result as walking from the original root.
+
+For repeated queries, call `preparePlacements` once per assembly, root and list of paths. Slot keys need a `Hashable` instance. The plan checks the structure once and groups paths by shared prefixes. Each call to `plan.run` takes the current joint frames and root pose. In the example both successful queries share the transform for `"top"`. The third result carries a `missingSlot` error, which the example converts to `none` for display.
+
+`preparePlacements_run` proves that the list of results equals individual `placeAt` calls in request order, including duplicates and errors. An empty list of paths yields an empty list of results. To inspect structural errors independently of the requested paths, use `parts.issues`.
+
+Use `world.relativeTo parent` to move an object under a new parent while keeping its world pose. Use `pose.rotation.rotate` for directions and `pose.point` for positions. Rigid transforms preserve distance and exclude scaling. Existing translation-only placements convert with `Attachment3.rigid`.
 
 ## Catalog selection
 

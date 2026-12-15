@@ -4,7 +4,7 @@
 
 Run each example in its own file with `lake env lean Check.lean`.
 
-[Input feedback](#check-feedback-on-accepted-and-rejected-inputs) · [Clip and mix edits](#merge-clip-and-mix-edits) · [Concurrent sounds](#concurrent-sounds) · [Selection and scheduling](#selection-and-scheduling) · [Routing and reassignment](#routing-and-reassignment)
+[Input feedback](#check-feedback-on-accepted-and-rejected-inputs) · [Repeated effects](#count-distinct-pulses-across-layers) · [Clip and mix edits](#merge-clip-and-mix-edits) · [Concurrent sounds](#concurrent-sounds) · [Selection and scheduling](#selection-and-scheduling) · [Routing and reassignment](#routing-and-reassignment)
 
 ## Check feedback on accepted and rejected inputs
 
@@ -76,6 +76,64 @@ def repeated (before : Bool × Bool) (_ : Unit)
 `System.withFeedback` pairs game state with feedback memory. Its callback receives the previous memory, previous game state, input and optional game result. It returns the next memory and any feedback events. Rejections pass `none` and leave the game state unchanged. Each accepted step emits its game events (`.inl`) before the callback's events (`.inr`).
 
 `withFeedback_run` proves that every input sequence runs to completion. Replay `acceptedInputs` on the original game to obtain the same game state and ordered game events. `withFeedback_reachable` proves that the set of reachable game states stays the same. Search also tracks feedback memory, so an unbounded counter can prevent the search from finishing within the limit. A Boolean flag suffices here.
+
+## Count distinct pulses across layers
+
+A status light should blink twice. Three layers drive the same light. Treat it as on whenever any layer exceeds half gain.
+
+```lean
+import Gamelib.Time.Fade
+import Gamelib.Time.Runs
+open Gamelib
+
+def layers : List (Fade × Window) :=
+  [(⟨2,0⟩,⟨0,4,by decide⟩),({},⟨4,6,by decide⟩),({},⟨7,9,by decide⟩)]
+
+def lit := layers.filterMap fun (fade,slot) => fade.above slot (1/2)
+#guard Window.onsets lit == [2,7]
+#guard (Window.runs lit).map (fun w => (w.start,w.stop)) == [(2,6),(7,9)]
+#guard (Window.onsetOverloads lit 5 1).isEmpty
+#guard (Window.onsetOverloads lit 6 1).map (fun (w,ss) => (w.start,w.stop,ss)) ==
+  [(7,8,[2,7])]
+```
+
+The second layer takes over at tick 4 with no dark tick between layers. Tick 6 separates the two pulses. At tick 7 a five-tick window includes ticks 3 through 7. A six-tick window also includes the first start at tick 2, so the limit of one start fails for one tick.
+
+`Window.runs` sorts the input and merges overlapping or touching windows. `Window.onsets` counts a run starting at tick zero. `Window.mem_onsets` characterizes each start by the current and preceding ticks. Pass the full history when a pulse can begin before the period under review.
+
+`Window.onsetOverloads` reports half-open intervals and the start ticks responsible for each violation. A zero-width window contains no starts. `Window.onsetOverloads_iff` relates each report to the count in `Window.recentOnsets`. Group layers by the signal they control. The check uses the supplied on/off intervals and does not simulate blending or measure screen luminance.
+
+### Count pulses after alpha blending
+
+Use `LightLayer` when overlapping layers change the brightness at the same point. Supply relative luminance in linear light and opacity between zero and one. Draw from back to front over an opaque scene. A layer's fade multiplies its opacity.
+
+```lean
+import Gamelib.Interaction.LightLayer
+open Gamelib
+
+def glow : LightLayer :=
+  {slot := ⟨1,8,by decide⟩, shade := 1, opacity := 1/2, fade := ⟨2,0⟩}
+def halo : LightLayer :=
+  {slot := ⟨3,10,by decide⟩, shade := 1, opacity := 1/2}
+def mask : LightLayer := {slot := ⟨4,6,by decide⟩, shade := 0}
+def layers := [glow,halo,mask]
+def view : Window := ⟨0,11,by decide⟩
+
+#guard LightLayer.composite layers 0 2 == 1/4
+#guard LightLayer.composite layers 0 3 == 3/4
+#guard LightLayer.composite layers 0 4 == 0
+#guard LightLayer.composite [mask,glow,halo] 0 4 == 3/4
+
+def bright := LightLayer.above layers 0 (1/2) view
+#guard bright.map (fun w => (w.start,w.stop)) == [(3,4),(6,8)]
+#guard Window.onsets bright == [3,6]
+```
+
+Neither white layer alone exceeds half brightness on black. Together they reach three quarters. The opaque mask hides both at ticks 4 and 5. Moving it behind them leaves one continuous pulse.
+
+`LightLayer.above_iff` proves that the returned runs contain exactly the observed ticks strictly above the cap. The result clips runs at the observation boundaries. To distinguish a new pulse from one already in progress, include the previous tick before counting starts and discard starts before the period of interest.
+
+`LightLayer.bounds` encloses the samples in a window. The search splits windows whose bounds straddle the cap. In the worst case it can inspect every tick. This model assumes uniform layers at a single point and linear source-over blending. Supply the scene luminance in the range [0,1]. The model omits tone mapping, additive effects and spatial filtering.
 
 ## Merge clip and mix edits
 
@@ -383,6 +441,41 @@ Request `overloadWindows` when you also need the active tasks in booking order, 
 
 Use `select` at each scheduling decision. Equal ranks retain input order. Tasks that exceed the remaining budget leave room for later tasks. The caller decides whether a skipped effect can resume. Use `Timeline.debounce` before booking if repeated triggers should merge.
 
+### Duck music during playback
+
+Use one request list per target mix. Give each source a positive reduction in decibels and set attack and release in playback ticks. At each tick, subtract the largest current reduction from the target level in dB. Each request has its own ramp, so overlapping requests never add their depths.
+
+```lean
+import Gamelib.Time.Ducking
+open Gamelib
+
+def pool : VoicePool Nat := ⟨1,id⟩
+def clips : List (Booking Nat Nat) :=
+  [⟨0,1,⟨0,10,by decide⟩⟩,⟨0,2,⟨3,9,by decide⟩⟩]
+
+def requests := pool.ducks 0 clips fun v =>
+  if v.task == 1 then some {depth := 4, attack := 9, release := 2} else none
+
+#guard (List.range 6).map (Duck.attenuation requests) == [0,2,4,4,2,0]
+#guard Duck.firstGap requests ⟨2,6,by decide⟩ 3 == some 4
+
+def fixed := requests.filterMap Duck.Request.fixedAttack
+#guard (List.range 6).map (Duck.attenuation fixed) == [0,4/9,8/9,8/9,4/9,0]
+#guard Duck.firstGap fixed ⟨2,6,by decide⟩ 3 == some 2
+
+#guard Duck.firstExcess requests ⟨4,8,by decide⟩ 0 == some 4
+#guard Duck.firstExcess requests ⟨4,8,by decide⟩ 2 == none
+#guard Duck.firstExcess requests ⟨5,8,by decide⟩ 0 == none
+```
+
+The default ramp uses the known playback length. Clip 2 takes the only voice at tick 3. Clip 1 reaches 4 dB on its last audible tick, tick 2, because the attack shortens to fit playback. Release starts at full depth on tick 3 and ends at zero on tick 5. A zero release drops to zero at the cut. Rejected clips and clips whose rule returns `none` produce no request.
+
+Use `fixedAttack` to model interruptions that the mixer cannot predict. The attack still takes 9 ticks to reach 4 dB, so playback ends with only 8/9 dB of attenuation. Release starts from that value. A one-tick clip with a nonzero attack never lowers the mix and produces no request. `Request.fixedAttack_active` proves that during playback the reduction depends only on the original rule and elapsed time. `Request.fixedAttack_stable` guarantees that repeating the conversion preserves the result.
+
+`Duck.firstGap` merges the intervals that meet the threshold without visiting every tick. It returns the first tick below the threshold or `none` if the entire window passes. Nonpositive thresholds always pass. `Duck.firstGap_spec` proves both outcomes.
+
+To check recovery, pass the deadline and the end of the monitoring period as a window to `Duck.firstExcess`. At tick 4 the mix still carries 2 dB of attenuation. A cap of 2 dB passes, but a requirement to restore the original level fails until tick 5. The check includes new triggers anywhere in the window. A negative cap fails at the start even with no requests. `Duck.firstExcess_spec` proves that the result is the earliest violation or that the whole window passes.
+
 ### Simulate voice stealing on an audio bus
 
 A warning interrupts a long ambient sound on a bus with one voice. A second ambient request arrives while the warning plays. The bus falls silent when the warning ends because neither ambient request resumes.
@@ -590,6 +683,7 @@ def levels (limit tick : Nat) : List (String × Rat) :=
 #guard levels 2 5 == [("loop",1/4),("intro",3/4)]
 #guard levels 2 8 == [("loop",1)]
 #guard levels 1 4 == [("loop",0)]
+#guard ((Fade.mk 4 0).above second (1/2)).map (fun w => (w.start,w.stop)) == some (7,10)
 ```
 
 `Fade.crossfade` requires the second window to start during the first window or at its end and finish at or after the first end. Adjacent windows switch immediately. A gap or reversed endpoints yield `none`. During the overlap, `crossfade_gains` gives the exact linear fractions and `crossfade_sum` proves that the scheduled gains sum to one. This describes gain coefficients. Perceived loudness depends on the signals.
@@ -597,6 +691,8 @@ def levels (limit tick : Nat) : List (String × Rat) :=
 `VoicePool.gains` samples the surviving voices in snapshot order. A voice at zero gain still occupies a channel. With one voice the higher-priority loop interrupts the intro at tick 4 and starts at zero gain. Playback minimums measure time occupying a voice, including silent ticks.
 
 For an individual sound or visual effect, sample `Fade.gain` with independent `rise` and `fall` durations in ticks. Each duration defaults to zero and is capped at the window length. Overlapping ramps use the smaller value, so a short clip can stay below full gain. Outside the half-open window the gain is zero.
+
+`Fade.above` returns the window where scheduled gain strictly exceeds a cap, or `none` if no tick qualifies. The incoming clip reaches half gain at tick 6 and exceeds it at tick 7. The result stays within the scheduled window even for a negative cap. If playback ends early, restrict the result to the ticks actually played.
 
 #### Require playback above a gain threshold
 
