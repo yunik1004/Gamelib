@@ -4,7 +4,7 @@
 
 Run each example in its own file with `lake env lean Check.lean`.
 
-[Trading](#find-repeatable-gains) · [Attempt costs](#fund-repeated-attempts-with-several-resources) · [Crafting](#check-crafting-and-exchanges-across-several-resources) · [Inventory grants](#find-the-smallest-grants-that-unlock-crafting) · [Repeatable production](#sum-production-and-consumption-over-many-cycles) · [Reserves](#size-a-reserve-for-repeated-production) · [Shortages](#find-the-first-inventory-shortage)
+[Trading](#find-repeatable-gains) · [Attempt costs](#fund-repeated-attempts-with-several-resources) · [Crafting](#check-crafting-and-exchanges-across-several-resources) · [Stack limits](#check-stack-limits-after-crafting) · [Fixed slots](#move-items-between-fixed-slots) · [Automatic placement](#fit-a-recipe-into-restricted-slots) · [Inventory grants](#find-the-smallest-grants-that-unlock-crafting) · [Repeatable production](#sum-production-and-consumption-over-many-cycles) · [Reserves](#size-a-reserve-for-repeated-production) · [Shortages](#find-the-first-inventory-shortage)
 
 ## Reconcile item counts with events
 
@@ -374,6 +374,218 @@ Use a fixed natural number per recipe for time, stamina or fees. Zero is allowed
 - `.growth kind setup cycle` gives a funded sequence. `grows_sound` gives the quantities after any number of repetitions. `audit_unbounded` proves that the chosen kind can exceed any proposed cap.
 - `.bounded upper` gives per-kind bounds for all sequences. `audit_bounded` also covers kinds absent from every recipe.
 - `.stateLimit` means the search needed another inventory. `.invalidCertificate` means the independent check failed. Both leave the result undecided.
+
+## Check stack limits after crafting
+
+A bag has two slots. Each slot holds four fruits or one jar of jam. Cooking costs three fruits and produces one jar. With three fruits and a jar, cooking frees the fruit slot for the new jar. With four fruits and a jar, the remaining fruit needs a third slot.
+
+```lean
+import Gamelib.Simulation.StackBag
+open Gamelib
+
+inductive Item where
+  | fruit | jam | key
+  deriving DecidableEq
+
+open Item
+
+def bag : StackBag Item := ⟨2, fun
+  | fruit => 4
+  | jam => 1
+  | key => 0⟩
+
+def cook : Exchange Item := ⟨[(fruit,3)],[(jam,1)]⟩
+
+#guard bag.occupancy [(fruit,2),(jam,1),(fruit,2)] matches .ok 2
+#guard bag.settle [(fruit,3),(jam,1)] cook matches .ok [(jam,2)]
+#guard bag.settle [(fruit,4),(jam,1)] cook matches .error (.full 3 2)
+#guard bag.settle [(fruit,2)] cook matches .error .unfunded
+#guard bag.settle [] ⟨[],[(key,1)]⟩ matches .error (.excluded .key)
+
+def craft (items : List (Item × Nat)) :=
+  (bag.settle items cook).toOption.getD items
+
+#guard craft [(fruit,4),(jam,1)] == [(fruit,4),(jam,1)]
+```
+
+Use `occupancy` to check a saved bag. It merges duplicate rows and ignores zero counts. A zero stack limit excludes that kind. The check reports the first excluded kind before checking the total slot count. `.full required available` gives both counts.
+
+Use `settle` to check a recipe. It checks affordability before crediting outputs, then checks the resulting bag. This lets players spend down an overfull bag. On success you get one total per remaining kind in first appearance order across the input and outputs. Two jars take two slots even though they share one row. On failure, `craft` keeps the original rows.
+
+`StackBag.occupancy_iff` proves that the check succeeds exactly when you can allocate enough slots to every kind after merging. `StackBag.settle_counts` and `StackBag.settle_fits` prove that a successful recipe preserves the counts from `Exchange.settle` and fits the bag. This model allows free rearrangement. It does not track fixed slot positions.
+
+## Move items between fixed slots
+
+A quick slot holds one snack. Each pocket holds up to four items of one kind. Moving two snacks to the quick slot fails even with an empty pocket. A swap fails if either item would land in a forbidden slot.
+
+```lean
+import Gamelib.Simulation.SlotBag
+open Gamelib
+
+inductive Slot where
+  | quick | left | right
+  deriving DecidableEq
+
+inductive Item where
+  | snack | gem
+  deriving DecidableEq
+
+open Slot Item
+
+def bag : SlotBag Slot Item where
+  slots := [quick,left,right]
+  limit
+    | quick, snack => 1
+    | quick, gem => 0
+    | _, _ => 4
+
+def start : SlotBag.State Slot Item
+  | left => some (snack,3)
+  | _ => none
+
+#guard bag.valid start
+#guard bag.applyEdit start ⟨left,quick,.move 2⟩ matches .error (.invalid .quick)
+
+def actions : List (SlotBag.Action Slot) :=
+  [⟨left,quick,.move 1⟩, ⟨left,right,.swap⟩, ⟨quick,right,.move 1⟩]
+
+#guard ((bag.system start).runFrom start actions).any fun out =>
+  out.state quick == none && out.state left == none &&
+  out.state right == some (snack,3) && out.signals == actions
+
+def loaded : SlotBag.State Slot Item
+  | quick => some (snack,1)
+  | right => some (gem,2)
+  | _ => none
+
+#guard bag.applyEdit loaded ⟨quick,right,.swap⟩ matches .error (.invalid .quick)
+```
+
+Use `valid` when loading a save. It checks the listed slots and rejects occupied cells with zero units. A move transfers the exact positive quantity into an empty slot or a matching stack. A swap exchanges entire cells, including empty ones. Both operations require two distinct listed slots and check the resulting source before the destination. They leave every other slot alone. A rejected edit returns a fault without a replacement state.
+
+`bag.items` lists occupied cells in slot order and counts repeated slot IDs once. Use `Exchange.amount` on those rows to compare totals. `SlotBag.replay` proves that every successful replay from a valid state preserves validity and the total of each kind, and emits the accepted actions in order. Replay stops at the first rejection. Use `applyEdit` to inspect the fault.
+
+## Fit a recipe into restricted slots
+
+A satchel holds two berries or two jars. A cooler holds only berries. A recipe uses two of four berries to make a jar. Keeping the remaining berries in the satchel would leave no place for the jar.
+
+```lean
+import Gamelib.Simulation.SlotCraft
+open Gamelib
+
+inductive Pocket where
+  | satchel | cooler
+  deriving DecidableEq
+
+inductive Food where
+  | berry | jar
+  deriving DecidableEq
+
+open Pocket Food
+
+def bag : SlotBag Pocket Food where
+  slots := [satchel,cooler]
+  limit
+    | cooler, jar => 0
+    | _, _ => 2
+
+def start : SlotBag.State Pocket Food := fun _ => some (berry,2)
+def cook : Exchange Food := ⟨[(berry,2)],[(jar,1)]⟩
+
+#guard (bag.craft start cook).any fun t =>
+  t satchel == some (jar,1) && t cooler == some (berry,2)
+
+-- Spending one berry leaves three berries, which still need both pockets.
+def smallBatch : Exchange Food := ⟨[(berry,1)],[(jar,1)]⟩
+#guard (bag.craft start smallBatch).isNone
+#guard ((bag.craft start smallBatch).getD start) cooler == some (berry,2)
+```
+
+Use `SlotBag.craft` when a recipe can rearrange the whole inventory. It charges costs before adding outputs. It returns `none` if the player cannot pay or no legal layout fits. Use `getD start` to keep the original layout on failure. Check `bag.valid start` separately if the opening layout must also satisfy the limits. Only listed slots participate. The returned state clears unlisted slots.
+
+The search visits slots in declaration order, counting each ID once. It tries surviving kinds in their first opening positions, then new kinds in output order, then an empty slot. Each occupied slot takes as many remaining units of its kind as it can hold. The search backtracks if later slots cannot hold the rest. Even a recipe with no costs or outputs can move items. Use [explicit moves](#move-items-between-fixed-slots) when positions must stay under player control.
+
+After the first choice fails, the search checks whether several kinds compete for too little space. For example, if five kinds can use only ten slots of four units each, they cannot share those slots when they need 45 units in total. The search checks all remaining kinds together and the group of kinds each remaining slot excludes. For each group, it counts only the largest applicable limit per slot. Passing this check alone does not guarantee a layout.
+
+`SlotBag.craft_sound` proves that the returned layout meets the limits and matches `Exchange.settle` for every kind. `SlotBag.craft_iff` proves that a successful layout exists exactly when the search succeeds. Search time can grow exponentially with slot count. The search branches over kinds and empty slots, so large stack limits do not require trying each quantity.
+
+### Protect equipment and reserved space
+
+Use `craftWithin` to choose the slots a recipe can spend from and refill. The player has three berries, but the quick slot reserves one. The pocket can pay for a two-berry recipe. The three-berry recipe fails even if it would return a berry to the quick slot.
+
+```lean
+import Gamelib.Simulation.SlotCraft
+open Gamelib
+
+inductive Slot where
+  | quick | pocket | reserved
+  deriving DecidableEq
+
+open Slot
+
+def bag : SlotBag Slot String := ⟨[quick,pocket,reserved], fun _ _ => 2⟩
+def start : SlotBag.State Slot String
+  | quick => some ("berry",1)
+  | pocket => some ("berry",2)
+  | reserved => none
+
+def usable (i : Slot) := i == pocket
+def jam : Exchange String := ⟨[("berry",2)],[("jar",1)]⟩
+
+#guard (bag.craftWithin usable start jam).any fun t =>
+  t quick == start quick && t pocket == some ("jar",1) && t reserved == none
+
+#guard (bag.craftWithin usable start
+  ⟨[("berry",3)],[("berry",1),("jar",1)]⟩).isNone
+
+-- One berry would remain in the pocket. The empty reserved slot stays empty.
+#guard (bag.craftWithin usable start ⟨[("berry",1)],[("jar",1)]⟩).isNone
+```
+
+A slot participates only if it appears in `bag.slots` and the predicate returns `true`. The operation preserves every other cell, including unlisted cells. It rejects a locked slot that violates its limit. Use `(bag.restrict usable).items start` to show the player which ingredients are available.
+
+`SlotBag.craftWithin_iff` proves that the search succeeds exactly when a valid layout preserves protected cells and settles the exchange using only participating slots. `SlotBag.craftWithin_settle` proves that the same exchange accounts for the change in the entire listed inventory.
+
+### Explain a failed recipe
+
+Use `SlotBag.preview` to show the missing ingredients or tell the player that the result needs a different layout. On success, use the returned state to display the proposed arrangement. Keep the original state until the player confirms.
+
+```lean
+import Gamelib.Simulation.SlotCraft
+open Gamelib
+
+def bag : SlotBag Nat String := ⟨[0,1], fun _ _ => 4⟩
+def usable (i : Nat) := i == 1
+def stock : SlotBag.State Nat String := fun _ => some ("berry",2)
+
+def pie : Exchange String :=
+  ⟨[("berry",2),("flour",1),("berry",2)],[("pie",1)]⟩
+
+-- Slot zero is locked. Only two of the four berries are available.
+#guard bag.preview usable stock pie matches
+  .error (.missing [("berry",2),("flour",1)])
+
+-- The remaining berry and the jar need separate slots.
+#guard bag.preview usable stock ⟨[("berry",1)],[("jar",1)]⟩ matches
+  .error .noLayout
+
+#guard bag.preview usable (fun _ => some ("berry",5)) pie matches
+  .error (.invalidLocked 0)
+
+#guard (bag.preview usable stock ⟨[("berry",2)],[("jar",1)]⟩).toOption.any
+  fun t => t 1 == some ("jar",1) && t 0 == stock 0
+```
+
+The first applicable result wins.
+
+| Result | Meaning |
+|---|---|
+| `.invalidLocked slot` | The first invalid locked slot in declaration order contains zero units or exceeds its limit. |
+| `.missing rows` | The selected slots cannot pay the costs. Each row gives one kind and its missing quantity, in first cost order. |
+| `.noLayout` | The player can pay, but no valid arrangement preserves protected cells. |
+| `.ok state` | The preview returns the same layout as `craftWithin`. |
+
+For a recipe menu that only checks ingredients, use `Exchange.shortfalls` with a stock function. It combines repeated costs before subtracting available units. Outputs cannot cover a shortage in the same recipe. An empty list says nothing about slot capacity.
 
 ## Sum production and consumption over many cycles
 

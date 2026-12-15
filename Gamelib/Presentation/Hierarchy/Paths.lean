@@ -79,27 +79,6 @@ private theorem mem_variants (full base opts ps : List (List S)) :
       · exact .inr ⟨chosen,h,rfl⟩
       · exact .inl ⟨_,(ih _).mpr ⟨ys,h,rfl⟩,extend ys⟩
 
-private theorem filter_distinct {A : Type} [BEq A] [LawfulBEq A]
-    (keep : A → Bool) (xs : List A) :
-    xs.eraseDups.filter keep = (xs.filter keep).eraseDups := by
-  suffices ∀ seen : List A, (List.eraseDupsBy.loop (· == ·) xs seen).filter keep =
-      List.eraseDupsBy.loop (· == ·) (xs.filter keep) (seen.filter keep) from this []
-  induction xs with
-  | nil => simp [List.eraseDupsBy.loop]
-  | cons x xs ih =>
-    intro seen
-    rw [List.eraseDupsBy.loop]
-    cases hx : keep x with
-    | false =>
-      rw [List.filter_cons_of_neg (by simp [hx])]
-      split <;> simp [ih,hx]
-    | true =>
-      have same : (seen.filter keep).any (x == ·) = seen.any (x == ·) := by
-        apply Bool.eq_iff_iff.mpr
-        simp [hx]
-      rw [List.filter_cons_of_pos hx,List.eraseDupsBy.loop,same]
-      split <;> simp [ih,hx]
-
 private theorem prunedVariants_eq (full base opts : List (List S)) (keep : List (List S) → Bool)
     (down : ∀ {xs ys}, List.Sublist xs ys → keep ys → keep xs) :
     prunedVariants full base keep opts = (variants full base opts).filter keep := by
@@ -124,7 +103,7 @@ private theorem prunedVariants_eq (full base opts : List (List S)) (keep : List 
       cases h : keep (add xs) with
       | false => simp
       | true => simp [down sub h]
-    rw [prunedVariants,ih,variants_cons,filter_distinct,List.filter_append]
+    rw [prunedVariants,ih,variants_cons,filter_eraseDups,List.filter_append]
     exact congrArg (fun ys => (ys ++ (variants full base rest).filter keep).eraseDups) eq
 
 /-- Enumerate distinct layouts, trying each optional endpoint before its

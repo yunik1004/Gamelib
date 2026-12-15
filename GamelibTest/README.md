@@ -93,6 +93,7 @@ Tests are grouped by the first Gamelib module they import. Integration tests imp
 | Test module | Coverage |
 |---|---|
 | [Contracts](Contracts.lean) | Retries, repeated costs, participant order, batch failures and the first contract violation |
+| [Leaderboard](Leaderboard.lean) | Tied cutoffs, missing players, natural tick counts, equal fractions and 20,000 scores for 10,000 players. Compare minima and maxima for 6,561 submission logs in forward and reverse order. Check indexed views, pages and neighboring rows in 23,328 cases and look up all 10,000 players. Compare 65,610 batch updates with full rebuilds. |
 | [Logic](Logic.lean) | Natural-number range intersections, closest values by key, conflicting pairs, duplicate row names, decision priority and specification validity |
 | [Relations](Relations.lean) | Link counts, checked mounts, shared parts, slot restrictions, visual rules and ordered comparisons across paths |
 | [Search](Search.lean) | State-dependent choices on all 512 directed graphs with three vertices at four depth limits, alternative routes, shared actions, blocked prerequisites, 1,296 comparisons of contract searches, summaries before failed inputs, chunk boundaries and 200,000 ordered events |
@@ -138,6 +139,7 @@ Tests are grouped by the first Gamelib module they import. Integration tests imp
 | [Merge](Merge.lean) | 19,683 triples each for visual and audio field merges, custom resolver inputs and limits, 5,832 combinations of two mount slots and a content value across three assemblies, concurrent additions, deletion against edits, ordering, conflicts, invalid inputs, cycles, dangling links and failed requirements |
 | [Placement](Placement.lean) | Shared parts on different sockets, batch results with repeated paths and changing poses, missing joints, invalid assemblies and 64 combinations of parent, socket and pivot transforms |
 | [Presentation](Presentation.lean) | 16,384 combinations of base, target and current assemblies for patch replay, 4,096 assembly pairs for structural patches and payload counts, shared content edits across direct and nested paths, 729 replacement batches in original, reversed and doubled order with reapplication, replay and undo on success, rejected edits, missing targets, cycles, 512 variant and requirement combinations, 4,096 comparisons of required details and priced preferences, 512 quota cases, 512 comparisons of relative and full mount paths, and cue order at equal timestamps |
+| [TimeTrial](TimeTrial.lean) | Missed gates, repeated checkpoints, ties, independent lap and total records, earliest finishes and all nine resume points in 6,561 eight-crossing logs |
 | [Tracks](Tracks.lean) | Track transitions and weighted peaks on 31,104 five-command cases |
 | [Wrapping](Wrapping.lean) | All 32,768 line acceptance patterns on five tokens, 6,144 width comparisons and shared box limits |
 
@@ -154,7 +156,11 @@ Tests are grouped by the first Gamelib module they import. Integration tests imp
 | [Milestone](Milestone.lean) | First rewards, saved keys, re-entry, simultaneous changes, rejection and original events across 3,125 five-action traces |
 | [Policy](Policy.lean) | Horizon and discount changes, missing targets, difficulty bands and 10,000 settlements with two cash flows each |
 | [Reaction](Reaction.lean) | Cascades, write conflicts, rollback, repeated completion and event limits |
+| [ReceiptBook](ReceiptBook.lean) | Rejection and retry, changed scores, player-scoped keys, all six batch cuts in 7,776 request logs and 20,000 requests across 1,000 keys. Check both serial orders for 47,952 batch pairs, including preexisting receipts, repeated imports and multiple conflicts. |
 | [Session](Session.lean) | 5,184 packet pairs, rejection diagnostics, checkpoint recovery and divergent histories |
+| [SlotBag](SlotBag.lean) | Quick slot restrictions, rejected replays, repeated IDs and all candidate outcomes for 462 edits |
+| [SlotCraft](SlotCraft.lean) | Repacking, backtracking, 32 kinds competing for 31 slots, shared limits, empty bags and large counts. Exhaustive checks cover 35,721 three-slot cases, 900 previews with slot restrictions and 3,125 ingredient shortfall cases. |
+| [StackBag](StackBag.lean) | Slot allocation across 5,120 bags, repeated costs, excluded items, overfull bags and a trillion-unit stack calculation |
 | [Standing](Standing.lean) | Directed relationships, independent axes, one report per changed key and 24,576 combinations of scene, history and initial level |
 | [StandingIndex](StandingIndex.lean) | Invalid relationship saves, silent changes, every save point in 1,296 four-scene traces and a 20,000-scene replay |
 | [StockAttempt](StockAttempt.lean) | Two-resource attempts, refunds and minimum grants across 125 schedules, 16 inventories and 16 grants, outcome-specific payouts, shortfalls, merged paths, replay errors, all 12 ticket pairs across eight inventories, 10,000 paid draws and 10,000 exchanges before a new resource appears |
@@ -205,6 +211,7 @@ Tests are grouped by the first Gamelib module they import. Integration tests imp
 | [Segments](Segments.lean) | Playback through scene transitions, invalid start indices and 800 combinations of local windows, offsets and exit rules |
 | [TimedModifier](TimedModifier.lean) | Temporary effects, replacement, stack limits, rate totals, uptime, distant expiries, 972 tick simulations, 1,024 mixed admission logs and plan comparisons, 2,048 stack limits with peak request indices, 20,001 ordered bookings and queries across 5,000 staggered effects |
 | [Transition](Transition.lean) | First failed cuts, delay tolerance and longest passing windows across every eight-tick pattern. Beat alignment against 256 cycle pairs over seven search ranges and 4,032 preparation plans against exhaustive enumeration. Minimum waits and five waiting limits across 1,024 variable-duration cases. Storage and waiting constraints in 4,096 exhaustive comparisons. Shared memory across three phases against direct simulation in 3,840 cases and minimum budgets in 768 cases. Earliest peak ticks across all allowed durations, ties and duplicate keys |
+| [TrialClock](TrialClock.lean) | Overlapping pauses, rewinds, resumed runs, a trillion-tick pause and tick counting across 16,384 logs and pause schedules. Check restoration at 2,304 save points, 9,216 single-field edits and changed splits with an unchanged total. |
 | [VoicePlan](VoicePlan.lean) | Priority selection across scenes, impossible minimums, zero frequency and 400 combinations of requirements and frequencies in both scene orders |
 | [Voices](Voices.lean) | Simultaneous starts, repeated clips, playback durations, first loss, peak demand, 4,096 reverse-ordered bookings, 6,912 tick-by-tick checks, 6,912 weighted priority comparisons and 13,824 minimum playback scenarios |
 | [WeightedAdmission](WeightedAdmission.lean) | Weighted channel pools, signed scores, duplicate windows, adjacent bursts and 5,184 comparisons against exhaustive subsets |

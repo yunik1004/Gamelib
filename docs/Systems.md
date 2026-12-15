@@ -38,6 +38,269 @@ For systems that share actions, `left.sync right` accepts an action only when bo
 - `counterexample_sound` proves that replay reproduces the outcome and the predicate fails.
 - `safe_replay` proves that a clean search covers every successful replay within the bound over the given actions. Rejected actions lie outside that guarantee.
 
+### Save a time trial after the final lap
+
+A two-lap course requires the bridge and the tunnel in that order. The driver crosses the finish line before reaching the tunnel. The HUD still points to the tunnel, and the clock keeps running.
+
+```lean
+import Gamelib.Time.TimeTrial
+open Gamelib TimeTrial
+
+inductive Gate where
+  | bridge | tunnel
+  deriving DecidableEq
+
+def course : TimeTrial Gate := { gates := [.bridge,.tunnel], laps := 2 }
+def old : Records := { lap := some 5, total := some 10 }
+
+def missed : List (Crossing Gate) :=
+  [⟨2,.gate .bridge⟩,⟨1,.finish⟩]
+def rest : List (Crossing Gate) :=
+  [⟨2,.gate .tunnel⟩,⟨2,.finish⟩,
+   ⟨1,.gate .bridge⟩,⟨2,.gate .tunnel⟩,⟨1,.finish⟩]
+
+#guard (course.run missed).next == some (.gate .tunnel)
+#guard (course.finish old missed).isNone
+#guard (course.run missed).resume rest == course.run (missed ++ rest)
+
+def result := course.finish old (missed ++ rest)
+#guard result.any fun r =>
+  r.laps == [7,4] && r.total == 11 && r.delta == some 1 &&
+    r.updated == ⟨some 4,some 10⟩
+#guard course.finish old (missed ++ rest ++ [⟨10,.finish⟩]) == result
+```
+
+Each crossing carries the active ticks since the preceding crossing or the start. Exclude paused time before submitting the event. Zero ticks allow simultaneous crossings in input order. Each event advances at most one mark, even when a route repeats a gate. Use a positive lap count. A course with no gates requires only a finish crossing per lap.
+
+Use `State.resume` to continue from a saved state. `TimeTrial.run_append` proves that resuming after any prefix gives the same state as replaying the entire log. `TimeTrial.done_iff` requires the complete route as an ordered subsequence. `TimeTrial.frozen` proves that later crossings cannot change a completed run.
+
+Save `Result.updated` for the course only when `finish` returns a result. The lap times add up to the elapsed ticks at the first valid finish of the last lap. The second lap improves the best lap by one tick, but the total is one tick slower than the old record. `delta` compares totals against the previous record. Negative values mean faster, zero means a tie, and `none` means there was no prior total. The caller chooses which saved records belong to this course.
+
+### Read time trials from wall timestamps
+
+Start the trial at tick 10. Two overlapping pauses cover ticks 12 through 17. The checkpoint at 12 does not count. The same checkpoint at 18 counts, and the finish at 21 gives five active ticks.
+
+```lean
+import Gamelib.Time.TrialClock
+open Gamelib TimeTrial
+
+def course : TimeTrial String := { gates := ["bridge"] }
+def index := (PausePlan.prepare [⟨15,18,by decide⟩,⟨12,16,by decide⟩]).index
+
+def first : Timeline Nat (Mark String) := [⟨12,.gate "bridge"⟩,⟨16,.finish⟩]
+def rest : Timeline Nat (Mark String) := [⟨18,.gate "bridge"⟩,⟨21,.finish⟩]
+
+def checkpoint := (course.beginAt 10).read index first
+#guard checkpoint.toOption.any fun c =>
+  c.state.elapsed == 2 && c.state.next == some (.gate "bridge")
+
+def finalClock := checkpoint.bind fun c => c.read index rest
+#guard finalClock.toOption.any fun c =>
+  c.wall == 21 && (c.result {}).map Result.total == some 5
+
+#guard (course.beginAt 10).read index (first ++ [⟨14,.finish⟩]) matches
+  .error ⟨16,14⟩
+```
+
+Use absolute timestamps for both the pause schedule and the log. Each pause includes its start and excludes its end. A paused mark contributes no route progress. The clock still counts the active ticks leading up to it. Simultaneous marks retain input order. Before the final finish, a timestamp earlier than the last reading returns `Rewind` with the previous and received timestamps. The clock ignores all input after the finish.
+
+Keep the `TrialClock` in memory between batches and reuse the same schedule. `TrialClock.read_append` proves that splitting a log preserves both success and failure. `TrialClock.done_iff` checks route completion against the unpaused marks. `TrialClock.result_total` proves that the saved total equals the difference between the active clock readings at the start and finish.
+
+### Verify a saved time trial against its log
+
+A saved run claims two three-tick laps. The total agrees with the race clock, but the crossings show laps of two and four ticks. Compare each split before updating personal records.
+
+```lean
+import Gamelib.Time.TrialClock
+open Gamelib TimeTrial
+
+def course : TimeTrial String := { gates := ["bridge"], laps := 2 }
+def start := course.beginAt 10
+def index := (PausePlan.prepare [⟨13,15,by decide⟩]).index
+def first : Timeline Nat (Mark String) := [⟨11,.gate "bridge"⟩,⟨12,.finish⟩]
+def rest : Timeline Nat (Mark String) := [⟨16,.gate "bridge"⟩,⟨18,.finish⟩]
+
+def saved : TrialClock.Snapshot := ⟨12,2,0,[2]⟩
+#guard (start.read index first).toOption.map TrialClock.snapshot == some saved
+#guard (start.restore index first saved).toOption.any fun clock =>
+  (clock.read index rest).toOption.any fun finalClock =>
+    (finalClock.result {}).map Result.total == some 6
+
+#guard start.restore index first {saved with remaining := 0} matches
+  .error (.remaining 2 0)
+#guard start.restore index (first ++ rest) ⟨18,0,0,[3,3]⟩ matches
+  .error (.lap ⟨0,some 2,some 3⟩)
+```
+
+Store the wall timestamp, the number of remaining marks including finish lines, the ticks in the current lap and the completed lap times in chronological order. `TrialClock.snapshot_injective` proves that these fields distinguish all states reachable from the same starting clock under the same pause plan.
+
+Give `restore` the trusted starting clock, pause index and log up to the save point. It checks the replay for a timestamp reversal, then compares the fields in the order above. The first differing lap has a zero-based index, an expected time and a saved time. A missing side means that list ended. On success, `restore` returns the replayed clock. `TrialClock.restore_resume` proves that continuing from it matches uninterrupted replay.
+
+The snapshot omits course identity and pause history. Keep those with the trusted replay inputs. This check cannot authenticate the log or distinguish different histories that lead to the same state.
+
+### Rank personal bests and display ties
+
+Ada and Zoe share first place. The display has room for one player, so it shows Ada first by ID. Zoe still sees her own first-place rank. Sam ranks third because two players scored higher.
+
+```lean
+import Gamelib.Logic.Leaderboard
+open Gamelib.Leaderboard
+
+def scores : List (String × Int) :=
+  [("Zoe",8), ("Sam",5), ("Ada",10), ("Zoe",10), ("Sam",4)]
+
+#guard rows scores == [⟨"Ada",10,1⟩, ⟨"Zoe",10,1⟩, ⟨"Sam",5,3⟩]
+#guard view scores 1 "Zoe" == ⟨[⟨"Ada",10,1⟩],some ⟨"Zoe",10,1⟩⟩
+#guard (view scores 0 "Sam").me == some ⟨"Sam",5,3⟩
+#guard (view scores 5 "Pat").me == none
+```
+
+Pass accepted results for one competition. `best` keeps the largest signed integer score per ID. `ordered` sorts by descending score and then ascending ID. `rows` assigns each player one plus the number of players with strictly higher scores. `view` limits the display by row count, even through a tie, and looks up the requested ID on the full board. `rows_perm` proves that changing submission order preserves the entire board.
+
+### Rank lower times first
+
+Pass completed runs to `Leaderboard.lower.rows` in their original units. Lee improves from 13 ticks to 11. Jo never finishes, so the board has no entry for Jo.
+
+```lean
+import Gamelib.Time.TimeTrial
+import Gamelib.Logic.Leaderboard
+open Gamelib TimeTrial
+
+def sprint : TimeTrial Unit := { gates := [] }
+def runs : List (String × List (Crossing Unit)) :=
+  [("Lee",[⟨13,.finish⟩]), ("Jo",[]), ("Kim",[⟨12,.finish⟩]), ("Lee",[⟨11,.finish⟩])]
+
+def results := runs.filterMap fun (id,log) =>
+  (sprint.finish {} log).map fun r => (id,r.total)
+
+#guard Leaderboard.lower.rows results == [⟨"Lee",11,1⟩, ⟨"Kim",12,2⟩]
+#guard (Leaderboard.lower.view results 1 "Kim").me == some ⟨"Kim",12,2⟩
+#guard (Leaderboard.lower.view results 1 "Jo").me == none
+```
+
+Use `lower` for times, move counts or penalties and `higher` for points or distances. Both directions keep the submitted value type, including `Nat`, `Int` and `Rat`. The value type needs a linear order with decidable comparisons and equality. Player IDs also need a hash function. Ties use ascending ID order in both directions.
+
+### Reuse a leaderboard across player queries
+
+Build an index from accepted scores. Reuse it for personal lookups, pages and the rows around a player. [Merge new scores](#merge-a-batch-of-new-scores) when more results arrive.
+
+```lean
+import Gamelib.Logic.Leaderboard
+open Gamelib.Leaderboard
+
+def scores : List (String × Nat) :=
+  [("Ada",10), ("Zoe",10), ("Sam",5), ("Kim",3), ("Ada",8)]
+def board := higher.index scores
+
+#guard board.position "Zoe" == some 1
+#guard board.lookup "Zoe" == some ⟨"Zoe",10,1⟩
+#guard board.page 1 2 == [⟨"Zoe",10,1⟩, ⟨"Sam",5,3⟩]
+#guard board.around "Zoe" 1 == some [⟨"Ada",10,1⟩, ⟨"Zoe",10,1⟩, ⟨"Sam",5,3⟩]
+#guard board.around "Pat" 1 == none
+#guard board.view 1 "Sam" == higher.view scores 1 "Sam"
+```
+
+Zoe shares rank one with Ada and occupies the second row. Use the zero-based `position` to scroll to Zoe. Subtracting one from her rank would select Ada.
+
+`page offset count` returns up to `count` rows with their original ranks. `around player radius` includes the player and up to `radius` neighbors on each side. At an edge it returns a shorter window. A missing player gives `none`. `Index.around_player` proves that the requested player appears at offset `min position radius` in this window.
+
+The index stores the sorted rows in an array and maps player IDs to offsets. `Direction.view_eq` proves that indexed and direct views agree for every limit and player in either scoring direction.
+
+### Merge a batch of new scores
+
+Use `Index.update` when new results arrive for the same competition. Keep the returned index for the next batch. The index remembers whether higher or lower values win.
+
+```lean
+import Gamelib.Logic.Leaderboard
+open Gamelib.Leaderboard
+
+def opening : List (String × Nat) := [("Ada",10),("Zoe",10),("Sam",5)]
+def board := higher.index opening
+def batch : List (String × Nat) := [("Sam",10),("Sam",8),("Zoe",12),("Pat",10)]
+def nextBoard := board.update batch
+
+#guard nextBoard.page 0 4 ==
+  [⟨"Zoe",12,1⟩,⟨"Ada",10,2⟩,⟨"Pat",10,2⟩,⟨"Sam",10,2⟩]
+#guard nextBoard.view 2 "Sam" == higher.view (opening ++ batch) 2 "Sam"
+#guard (nextBoard.update batch).board == nextBoard.board
+```
+
+The update sorts the personal bests in the incoming batch. If nobody joins or improves, it returns the existing index. Otherwise it merges the changes with the retained rows and recomputes ranks and offsets in display order. It does not read older submissions. `Direction.update_eq` proves that the entire index equals a rebuild from the concatenated submissions.
+
+The index keeps one value per player. If a score is revoked or the scoring direction changes, rebuild from the accepted history so earlier attempts can count again.
+
+### Count a submitted run only once
+
+Give each run a stable key. Here the key combines the player ID and a run number, so two players can both submit run one. The check accepts a claimed score only when it matches a replayed score. The example supplies both numbers directly to illustrate the decision.
+
+```lean
+import Gamelib.Simulation.ReceiptBook
+import Gamelib.Logic.Leaderboard
+open Gamelib
+
+abbrev Key := String × Nat
+abbrev Score := String × Nat
+def receipts : ReceiptBook Key Score := {}
+
+def check (key : Key) (scores : Nat × Nat) : Option Score :=
+  if scores.1 == scores.2 then some (key.1,scores.2) else none
+
+def initial := receipts.run check
+  [(("Lee",1),(90,40)), (("Kim",1),(60,60)), (("Lee",1),(40,40))]
+def later := initial.state.run check
+  [(("Lee",1),(99,99)), (("Lee",2),(80,80))]
+
+#guard initial.signals == [.rejected ("Lee",1), .accepted ("Kim",1) ("Kim",60),
+  .accepted ("Lee",1) ("Lee",40)]
+#guard later.signals == [.replayed ("Lee",1) ("Lee",40), .accepted ("Lee",2) ("Lee",80)]
+
+def newScores (events : List (ReceiptBook.Event Key Score)) :=
+  (events.filterMap ReceiptBook.Event.fresh).map Prod.snd
+
+def board := Leaderboard.higher.index (newScores initial.signals)
+#guard (board.update (newScores later.signals)).page 0 2 ==
+  [⟨"Lee",80,1⟩, ⟨"Kim",60,2⟩]
+```
+
+Rejection leaves the key available. After acceptance, the book returns the original value for that key without checking another payload. Lee's retry claiming 99 therefore returns 40. Only the new run adds 80 to the board. Use `Event.fresh` to select the new results from a batch, and retain the returned state for the next batch.
+
+`ReceiptBook.lookup_run` identifies the first valid result per key. `fresh_nodup` rules out duplicate accepted keys. `run_append` proves that splitting the request stream preserves the final state and reply order. With the same check, `retry_state` and `retry` prove that repeating the batch preserves the book and produces no fresh results.
+
+The model processes requests sequentially. Supply trusted replay results and scope keys to the player and competition before lookup. The model does not coordinate concurrent writers or persist the book and leaderboard together.
+
+### Merge receipts from two devices
+
+Two devices record the same score for Lee's first run. Import the second device's new run once. If the devices disagree about an earlier score, inspect the conflicting values before applying any changes.
+
+```lean
+import Gamelib.Simulation.ReceiptBook
+import Gamelib.Logic.Leaderboard
+open Gamelib
+
+abbrev Key := String × Nat
+def initial : ReceiptBook Key (String × Nat) := {}
+def accepted (k : Key) (points : Nat) := some (k.1,points)
+
+def localBook := (initial.run accepted [(("Lee",1),40)]).state
+def remoteBook := (initial.run accepted [(("Lee",1),40),(("Lee",2),80)]).state
+def board := Leaderboard.higher.index [("Lee",(40 : Nat))]
+
+#guard match localBook.merge remoteBook with
+  | .error _ => false
+  | .ok merged =>
+    let updated := board.update (merged.signals.map Prod.snd)
+    updated.lookup "Lee" == some ⟨"Lee",80,1⟩ &&
+      (merged.state.merge remoteBook).toOption.any (fun retry => retry.signals.isEmpty)
+
+def disputed := (initial.run accepted [(("Lee",1),50),(("Lee",2),80)]).state
+#guard localBook.merge disputed matches
+  .error [⟨("Lee",1),("Lee",40),("Lee",50)⟩]
+```
+
+Use `merge` on already validated books. On success, keep `merged.state` and apply only `merged.signals` to the local board. Each signal pairs a previously absent key with its accepted value. On failure, the error lists every disputed key with its local and incoming values. No partial update accompanies the error. Hash table traversal determines the order of both lists.
+
+For two batches from the same starting book with the same check, `ReceiptBook.merge_runs_iff` proves that merging succeeds exactly when both serial orders yield the same stored values. The order can still affect which request receives the first acceptance. `merge_retry` proves that importing the same book again emits no new rows. It cannot undo effects that both devices already applied independently.
+
 ### Check a save format for lost progress
 
 Supply a `SaveCodec` with an encoder and decoder for the data the game actually stores. Use `findLoss` to check whether a permitted save restores exactly. Use `findCollision` to see which two distinct states encode to the same data.

@@ -199,6 +199,51 @@ theorem amount_absent {entries : List (K × Nat)} {k : K}
     List.filter_eq_nil_iff.mpr (by simpa using h)
   simp [amount,empty]
 
+/-- Missing units in first cost order. Combine repeated costs before comparing
+them with stock. Outputs cannot fund the same exchange. -/
+def shortfalls (e : Exchange K) (s : Stock K) : List (K × Nat) :=
+  let keys := (e.costs.map Prod.fst).eraseDups
+  (keys.filter fun k => s k < amount e.costs k).map fun k => (k, amount e.costs k - s k)
+
+theorem mem_shortfalls (e : Exchange K) (s : Stock K) (k : K) (n : Nat) :
+    (k,n) ∈ e.shortfalls s ↔ 0 < n ∧ s k + n = amount e.costs k := by
+  simp only [shortfalls,List.mem_map,List.mem_filter,List.mem_eraseDups,
+    decide_eq_true_eq,Prod.mk.injEq]
+  constructor
+  · rintro ⟨_,⟨_,lt⟩,rfl,rfl⟩
+    omega
+  · intro h
+    refine ⟨k,⟨?_,by omega⟩,rfl,by omega⟩
+    apply Classical.byContradiction
+    intro absent
+    simp only [not_exists,not_and] at absent
+    have := amount_absent absent
+    omega
+
+theorem shortfalls_nodup (e : Exchange K) (s : Stock K) :
+    ((e.shortfalls s).map Prod.fst).Nodup := by
+  simp only [shortfalls,List.map_map,Function.comp_def,List.map_id_fun']
+  exact List.Nodup.sublist List.filter_sublist (eraseDups_nodup _)
+
+theorem shortfalls_nil_iff (e : Exchange K) (s : Stock K) :
+    e.shortfalls s = [] ↔ ∃ out, e.settle s = some out := by
+  have eq : e.shortfalls s = [] ↔ ∀ k, amount e.costs k ≤ s k := by
+    constructor
+    · intro empty k
+      by_cases le : amount e.costs k ≤ s k
+      · exact le
+      have mem := (e.mem_shortfalls s k (amount e.costs k - s k)).mpr (by omega)
+      simp [empty] at mem
+    · intro enough
+      apply List.eq_nil_iff_forall_not_mem.mpr
+      rintro ⟨k,n⟩ mem
+      have := (e.mem_shortfalls s k n).mp mem
+      specialize enough k
+      omega
+  rw [eq,← e.affordable_iff s]
+  unfold settle
+  split <;> simp_all <;> assumption
+
 theorem unchanged {s out : Stock K} {steps : List (Exchange K)} {k : K}
     (h : run s steps = some out) (outside : k ∉ kinds steps) : out k = s k := by
   induction steps generalizing s with

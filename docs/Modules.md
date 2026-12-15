@@ -166,6 +166,11 @@ For tap charts, `import Gamelib.Interaction.TapPlan` loads all four modules unde
 | Size a sustainable reserve or quantify recurring losses | [`Orbit.Totals.reserve`](Economy.md#size-a-reserve-for-repeated-production) |
 | Find the first tick with insufficient stock | [`Orbit.Totals.firstShortage`](Economy.md#find-the-first-inventory-shortage) |
 | Find the maximum cash balance or a repeatable gain | [`System.auditCash`](Economy.md#bound-cash-over-any-number-of-trades) |
+| Explain why a recipe failed and list missing quantities | [`SlotBag.preview`, `Exchange.shortfalls`](Economy.md#explain-a-failed-recipe) |
+| Keep equipment and reserved slots out of crafting | [`SlotBag.craftWithin`, `SlotBag.restrict`](Economy.md#protect-equipment-and-reserved-space) |
+| Place crafting results in slots with different restrictions | [`SlotBag.craft`, `SlotBag.craft_iff`](Economy.md#fit-a-recipe-into-restricted-slots) |
+| Split, merge or swap stacks in fixed slots | [`SlotBag.applyEdit`, `SlotBag.replay`](Economy.md#move-items-between-fixed-slots) |
+| Check whether a recipe fits after merging item stacks | [`StackBag.occupancy`, `StackBag.settle`](Economy.md#check-stack-limits-after-crafting) |
 | Find grants that fit an inventory budget | [`Exchange.supplies`](Economy.md#find-the-smallest-grants-that-unlock-crafting) |
 | Compare crafting actions with inventory grants | [`Exchange.supplyFrontier`](Economy.md#trade-off-grants-against-crafting-steps) |
 | Minimize crafting time or recipe count under a deadline | [`Exchange.leastCost`, `Exchange.planWithin`](Economy.md#compare-crafting-time-with-recipe-count) |
@@ -181,6 +186,15 @@ For tap charts, `import Gamelib.Interaction.TapPlan` loads all four modules unde
 | Combine relationship changes and suppress duplicate rewards | [`Standing.settle`, `Standing.system`, `Standing.signal_keys`](Systems.md#settle-relationship-changes-at-scene-boundaries) |
 | Distinguish first rewards, lost access and re-entry | [`Milestone.system`, `Milestone.activeKeys`, `Milestone.replay_rewards`](Systems.md#grant-a-reward-once-and-track-re-entry) |
 | Retry blocked rewards and prevent duplicate claims | [`Claims.system`, `Claims.request`, `System.run_receipts`](Systems.md#retry-a-reward-when-inventory-is-full) |
+| Verify a saved route and lap splits before resuming | [`TrialClock.snapshot`, `TrialClock.restore`](Systems.md#verify-a-saved-time-trial-against-its-log) |
+| Exclude pauses from timestamped trial results | [`TimeTrial.beginAt`, `TrialClock.read`, `TrialClock.result_total`](Systems.md#read-time-trials-from-wall-timestamps) |
+| Reconcile accepted runs and report conflicting scores | [`ReceiptBook.merge`, `ReceiptBook.merge_runs_iff`](Systems.md#merge-receipts-from-two-devices) |
+| Return the first accepted result on submission retries | [`ReceiptBook.run`, `ReceiptBook.Event.fresh`](Systems.md#count-a-submitted-run-only-once) |
+| Merge new scores without replaying earlier submissions | [`Index.update`, `Direction.update_eq`](Systems.md#merge-a-batch-of-new-scores) |
+| Page through standings and center the display on a player | [`Leaderboard.higher.index`, `Index.page`, `Index.around`](Systems.md#reuse-a-leaderboard-across-player-queries) |
+| Rank lower times or penalties in their original units | [`Leaderboard.lower.rows`, `Leaderboard.lower.view`](Systems.md#rank-lower-times-first) |
+| Rank personal bests and show a player outside the top rows | [`Leaderboard.rows`, `Leaderboard.view`](Systems.md#rank-personal-bests-and-display-ties) |
+| Check lap order, resume a time trial and update personal records | [`TimeTrial.run`, `TimeTrial.finish`, `Result.updated`](Systems.md#save-a-time-trial-after-the-final-lap) |
 | Save relationship history and replay long campaigns | [`Standing.Index.system`, `Index.load?`, `Index.resume_eq`](Systems.md#save-and-resume-relationship-history) |
 | Locate missing, duplicate or changed save rows | [`TableAudit.diagnose`, `Standing.Index.rebuild`](Systems.md#compare-saved-rows-with-a-trusted-checkpoint) |
 | Identify changed saves and pairs of states with identical data | [`SaveCodec.findLoss`, `SaveCodec.findCollisionIndexed`](Systems.md#check-a-save-format-for-lost-progress) |
@@ -544,6 +558,7 @@ For tap charts, `import Gamelib.Interaction.TapPlan` loads all four modules unde
 | [Basic](../Gamelib/Logic/Basic.lean) | Property rules, source and target counts, and checks on every linked node |
 | [Contract](../Gamelib/Logic/Contract.lean) | Checks on states before and after a transition, event checks and first-failure reports |
 | [Decision](../Gamelib/Logic/Decision.lean) | Ordered decision tables with checks for gaps, overlaps and unused rows |
+| [Leaderboard](../Gamelib/Logic/Leaderboard.lean) | Per-player minima or maxima, competition ranks, batch updates, personal lookup and pages around tied players |
 | [Ranking](../Gamelib/Logic/Ranking.lean) | Comparators with ordered tie breakers |
 | [Specification](../Gamelib/Logic/Specification.lean) | Composable specifications, reachability goals, invariants and sampled or exhaustive histories |
 | [Unlock](../Gamelib/Logic/Unlock.lean) | Permanent prerequisites, blocked producers and unreachable facts |
@@ -629,11 +644,15 @@ For tap charts, `import Gamelib.Interaction.TapPlan` loads all four modules unde
 | [Dialogue](../Gamelib/Simulation/Dialogue.lean) | Typed speakers, message keys, guarded replies, effects and endings |
 | [Dynamics](../Gamelib/Simulation/Dynamics.lean) | State transitions, replay, system composition, projections, event summaries, trace audits, final transition inspection and reachability |
 | [Equilibrium](../Gamelib/Simulation/Equilibrium.lean) | Best-response vertices for finite two-player games and payoff checks at equilibrium |
-| [Exchange](../Gamelib/Simulation/Exchange.lean) | Sequential exchanges, minimum opening stock and participant submission checks |
+| [Exchange](../Gamelib/Simulation/Exchange.lean) | Sequential exchanges, missing ingredients, minimum opening stock and participant submission checks |
 | [Milestone](../Gamelib/Simulation/Milestone.lean) | First rewards, re-entry and loss of access at action boundaries |
 | [Policy](../Gamelib/Simulation/Policy.lean) | Finite-horizon optimization, clear rates and balance histories |
 | [Reaction](../Gamelib/Simulation/Reaction.lean) | Ordered event delivery, exclusive writes and bounded cascades |
+| [ReceiptBook](../Gamelib/Simulation/ReceiptBook.lean) | First accepted results by key, ordered replies, retry handling and merge conflicts |
 | [Session](../Gamelib/Simulation/Session.lean) | Packet order invariance, rejected turns, replay and checkpoint recovery |
+| [SlotBag](../Gamelib/Simulation/SlotBag.lean) | Named slots, per-slot limits, moves, swaps and item conservation across replay |
+| [SlotCraft](../Gamelib/Simulation/SlotCraft.lean) | Exact search for legal layouts after crafting, with protected cells and failure diagnostics |
+| [StackBag](../Gamelib/Simulation/StackBag.lean) | Slot allocation, per-kind stack limits and capacity after crafting |
 | [Standing](../Gamelib/Simulation/Standing.lean) | Relationship axes, per-scene limits, cause history and change reports |
 | [StandingIndex](../Gamelib/Simulation/StandingIndex.lean) | Indexed relationship updates, save validation and replay equivalence |
 | [StockAttempt](../Gamelib/Simulation/StockAttempt.lean) | Success probabilities, minimum opening stock and grants with fixed refunds, final balances and ticket replay with outcome-specific payouts |
@@ -703,8 +722,10 @@ For tap charts, `import Gamelib.Interaction.TapPlan` loads all four modules unde
 | [TimedModifier](../Gamelib/Time/TimedModifier.lean) | Overlapping effects, admission logs, replacement, stack limits and first stat violations |
 | [TrackBookings](../Gamelib/Time/TrackBookings.lean) | Clip recurring playback to a window and count simultaneous occurrences per bus |
 | [TrackPeak](../Gamelib/Time/TrackPeak.lean) | Peak channel demand and first overload for tracks with shared or independent periods |
+| [TimeTrial](../Gamelib/Time/TimeTrial.lean) | Ordered gates, lap splits, frozen finish times and personal records |
 | [Tracks](../Gamelib/Time/Tracks.lean) | Shared periods, independent first ticks, track conflicts and timed events in a window |
 | [Transition](../Gamelib/Time/Transition.lean) | Scene cuts across rolling budgets, cue windows, recurring beats and bounded delays |
+| [TrialClock](../Gamelib/Time/TrialClock.lean) | Wall timestamps, overlapping pauses, rewind detection, finish times and snapshot checks against replay |
 | [VoicePlan](../Gamelib/Time/VoicePlan.lean) | Mandatory playback and weighted priority selection across scenes |
 | [Voices](../Gamelib/Time/Voices.lean) | Priority admission, interruption, playback durations and snapshots on a shared bus |
 | [WeightedAdmission](../Gamelib/Time/WeightedAdmission.lean) | Maximum total booking score under a fixed channel limit |

@@ -68,6 +68,7 @@ import Gamelib.Logic.Bands
 import Gamelib.Logic.Basic
 import Gamelib.Logic.Contract
 import Gamelib.Logic.Decision
+import Gamelib.Logic.Leaderboard
 import Gamelib.Logic.Ranking
 import Gamelib.Logic.Specification
 import Gamelib.Logic.Unlock
@@ -139,12 +140,16 @@ import Gamelib.Simulation.Exchange
 import Gamelib.Simulation.Milestone
 import Gamelib.Simulation.Policy
 import Gamelib.Simulation.Reaction
+import Gamelib.Simulation.ReceiptBook
 import Gamelib.Simulation.Standing
 import Gamelib.Simulation.StandingIndex
 import Gamelib.Simulation.Session
 import Gamelib.Simulation.AttemptMenu
 import Gamelib.Simulation.AttemptEfficiency
 import Gamelib.Simulation.AttemptPlan
+import Gamelib.Simulation.SlotBag
+import Gamelib.Simulation.SlotCraft
+import Gamelib.Simulation.StackBag
 import Gamelib.Simulation.StockAttempt
 import Gamelib.Simulation.Strategy
 import Gamelib.Simulation.Workflow
@@ -171,6 +176,7 @@ import Gamelib.Time.Admission
 import Gamelib.Time.Capacity
 import Gamelib.Time.RateTarget
 import Gamelib.Time.TimedModifier
+import Gamelib.Time.TimeTrial
 import Gamelib.Time.BoundedRate
 import Gamelib.Time.Channels
 import Gamelib.Time.WeightedAdmission
@@ -196,6 +202,7 @@ import Gamelib.Time.Tracks
 import Gamelib.Time.TrackBookings
 import Gamelib.Time.TrackPeak
 import Gamelib.Time.Transition
+import Gamelib.Time.TrialClock
 import Gamelib.Time.Schedule
 import Gamelib.Time.Agenda
 import Gamelib.Time.AgendaPlan
