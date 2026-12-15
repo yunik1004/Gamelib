@@ -232,7 +232,9 @@ def options := gear.frontier .maximize
 
 The 5-point option now halves fatigue, so it earns a place on the frontier. Give `frontier` a reflexive, transitive comparison that returns true when the first state is at least as good as the second. Under those assumptions, `frontier_optimal` rules out any strictly better permitted path.
 
-The search keeps the attainable primary extremes for each distinct state, including the tracked stats. It compares states only after the final stage. A later negative multiplier could reverse an earlier ranking. Distinct states can grow exponentially, and the final comparison can take quadratic time in the number of retained candidates.
+The search keeps the attainable primary extremes for each distinct state, including the tracked stats. It compares states only after the final stage. A later negative multiplier could reverse an earlier ranking. The number of distinct states can grow exponentially.
+
+For two stats, `tradeoffs` uses [`Pareto.frontierRat`](Economy.md#minimize-two-costs) to filter the final candidates. For n candidates, this step takes O(n log n) expected time assuming constant-time arithmetic and average constant-time hash table operations. With a custom comparison, `Policy.frontier` can still make a quadratic number of comparisons.
 
 ### Measure success over repeated attempts
 

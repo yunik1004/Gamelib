@@ -12,7 +12,7 @@ lake build GamelibTest.Navigation
 
 | Coverage | Test module |
 |---|---|
-| Multi-stat choices, tied and dominated outcomes, three criteria, exact spending, 1,792 exhaustive comparisons and a 500-stage budget | [ModifierFrontier](ModifierFrontier.lean) |
+| Multi-stat choices, tied and dominated outcomes, three criteria, exact spending, 1,792 exhaustive comparisons, 4,096 incomparable pairs and a 500-stage budget | [ModifierFrontier](ModifierFrontier.lean) |
 | Conditional bonuses, unreachable targets, before and after checks, 625 comparisons with exhaustive budgeted paths and a 500-stage capped stat | [ConditionalModifier](ConditionalModifier.lean) |
 | Modifier order, signed rounding, caps, invalid tables, 512 independent and 3,584 budgeted comparisons with exhaustive enumeration, gated bonuses, final conditions and 1,000 binary choices | [Modifier](Modifier.lean) |
 | Shared periods and track conflicts across 2,401 plans, 3,456 playback windows, 1,568 channel allocations with overlapping clips, peak and first demand thresholds on 980 shared-period and 2,304 mixed-period schedules, 4,096 cycle intersections, 6,125 recurring window pairs, 384 partial overlap schedules, duplicate keys, ties and late playback | [Cadence](Cadence.lean) |
@@ -154,7 +154,7 @@ lake build GamelibTest.Navigation
 | Merged weights, ticket order, independent draws, unequal branch weights, variance, conditional scores, zero-mass filters and repeated draws | [Probability](Probability.lean) |
 | Crossing, tangency, reachable positions and indexed queries against a full scan | [Sweep](Sweep.lean) |
 | Shortest escapes, worst return paths, escape keys and traps across 512 graphs and eight goal sets, plus worst returns under eight rules per graph, event order across both legs, modal controllers and incomplete searches | [Recovery](Recovery.lean) |
-| Two-cost selection, last occurrence on ties, large integers, 6,561 direct comparisons and 8,192 incomparable choices | [Frontier](Frontier.lean) |
+| Two-cost selection, last occurrence on ties, large integers, signed fractions, 6,561 comparisons per cost type and 8,192 incomparable choices | [Frontier](Frontier.lean) |
 | Stable ties, empty lists, large budgets, 26,244 comparisons with linear selection and 8,192 indexed choices | [BudgetIndex](BudgetIndex.lean) |
 | Weighted routes, zero-cost cycles, cutoff bounds, invalid certificates, 12,288 minimum-cost comparisons, 20,480 deadline checks and 4,096 route frontiers with fixed and state-dependent choices, 6,561 shared-state comparisons, 1,024 incomparable arrivals, stale queue entries and 1,024 expansion limit checks with an unbounded clock | [CostRoute](CostRoute.lean) |
 | Behavior priority, rejected distance certificates, 10,001 states, shortest routes and peak values at three limits on 512 graphs | [Planning](Planning.lean) |

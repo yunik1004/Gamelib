@@ -67,4 +67,7 @@ private def long := (Policy.budget 4 (fun c : Choice Nat => c.id)).tradeoffs
 #guard long.length == 5
 #guard long.all fun (cost,r) => cost == r.value*3 && r.trace.length == 500
 
+private def wide := (List.range 4096).map fun (i : Nat) => Choice.mk i [.add (i : Rat)]
+#guard (Policy.unrestricted.tradeoffs .maximize .minimize 0 0 (·.changes) [wide]).length == 4096
+
 end GamelibTest.ModifierFrontier

@@ -1,5 +1,6 @@
 import Gamelib.Core.Modifier
 import Gamelib.Core.Pareto
+import Gamelib.Core.Frontier
 
 namespace Gamelib.Modifier
 
@@ -135,6 +136,29 @@ private def compareStat (a b : S × Rat) := other.prefers a.2 b.2
 def tradeoffs :=
   ((p.track initial changes).frontier goal (compareStat other) base stages).map
     (fun x => (x.1.2,x.2))
+
+private def cost : Objective → Rat → Rat
+  | .maximize, x => -x
+  | .minimize, x => x
+
+private def indexedTradeoffs :=
+  (Pareto.frontierRat (fun x => cost goal x.2.value) (fun x => cost other x.1.2)
+    ((p.track initial changes).endpoints base stages)).map (fun x => (x.1.2,x.2))
+
+@[csimp] private theorem tradeoffs_fast : @tradeoffs = @indexedTradeoffs := by
+  funext S Id p goal dec hash other base initial changes stages
+  unfold tradeoffs frontier indexedTradeoffs
+  rw [Pareto.frontierRat_eq]
+  have eq (o : Objective) (x y : Rat) :
+      o.prefers x y = decide (cost o x ≤ cost o y) := by
+    cases o with
+    | minimize => rfl
+    | maximize => simp [cost,Objective.prefers,Rat.neg_le_neg_iff]
+  congr 1
+  apply Pareto.frontier_congr
+  intro a _ b _
+  unfold dominates compareStat
+  rw [eq,eq]
 
 theorem tradeoffs_sound {y : Rat} {r : Result Id}
     (m : (y,r) ∈ p.tradeoffs goal other base initial changes stages) :

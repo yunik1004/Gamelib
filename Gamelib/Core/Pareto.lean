@@ -23,6 +23,23 @@ theorem subset (xs : List A) : frontier better xs ⊆ xs := by
       · simp
       · exact List.mem_cons_of_mem _ (ih (List.mem_filter.mp h).1)
 
+theorem frontier_congr {p q : A → A → Bool} (xs : List A)
+    (eq : ∀ a ∈ xs, ∀ b ∈ xs, p a b = q a b) : frontier p xs = frontier q xs := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih =>
+    have tail := subset q xs
+    have any : (frontier q xs).any (p · x) = (frontier q xs).any (q · x) := by
+      apply Bool.eq_iff_iff.mpr
+      simp only [List.any_eq_true]
+      exact exists_congr fun y => and_congr_right fun m => by
+        rw [eq y (List.mem_cons_of_mem _ (tail m)) x (by simp)]
+    have keep := List.filter_congr (l := frontier q xs) (p := fun y => !p x y)
+      (q := fun y => !q x y) fun y m => by
+        rw [eq x (by simp) y (List.mem_cons_of_mem _ (tail m))]
+    simp only [frontier,ih (fun a ha b hb =>
+      eq a (List.mem_cons_of_mem _ ha) b (List.mem_cons_of_mem _ hb)),any,keep]
+
 theorem pairwise (xs : List A) :
     (frontier better xs).Pairwise (fun x y => ¬better x y ∧ ¬better y x) := by
   induction xs with

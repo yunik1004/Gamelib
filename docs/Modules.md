@@ -86,7 +86,7 @@ For tap charts, `import Gamelib.Interaction.TapPlan` loads all four modules unde
 | Minimize action costs that depend on state and emitted events | [`System.cheapest`, `System.checkCost`](Planning.md#find-the-cheapest-action-sequence) |
 | Price actions available at each state | [`System.cheapestBy`, `System.cheapestWithinBy`](Planning.md#price-actions-available-at-each-state) |
 | Minimize one cost while limiting another | [`System.cheapestWithin`, `System.capped`](Planning.md#minimize-energy-under-a-deadline) |
-| Minimize two natural-number costs | [`Pareto.frontier₂`](Economy.md#minimize-two-costs) |
+| Minimize two natural or rational costs | [`Pareto.frontier₂`, `Pareto.frontierRat`](Economy.md#minimize-two-costs) |
 | Compare paths with state-dependent choices across budgets | [`System.tradeoffsBy`, `FrontierBySpec.bestWithin`](Planning.md#reuse-local-choices-across-budgets) |
 | Query many budgets | [`BudgetIndex.build`, `Tradeoff.index`](Planning.md#query-many-budgets) |
 | Reuse time and energy alternatives across budgets | [`System.tradeoffs`, `Tradeoff.bestWithin`](Planning.md#compare-time-and-energy-across-deadlines) |

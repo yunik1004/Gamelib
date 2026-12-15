@@ -1,3 +1,4 @@
+import Std.Data.HashMap
 import Gamelib.Core.BudgetIndex
 import Gamelib.Core.Pareto
 
@@ -219,5 +220,69 @@ theorem frontier₂_eq (xs : List A) :
   have eq := Option.some_get (List.isSome_max?_of_mem (List.mem_map_of_mem (f := usage) m))
   rw [← eq]
   exact le
+
+private def positions (xs : List Rat) (i : Nat) : Std.HashMap Rat Nat :=
+  (xs.zipIdx i).foldr (fun e m => m.insert e.1 e.2) ∅
+
+private theorem positions_mem (xs : List Rat) (i : Nat) (x : Rat) (m : x ∈ xs) :
+    (x, ((positions xs i)[x]?).getD 0) ∈ xs.zipIdx i := by
+  induction xs generalizing i with
+  | nil => simp at m
+  | cons a xs ih =>
+    have step : positions (a :: xs) i = (positions xs (i+1)).insert a i := by
+      simp [positions,List.zipIdx_cons]
+    rw [step,Std.HashMap.getElem?_insert,List.zipIdx_cons]
+    by_cases h : a = x
+    · simp [h]
+    · simp [h,ih (i+1) ((List.mem_cons.mp m).resolve_left (Ne.symm h))]
+
+private def indexCosts (read : A → Rat) (xs : List A) :=
+  positions ((xs.map read).mergeSort fun a b => a ≤ b) 0
+
+private def ranks (read : A → Rat) (idx : Std.HashMap Rat Nat) (x : A) :=
+  (idx[read x]?).getD 0
+
+private theorem ranks_le (read : A → Rat) (xs : List A) {x y : A}
+    (mx : x ∈ xs) (my : y ∈ xs) :
+    ranks read (indexCosts read xs) x ≤ ranks read (indexCosts read xs) y ↔ read x ≤ read y := by
+  let sorted := (xs.map read).mergeSort fun a b => a ≤ b
+  have order : sorted.Pairwise (fun a b => decide (a ≤ b) = true) :=
+    List.pairwise_mergeSort (by simp; intros; grind) (by simp; intros; grind) _
+  let pos := ranks read (indexCosts read xs)
+  have atRank (a : A) (m : a ∈ xs) :
+      ∃ h : pos a < sorted.length, read a = sorted[pos a]'h := by
+    have h := List.mem_zipIdx (positions_mem sorted 0 (read a)
+      (by simpa [sorted] using List.mem_map_of_mem (f := read) m))
+    simp only [Nat.zero_add,Nat.sub_zero] at h
+    exact ⟨h.2.1,h.2.2⟩
+  have mono (a b : A) (ma : a ∈ xs) (mb : b ∈ xs)
+      (le : pos a ≤ pos b) : read a ≤ read b := by
+    obtain ⟨ha,ea⟩ := atRank a ma
+    obtain ⟨hb,eb⟩ := atRank b mb
+    rw [ea,eb]
+    rcases Nat.eq_or_lt_of_le le with e | lt
+    · simp [e]
+    · exact of_decide_eq_true (List.pairwise_iff_getElem.mp order _ _ ha hb lt)
+  refine ⟨mono x y mx my,fun le => ?_⟩
+  apply Classical.byContradiction
+  intro h
+  have eq := Rat.le_antisymm le (mono y x my mx (Nat.le_of_not_ge h))
+  simp [ranks,eq] at h
+
+/-- Minimize two exact rational costs. Equal pairs keep the last witness. -/
+def frontierRat (first second : A → Rat) (xs : List A) :=
+  let left := indexCosts first xs
+  let right := indexCosts second xs
+  frontier₂ (ranks first left) (ranks second right) xs
+
+theorem frontierRat_eq (first second : A → Rat) (xs : List A) :
+    frontierRat first second xs =
+      frontier (fun a b => first a ≤ first b && second a ≤ second b) xs := by
+  simp only [frontierRat]
+  rw [frontier₂_eq]
+  apply frontier_congr
+  intro a ma b mb
+  apply Bool.eq_iff_iff.mpr
+  simp only [noMore,Bool.and_eq_true,decide_eq_true_eq,ranks_le _ xs ma mb]
 
 end Gamelib.Pareto
