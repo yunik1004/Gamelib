@@ -101,6 +101,17 @@ def judge (ps : List (Prompt K)) (events : Timeline Nat (KeyChange K)) (now : Na
   let results := assign now xs ps
   ⟨results,Press.remaining xs (results.filterMap Prod.snd),(owned now xs ps).1⟩
 
+theorem judge_length (ps : List (Prompt K)) (events : Timeline Nat (KeyChange K))
+    (now : Nat) (held : List K) :
+    (judge ps events now held).results.length = ps.length := by
+  suffices ∀ xs : List (Press K), (assign now xs ps).length = ps.length from this _
+  induction ps with
+  | nil => intro xs; rfl
+  | cons p ps ih =>
+    intro xs
+    rw [assign]
+    split <;> simp [ih]
+
 end Prompt
 end Gamelib
 
@@ -116,3 +127,91 @@ def quiet {K : Type} [DecidableEq K] (key : K) (span : Interval Nat)
   !down && !(during span (fun e => e.down) relevant)
 
 end Gamelib.KeyChange
+
+namespace Gamelib
+
+/-- Press prompts share exclusive ownership. Rests observe the original key state. -/
+inductive InputCue (K : Type) where
+  | press (prompt : Prompt K)
+  | rest (key : K) (span : Interval Nat)
+
+namespace InputCue
+variable {K : Type} [DecidableEq K]
+
+/-- Fail on the first observed violation. Award a rest only at its final tick. -/
+def judgeRest (key : K) (span : Interval Nat) (events : Timeline Nat (KeyChange K))
+    (now : Nat) (held : Bool := false) : Judgment :=
+  if h : span.first ≤ now then
+    let seen : Interval Nat := ⟨span.first,min now span.last,Nat.le_min.mpr ⟨h,span.ordered⟩⟩
+    if !KeyChange.quiet key seen events held then .missed
+    else if now < span.last then .pending else .hit
+  else .pending
+
+theorem rest_hit_iff (key : K) (span : Interval Nat) (events : Timeline Nat (KeyChange K))
+    (now : Nat) (held : Bool) :
+    judgeRest key span events now held = .hit ↔
+      span.last ≤ now ∧ KeyChange.quiet key span events held := by
+  have := span.ordered
+  by_cases done : span.last ≤ now
+  · simp [judgeRest, done, show span.first ≤ now by omega, Nat.min_eq_right done,
+      Nat.not_lt_of_le done]
+  · simp [judgeRest, done, Nat.lt_of_not_ge done]
+    grind
+
+def prompts (cs : List (InputCue K)) : List (Prompt K) :=
+  cs.filterMap fun
+    | .press p => some p
+    | .rest .. => none
+
+private def merge (restResult : K → Interval Nat → Judgment) :
+    List (InputCue K) → List (Judgment × Option Nat) → List (Judgment × Option Nat)
+  | [], _ => []
+  | .rest k s :: cs, rs => (restResult k s, none) :: merge restResult cs rs
+  | .press _ :: cs, r :: rs => r :: merge restResult cs rs
+  | .press _ :: _, [] => []
+
+omit [DecidableEq K] in
+private theorem merge_spec (f : K → Interval Nat → Judgment) (cs : List (InputCue K))
+    (rs : List (Judgment × Option Nat)) (len : rs.length = (prompts cs).length) :
+    (merge f cs rs).length = cs.length ∧
+      (merge f cs rs).filterMap Prod.snd = rs.filterMap Prod.snd := by
+  induction cs generalizing rs with
+  | nil => simp [prompts] at len; simp [merge,len]
+  | cons c cs ih =>
+    cases c with
+    | rest k s =>
+      have h := ih rs (by simpa [prompts] using len)
+      simp [merge,h]
+    | press p =>
+      cases rs with
+      | nil => simp [prompts] at len
+      | cons r rs =>
+        have h := ih rs (by simpa [prompts] using len)
+        simp [merge,h,List.filterMap_cons]
+
+/-- Judge in chart order. A press that violates a rest can still own a press prompt. -/
+def judge (cs : List (InputCue K)) (events : Timeline Nat (KeyChange K)) (now : Nat)
+    (held : List K := []) : Judgments K :=
+  let ps := Prompt.judge (prompts cs) events now held
+  let restResult := fun k s => judgeRest k s events now (held.contains k)
+  { results := merge restResult cs ps.results
+    unused := ps.unused
+    unique := by
+      rw [(merge_spec restResult cs ps.results (Prompt.judge_length ..)).2]
+      exact ps.unique }
+
+theorem judge_length (cs : List (InputCue K)) (events : Timeline Nat (KeyChange K))
+    (now : Nat) (held : List K) :
+    (judge cs events now held).results.length = cs.length :=
+  (merge_spec (fun k s => judgeRest k s events now (held.contains k)) cs _
+    (Prompt.judge_length (prompts cs) events now held)).1
+
+theorem press_ids (cs : List (InputCue K)) (events : Timeline Nat (KeyChange K))
+    (now : Nat) (held : List K) :
+    (judge cs events now held).results.filterMap Prod.snd =
+      (Prompt.judge (prompts cs) events now held).results.filterMap Prod.snd :=
+  (merge_spec (fun k s => judgeRest k s events now (held.contains k)) cs _
+    (Prompt.judge_length (prompts cs) events now held)).2
+
+end InputCue
+end Gamelib

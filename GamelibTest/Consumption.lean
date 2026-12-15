@@ -21,4 +21,18 @@ private def pair := Prompt.judge [p,p]
 #guard !KeyChange.quiet 0 p.target [press 6]
 #guard !KeyChange.quiet 0 p.target [] true
 
+private def mixed : List (InputCue Nat) := [.press p,.rest 0 p.target,.press p,.rest 1 p.target]
+#guard (InputCue.judge mixed [press 4] 8).results ==
+  [(.hit,some 0),(.missed,none),(.missed,none),(.hit,none)]
+#guard (InputCue.judge mixed [press 6] 5).results == List.replicate 4 (.pending,none)
+#guard (InputCue.judge mixed [press 6] 6).results ==
+  [(.hit,some 0),(.missed,none),(.pending,none),(.hit,none)]
+#guard (InputCue.judge mixed [up 4] 4 [0]).results ==
+  [(.pending,none),(.missed,none),(.pending,none),(.pending,none)]
+#guard (InputCue.judge mixed [press 6,up 5,press 4] 6).results ==
+  [(.hit,some 2),(.missed,none),(.hit,some 0),(.hit,none)]
+#guard (InputCue.judge [.rest 0 p.target] [press 4] 4).unused == [⟨0,0,4⟩]
+#guard InputCue.judgeRest 0 p.target [up 3,press 7] 6 true == .hit
+#guard InputCue.judgeRest 0 p.target [] 3 true == .pending
+
 end GamelibTest.Consumption
