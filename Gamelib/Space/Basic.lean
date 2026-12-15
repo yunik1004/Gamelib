@@ -36,6 +36,68 @@ theorem contained {a b : Rect} {p : Point2} (h : a.fits b) (hp : b.contains p) :
     a.contains p := by
   simp [fits,contains] at *
   omega
+
+/-- Split around the intersection, retaining only positive-area pieces. -/
+def subtract (r b : Rect) : List Rect :=
+  let pieces := if r.overlaps b then
+    let x := max r.x b.x
+    let y := max r.y b.y
+    let u := min (r.x+r.width) (b.x+b.width)
+    let v := min (r.y+r.height) (b.y+b.height)
+    [Rect.mk r.x r.y r.width (y-r.y),⟨r.x,v,r.width,r.y+r.height-v⟩,
+      ⟨r.x,y,x-r.x,v-y⟩,⟨u,y,r.x+r.width-u,v-y⟩]
+  else [r]
+  pieces.filter fun a => 0 < a.width && 0 < a.height
+
+theorem subtract_iff (r b : Rect) (p : Point2) :
+    (∃ a ∈ r.subtract b, a.contains p) ↔ r.contains p ∧ ¬b.contains p := by
+  have keep (xs : List Rect) :
+      (∃ a ∈ xs.filter (fun a => 0 < a.width && 0 < a.height), a.contains p) ↔
+      ∃ a ∈ xs, a.contains p := by
+    simp only [List.mem_filter,Bool.and_eq_true,decide_eq_true_eq]
+    constructor
+    · rintro ⟨a,⟨m,_⟩,h⟩
+      exact ⟨a,m,h⟩
+    · rintro ⟨a,m,h⟩
+      exact ⟨a,⟨m,by simp [contains] at h; omega⟩,h⟩
+  unfold subtract
+  rw [keep]
+  split
+  · simp [contains,overlaps] at *
+    omega
+  · rename_i disjoint
+    simp only [List.mem_singleton,exists_eq_left]
+    exact ⟨fun h => ⟨h,fun hb => disjoint (shared h hb)⟩,And.left⟩
+
+/-- Remove a union of rectangles before expanding any remaining grid points. -/
+def uncovered (r : Rect) (blocks : List Rect) :=
+  blocks.foldr (fun b pieces => pieces.flatMap (·.subtract b))
+    (if r.width = 0 ∨ r.height = 0 then [] else [r])
+
+theorem uncovered_iff (r : Rect) (blocks : List Rect) (p : Point2) :
+    (∃ a ∈ r.uncovered blocks, a.contains p) ↔
+      r.contains p ∧ ∀ b ∈ blocks, ¬b.contains p := by
+  induction blocks with
+  | nil => unfold uncovered; split <;> simp [contains] <;> omega
+  | cons b bs ih =>
+    rw [uncovered,List.foldr_cons]
+    change (∃ a ∈ (r.uncovered bs).flatMap (·.subtract b), a.contains p) ↔ _
+    simp only [List.mem_flatMap,List.forall_mem_cons]
+    constructor
+    · rintro ⟨a,⟨c,m,inC⟩,hit⟩
+      obtain ⟨hc,hb⟩ := (subtract_iff c b p).mp ⟨a,inC,hit⟩
+      exact ⟨(ih.mp ⟨c,m,hc⟩).1,hb,(ih.mp ⟨c,m,hc⟩).2⟩
+    · rintro ⟨h,hb,hs⟩
+      obtain ⟨c,m,hc⟩ := ih.mpr ⟨h,hs⟩
+      obtain ⟨a,inC,hit⟩ := (subtract_iff c b p).mpr ⟨hc,hb⟩
+      exact ⟨a,⟨c,m,inC⟩,hit⟩
+
+def points (r : Rect) : List Point2 :=
+  (List.range' r.y r.height).flatMap fun y => (List.range' r.x r.width).map (·,y)
+
+theorem mem_points (r : Rect) (p : Point2) : p ∈ r.points ↔ r.contains p := by
+  obtain ⟨x,y⟩ := p
+  simp [points,List.mem_flatMap,contains,and_assoc,and_left_comm,and_comm]
 end Rect
 
 structure Grid where
