@@ -12,6 +12,9 @@ lake build GamelibTest.Navigation
 
 | Coverage | Test module |
 |---|---|
+| Multi-stat choices, tied and dominated outcomes, three criteria, exact spending, 1,792 exhaustive comparisons and a 500-stage budget | [ModifierFrontier](ModifierFrontier.lean) |
+| Conditional bonuses, unreachable targets, before and after checks, 625 comparisons with exhaustive budgeted paths and a 500-stage capped stat | [ConditionalModifier](ConditionalModifier.lean) |
+| Modifier order, signed rounding, caps, invalid tables, 512 independent and 3,584 budgeted comparisons with exhaustive enumeration, gated bonuses, final conditions and 1,000 binary choices | [Modifier](Modifier.lean) |
 | Shared periods and track conflicts across 2,401 plans, 3,456 playback windows, 1,568 channel allocations with overlapping clips, peak and first demand thresholds on 980 shared-period and 2,304 mixed-period schedules, 4,096 cycle intersections, 6,125 recurring window pairs, 384 partial overlap schedules, duplicate keys, ties and late playback | [Cadence](Cadence.lean) |
 | Axis calibration across 7,200 samples, 19,200 radial checks, 103,424 direction checks, margin ranges, conflicting recordings, ties, switches and repeat timing, 6,561 direction sequences, release order, duplicate keys, cancellation, held repeats and double taps | [Analog](Analog.lean) |
 | Action deadlines, overflow, cancellation, duplicate requests, blocked actions and 3,750 buffer comparisons across capacities and retry times, 20,736 comparisons of tuning ranges against per-input snapshots and 576 pairs of labeled profiles checked against replay | [Buffer](Buffer.lean) |
@@ -90,7 +93,11 @@ lake build GamelibTest.Navigation
 | Selective pause, loop wraparound, resume, fades, 4,096 pause schedules and 10,001 indexed queries over 50,000 windows | [Clocks](Clocks.lean) |
 | First rejection diagnostics for 7,056 period and capacity pairs, 128 cost comparisons, 6,400 capacity checks against first rejections, period limits for 480 input combinations, divergent rejections, 7,200 comparisons per mode with reference timers and 100,000-request traces | [Recharge](Recharge.lean) |
 | Mixed charts, invalid row indices, fractional BPM, signed origins, unsampled targets, press boundaries, 7,200 constant-tempo checks and 5,001 ticks across two tempo changes | [Rhythm](Rhythm.lean) |
-| Equal timestamps, key repeats, early and late presses, held keys, single use and partial rests | [Consumption](Consumption.lean) |
+| Tap planning, closed rest boundaries, overlapping prompts, reversed chains with trillion-tick gaps, replay comparisons on 972 charts, 2,916 spacing checks, 3,456 hold and recovery checks against exhaustive tap choices, 2,000 presses grouped by key with a failure at row 4,000, a blocked tick in a 10,000-press chart, 256 interleaved charts and a conflict after 100 independent keys | [TapPlan](TapPlan.lean) |
+| Replay of simultaneous and out-of-order taps, original press IDs, rest endpoints, early cutoff and initially held keys | [TapReplay](TapReplay.lean) |
+| Recording diagnostics, repeated state reports, missing releases and 4,096 combinations of durations and timing rules | [TimingAudit](TimingAudit.lean) |
+| Held replay across 256 two-key charts, same-tick release and press, overlapping holds, rest boundaries, late releases and unused presses after the chart | [HeldReplay](HeldReplay.lean) |
+| Equal timestamps, key repeats, early and late presses, held keys, single use, partial rests, 10,240 indexed rest comparisons, 7,168 press assignments and a 4,096-prompt chart | [Consumption](Consumption.lean) |
 | Box separation, translating capsules, grazing contact and damping tolerances | [Contact](Contact.lean) |
 | Rebound, sliding, moving walls, corner impacts and initial penetration | [Impact](Impact.lean) |
 | Simultaneous floor and wall contacts, squeeze conflicts and order independence | [JointImpact](JointImpact.lean) |

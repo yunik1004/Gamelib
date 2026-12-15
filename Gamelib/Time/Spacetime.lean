@@ -114,6 +114,73 @@ theorem filter_sort (xs : Timeline Nat E) :
           exact (Nat.not_lt_of_ge (after y (by simp [hb])) low).elim
     · exact ih
 
+-- Sorted timelines are determined by the sequence of events at each tick.
+private theorem by_tick (xs ys : Timeline Nat E)
+    (hx : xs.Pairwise fun a b => a.atTime ≤ b.atTime)
+    (hy : ys.Pairwise fun a b => a.atTime ≤ b.atTime)
+    (eq : ∀ n : Nat, xs.filter (·.atTime == n) = ys.filter (·.atTime == n)) :
+    xs = ys := by
+  induction xs generalizing ys with
+  | nil =>
+    cases ys with
+    | nil => rfl
+    | cons y ys => simpa using eq y.atTime
+  | cons x xs ih =>
+    cases ys with
+    | nil => simpa using eq x.atTime
+    | cons y ys =>
+      obtain ⟨lx,sx⟩ := List.pairwise_cons.mp hx
+      obtain ⟨ly,sy⟩ := List.pairwise_cons.mp hy
+      have first (a b : Timed Nat E) (bs : Timeline Nat E)
+          (lo : ∀ z ∈ bs, b.atTime ≤ z.atTime)
+          (mem : a ∈ (b :: bs).filter (·.atTime == a.atTime)) : b.atTime ≤ a.atTime := by
+        rcases List.mem_cons.mp (List.mem_filter.mp mem).1 with rfl | m
+        · exact Nat.le_refl _
+        exact lo _ m
+      have same := Nat.le_antisymm (first y x xs lx (by rw [eq]; simp))
+        (first x y ys ly (by rw [← eq]; simp))
+      have head := eq x.atTime
+      simp only [List.filter_cons,same,beq_self_eq_true,↓reduceIte,List.cons.injEq] at head
+      obtain ⟨rfl,_⟩ := head
+      exact congrArg (List.cons x) (ih ys sx sy fun n => by
+        specialize eq n
+        by_cases h : x.atTime = n <;> simpa [h] using eq)
+
+private theorem at_tick (xs : Timeline Nat E) (n : Nat) :
+    (xs.mergeSort noLater).filter (·.atTime == n) = xs.filter (·.atTime == n) := by
+  rw [filter_sort]
+  apply List.mergeSort_of_pairwise
+  apply List.pairwise_of_forall_mem_list
+  simp [noLater]
+  intros
+  omega
+
+/-- Replacing each event with a batch at the same tick commutes with stable sorting. -/
+theorem sort_flatMap {F : Type} (f : Timed Nat E → Timeline Nat F)
+    (same : ∀ x, ∀ y ∈ f x, y.atTime = x.atTime) (xs : Timeline Nat E) :
+    (xs.flatMap f).mergeSort noLater = (xs.mergeSort noLater).flatMap f := by
+  apply by_tick _ _ (sort_ordered _)
+  · apply List.pairwise_flatMap.mpr
+    constructor
+    · intro a _
+      exact List.pairwise_of_forall_mem_list fun x m y h => by rw [same a x m,same a y h]; exact Nat.le_refl _
+    exact (sort_ordered xs).imp fun {a b} le x m y h => by rw [same a x m,same b y h]; exact le
+  intro n
+  have pick (ys : Timeline Nat E) :
+      (ys.flatMap f).filter (·.atTime == n) = (ys.filter (·.atTime == n)).flatMap f := by
+    induction ys with
+    | nil => rfl
+    | cons x ys ih =>
+      rw [List.flatMap_cons,List.filter_append,ih,List.filter_cons]
+      split
+      · rename_i h
+        rw [List.filter_eq_self.mpr (fun y m => by rw [same x y m]; exact h)]
+        rfl
+      · rename_i h
+        rw [List.filter_eq_nil_iff.mpr (fun y m => by rw [same x y m]; exact h)]
+        rfl
+  rw [at_tick,pick,pick,at_tick]
+
 theorem sort_split (t : Nat) (xs : Timeline Nat E) :
     xs.mergeSort noLater =
       (xs.filter fun p => p.atTime ≤ t).mergeSort noLater ++

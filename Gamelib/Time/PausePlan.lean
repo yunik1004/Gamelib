@@ -1,6 +1,6 @@
 import Gamelib.Core.Threshold
 import Gamelib.Time.PlaybackRate
-import Gamelib.Time.Schedule
+import Gamelib.Time.Coverage
 
 namespace Gamelib
 
@@ -347,6 +347,28 @@ def paused (t : Nat) := idx.elapsed (t+1) == idx.elapsed t
 @[simp] theorem paused_eq (t : Nat) : idx.paused t = plan.paused t := by
   rw [paused, idx.elapsed_eq, elapsed_step]
   cases plan.paused t <;> simp
+
+/-- First wall tick at or after t whose step can advance playback. -/
+def nextFree (t : Nat) := idx.due (idx.elapsed t + 1) - 1
+
+theorem nextFree_eq (ws : List Window) (i : Index (prepare ws)) (t : Nat) :
+    i.nextFree t = Window.coveredUntil ws t := by
+  let p := prepare ws
+  let u := Window.coveredUntil ws t
+  obtain ⟨lo,cover,clear⟩ := Window.coveredUntil_spec ws t
+  have same : p.elapsed u = p.elapsed t :=
+    p.elapsed_hold t u lo fun x a b => (paused_prepare ..).mpr (cover x a b)
+  have off : ¬p.paused u := by
+    intro h
+    obtain ⟨w,m,a⟩ := (paused_prepare ..).mp h
+    exact clear w m a
+  have step := p.elapsed_step u
+  rw [ite_eq_right off,same] at step
+  have le := (p.due_le_iff (p.elapsed t+1) (u+1)).mpr (Nat.le_of_eq step.symm)
+  have lt : ¬p.due (p.elapsed t+1) ≤ u := by rw [p.due_le_iff,same]; omega
+  rw [nextFree,i.elapsed_eq,i.due_eq]
+  change p.due (p.elapsed t+1) - 1 = u
+  omega
 
 /-- Use the same index for pose sampling and marker emission. -/
 def apply (c : PlaybackClock) : PlaybackClock where

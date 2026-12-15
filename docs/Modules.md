@@ -12,6 +12,17 @@ For nested assets, `import Gamelib.Presentation.Hierarchy.Paths` loads path oper
 
 For cue recordings, `import Gamelib.Presentation.Attribution.Basic` provides exclusive assignment and synchronization. Choose `Attribution.Diagnosis` to inspect conflicts, `Attribution.Slack` to minimize the largest change or `Attribution.Cost` to minimize the total cost. Each includes `Basic`. The `Cost` module also includes `Slack` for searches that minimize the largest change before total cost. The full `Gamelib.Presentation.Attribution` import keeps all six modules and the complete assignment API available under their existing names.
 
+For tap charts, `import Gamelib.Interaction.TapPlan` loads all four modules under `Gamelib.InputCue`. The following imports let you load just the definitions or stop at a particular planner.
+
+| Import | Available operations |
+|---|---|
+| `Gamelib.Interaction.TapPlan.Basic` | Describe timing rules, state feasibility conditions and build tap or hold traces. |
+| `Gamelib.Interaction.TapPlan.Instant` | Add `plan` and its failure row and feasibility proofs. |
+| `Gamelib.Interaction.TapPlan.Spaced` | Add `planSpaced` and `greatestGap`. |
+| `Gamelib.Interaction.TapPlan.Held` | Add `planHeld` and `greatestHold`. |
+
+`Gamelib.Interaction.TimingAudit` imports only `TapPlan.Basic` from this family. Import `TapPlan` explicitly if you also need a planner.
+
 ## Choose an API by task
 
 [Rules and verification](#rules-and-verification) · [Routes and AI](#routes-and-ai) · [Economy and strategy](#economy-and-strategy) · [Saves and sessions](#saves-and-sessions) · [Assets and constraints](#assets-and-constraints) · [Loading and scene transitions](#loading-and-scene-transitions) · [Controls and focus](#controls-and-focus) · [Text and accessibility](#text-and-accessibility) · [Audio and feedback](#audio-and-feedback)
@@ -105,6 +116,11 @@ For cue recordings, `import Gamelib.Presentation.Attribution.Basic` provides exc
 
 | Task | API |
 |---|---|
+| Combine stat modifiers and find the choices that reach each extreme | [`Modifier.bounds`, `Tuning.validWith`](Modeling.md#combine-stat-modifiers) |
+| Restrict bonuses by equipment or prior choices | [`Modifier.Policy.bounds`, `Tuning.validUnder`](Modeling.md#restrict-modifier-combinations) |
+| Trigger an effect by current value or find the least reachable value above a threshold | [`Modifier.Conditional.bounds`, `Conditional.least?`](Modeling.md#trigger-a-modifier-at-a-stat-threshold) |
+| Compare multiple stats on the same choices | [`Modifier.Policy.tradeoffs`, `Policy.track`, `Policy.frontier`](Modeling.md#compare-stats-on-the-same-equipment-choices) |
+| Limit the total cost of upgrades | [`Modifier.Policy.budget`](Modeling.md#share-a-budget-across-stages) |
 | Replay recorded payouts and check the final inventory | [`FirstHit.replayStock`, `FirstHit.replayStock_spec`](Economy.md#replay-recorded-payouts) |
 | Check transfers against individual balances | [`Ledger.byOwner`, `Exchange.transfer`](Economy.md#verify-the-sender-and-recipient) |
 | Reconcile inventory snapshots with ordered grants and costs | [`Ledger.findIssue`, `Exchange.discrepancy?`](Economy.md#reconcile-item-counts-with-events) |
@@ -162,7 +178,7 @@ For cue recordings, `import Gamelib.Presentation.Attribution.Basic` provides exc
 | Interpolate a heading across zero or preserve whole turns | [`Circular.wrap`, `Circular.delta`, `Animation.Layer.circular`](Assets.md#rotate-across-zero-or-keep-full-turns) |
 | Choose one marker source during a crossfade | [`Animation.MarkerTrack.leader`, `Animation.MarkerTrack.events`](Assets.md#choose-one-footstep-track-during-a-crossfade) |
 | Emit clip markers across loops, cuts and skipped ticks | [`Animation.Clip.markers`, `Animation.Layer.events`](Assets.md#emit-footsteps-across-playback-updates) |
-| Reuse a pause schedule across frames | [`PausePlan.index`, `PausePlan.Index.apply`](Assets.md#reuse-a-pause-schedule-across-frames) |
+| Reuse a pause schedule across frames | [`PausePlan.index`, `PausePlan.Index.apply`, `PausePlan.Index.nextFree`](Assets.md#reuse-a-pause-schedule-across-frames) |
 | Pause selected tracks across overlapping intervals | [`PausePlan.prepare`, `PausePlan.apply`](Assets.md#pause-selected-tracks-on-a-shared-timeline) |
 | Switch speed while retaining fractional progress | [`PlaybackClock.change`, `PlaybackClock.events`](Assets.md#switch-speeds-during-playback) |
 | Change pose and marker speed together | [`PlaybackRate.sourceAt`, `PlaybackRate.events`](Assets.md#change-playback-speed) |
@@ -341,6 +357,13 @@ For cue recordings, `import Gamelib.Presentation.Attribution.Basic` provides exc
 | Combine tracks with different periods | [`Cadence.Mix.onBus`, `Mix.startCount`, `Mix.firstDemand`](Audio.md#combine-tracks-with-different-periods) |
 | Find the first simultaneous start | [`Cycle.intersect`, `Cycle.common`, `Cadence.Mix.alignedStarts`](Audio.md#find-the-first-simultaneous-start) |
 | Change tempo inside a judgment window | [`TempoMap.change`, `TempoMap.schedule`](Modeling.md#change-tempo-inside-a-judgment-window) |
+| Check many rests on one key | [`KeyChange.index`, `KeyChange.Index.quiet`](Modeling.md#check-many-rests-on-one-key) |
+| Plan hold and release times | [`InputCue.planHeld`, `InputCue.heldTrace`, `InputCue.greatestHold`](Modeling.md#plan-hold-and-release-times) |
+| Require a gap between taps | [`InputCue.planSpaced`, `InputCue.greatestGap`](Modeling.md#require-a-gap-between-taps) |
+| Find a playable tap schedule | [`InputCue.plan`, `InputCue.tapTrace`](Modeling.md#find-a-playable-tap-schedule) |
+| Prove a tap replay hits every row | [`InputCue.replayEnd`, `InputCue.Fits.replay`](Modeling.md#prove-a-tap-replay-hits-every-row) |
+| Prove a held replay hits every row | [`InputCue.HeldFits.replay`, `InputCue.heldTrace_edges`](Modeling.md#prove-a-held-replay-hits-every-row) |
+| Check holds, recovery, chart hits and extra presses in a recording | [`InputCue.review`, `Timing.audit`](Modeling.md#check-a-complete-input-recording) |
 | Judge presses and rests in one chart | [`BeatCue.compile`, `InputCue.judge`](Modeling.md#judge-presses-and-rests-in-one-chart) |
 | Judge inputs and rests in beats | [`Tempo.due`, `Tempo.window?`, `Tempo.prompt?`](Modeling.md#judge-inputs-in-beats) |
 | Align a scene change with musical beats | [`TransitionRule.earliestOn?`, `TransitionRule.earliestAligned?`, `TransitionRule.onCycle`](Audio.md#align-a-scene-change-with-musical-beats) |
@@ -410,6 +433,9 @@ For cue recordings, `import Gamelib.Presentation.Attribution.Basic` provides exc
 | Core | [Threshold](../Gamelib/Core/Threshold.lean) | Least and greatest passing inputs, witnesses and changes across constant intervals |
 | Core | [Resources](../Gamelib/Core/Resources.lean) | Resource spending, balance conservation, minimum reserves and distributions with integer weights |
 | Core | [Circular](../Gamelib/Core/Circular.lean) | Periodic scalar coordinates, normalization and shortest signed displacements |
+| Core | [ConditionalModifier](../Gamelib/Core/ConditionalModifier.lean) | Stat-dependent choices, transition tests and minimum reachable targets |
+| Core | [ModifierFrontier](../Gamelib/Core/ModifierFrontier.lean) | Shared choice traces, secondary stats and Pareto frontiers |
+| Core | [Modifier](../Gamelib/Core/Modifier.lean) | Ordered stat changes, state-dependent choices, shared budgets and attainable extremes |
 | Core | [Scale](../Gamelib/Core/Scale.lean) | Rates with units, ramps, geometric growth, rounding, clamping, expected values and probabilities |
 | Core | [History](../Gamelib/Core/History.lean) | First-value retention, recovery candidates, sequence numbers, threshold crossings, percentiles and the first unequal trace events |
 | Core | [Grouping](../Gamelib/Core/Grouping.lean) | Stable key grouping and first conflicting values for a shared key |
@@ -493,6 +519,14 @@ For cue recordings, `import Gamelib.Presentation.Attribution.Basic` provides exc
 | Interaction | [Hold](../Gamelib/Interaction/Hold.lean) | Timed taps, holds, repeat schedules and cancellation across simultaneous keys |
 | Interaction | [HoldTuning](../Gamelib/Interaction/HoldTuning.lean) | Per-key timing ranges, shared repeating rules and conflicting press requirements |
 | Interaction | [Rhythm](../Gamelib/Interaction/Rhythm.lean) | Tempo changes, fractional BPM, signed beat origins and mixed cue charts |
+| Interaction | [TapPlan](../Gamelib/Interaction/TapPlan.lean) | All tap planning modules |
+| Interaction | [TapPlan.Basic](../Gamelib/Interaction/TapPlan/Basic.lean) | Timing parameters, trace construction and feasibility conditions |
+| Interaction | [TapPlan.Instant](../Gamelib/Interaction/TapPlan/Instant.lean) | Earliest available taps and failing row indices |
+| Interaction | [TapPlan.Spaced](../Gamelib/Interaction/TapPlan/Spaced.lean) | Per-key separation and maximum feasible gap |
+| Interaction | [TapPlan.Held](../Gamelib/Interaction/TapPlan/Held.lean) | Hold and recovery planning, maximum minimum hold |
+| Interaction | [TapReplay](../Gamelib/Interaction/TapReplay.lean) | Replay proofs for planned taps, closed rests and press consumption |
+| Interaction | [TimingAudit](../Gamelib/Interaction/TimingAudit.lean) | Per-key hold, release and press spacing checks for recordings |
+| Interaction | [HeldReplay](../Gamelib/Interaction/HeldReplay.lean) | Fresh presses, rest exclusions and complete replay proofs for held inputs |
 | Interaction | [Consumption](../Gamelib/Interaction/Consumption.lean) | Fresh presses, exclusive input ownership and partial rest judgments |
 | Interaction | [Labels](../Gamelib/Interaction/Labels.lean) | Localized control names, rendering failures and shortest paths to ambiguous labels |
 | Interaction | [Pointer](../Gamelib/Interaction/Pointer.lean) | Viewport scans, shared hit areas across layouts, replay preservation and shortest paths to failed action probes |

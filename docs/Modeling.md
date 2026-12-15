@@ -40,6 +40,200 @@ Each `derive` applies its edit after the parent builds the value. Use `adapt` to
 
 For a known value, use `rule.certify` with evidence that the check passes. For values loaded at runtime, `rule.validate` returns an optional `Checked rule`. A `Ref scope` proves membership only. Use `SlotRef` when duplicate identifiers must fail. An `Inventory Item n` counts list entries, including duplicates.
 
+### Combine stat modifiers
+
+A runner starts at 8 cells per second. Equipment can add 4, terrain changes the result by a factor of 3/4 or 3/2, and a final speed cap limits movement to 16. The fastest combination reaches 18 before the cap. Its trace shows where the extra speed is lost.
+
+```lean
+import Gamelib.Core.Modifier
+open Gamelib
+
+inductive Effect where
+  | plain | boots | mud | downhill | cap
+  deriving DecidableEq
+
+def speed : Tuning := ⟨"speed","cells/s",0,8,16⟩
+def options : List (Modifier.Stage Effect) :=
+  [[⟨.plain,[]⟩, ⟨.boots,[.add 4]⟩],
+   [⟨.mud,[.multiply (3/4)]⟩, ⟨.downhill,[.multiply (3/2)]⟩]]
+
+def capped := options ++ [[⟨.cap,[.atMost 16]⟩]]
+
+#guard !speed.validWith options
+#guard speed.validWith capped
+#guard match Modifier.bounds speed.initial capped with
+  | none => false
+  | some b =>
+    b.low.value == 6 && b.high.value == 16 &&
+    b.high.trace.map (fun x => (x.1.id,x.2)) == [(.boots,12),(.downhill,18),(.cap,16)]
+```
+
+`Modifier.run` applies a list of changes from left to right. Use `add`, `multiply`, `set`, `atLeast` and `atMost` for exact rational arithmetic. Place `round .down` or `round .up` at the point where the design requires a floor or ceiling. For example, rounding −1.5 down gives −2.
+
+Each stage selects one alternative independently. Put mutually exclusive options in the same stage. Use an empty change list for an optional effect and a single choice for a mandatory step. To keep several changes together, put them in one choice. An empty stage makes the table infeasible. With no stages, the only result is the base value.
+
+`Modifier.bounds` keeps two attainable results per stage. Each choice preserves or reverses order, so applying it to both endpoints suffices even for negative multipliers. `bounds_spec` proves both extremes occur in `Modifier.outcomes` and enclose every outcome. Intermediate values can be unreachable. Use `outcomes` to enumerate small tables and `outcomes_trace` to verify each step of a returned path.
+
+`Tuning.validWith_iff` checks the base and every final result against the inclusive limits and requires a choice at every stage. Temporary values may exceed the limits, as the speed of 18 does here.
+
+### Restrict modifier combinations
+
+Use `Modifier.Policy` when an earlier choice changes which later effects are available. A runner can choose light shoes for a speed bonus of 2 or skates for a bonus of 1. Only skates unlock the glide multiplier. The fastest allowed result is 18. Combining light shoes with glide would give 20, but the policy rejects that path.
+
+```lean
+import Gamelib.Core.Modifier
+open Gamelib Gamelib.Modifier
+
+inductive Effect where
+  | shoes | skates | stride | glide
+  deriving DecidableEq
+
+def stages : List (Stage Effect) :=
+  [[⟨.shoes,[.add 2]⟩, ⟨.skates,[.add 1]⟩],
+   [⟨.stride,[]⟩, ⟨.glide,[.multiply 2]⟩]]
+
+def terrain : Policy Bool Effect where
+  initial := false
+  next skating choice := match choice.id with
+    | .shoes => some false
+    | .skates => some true
+    | .stride => some skating
+    | .glide => if skating then some true else none
+
+def speed : Tuning := ⟨"speed","cells/s",0,8,18⟩
+#guard !speed.validWith stages
+#guard speed.validUnder terrain stages
+#guard match terrain.bounds 8 stages with
+  | none => false
+  | some b => b.high.value == 18 && b.high.trace.map (·.1.id) == [.skates,.glide]
+```
+
+`next` returns the next state or `none` to reject a choice. Set `accept` to require a final state. By default all final states qualify. `finish?` replays a trace and returns its state before the final check. `permits` also checks `accept`.
+
+The search keeps attainable low and high values for each reachable state. The state needs decidable equality and a hash function. Include every fact that affects later choices in the state. The policy sees each choice and its changes, with no direct access to the running stat. Keeping a separate state for every history can still require exponentially many states.
+
+`Policy.bounds_spec` proves the extrema agree with enumerating all permitted paths. If several paths tie, the search returns one witness for each extreme. `Tuning.validUnder` requires a valid base, at least one permitted path and every permitted final value in range.
+
+### Share a budget across stages
+
+The two upgrades below cost two points each. With three points the player can buy either upgrade. Spending on the multiplier gives the highest value of 16.
+
+```lean
+import Gamelib.Core.Modifier
+open Gamelib.Modifier
+
+inductive Upgrade where
+  | skip | boost | double
+  deriving DecidableEq
+
+def upgrades : List (Stage Upgrade) :=
+  [[⟨.skip,[]⟩, ⟨.boost,[.add 4]⟩], [⟨.skip,[]⟩, ⟨.double,[.multiply 2]⟩]]
+
+def points := Policy.budget 3 fun c : Choice Upgrade => if c.id == .skip then 0 else 2
+#guard match points.bounds 8 upgrades with
+  | none => false
+  | some b => b.low.value == 8 && b.high.value == 16 && points.finish? b.high == some 1
+
+def spendAll := { points with accept := fun left => left == 0 }
+#guard (spendAll.bounds 8 upgrades).isNone
+```
+
+`Policy.budget_permits` proves that the default budget policy permits exactly those traces whose total cost fits the cap. Replacing `accept` above requires exact spending, so no path qualifies.
+
+### Trigger a modifier at a stat threshold
+
+A runner can enter a boost zone at speed 4, 6 or 8. Only speeds from 5 through 7 unlock a triple-speed boost. The fastest exit comes from the middle entry speed. Keeping only the lowest and highest entry speeds would lose this path.
+
+```lean
+import Gamelib.Core.ConditionalModifier
+open Gamelib Gamelib.Modifier
+
+inductive Move where
+  | slow | steady | fast | coast | boost
+  deriving DecidableEq
+
+def route : List (Stage Move) :=
+  [[⟨.slow,[.set 4]⟩, ⟨.steady,[.set 6]⟩, ⟨.fast,[.set 8]⟩],
+   [⟨.coast,[]⟩, ⟨.boost,[.multiply 3]⟩]]
+
+def zone : Conditional Unit Move := Conditional.onValue fun before c after =>
+  after ≤ 20 && (c.id != .boost || (5 ≤ before && before ≤ 7))
+
+#guard zone.validFor ⟨"speed","cells/s",0,4,18⟩ route
+#guard (zone.least? 4 route (· == 7)).isNone
+#guard (zone.least? 4 route (· ≥ 7)).map (·.value) == some 8
+#guard match zone.bounds 4 route with
+  | none => false
+  | some b => b.low.value == 4 && b.high.value == 18 &&
+    b.high.trace.map (·.1.id) == [.steady,.boost]
+```
+
+`Conditional.onValue` receives the stat before a choice, the choice itself and the stat after all its changes. A failed test removes that path. Include an alternative with no changes if the player can continue without the bonus. Split changes into separate stages to test a value between them.
+
+Use `policy.condition test` to add the same checks to a budget or equipment policy. `Policy.condition_permits` proves that each permitted trace passes both the original policy and every transition test. For rules that update state based on the new value, define `Conditional.next` directly. `Conditional.accept` can inspect both the final state and final value.
+
+`Conditional.bounds_spec` proves that both extrema are reachable and enclose all permitted outcomes. `least_spec` proves that `least?` returns a minimum satisfying the test, or `none` when no path satisfies it. `validFor` checks the base, requires a permitted path and checks all permitted final values against the tuning range.
+
+The search groups paths by state and exact rational value. The number of distinct pairs can grow exponentially. Use [ordinary policies](#restrict-modifier-combinations) when the rule only needs the state.
+
+### Compare stats on the same equipment choices
+
+A runner can keep their current shoes at speed 8 for free, spend 3 points to reach speed 12 or spend 5 points to reach speed 10. The last option costs more and runs slower than the 3-point upgrade. The fastest and cheapest options come from different choices.
+
+```lean
+import Gamelib.Core.ModifierFrontier
+open Gamelib Gamelib.Modifier
+
+inductive Shoes where
+  | current | light | heavy
+  deriving DecidableEq
+
+def shoes : List (Stage Shoes) :=
+  [[⟨.current,[]⟩, ⟨.light,[.add 4]⟩, ⟨.heavy,[.add 2]⟩]]
+
+def cost (c : Choice Shoes) : List Modifier := match c.id with
+  | .current => []
+  | .light => [.add 3]
+  | .heavy => [.add 5]
+
+def options := Policy.unrestricted.tradeoffs .maximize .minimize 8 0 cost shoes
+#guard options.length == 2
+#guard options.any fun (price,r) => price == 0 && r.value == 8
+#guard options.any fun (price,r) => price == 3 && r.value == 12
+#guard options.all fun (price,r) => price == r.stat 0 cost
+```
+
+`tradeoffs` takes the preferred directions for the primary and secondary stats, their two starting values, a function giving the secondary changes for each choice, and the stages. Each returned pair contains the secondary value and the primary result. Inspect `r.trace` to see the choices and primary values. `r.stat` replays the same choices for another stat.
+
+The Pareto frontier keeps options for which no permitted choice improves one stat without worsening the other. Equivalent pairs share one witness. The order and the witness chosen for a tie are unspecified. `tradeoffs_sound` proves that each pair is attainable on one path. `tradeoffs_cover` proves that the frontier contains a pair at least as good as each permitted outcome. `tradeoffs_pairwise` proves that no two returned pairs dominate one another.
+
+Use `Policy.budget` in place of `Policy.unrestricted` to limit spending. Use `Conditional.tradeoffs` when a running stat determines eligibility. To compare more than two stats, call `Policy.track` once per additional stat and pass a state comparison to `Policy.frontier`. Each call to `track` pairs the previous state with the new stat.
+
+```lean
+import Gamelib.Core.ModifierFrontier
+open Gamelib Gamelib.Modifier
+
+def stages : List (Stage Nat) :=
+  [[⟨0,[]⟩, ⟨1,[.add 4]⟩, ⟨2,[.add 2]⟩]]
+
+def price (c : Choice Nat) : List Modifier :=
+  [.add (if c.id == 0 then 0 else if c.id == 1 then 3 else 5)]
+
+def fatigue (c : Choice Nat) : List Modifier :=
+  if c.id == 2 then [.multiply (1/2)] else []
+
+def gear := (Policy.unrestricted.track 0 price).track 1 fatigue
+def options := gear.frontier .maximize
+  (fun a b => a.1.2 ≤ b.1.2 && a.2 ≤ b.2) 8 stages
+
+#guard options.length == 3
+#guard options.any fun (s,r) => r.value == 10 && s.1.2 == 5 && s.2 == 1/2
+```
+
+The 5-point option now halves fatigue, so it earns a place on the frontier. Give `frontier` a reflexive, transitive comparison that returns true when the first state is at least as good as the second. Under those assumptions, `frontier_optimal` rules out any strictly better permitted path.
+
+The search keeps the attainable primary extremes for each distinct state, including the tracked stats. It compares states only after the final stage. A later negative multiplier could reverse an earlier ranking. Distinct states can grow exponentially, and the final comparison can take quadratic time in the number of retained candidates.
+
 ### Measure success over repeated attempts
 
 ```lean
@@ -523,6 +717,8 @@ Pass the full trace and the keys held before it started. Event IDs are zero-base
 
 Prompts claim presses in list order. Each takes the earliest unused press of its key between start and stop, including both endpoints. An early or late press consumes the attempt. The target includes both endpoints. A prompt without a press stays pending until its stop tick. The result lists unused fresh presses observed by the supplied tick. `Judgments.unique` proves that assigned IDs never repeat.
 
+For long charts, list prompts by increasing start time when that matches the intended priority. `Prompt.judge` can then skip presses that fall before every remaining prompt. It stops searching at the current prompt’s deadline and tracks used IDs across overlapping windows. Out-of-order starts still work. They can require another scan of earlier presses. Keep the original event order to preserve IDs and break ties.
+
 Use `KeyChange.quiet` for a rest. A key held on entry fails the rest even if the first event at the boundary releases it. Check the complete interval before awarding a rest.
 
 ### Judge inputs in beats
@@ -592,7 +788,189 @@ def inputs : Timeline Nat (KeyChange String) := [⟨500,"tap",true⟩,⟨900,"ta
 
 `BeatCue.compile` returns every invalid row index in input order, starting at zero. A valid chart produces one cue per row. You can also construct `InputCue.press` and `InputCue.rest` directly in ticks.
 
-Pass the full trace, current tick and any initially held keys to `InputCue.judge`. A rest fails as soon as the key is held on entry or pressed during the observed part of the rest. It succeeds only after observing the final tick. Rests consume no presses. If two cues overlap, the same press can fail a rest and satisfy a press prompt. `press_ids` proves that adding rests preserves the sequence of assigned press IDs.
+Pass the full trace, current tick and any initially held keys to `InputCue.judge`. If you already have observed presses, `Prompt.judgePresses` assigns them in the supplied order. Give each press a unique ID and exclude future presses before calling it. A rest fails as soon as the key is held on entry or pressed during the observed part of the rest. It succeeds only after observing the final tick. Rests consume no presses. If two cues overlap, the same press can fail a rest and satisfy a press prompt. `press_ids` proves that adding rests preserves the sequence of assigned press IDs.
+
+### Find a playable tap schedule
+
+Use `InputCue.plan` after compiling a beat chart or when working directly in ticks. In this chart, the first prompt observes ticks 1 through 6. A tap at tick 3 for the second prompt would count as an early press on the first. The planner delays the second tap until tick 5, where both targets accept it.
+
+```lean
+import Gamelib.Interaction.TapPlan.Instant
+open Gamelib
+
+def chart : List (InputCue Nat) :=
+  [.press { key := 0, start := 1, target := ⟨5,6,by decide⟩, stop := 6 },
+   .press { key := 0, start := 2, target := ⟨3,5,by decide⟩, stop := 5 }]
+
+#guard match InputCue.plan chart with
+  | .error _ => false
+  | .ok taps =>
+    let inputs := InputCue.tapTrace taps
+    taps == [⟨5,0⟩,⟨5,0⟩] &&
+      (InputCue.judge chart inputs 6).results == [(.hit,some 0),(.hit,some 2)]
+
+#guard match InputCue.plan (chart ++ [.rest 0 ⟨5,5,by decide⟩]) with
+  | .error row => row == 1
+  | .ok _ => false
+```
+
+The planner reserves every rest on its key, including both endpoints. It then chooses the earliest available target tick for each press in chart order. It excludes the interval from the observation start up to that tap from later choices on the same key. Choosing a later tick would only extend the exclusion. Adding the rest above pushes the first tap to tick 6 and leaves the second prompt without a legal tick.
+
+When each target starts at or after every earlier observation start on its key, compiled `plan` indexes rests once per key and tracks the last tap on each key. Otherwise it retains the individual exclusions. Lean proves that both execution paths preserve the chosen taps and the exact failure row.
+
+The result contains one tap per press in chart order. `tapTrace` emits a down and release at the same tick for each tap. The model starts with all keys up and allows multiple taps per tick. Use [per-key timing](#plan-hold-and-release-times) to model hold and recovery requirements.
+
+`plan_spec` proves the result satisfies `InputCue.Fits`, which checks target membership, priority and rest exclusions. On failure the result identifies the zero-based row where the search ran out of ticks, counting rest rows too. `plan_iff` proves that a plan exists exactly when these constraints have a solution. Use `InputCue.judge` to replay the generated trace as shown above.
+
+### Prove a tap replay hits every row
+
+`InputCue.replayEnd` takes the latest target end or rest end, including both endpoints. A prompt can keep observing late inputs after that tick. For a fitting schedule, each prompt has already consumed its tap by then.
+
+```lean
+import Gamelib.Interaction.TapReplay
+open Gamelib Gamelib.InputCue
+
+example {K : Type} [DecidableEq K] {rows : List (InputCue K)}
+    {taps : Timeline Nat K} (ok : plan rows = .ok taps) :
+    let result := judge rows (tapTrace taps) (replayEnd rows)
+    (∀ r ∈ result.results, r.1 = .hit) ∧ result.unused = [] :=
+  (plan_fits ok).replay (Nat.le_refl _)
+```
+
+For a spaced plan, use `planSpaced_fits ok` in the same proof. `Fits.replay` applies at any tick at or after `replayEnd`. It assumes every key starts up and each tap releases immediately. The theorem covers simultaneous taps and prompts listed out of time order. For `heldTrace`, use the [held replay proof](#prove-a-held-replay-hits-every-row).
+
+`Timed.sort_flatMap` proves that expanding each event into a batch at its own tick preserves stable sort order. In `tapTrace`, this keeps each down event next to its release. `rest_tapTrace_iff` characterizes a rest hit even before the rest of the chart ends.
+
+### Require a gap between taps
+
+Set a minimum start-to-start distance in ticks for each key. Here the second row needs a tap at tick 4. The first row starts observing at tick 5, so it cannot claim that tap. A three-tick gap moves its earliest possible tap from tick 5 to tick 7.
+
+```lean
+import Gamelib.Interaction.TapPlan.Spaced
+open Gamelib
+
+def rows : List (InputCue Nat) :=
+  [.press { key := 0, start := 5, target := ⟨5,9,by decide⟩, stop := 9 },
+   .press { key := 0, start := 1, target := ⟨4,4,by decide⟩, stop := 4 }]
+
+def gap (key : Nat) := if key == 0 then 3 else 1
+#guard InputCue.planSpaced gap rows == some [⟨7,0⟩,⟨4,0⟩]
+#guard InputCue.greatestGap rows 20 == some 5
+```
+
+`planSpaced` returns taps in chart order. A gap of zero allows simultaneous taps. A gap of one requires distinct ticks on the same key. Different keys can still fire together. Use `planHeld` when the release time also matters.
+
+`planSpaced_iff` proves that the search succeeds exactly when a schedule satisfies both `Fits` and `Spaced`. For each key, the planner checks whether every target begins at or after the observation starts of all preceding prompts on that key. If so, it indexes the rests once and visits the chart in order, tracking the next allowed tick per key. Rows on different keys can appear in any order. This also applies to `planHeld`.
+
+If a later target can precede an earlier observation on the same key, the planner solves each key independently and merges the taps in chart order. A conflict on one key never forces a retry on another. All rests on a key apply, including those listed after the affected prompts.
+
+For each key that needs a search, the planner tries a finite set of candidate ticks. It starts from tick zero, target starts and the first tick after each blocked interval. From each of these positions it adds whole multiples of the key’s gap, up to the number of remaining rows. For example, if a rest forces one tap to tick 9 and the gap is 10, the planner also considers ticks 19 and 29 for later taps.
+
+Chart size bounds the number of candidates, even for intervals spanning trillions of ticks. The search can still backtrack over many combinations when several prompts compete for the same key.
+
+`greatestGap rows cap` searches for the largest uniform gap through the inclusive cap. It returns `none` when the chart fails even at zero. If every key appears only once in a feasible chart, it returns the cap. `greatestGap_spec` proves feasibility and maximality within that bound.
+
+### Plan hold and release times
+
+The first press starts at tick 2 and must last at least two ticks. Releasing at tick 4 leaves the key up for the rest at tick 5. The second press can start at tick 6.
+
+```lean
+import Gamelib.Interaction.TapPlan.Held
+open Gamelib
+
+def rules (_ : Nat) : InputCue.Timing := { hold := 2, recovery := 1, gap := 3 }
+def rows : List (InputCue Nat) :=
+  [.press { key := 0, start := 2, target := ⟨2,2,by decide⟩, stop := 2 },
+   .rest 0 ⟨5,5,by decide⟩,
+   .press { key := 0, start := 5, target := ⟨5,8,by decide⟩, stop := 8 }]
+
+#guard match InputCue.planHeld rules rows with
+  | none => false
+  | some starts =>
+    let trace := InputCue.heldTrace rules starts
+    starts == [⟨2,0⟩,⟨6,0⟩] && (InputCue.judge rows trace 10).results.all (·.1 == .hit)
+
+#guard InputCue.greatestHold rules rows 10 == some 2
+```
+
+Each key has three tick counts, all zero by default. `hold` measures the minimum time from press to release. `recovery` measures the minimum time from release to the next press. `gap` measures the minimum time between press starts. The required start spacing is `max gap (hold + recovery)`.
+
+A release at the first tick of a rest is too late because the key was down on entry. With zero recovery, a release and a new press may share a tick. `heldTrace` sorts starts before expanding the pairs, so the release comes first even if the chart lists the later tap first. The last release can follow the final prompt deadline.
+
+`planHeld_iff` proves that a plan exists exactly when the chart meets the `HeldFits` conditions. The generated trace uses the minimum hold for each key. Longer holds can extend into a rest or delay the next press. `greatestHold` finds the largest common minimum through the given cap while retaining any stricter per-key settings. In this example a three-tick hold would release the first key at tick 5 and violate the rest.
+
+### Prove a held replay hits every row
+
+`HeldFits.replay` proves that a successful hold plan hits every row and leaves no unused presses at or after `replayEnd`. Start with all keys up. The proof allows a final release after the observation tick. For example, a press at tick 5 with a three-tick hold can score at tick 5 even though the release occurs at tick 8.
+
+```lean
+import Gamelib.Interaction.HeldReplay
+open Gamelib Gamelib.InputCue
+
+example {K : Type} [DecidableEq K] {rows : List (InputCue K)}
+    {rules : K → Timing} {starts : Timeline Nat K}
+    (ok : planHeld rules rows = some starts) :
+    let result := judge rows (heldTrace rules starts) (replayEnd rows)
+    (∀ r ∈ result.results, r.1 = .hit) ∧ result.unused = [] :=
+  (planHeld_fits ok).replay (Nat.le_refl _)
+```
+
+`heldTrace_edges` proves that each scheduled start produces a fresh press in stable time order under the spacing rule. IDs refer to positions in the generated trace, so an intervening release can change a press ID. Use `Press.toTap` to compare the key and tick alone. `Press.edges_unique` proves that fresh press IDs are distinct for any recording.
+
+For a custom recording, `Matches.replay` requires its fresh presses to match the scheduled keys and ticks in stable chronological order. Every rest must stay quiet. This checks the judgment outcome. A recording can meet those conditions without holding each key for the planned duration.
+
+### Check a complete input recording
+
+Use `InputCue.review` to check a chart and its timing rules together. The recording starts with all keys up and must include the final release of each pressed key. Here the press hits the target at tick 5. The player releases it at tick 6, two ticks before the earliest legal release.
+
+```lean
+import Gamelib.Interaction.HeldReplay
+open Gamelib Gamelib.InputCue
+
+def rules (_ : Nat) : Timing := { hold := 3, gap := 4, recovery := 2 }
+def chart : List (InputCue Nat) :=
+  [.press { key := 0, start := 5, target := ⟨5,5,by decide⟩, stop := 6 }]
+def report := review rules chart [⟨5,0,true⟩,⟨6,0,false⟩]
+
+#guard report.judgments.results == [(.hit,some 0)]
+#guard report.issues == [(0,.earlyRelease 5 6 8)]
+#guard !report.passed
+#guard (review rules chart [⟨5,0,true⟩,⟨8,0,false⟩]).passed
+
+example {starts : Timeline Nat Nat} (ok : planHeld rules chart = some starts) :
+    (review rules chart (heldTrace rules starts)).passed :=
+  (planHeld_fits ok).review_passed
+```
+
+`reviewEnd` includes the last recorded event and every prompt deadline and rest endpoint. An extra press after the final prompt appears in `judgments.unused`. By `review_passed_iff`, a recording passes exactly when every row hits, every fresh press is used and all keys satisfy `Timing.Valid`. Use `InputCue.judge` for a recording still in progress.
+
+To check timing alone, import `Gamelib.Interaction.TimingAudit` and run `Timing.audit rules events`. It returns the first violation on each affected key, listing keys in order of first appearance in the source. The scan sorts by tick, preserves ties and ignores repeated reports of the current key state.
+
+| Issue | Meaning |
+| --- | --- |
+| `earlyRelease start actual earliest` | The release at `actual` came before `start + hold`. |
+| `earlyPress actual gapUntil recoveryUntil` | The new press must wait until both the previous start plus `gap` and the actual release plus `recovery`. |
+| `missingRelease start earliest` | The recording ended with the key down. The earliest legal release is `start + hold`. |
+
+`Timing.audit_iff` proves that an empty issue list is equivalent to satisfying the limits on every key. `heldTrace_audit` proves that generated recordings satisfy them when the starts meet the spacing rule.
+
+### Check many rests on one key
+
+`InputCue.judge` builds one index per key with at least two rests that have started. For repeated queries on the same input trace, keep a `KeyChange.index` and call `quiet` on it.
+
+```lean
+import Gamelib.Interaction.Consumption
+open Gamelib
+
+def trace : Timeline Nat (KeyChange Nat) :=
+  [⟨8,1,true⟩,⟨3,1,true⟩,⟨3,1,false⟩]
+def idx := KeyChange.index 1 trace
+#guard idx.quiet ⟨4,7,by decide⟩
+#guard !idx.quiet ⟨3,7,by decide⟩
+#guard !idx.quiet ⟨4,8,by decide⟩
+```
+
+The index sorts the key’s changes once. Two binary searches locate the last change before the interval and the first down event at or after its start. Equal timestamps retain input order. Here the release at tick 3 leaves the key up at tick 4, but the press at tick 3 still violates any rest containing that tick. Pass `true` as the second argument to `idx.quiet` if the key was held before the trace. `KeyChange.index_quiet` proves agreement with `KeyChange.quiet` for every closed interval.
 
 ### Find an exposed input area
 

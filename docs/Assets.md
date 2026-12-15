@@ -1102,12 +1102,13 @@ def track := idx.apply (PlaybackRate.mk 1 1).clock
 
 #guard idx.paused 6 && !idx.paused 7
 #guard idx.elapsed 7 == 2
+#guard idx.nextFree 4 == 7
 #guard track.due 2 == 2
 #guard track.due 3 == 8
 example (c : PlaybackClock) : idx.apply c = plan.apply c := idx.apply_eq c
 ```
 
-Here the pose reaches source tick 2 just as the pause starts. Its marker fires at wall tick 2. The clock holds that pose through wall tick 7 and reaches source tick 3 at wall tick 8. Use `Index.apply_eq` to transfer a proof about the original clock to the indexed one.
+`idx.nextFree t` returns the first unpaused tick at or after `t`. The step from that tick to the next advances playback. Here the pose reaches source tick 2 just as the pause starts. Its marker fires at wall tick 2. The clock holds that pose through wall tick 7 and reaches source tick 3 at wall tick 8. Use `Index.apply_eq` to transfer a proof about the original clock to the indexed one.
 
 ### Choose one footstep track during a crossfade
 

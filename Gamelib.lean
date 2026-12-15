@@ -9,6 +9,9 @@ import Gamelib.Core.Foundation
 import Gamelib.Core.Grouping
 import Gamelib.Core.History
 import Gamelib.Core.Linear
+import Gamelib.Core.Modifier
+import Gamelib.Core.ConditionalModifier
+import Gamelib.Core.ModifierFrontier
 import Gamelib.Core.Pareto
 import Gamelib.Core.Frontier
 import Gamelib.Core.BudgetIndex
@@ -26,6 +29,10 @@ import Gamelib.Interaction.Basic
 import Gamelib.Interaction.Buffer
 import Gamelib.Interaction.BufferTuning
 import Gamelib.Interaction.Consumption
+import Gamelib.Interaction.TapPlan
+import Gamelib.Interaction.TapReplay
+import Gamelib.Interaction.TimingAudit
+import Gamelib.Interaction.HeldReplay
 import Gamelib.Interaction.Rhythm
 import Gamelib.Interaction.Hold
 import Gamelib.Interaction.HoldTuning

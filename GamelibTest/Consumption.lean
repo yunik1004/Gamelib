@@ -35,4 +35,64 @@ private def mixed : List (InputCue Nat) := [.press p,.rest 0 p.target,.press p,.
 #guard InputCue.judgeRest 0 p.target [up 3,press 7] 6 true == .hit
 #guard InputCue.judgeRest 0 p.target [] 3 true == .pending
 
+private def indexCheck (i : Nat) : Bool := Id.run do
+  let xs : Timeline Nat (KeyChange Nat) := [press (i%4),up (i/4%4),press (i/16%4),
+    ⟨i/64%4,1,true⟩,up (i/256%4)]
+  let idx := KeyChange.index 0 xs
+  for t in List.range 5 do
+    let s : Interval Nat := ⟨t,t+i%3,by omega⟩
+    for held in [true,false] do
+      if idx.quiet s held != KeyChange.quiet 0 s xs held then return false
+  return true
+
+#guard (List.range 1024).all indexCheck
+#guard (KeyChange.index 0 [press 3,up 3]).quiet p.target
+#guard !(KeyChange.index 0 [up 3,press 3]).quiet p.target
+#guard !(KeyChange.index 0 [press 4,up 4]).quiet p.target
+#guard (KeyChange.index 0 []).quiet p.target
+#guard !(KeyChange.index 0 []).quiet p.target true
+
+private def restBatch (now : Nat) : Bool := Id.run do
+  let events := [press 6,up 4,press 4,up 6,⟨3,1,false⟩,⟨2,1,true⟩,press 1]
+  let rows := (List.range 25).map fun i =>
+    (i%3, (⟨i/3,i/3+1,by omega⟩ : Interval Nat))
+  let cues := rows.map fun (k,s) => InputCue.rest k s
+  let expected := rows.map fun (k,s) =>
+    (InputCue.judgeRest k s events now (k == 1),none)
+  return (InputCue.judge cues events now [1]).results == expected
+
+#guard (List.range 12).all restBatch
+
+private def atTick (k t : Nat) : Prompt Nat :=
+  ⟨k,t,⟨t+1,t+2,by omega⟩,t+3,by dsimp; omega,by dsimp; omega⟩
+
+private def compareAssignment (n : Nat) : Bool := Id.run do
+  let ps := [atTick (n%2) (n/2%4), atTick (n/8%2) (n/16%4), atTick 0 (n/64%4)]
+  let events := [press 3,up 2,press 1,⟨n/256%4,1,true⟩,up 3,press 3,up 4,press 5]
+  let now := n/1024
+  let mut xs := (Press.edges events).filter (·.tick ≤ now)
+  let mut expected := []
+  for q in ps do
+    let found := xs.find? fun e => e.key == q.key && q.start ≤ e.tick && e.tick ≤ q.stop
+    match found with
+    | none => expected := (if now < q.stop then Judgment.pending else .missed,none) :: expected
+    | some e =>
+      let score := if e.tick < q.target.first then Judgment.early
+        else if e.tick ≤ q.target.last then .hit else .late
+      expected := (score,some e.id) :: expected
+      xs := xs.filter (·.id != e.id)
+  let result := Prompt.judge ps events now
+  return result.results == expected.reverse && result.unused == xs
+
+#guard (List.range 7168).all compareAssignment
+
+private def longChart : Bool := Id.run do
+  let input := (List.range 4096).flatMap fun i => [press (4*i+1),up (4*i+2)]
+  let ps := (List.range 4096).map fun i => atTick (i%2) (4*i)
+  let result := Prompt.judge ps input 16384
+  return result.results.countP (·.1 == .hit) == 2048 &&
+    result.unused.map (·.id) == (List.range 2048).map (fun i => i*4+2)
+
+#guard longChart
+
 end GamelibTest.Consumption

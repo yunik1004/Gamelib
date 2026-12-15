@@ -26,6 +26,7 @@ theorem Rate.compose_apply (r : Rate A B) (q : Rate B C) (x : Quantity C Rat) :
 
 inductive Rounding where
   | down | up
+  deriving Repr, DecidableEq
 
 def Rounding.scale (mode : Rounding) (factor : Rat) (n : Nat) : Int :=
   let value := factor * (n : Rat)

@@ -44,6 +44,7 @@ private def slow : PlaybackRate := .mk 1 2
 private def play := stop.apply (slow.clock.change 2 (.mk 3 2))
 
 #guard (List.range 10).map stop.elapsed == [0,1,1,1,1,1,1,2,3,4]
+#guard (List.range 9).map stop.index.nextFree == [0,6,6,6,6,6,6,7,8]
 #guard play.position 6 == 1/2
 #guard play.position 7 == 1
 #guard play.position 8 == 5/2
@@ -56,7 +57,8 @@ private def longPlan := PausePlan.prepare ((List.range 50000).map fun i => windo
 private def cached := longPlan.index
 #guard (List.range 10001).all fun i =>
   let t := (7919*i) % 100001
-  cached.elapsed t == t/2 && cached.due (t/2) == 2*(t/2)
+  cached.elapsed t == t/2 && cached.due (t/2) == 2*(t/2) &&
+    cached.nextFree t == min 100000 (2*(t/2)+1)
 #guard cached.elapsed 100021 == 50021 && cached.due 50021 == 100021
 #guard (stop.index.apply (slow.clock.change 2 (.mk 3 2))).position 8 == 5/2
 
