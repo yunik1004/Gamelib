@@ -151,6 +151,20 @@ private theorem index_eq (vs : List (Voice T)) :
 
 def prepare : Prepared T := index (requests bus bookings)
 
+/-- Start batches in tick order, preserving booking order within each tick. -/
+def Prepared.arrivalsAtTicks (schedule : Prepared T) :=
+  schedule.ticks.map fun t => (t,schedule.starts t)
+
+theorem prepared_arrival {t : Nat} {batch : List (Voice T)}
+    (mem : (t,batch) ∈ (prepare bus bookings).arrivalsAtTicks)
+    {v : Voice T} (start : v ∈ batch) :
+    v ∈ requests bus bookings ∧ v.slot.start = t := by
+  unfold prepare at mem
+  rw [index_eq] at mem
+  obtain ⟨u,_,eq⟩ := List.mem_map.mp mem
+  obtain ⟨rfl,rfl⟩ := Prod.mk.inj eq
+  simpa [arrivals] using start
+
 def Prepared.frames (schedule : Prepared T) (pool : VoicePool T) :=
   pool.run schedule.starts [] schedule.ticks
 
@@ -178,15 +192,177 @@ def snapshot (trace : List (Frame T)) (tick : Nat) :=
 
 def playingAt (tick : Nat) := snapshot (pool.frames bus bookings) tick
 
-private theorem run_ticks (vs active : List (Voice T)) (ts : List Nat) :
-    (pool.run (arrivals vs) active ts).map Frame.tick = ts := by
-  induction ts generalizing active with
+private def lastActive (trace : List (Frame T)) (tick : Nat) (active : List (Voice T)) :=
+  ((trace.findRev? fun f => f.tick ≤ tick).map Frame.playing).getD active
+
+private theorem last_cons (trace : List (Frame T)) (f : Frame T) (t : Nat) (active : List (Voice T)) :
+    lastActive (f :: trace) t active =
+      lastActive trace t (if f.tick ≤ t then f.playing else active) := by
+  simp only [lastActive,List.findRev?_eq_find?_reverse,List.reverse_cons,List.find?_append]
+  cases trace.reverse.find? (fun x => decide (x.tick ≤ t)) <;> simp
+  split <;> simp_all
+
+/-- Every voice still active or newly scheduled at a tick occurs exactly once
+in the next playing and lost lists together. -/
+inductive Follows (vs : List (Voice T)) :
+    List (Voice T) → List Nat → List (Frame T) → Prop where
+  | nil {active} : Follows vs active [] []
+  | cons {active t ts playing lost rest}
+      (account : (playing ++ lost).Perm
+        ((active.filter fun v => v.slot.active t) ++ (vs.filter fun v => v.slot.start == t)))
+      (tail : Follows vs playing ts rest) :
+      Follows vs active (t :: ts) (⟨t,playing,lost⟩ :: rest)
+
+theorem prepared_ticks :
+    (prepare bus bookings).arrivalsAtTicks =
+      (times (requests bus bookings)).map (fun t =>
+        (t,(requests bus bookings).filter fun v => v.slot.start == t)) := by
+  unfold prepare
+  rw [index_eq]
+  rfl
+
+namespace Follows
+variable {vs active : List (Voice T)} {ts : List Nat} {trace : List (Frame T)}
+    (path : Follows vs active ts trace)
+include path
+
+theorem ticks : trace.map Frame.tick = ts := by
+  induction path with
   | nil => rfl
-  | cons t ts ih => simp [run,ih,decideBatch]
+  | cons _ _ ih => simp [ih]
+
+private theorem origin {f : Frame T} (seen : f ∈ trace) {v : Voice T}
+    (mem : v ∈ f.playing ++ f.lost) : v ∈ active ∨ v.slot.start ∈ ts := by
+  induction path with
+  | nil => contradiction
+  | cons account _ ih =>
+    rcases List.mem_cons.mp seen with rfl | later
+    · have := account.mem_iff.mp mem
+      simp at this
+      grind
+    · rcases ih later with old | new
+      · have := account.mem_iff.mp (List.mem_append_left _ old)
+        simp at this
+        grind
+      · exact .inr (List.mem_cons_of_mem _ new)
+
+theorem source (initial : active ⊆ vs) (f : Frame T) (seen : f ∈ trace) :
+    ∀ v ∈ f.playing ++ f.lost, v ∈ vs ∧ v.slot.active f.tick := by
+  induction path with
+  | nil => contradiction
+  | @cons active t ts playing lost rest account tail ih =>
+    have here (v) (mem : v ∈ playing ++ lost) : v ∈ vs ∧ v.slot.active t := by
+      rcases List.mem_append.mp (account.mem_iff.mp mem) with old | new
+      · exact ⟨initial (List.mem_filter.mp old).1,(List.mem_filter.mp old).2⟩
+      · obtain ⟨m,eq⟩ := List.mem_filter.mp new
+        exact ⟨m,by simp [Window.active,← beq_iff_eq.mp eq,v.slot.ordered]⟩
+    rcases List.mem_cons.mp seen with rfl | later
+    · exact here
+    · exact ih (fun v m => (here v (List.mem_append_left _ m)).1) later
+
+private theorem distinct (nd : vs.Nodup) (live : active.Nodup)
+    (early : ∀ v ∈ active, ∀ t ∈ ts, v.slot.start < t) (order : ts.Pairwise (· < ·)) :
+    (∀ f ∈ trace, (f.playing ++ f.lost).Nodup) ∧
+    trace.Pairwise (fun f g => f.tick < g.tick ∧ ∀ v ∈ f.lost, v ∉ g.playing ++ g.lost) := by
+  induction path with
+  | nil => simp
+  | @cons active t ts playing lost rest account tail ih =>
+    obtain ⟨later,sorted⟩ := List.pairwise_cons.mp order
+    have unique : (playing ++ lost).Nodup := by
+      apply account.symm.nodup
+      refine List.nodup_append.mpr ⟨live.filter _,nd.filter _,?_⟩
+      rintro x h y m rfl
+      have lt := early x (List.mem_filter.mp h).1 t (by simp)
+      have eq := beq_iff_eq.mp (List.mem_filter.mp m).2
+      omega
+    have start (v) (m : v ∈ playing ++ lost) : v.slot.start ≤ t := by
+      have := account.mem_iff.mp m
+      simp [Window.active] at this
+      grind
+    have split := List.nodup_append.mp unique
+    obtain ⟨valid,ordered⟩ := ih split.1
+      (fun v m u h => Nat.lt_of_le_of_lt (start v (List.mem_append_left _ m)) (later u h)) sorted
+    refine ⟨List.forall_mem_cons.mpr ⟨unique,valid⟩,List.pairwise_cons.mpr ⟨?_,ordered⟩⟩
+    intro g mg
+    have next : g.tick ∈ ts := tail.ticks ▸ List.mem_map_of_mem mg
+    refine ⟨later _ next,?_⟩
+    intro v gone again
+    rcases tail.origin mg again with old | new
+    · exact split.2.2 v old v gone rfl
+    · exact Nat.not_lt_of_ge (start v (List.mem_append_right _ gone)) (later _ new)
+
+private theorem survives (tick : Nat)
+    (order : ts.Pairwise (· < ·)) (v : Voice T) (m : v ∈ vs) (live : v.slot.active tick)
+    (pending : v ∈ active ∧ (∀ t ∈ ts, v.slot.start ≤ t) ∨ v.slot.start ∈ ts)
+    (safe : ∀ f ∈ trace, f.tick ≤ tick → v ∉ f.lost) :
+    v ∈ lastActive trace tick active := by
+  simp [Window.active] at live
+  induction path with
+  | nil => simpa [lastActive] using pending
+  | @cons active t ts playing lost rest account tail ih =>
+    obtain ⟨later,order⟩ := List.pairwise_cons.mp order
+    rw [List.forall_mem_cons] at safe
+    rw [last_cons]
+    let f : Frame T := ⟨t,playing,lost⟩
+    have eq : f.tick = t := rfl
+    by_cases past : t ≤ tick
+    · rw [ite_eq_left (show f.tick ≤ tick from past)]
+      apply ih order _ safe.2
+      by_cases future : v.slot.start ∈ ts
+      · exact .inr future
+      have contender : v ∈ f.playing ++ f.lost := by
+        apply account.mem_iff.mpr
+        rw [List.mem_append]
+        rcases pending with ⟨a,early⟩ | arrives
+        · have := early t (by simp)
+          exact .inl (List.mem_filter.mpr ⟨a,by simp [Window.active]; omega⟩)
+        · have := (List.mem_cons.mp arrives).resolve_right future
+          exact .inr (List.mem_filter.mpr ⟨m,beq_iff_eq.mpr this⟩)
+      refine .inl ⟨(List.mem_append.mp contender).resolve_right (safe.1 past),?_⟩
+      intro u hu
+      have := later u hu
+      simp only [List.mem_cons] at pending
+      grind
+    · have old : v ∈ active := by
+        rcases pending with a | incoming
+        · exact a.1
+        · rcases List.mem_cons.mp incoming with same | tail
+          · omega
+          · have := later _ tail
+            omega
+      rw [ite_eq_right (show ¬f.tick ≤ tick from past)]
+      have none : rest.findRev? (fun x => x.tick ≤ tick) = none := by
+        rw [List.findRev?_eq_find?_reverse,List.find?_eq_none]
+        intro g mg
+        have mem : g.tick ∈ ts := by
+          rw [← tail.ticks]
+          exact List.mem_map.mpr ⟨g,List.mem_reverse.mp mg,rfl⟩
+        have := later _ mem
+        simp; omega
+      unfold lastActive
+      rw [none]
+      exact old
+
+end Follows
+
+private theorem follows_run (vs active : List (Voice T)) (ts : List Nat) :
+    Follows vs active ts (pool.run (arrivals vs) active ts) := by
+  induction ts generalizing active with
+  | nil => exact .nil
+  | cons t ts ih =>
+    rw [run]
+    refine .cons ?_ (ih _)
+    rw [List.take_append_drop]
+    exact List.mergeSort_perm ..
+
+theorem follows_frames :
+    Follows (requests bus bookings) [] (times (requests bus bookings)) (pool.frames bus bookings) := by
+  rw [frames_eq]
+  exact pool.follows_run ..
 
 theorem frame_ticks :
     (pool.frames bus bookings).map Frame.tick = times (requests bus bookings) := by
-  rw [frames_eq,run_ticks]
+  exact (pool.follows_frames bus bookings).ticks
 
 theorem mem_ticks (t : Nat) :
     t ∈ (pool.frames bus bookings).map Frame.tick ↔
@@ -208,30 +384,11 @@ def Frame.Valid (pool : VoicePool T) (vs : List (Voice T)) (f : Frame T) : Prop 
   (∀ v ∈ vs, v.slot.start = f.tick → v ∈ f.playing ++ f.lost) ∧
   ∀ a ∈ f.playing, ∀ b ∈ f.lost, pool.priority b.task ≤ pool.priority a.task
 
-private theorem origin {vs active : List (Voice T)} {ts : List Nat} {f : Frame T}
-    (m : f ∈ pool.run (arrivals vs) active ts) {v : Voice T} (mem : v ∈ f.playing ++ f.lost) :
-    v ∈ active ∨ v.slot.start ∈ ts := by
-  induction ts generalizing active with
-  | nil => simp [run] at m
-  | cons t ts ih =>
-    rw [run] at m
-    dsimp only [decideBatch,arrivals] at m
-    rcases List.mem_cons.mp m with rfl | later
-    · simp [List.take_append_drop] at mem
-      grind
-    · rcases ih later with old | new
-      · have present := List.mem_of_mem_take old
-        simp at present
-        grind
-      · exact .inr (List.mem_cons_of_mem _ new)
-
 private theorem run_spec (vs active : List (Voice T)) (ts : List Nat)
     (nd : vs.Nodup) (live : active.Nodup) (source : active ⊆ vs)
     (early : ∀ v ∈ active, ∀ t ∈ ts, v.slot.start < t)
     (order : ts.Pairwise (· < ·)) :
-    (∀ f ∈ pool.run (arrivals vs) active ts, f.Valid pool vs) ∧
-    (pool.run (arrivals vs) active ts).Pairwise (fun f g =>
-      f.tick < g.tick ∧ ∀ v ∈ f.lost, v ∉ g.playing ++ g.lost) := by
+    ∀ f ∈ pool.run (arrivals vs) active ts, f.Valid pool vs := by
   induction ts generalizing active with
   | nil => simp [run]
   | cons t ts ih =>
@@ -258,51 +415,37 @@ private theorem run_spec (vs active : List (Voice T)) (ts : List Nat)
     have rank : ranked.Pairwise (fun a b => pool.ahead a b) :=
       List.pairwise_mergeSort (le := pool.ahead) (by unfold ahead; intros; simp_all only [decide_eq_true_eq]; omega)
         (by unfold ahead; intros; simp; omega) (current ++ incoming)
-    obtain ⟨valid,rest⟩ := ih (ranked.take pool.limit)
+    have valid := ih (ranked.take pool.limit)
       ((List.take_sublist _ _).nodup distinct)
       (fun _ m => (present _ (List.mem_of_mem_take m)).1)
       (fun _ m _ h => Nat.lt_of_le_of_lt (starts _ (List.mem_of_mem_take m)) (later _ h)) sorted
     rw [run]
     dsimp only [decideBatch,arrivals]
-    constructor
-    · intro f m
-      rcases List.mem_cons.mp m with rfl | h
-      · refine ⟨by simp; omega,?_,by rw [List.take_append_drop]; exact distinct,?_,?_,?_⟩
-        · simp
-          omega
-        · rw [List.take_append_drop]
-          exact present
-        · intro v m eq
-          rw [List.take_append_drop,List.mem_mergeSort]
-          exact List.mem_append_right _ (List.mem_filter.mpr ⟨m,beq_iff_eq.mpr eq⟩)
-        · exact fun _ a _ b => of_decide_eq_true (rank.rel_of_mem_take_of_mem_drop a b)
-      · exact valid f h
-    · refine List.pairwise_cons.mpr ⟨?_,rest⟩
-      intro f h
-      have tick : f.tick ∈ ts := by
-        rw [← pool.run_ticks vs (ranked.take pool.limit) ts]
-        exact List.mem_map.mpr ⟨f,h,rfl⟩
-      refine ⟨later _ tick,?_⟩
-      intro v lost again
-      have missed : v ∈ ranked.drop pool.limit := lost
-      rcases pool.origin h again with old | new
-      · exact distinct.rel_of_mem_take_of_mem_drop old missed rfl
-      · exact Nat.not_lt_of_ge (starts v (List.mem_of_mem_drop missed)) (later _ new)
+    intro f m
+    rcases List.mem_cons.mp m with rfl | h
+    · refine ⟨by simp; omega,?_,by rw [List.take_append_drop]; exact distinct,?_,?_,?_⟩
+      · simp
+        omega
+      · rw [List.take_append_drop]
+        exact present
+      · intro v m eq
+        rw [List.take_append_drop,List.mem_mergeSort]
+        exact List.mem_append_right _ (List.mem_filter.mpr ⟨m,beq_iff_eq.mpr eq⟩)
+      · exact fun _ a _ b => of_decide_eq_true (rank.rel_of_mem_take_of_mem_drop a b)
+    · exact valid f h
 
 theorem frames_valid (f : Frame T) (h : f ∈ pool.frames bus bookings) :
     f.Valid pool (requests bus bookings) :=
   by
     rw [frames_eq] at h
     exact (pool.run_spec _ [] _ (unique bus bookings) (by simp) (by simp) (by simp)
-      (times_sorted _)).1 f h
+      (times_sorted _)) f h
 
 theorem no_resumption :
     (pool.frames bus bookings).Pairwise (fun f g =>
       f.tick < g.tick ∧ ∀ v ∈ f.lost, v ∉ g.playing ++ g.lost) :=
-  by
-    rw [frames_eq]
-    exact (pool.run_spec _ [] _ (unique bus bookings) (by simp) (by simp) (by simp)
-      (times_sorted _)).2
+  ((pool.follows_frames bus bookings).distinct (unique bus bookings) (by simp) (by simp)
+    (times_sorted _)).2
 
 theorem playingAt_bound (tick : Nat) : (pool.playingAt bus bookings tick).length ≤ pool.limit := by
   unfold playingAt snapshot
@@ -545,112 +688,78 @@ private theorem index_unique {v w : Voice T} (a : v ∈ requests bus bookings)
   have hy := (List.mem_zipIdx (List.mem_filter.mp n).1).2.2
   rw [hx,hy]
 
+/-- Match losses to original booking indices, falling back to the scheduled stop. -/
+def traceDurations (trace : List (Frame T)) :=
+  playedDurations (requests bus bookings) trace
+
+theorem traceDurations_order (trace : List (Frame T)) :
+    (traceDurations bus bookings trace).map Prod.fst = requests bus bookings := by
+  simp [traceDurations,playedDurations,List.map_map,Function.comp_def]
+
+section Trace
+variable (trace : List (Frame T))
+  (valid : ∀ f ∈ trace, ∀ v ∈ f.lost, v ∈ requests bus bookings ∧ v.slot.active f.tick)
+include valid
+
 private theorem cut_iff (v : Voice T) (m : v ∈ requests bus bookings) (f : Frame T)
-    (h : f ∈ pool.frames bus bookings) :
+    (h : f ∈ trace) :
     f.lost.any (fun w => w.index == v.index) ↔ v ∈ f.lost := by
   rw [List.any_eq_true]
   constructor
   · rintro ⟨w,mem,eq⟩
-    have src := (pool.frames_valid bus bookings f h).2.2.2.1 w (List.mem_append_right _ mem)
+    have src := valid f h w mem
     exact (index_unique bus bookings src.1 m (beq_iff_eq.mp eq)) ▸ mem
   · exact fun lost => ⟨v,lost,by simp⟩
 
-/-- A duration ends at the scheduled stop or at the unique frame that drops the voice. -/
-theorem duration_spec {v : Voice T} {n : Nat} (m : (v,n) ∈ pool.durations bus bookings) :
+/-- A duration ends at the scheduled stop or at the first frame that drops the voice. -/
+theorem traceDuration_spec {v : Voice T} {n : Nat} (m : (v,n) ∈ traceDurations bus bookings trace) :
     v ∈ requests bus bookings ∧ n ≤ v.slot.stop - v.slot.start ∧
-    ((n = v.slot.stop - v.slot.start ∧ ∀ f ∈ pool.frames bus bookings, v ∉ f.lost) ∨
-      ∃ f ∈ pool.frames bus bookings, v ∈ f.lost ∧ f.tick = v.slot.start + n ∧ f.tick < v.slot.stop) := by
+    ((n = v.slot.stop - v.slot.start ∧ ∀ f ∈ trace, v ∉ f.lost) ∨
+      ∃ f ∈ trace, v ∈ f.lost ∧ f.tick = v.slot.start + n ∧ f.tick < v.slot.stop) := by
   obtain ⟨w,mem,eq⟩ := List.mem_map.mp m
   obtain ⟨rfl,rfl⟩ := Prod.mk.inj eq
   rw [lookup_cuts]
   refine ⟨mem,?_⟩
-  cases h : (pool.frames bus bookings).find? (fun f => f.lost.any (fun v => v.index == w.index)) with
+  cases h : trace.find? (fun f => f.lost.any (fun v => v.index == w.index)) with
   | none =>
     refine ⟨Nat.le_refl _,.inl ⟨rfl,?_⟩⟩
     intro f seen lost
-    exact List.find?_eq_none.mp h f seen ((pool.cut_iff bus bookings w mem f seen).mpr lost)
+    exact List.find?_eq_none.mp h f seen ((cut_iff bus bookings trace valid w mem f seen).mpr lost)
   | some f =>
     have seen := List.mem_of_find?_eq_some h
     have found := List.find?_some h
-    have lost := (pool.cut_iff bus bookings w mem f seen).mp found
-    have live := ((pool.frames_valid bus bookings f seen).2.2.2.1 w
-      (List.mem_append_right _ lost)).2
+    have lost := (cut_iff bus bookings trace valid w mem f seen).mp found
+    have live := (valid f seen w lost).2
     simp [Window.active] at live
     simp only [Option.map_some,Option.getD_some]
     exact ⟨by omega,.inr ⟨f,seen,lost,by omega,live.2⟩⟩
 
 
-private def lastActive (trace : List (Frame T)) (tick : Nat) (active : List (Voice T)) :=
-  ((trace.findRev? fun f => f.tick ≤ tick).map Frame.playing).getD active
+end Trace
 
-private theorem last_cons (trace : List (Frame T)) (f : Frame T) (t : Nat) (active : List (Voice T)) :
-    lastActive (f :: trace) t active =
-      lastActive trace t (if f.tick ≤ t then f.playing else active) := by
-  simp only [lastActive,List.findRev?_eq_find?_reverse,List.reverse_cons,List.find?_append]
-  cases trace.reverse.find? (fun x => decide (x.tick ≤ t)) <;> simp
-  split <;> simp_all
+/-- A duration ends at the scheduled stop or at the unique frame that drops the voice. -/
+theorem duration_spec {v : Voice T} {n : Nat} (m : (v,n) ∈ pool.durations bus bookings) :
+    v ∈ requests bus bookings ∧ n ≤ v.slot.stop - v.slot.start ∧
+    ((n = v.slot.stop - v.slot.start ∧ ∀ f ∈ pool.frames bus bookings, v ∉ f.lost) ∨
+      ∃ f ∈ pool.frames bus bookings, v ∈ f.lost ∧ f.tick = v.slot.start + n ∧ f.tick < v.slot.stop) :=
+  traceDuration_spec bus bookings _ (fun f h w lost =>
+    (pool.frames_valid bus bookings f h).2.2.2.1 w (List.mem_append_right _ lost)) m
 
-private theorem survives (vs active : List (Voice T)) (ts : List Nat) (tick : Nat)
-    (order : ts.Pairwise (· < ·)) (v : Voice T) (m : v ∈ vs) (live : v.slot.active tick)
-    (pending : v ∈ active ∧ (∀ t ∈ ts, v.slot.start ≤ t) ∨ v.slot.start ∈ ts)
-    (safe : ∀ f ∈ pool.run (arrivals vs) active ts, f.tick ≤ tick → v ∉ f.lost) :
-    v ∈ lastActive (pool.run (arrivals vs) active ts) tick active := by
-  simp [Window.active] at live
-  induction ts generalizing active with
-  | nil => simpa [lastActive,run] using pending
-  | cons t ts ih =>
-    obtain ⟨later,order⟩ := List.pairwise_cons.mp order
-    rw [run,List.forall_mem_cons] at safe
-    rw [run,last_cons]
-    let f := pool.decideBatch (arrivals vs) active t
-    have eq : f.tick = t := rfl
-    by_cases past : t ≤ tick
-    · rw [ite_eq_left (show f.tick ≤ tick from past)]
-      apply ih f.playing order _ safe.2
-      by_cases future : v.slot.start ∈ ts
-      · exact .inr future
-      have contender : v ∈ f.playing ++ f.lost := by
-        dsimp only [f,decideBatch]
-        rw [List.take_append_drop,List.mem_mergeSort,List.mem_append]
-        rcases pending with ⟨a,early⟩ | arrives
-        · have := early t (by simp)
-          exact .inl (List.mem_filter.mpr ⟨a,by simp [Window.active]; omega⟩)
-        · have := (List.mem_cons.mp arrives).resolve_right future
-          exact .inr (List.mem_filter.mpr ⟨m,beq_iff_eq.mpr this⟩)
-      refine .inl ⟨(List.mem_append.mp contender).resolve_right (safe.1 past),?_⟩
-      intro u hu
-      have := later u hu
-      simp only [List.mem_cons] at pending
-      grind
-    · have old : v ∈ active := by
-        rcases pending with a | incoming
-        · exact a.1
-        · rcases List.mem_cons.mp incoming with same | tail
-          · omega
-          · have := later _ tail
-            omega
-      rw [ite_eq_right (show ¬f.tick ≤ tick from past)]
-      have none : (pool.run (arrivals vs) f.playing ts).findRev? (fun x => x.tick ≤ tick) = none := by
-        rw [List.findRev?_eq_find?_reverse,List.find?_eq_none]
-        intro g mg
-        have mem : g.tick ∈ ts := by
-          rw [← pool.run_ticks vs f.playing ts]
-          exact List.mem_map.mpr ⟨g,List.mem_reverse.mp mg,rfl⟩
-        have := later _ mem
-        simp; omega
-      unfold lastActive
-      rw [none]
-      exact old
+section PlaybackTrace
+variable {trace : List (Frame T)}
+    (path : Follows (requests bus bookings) [] (times (requests bus bookings)) trace)
+include path
 
-theorem playingAt_iff (v : Voice T) (m : v ∈ requests bus bookings) (tick : Nat) :
-    v ∈ pool.playingAt bus bookings tick ↔ v.slot.active tick ∧
-      ∀ f ∈ pool.frames bus bookings, f.tick ≤ tick → v ∉ f.lost := by
+theorem Follows.snapshot_iff (v : Voice T) (m : v ∈ requests bus bookings) (tick : Nat) :
+    v ∈ snapshot trace tick ↔ v.slot.active tick ∧
+      ∀ f ∈ trace, f.tick ≤ tick → v ∉ f.lost := by
+  obtain ⟨distinct,order⟩ := path.distinct (unique bus bookings) (by simp) (by simp) (times_sorted _)
   constructor
   · intro h
     obtain ⟨playing,live⟩ := List.mem_filter.mp h
     refine ⟨live,?_⟩
     rw [List.findRev?_eq_find?_reverse] at playing
-    cases hit : (pool.frames bus bookings).reverse.find? (fun x => x.tick ≤ tick) with
+    cases hit : trace.reverse.find? (fun x => x.tick ≤ tick) with
     | none => simp [hit] at playing
     | some g =>
       simp [hit] at playing
@@ -659,29 +768,29 @@ theorem playingAt_iff (v : Voice T) (m : v ∈ requests bus bookings) (tick : Na
       have seq := congrArg List.reverse eq
       simp only [List.reverse_reverse,List.reverse_append,List.reverse_cons,List.append_assoc,
         List.singleton_append] at seq
-      have order := pool.no_resumption bus bookings
       rw [seq,List.pairwise_append] at order
       intro f fm le lost
       rw [seq] at fm
       rcases List.mem_append.mp fm with old | rest
       · exact (order.2.2 f old g (by simp)).2 v lost (List.mem_append_left _ playing)
       · rcases List.mem_cons.mp rest with rfl | tail
-        · have nd := (pool.frames_valid bus bookings _ gm).2.2.1
+        · have nd := distinct _ gm
           exact (List.nodup_append.mp nd).2.2 _ playing _ lost rfl
         · have := late f (List.mem_reverse.mp tail)
           simp at this
           omega
   · rintro ⟨live,safe⟩
-    rw [playingAt,frames_eq] at *
-    exact List.mem_filter.mpr ⟨pool.survives _ [] _ tick (times_sorted _) v m live
+    exact List.mem_filter.mpr ⟨path.survives tick (times_sorted _) v m live
       (.inr ((mem_times ..).mpr ⟨v,m,rfl⟩)) safe,live⟩
 
 /-- Each reported duration describes the exact half-open playback interval. -/
-theorem duration_iff {v : Voice T} {n : Nat} (m : (v,n) ∈ pool.durations bus bookings)
+theorem Follows.duration_iff
+    {v : Voice T} {n : Nat} (m : (v,n) ∈ traceDurations bus bookings trace)
     (tick : Nat) :
-    v ∈ pool.playingAt bus bookings tick ↔ v.slot.start ≤ tick ∧ tick < v.slot.start + n := by
-  obtain ⟨mem,_,outcome⟩ := pool.duration_spec bus bookings m
-  rw [pool.playingAt_iff bus bookings v mem]
+    v ∈ snapshot trace tick ↔ v.slot.start ≤ tick ∧ tick < v.slot.start + n := by
+  obtain ⟨mem,_,outcome⟩ := traceDuration_spec bus bookings trace
+    (fun f h w lost => path.source (by simp) f h w (List.mem_append_right _ lost)) m
+  rw [path.snapshot_iff bus bookings v mem]
   simp only [Window.active,Bool.and_eq_true,decide_eq_true_eq]
   rcases outcome with ⟨rfl,full⟩ | ⟨f,seen,lost,stop,bound⟩
   · have := v.slot.ordered
@@ -694,14 +803,27 @@ theorem duration_iff {v : Voice T} {n : Nat} (m : (v,n) ∈ pool.durations bus b
       refine ⟨by omega,?_⟩
       intro g mg le gone
       let r := fun a b : Frame T => v ∈ a.lost → v ∈ b.lost → a.tick = b.tick
-      have order := pool.no_resumption bus bookings
-      have fw : (pool.frames bus bookings).Pairwise r := order.imp fun h x y =>
+      have order := (path.distinct (unique bus bookings) (by simp) (by simp) (times_sorted _)).2
+      have fw : trace.Pairwise r := order.imp fun h x y =>
         False.elim (h.2 v x (List.mem_append_right _ y))
-      have bw : (pool.frames bus bookings).Pairwise (flip r) := order.imp fun h y x =>
+      have bw : trace.Pairwise (flip r) := order.imp fun h y x =>
         False.elim (h.2 v x (List.mem_append_right _ y))
       have eq := List.Pairwise.forall_of_forall_of_flip (fun _ _ _ _ => rfl)
         fw bw seen mg lost gone
       omega
+
+end PlaybackTrace
+
+theorem playingAt_iff (v : Voice T) (m : v ∈ requests bus bookings) (tick : Nat) :
+    v ∈ pool.playingAt bus bookings tick ↔ v.slot.active tick ∧
+      ∀ f ∈ pool.frames bus bookings, f.tick ≤ tick → v ∉ f.lost :=
+  (pool.follows_frames bus bookings).snapshot_iff bus bookings v m tick
+
+/-- Each reported duration describes the exact half-open playback interval. -/
+theorem duration_iff {v : Voice T} {n : Nat} (m : (v,n) ∈ pool.durations bus bookings)
+    (tick : Nat) :
+    v ∈ pool.playingAt bus bookings tick ↔ v.slot.start ≤ tick ∧ tick < v.slot.start + n :=
+  (pool.follows_frames bus bookings).duration_iff bus bookings m tick
 
 theorem durations_order :
     (pool.durations bus bookings).map Prod.fst = requests bus bookings := by

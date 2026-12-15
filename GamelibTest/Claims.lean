@@ -53,4 +53,25 @@ private def check (n : Nat) : Bool :=
 
 #guard (List.range 3125).all check
 
+-- Repeated items must emit repeated signals, even when they cost zero.
+private def bundleCheck (xs : List Nat) (capacity : Nat) : Bool :=
+  let base : Gamelib.System Nat Unit Nat := ⟨0,fun _ _ => none⟩
+  let send := fun (_ : Unit) (n x : Nat) =>
+    if n + x ≤ capacity then some (Change.mk (n+x) [x]) else none
+  let claim := Claims.bundles base (fun _ => xs) send
+  match (claim.system []).replay [.inr (),.inr ()] with
+  | none => false
+  | some c =>
+    if xs.isEmpty then c.state == (0,[]) && c.signals == [.denied () .locked,.denied () .locked]
+    else if xs.sum > capacity then
+      c.state == (0,[]) && c.signals == [.denied () .blocked,.denied () .blocked]
+    else c.state == (xs.sum,[()]) &&
+      c.signals == xs.map Claims.Event.source ++ [.granted (),.denied () .paid]
+
+private def bundlesAt (xs : List Nat) : Nat → Bool
+  | 0 => (List.range 11).all (bundleCheck xs)
+  | n+1 => (List.range 3).all fun i => bundlesAt (i :: xs) n
+
+#guard (List.range 6).all (bundlesAt [])
+
 end GamelibTest.Claims

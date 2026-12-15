@@ -131,4 +131,76 @@ theorem minimumVoices_spec (priority : T → Nat) :
   leastForDurations_spec bus bookings priority (fun ds =>
     (assess rows fade level required lead linger need ds).ok)
 
+section Mix
+variable (volume threshold : Voice T → Rat) (trace : List (Frame T))
+
+private def target (v : Voice T) := Fade.levelFor (volume v) (threshold v)
+
+/-- Check minimum playback and caption timing after per-voice volume and fades.
+The volume is constant throughout one booking. -/
+def auditMix :=
+  assess rows fade (target volume threshold) required lead linger need
+    (traceDurations bus bookings trace)
+
+theorem mixShortfall_iff (s : Shortfall) :
+    s ∈ (auditMix rows bus bookings fade required lead linger need volume threshold trace).shortfalls ↔
+    ∃ v n, (v,n) ∈ traceDurations bus bookings trace ∧
+      let count := (fade v).gainTicks v.slot (Fade.levelFor (volume v) (threshold v))
+      count n < need v ∧ s = ⟨v.index,n,count n,need v,count (v.slot.stop - v.slot.start)⟩ := by
+  simp [auditMix,assess,target,and_assoc]
+  grind
+
+variable (path : Follows (requests bus bookings) [] (times (requests bus bookings)) trace)
+include path
+
+private theorem interval {v : Voice T} {n : Nat}
+    (mem : (v,n) ∈ traceGainDurations bus bookings fade (target volume threshold) trace)
+    (tick : Nat) :
+    let start := first fade (target volume threshold) v
+    start ≤ tick ∧ tick < start + n ↔
+      v ∈ snapshot trace tick ∧ threshold v ≤ (fade v).scaledGain v.slot (volume v) tick := by
+  rw [← Fade.levelFor_iff]
+  exact path.gainDurations_iff bus bookings fade (target volume threshold) mem tick
+
+theorem auditMix_iff :
+    let level := fun v => Fade.levelFor (volume v) (threshold v)
+    let ds := traceGainDurations bus bookings fade level trace
+    (auditMix rows bus bookings fade required lead linger need volume threshold trace).ok ↔
+    (∀ p ∈ ds, need p.1 ≤ p.2) ∧
+    (∀ v ∈ requests bus bookings, required v → ∀ t, v ∈ snapshot trace t →
+      threshold v ≤ (fade v).scaledGain v.slot (volume v) t →
+        ∃ c ∈ rows, c.booking = v.index ∧ c.slot.active t) ∧
+    ∀ c ∈ rows, ∃ p ∈ ds,
+      let start := p.1.slot.start + (fade p.1).riseTicks p.1.slot (level p.1)
+      p.1.index = c.booking ∧ 0 < p.2 ∧ start ≤ c.slot.start + lead ∧
+        c.slot.stop ≤ start + p.2 + linger := by
+  have timing := auditDurations_iff rows
+    (traceGainDurations bus bookings fade (target volume threshold) trace)
+    (first fade (target volume threshold)) required lead linger
+    (fun v t => v ∈ snapshot trace t ∧ threshold v ≤ (fade v).scaledGain v.slot (volume v) t)
+    (fun m t => interval bus bookings fade volume threshold trace path m t)
+  rw [traceGainDurations_order] at timing
+  change (_ && (auditDurations rows
+    (traceGainDurations bus bookings fade (target volume threshold) trace)
+    (first fade (target volume threshold)) required lead linger).ok) = true ↔ _
+  rw [Bool.and_eq_true,timing]
+  simp only [traceGainDurations,List.forall_mem_map]
+  simp [auditMix,assess,List.filter_eq_nil_iff,first,target,and_imp]
+  grind
+
+theorem mixGap_spec {i t : Nat}
+    (h : (i,t) ∈ (auditMix rows bus bookings fade required lead linger need volume threshold trace).timing.gaps) :
+    ∃ v ∈ requests bus bookings, v.index = i ∧ required v ∧
+      (v ∈ snapshot trace t ∧ threshold v ≤ (fade v).scaledGain v.slot (volume v) t) ∧
+      (∀ c ∈ rows, c.booking = i → ¬c.slot.active t) ∧
+      ∀ u, u < t → v ∈ snapshot trace u ∧ threshold v ≤ (fade v).scaledGain v.slot (volume v) u →
+        ∃ c ∈ rows, c.booking = i ∧ c.slot.active u := by
+  have gap := gapDurations_spec rows (traceGainDurations bus bookings fade (target volume threshold) trace)
+    (first fade (target volume threshold)) required lead linger
+    (fun v u => v ∈ snapshot trace u ∧ threshold v ≤ (fade v).scaledGain v.slot (volume v) u)
+    (fun m u => interval bus bookings fade volume threshold trace path m u) h
+  rw [traceGainDurations_order] at gap
+  exact gap
+
+end Mix
 end Gamelib.Caption

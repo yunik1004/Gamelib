@@ -206,6 +206,143 @@ Zoe shares rank one with Ada and occupies the second row. Use the zero-based `po
 
 The index stores the sorted rows in an array and maps player IDs to offsets. `Direction.view_eq` proves that indexed and direct views agree for every limit and player in either scoring direction.
 
+### Include every player tied at a cutoff
+
+The podium has room for two names. The prize goes to everyone ranked first or second. Three players share second place, so four players qualify.
+
+```lean
+import Gamelib.Logic.Leaderboard
+open Gamelib.Leaderboard
+
+def scores : List (String × Nat) :=
+  [("Zoe",12), ("Ada",10), ("Pat",10), ("Sam",10), ("Kim",8)]
+def board := higher.index scores
+#guard (board.page 0 2).map Row.player == ["Zoe","Ada"]
+#guard (board.ranks 1 2).map Row.player == ["Zoe","Ada","Pat","Sam"]
+#guard board.rankOffset 3 == 4
+#guard board.ranks 3 4 == []
+#guard board.ranks 5 5 == [⟨"Kim",8,5⟩]
+```
+
+`ranks lo hi` includes both endpoints and keeps global competition ranks. A reversed interval or a range containing only skipped ranks returns no rows. Both boundaries use binary search. To count qualifiers without copying rows, use `rankOffset (hi + 1) - rankOffset lo`. Each offset counts players strictly above that rank in the standings.
+
+`Direction.ranks_eq` proves that the slice equals filtering the full standings by rank in either scoring direction. `Index.rankOffset_eq` gives the count for any index with nondecreasing ranks.
+
+### Budget rank rewards with ties
+
+Pay 100 coins for first place, 50 for second and 20 for third. Every player also gets five coins. Three players share second place, so nobody gets the third-place prize.
+
+```lean
+import Gamelib.Logic.RankRewards
+open Gamelib Leaderboard
+
+def board := higher.index
+  [("Zoe",12), ("Ada",10), ("Pat",10), ("Sam",10), ("Kim",8)]
+def prizes : List (Band Nat) :=
+  [⟨"first",1,some 2,100⟩, ⟨"second",2,some 3,50⟩,
+   ⟨"third",3,some 4,20⟩, ⟨"participation",1,none,5⟩]
+
+#guard prizes.map board.rewardCount == [1,3,0,5]
+#guard board.rewardBudget prizes id == 275
+#guard grants board.board.toList prizes ==
+  [("Zoe",100), ("Zoe",5), ("Ada",50), ("Ada",5), ("Pat",50),
+   ("Pat",5), ("Sam",50), ("Sam",5), ("Kim",5)]
+#guard (board.update [("Kim",10)]).rewardBudget prizes id == 325
+```
+
+A `Band` includes its first rank and excludes its stop. Use `none` to include all remaining ranks. Empty and reversed bands pay nobody. Every matching rule pays once per player, including duplicate rules. `grants` lists the awards in board order and then table order. It does not record claims.
+
+`rewardBudget` searches the rank boundaries of each band without building the grant list. For a reward with several resources, supply a cost function for each resource. For example, use `Prod.fst` for coins and `Prod.snd` for tickets in a pair of natural numbers. `Direction.rewardBudget_eq` proves that the budget equals the sum of that cost over the grants.
+
+### Close a season after a submission grace period
+
+Play runs from tick 10 through 19. Allow three more ticks for results to arrive. A run finished at 19 can arrive at 22. A run finished at 20 belongs outside this season, even if it arrives before settlement.
+
+```lean
+import Gamelib.Simulation.Season
+import Gamelib.Logic.RankRewards
+open Gamelib
+
+def season : Season := {play := ⟨10,20,by decide⟩, grace := 3}
+abbrev Key := String × Nat
+def verify (_ : Key) (result : Timed Nat Nat) := some result
+def log : Timeline Nat (Key × Timed Nat Nat) :=
+  [⟨22,("Ada",1),⟨19,80⟩⟩, ⟨14,("Sam",1),⟨13,70⟩⟩,
+   ⟨21,("Kim",1),⟨20,95⟩⟩, ⟨23,("Sam",2),⟨19,90⟩⟩]
+
+#guard season.accepted verify 20 log == [(("Sam",1),70)]
+#guard season.settle verify 22 log == none
+def finalScores := (season.settle verify 23 log).map fun results =>
+  results.map fun (key,score) => (key.1,score)
+#guard finalScores == some [("Sam",70),("Ada",80)]
+#guard finalScores.map (fun scores =>
+  (Leaderboard.higher.index scores).rewards [⟨"winner",1,some 2,100⟩] "Ada") == some [100]
+```
+
+The outer timestamp is the trusted receipt time. This example supplies verified results directly. For raw submissions, have `verify` return the finish tick and score after checking the run, or `none` on failure. Receipt must fall on or after the finish and strictly before `play.stop + grace`. Use zero grace to close both windows together.
+
+`accepted` sorts visible records by receipt time. The first valid submission per key wins, with input order breaking equal-time ties. `Season.accepted_prefix` proves that reading a fixed log through a later tick only appends accepted records. Rankings can still change as new scores arrive.
+
+`settle` returns `none` until the deadline and `some []` for a closed season with no accepted scores. `Season.settled_stable` proves that appending receipts timestamped at or after the deadline preserves the result. Backdated imports can change it. Keep the settled data and rules together for [reward claims](#claim-a-season-reward-as-one-bundle).
+
+### Reject backdated submissions during live play
+
+Supply one trusted receipt tick per batch. Keep the returned ledger for the next call. A retry at the same tick returns the first accepted score. A batch with an earlier tick cannot insert a new winner.
+
+```lean
+import Gamelib.Simulation.Season
+open Gamelib
+
+def race : Season := {play := ⟨10,20,by decide⟩, grace := 3}
+def verify (_ : String) (result : Timed Nat Nat) := some result
+def start := race.beginLedger verify
+def first := start.ingest 21 [("Ada",⟨19,80⟩)]
+def retry := first.1.ingest 21 [("Ada",⟨19,90⟩), ("Sam",⟨18,70⟩)]
+#guard retry.2.toOption == some [.replayed "Ada" 80, .accepted "Sam" 70]
+#guard (retry.1.ingest 20 [("Kim",⟨18,95⟩)]).2 matches .error .backdated
+#guard retry.1.settlement == none
+
+def finalLedger := retry.1.advance race.deadline
+#guard finalLedger.settlement == some [("Ada",80), ("Sam",70)]
+#guard (finalLedger.ingest 22 [("Kim",⟨18,95⟩)]).2 matches .error .closed
+```
+
+Use `advance` when the clock moves without submissions. The first call to `advance` or `ingest` at or beyond the deadline freezes the results. **Keep the returned state even on a closed batch.** That call may have closed the season. Once frozen, every submission returns `.closed` and preserves the ledger. Earlier clock readings cannot reopen it.
+
+The ledger keeps the last tick, receipts and accepted results in reverse order internally. It processes only the incoming batch. Read `results` for acceptance order or use `book.lookup` for one key. `Ledger.tracks_ingest` and `advance_tracks` preserve agreement with the admitted log. `results_eq` and `settlement_eq` connect those states to full replay. These guarantees assume one sequence of updates with a trusted clock. Restoring an older ledger can lose later receipts.
+
+### Claim a season reward as one bundle
+
+Sam shares second place. His wallet holds 10 coins and can hold 60. The 50-coin prize fits, but the five participation coins would overflow. Reject both credits and let him try again after spending five coins.
+
+```lean
+import Gamelib.Logic.RankRewards
+import Gamelib.Simulation.Claims
+open Gamelib Leaderboard
+
+def finalBoard := higher.index [("Zoe",12), ("Ada",10), ("Sam",10)]
+def prizes : List (Band Nat) :=
+  [⟨"second",2,some 3,50⟩, ⟨"participation",1,none,5⟩]
+def rewards (season : Nat) :=
+  if season = 7 then finalBoard.rewards prizes "Sam" else []
+#guard rewards 7 == [50,5]
+
+def wallet : Gamelib.System Nat Nat Nat :=
+  ⟨10,fun balance spend => some ⟨balance - spend,[]⟩⟩
+def credit (_ : Nat) (balance coins : Nat) : Option (Change Nat Nat) :=
+  if balance + coins ≤ 60 then some ⟨balance + coins,[coins]⟩ else none
+
+def plan := Claims.bundles wallet rewards credit
+def result := (plan.system []).replay [.inr 7, .inl 5, .inr 7, .inr 7]
+#guard result.map Change.state == some (60,[7])
+#guard result.map Change.signals == some
+  [.denied 7 .blocked, .source 50, .source 5, .granted 7, .denied 7 .paid]
+```
+
+Freeze the standings and prize rules at season close. `Direction.rewards_eq` proves that the personal lookup preserves every matching entry in the full grant list, including repeats. This wallet belongs to one player. Use a player and season pair as the receipt key for shared accounts.
+
+`Claims.bundles` takes a game, a reward list per key and a transition for one item. An empty list is locked. A nonempty list earns one receipt after every item succeeds. `Claims.bundles_rollback` proves that a failed item leaves the state and receipts unchanged and emits only the denial. Apply external effects only from the returned signals. Save the resulting wallet and receipts together.
+
 ### Merge a batch of new scores
 
 Use `Index.update` when new results arrive for the same competition. Keep the returned index for the next batch. The index remembers whether higher or lower values win.
@@ -267,6 +404,97 @@ Rejection leaves the key available. After acceptance, the book returns the origi
 `ReceiptBook.lookup_run` identifies the first valid result per key. `fresh_nodup` rules out duplicate accepted keys. `run_append` proves that splitting the request stream preserves the final state and reply order. With the same check, `retry_state` and `retry` prove that repeating the batch preserves the book and produces no fresh results.
 
 The model processes requests sequentially. Supply trusted replay results and scope keys to the player and competition before lookup. The model does not coordinate concurrent writers or persist the book and leaderboard together.
+
+### Retry a timed out submission
+
+The server accepts run 7, but the first reply arrives after the client starts another attempt. Keep the saved submission until the current attempt succeeds.
+
+```lean
+import Gamelib.Simulation.Outbox
+open Gamelib
+
+def job := (7,80)
+def saved := some job
+def queue := ({} : Outbox Nat Nat).enqueue job
+def active := {queue with running := true}
+#guard queue.start = some (active,0,job)
+#guard active.enqueue (7,99) = active
+
+def book : ReceiptBook Nat Nat := {}
+def check (_ : Nat) (score : Nat) := some score
+def posted := book.submit check job
+def timeout : Outbox Nat Nat := {ticket := 1}
+#guard active.finish 0 7 = some timeout
+
+def retry := timeout.enqueue job
+def current := {retry with running := true}
+#guard retry.start = some (current,1,job)
+#guard current.resolve saved 0 posted.2 = (current,saved)
+
+def reply := (posted.1.submit check job).2
+#guard reply = .replayed 7 80
+#guard current.resolve saved 1 reply = ({ticket := 2},none)
+#guard current.resolve (some (8,90)) 1 reply = ({ticket := 2},some (8,90))
+```
+
+Use the ticket returned by `start` in the callback. A timeout calls `finish` and leaves the saved job alone. A reply calls `resolve` instead. Rejection releases the worker and keeps the saved job. The caller chooses when to enqueue it again. If callbacks survive a restart, preserve the next unused ticket or include a session identifier in the key.
+
+`Outbox.resolve_clears` gives the exact conditions for clearing the saved job. `finish_valid` proves that completing an attempt removes the head, preserves the order of the remaining keys and advances the ticket. `resolve_stale` rules out changes from older tickets. Use a pair of operation and run ID as the key when submitting and fetching the same run must occupy separate positions. The queue scans the list on insertion and suits short backlogs.
+
+### Resume a queue after a restart
+
+A submission starts before a second job arrives. On restart, retry the interrupted submission first. Its old completion must leave the new attempt running.
+
+```lean
+import Gamelib.Simulation.Outbox
+open Gamelib
+
+def worker := ({} : Outbox Nat Nat).system
+def inputs : List (Outbox.Action Nat Nat) :=
+  [.enqueue (7,80), .start, .enqueue (8,90), .recover,
+   .start, .finish 0 7, .start, .finish 1 7, .start]
+
+#guard (worker.replay inputs).map (·.signals) =
+  some [(0,7,80), (1,7,80), (2,8,90)]
+#guard (worker.replay inputs).map (·.state.jobs) = some [(8,90)]
+```
+
+Each signal carries the ticket, key and payload to dispatch. A busy or empty worker emits nothing on `.start`. Use `.finish` for both replies and timeouts when tracking only the queue. Use `resolve` separately when the same transition must also update a saved submission.
+
+`Outbox.recover` assumes the latest queue snapshot survived, including its running flag and ticket. Save that snapshot before dispatch. Restoring an older copy can reuse a ticket. If only one saved submission survives, create an empty queue with the persisted `nextTicket` as its ticket and enqueue that submission.
+
+`Outbox.reachable_valid` preserves unique keys and a nonempty queue while running from any valid initial state. `run_tickets` proves that the dispatch numbers in any replay form a consecutive range starting at the initial state's `nextTicket`. This counts attempts. A job may appear more than once.
+
+### Keep late results off the current panel
+
+Run 8 starts loading while the worker is still fetching run 7. Run 7 supplies a personal rank but no top rows. Keep run 8 loading and save that rank for fallback. When run 8 times out, display the cached rank.
+
+```lean
+import Gamelib.Presentation.RemoteView
+import Gamelib.Logic.Leaderboard
+open Gamelib
+
+abbrev Board := Leaderboard.View String Nat
+def usable (b : Board) := !b.top.isEmpty || b.me.isSome
+def board := Leaderboard.higher.index [("Kim",(25 : Nat)),("Lee",10)]
+def rankOnly := board.view 0 "Lee"
+def panel : RemoteView Nat Board := {status := .loading 8}
+def worker : Outbox Nat Unit := {jobs := [(7,()),(8,())],running := true}
+
+def old := panel.complete usable worker 0 7 (some rankOnly)
+#guard old.2.status = .loading 8
+#guard old.2.cache = some rankOnly
+def next := {old.1 with running := true}
+#guard old.1.start = some (next,1,8,())
+
+def timeout := old.2.complete usable next 1 8 none
+#guard timeout.2.status = .cached rankOnly
+#guard timeout.2.complete usable timeout.1 1 8 (some (board.view 5 "Lee")) = timeout
+```
+
+Use `request` with a fresh key for each generation and `close` when the player leaves. Keep one cache per player and competition. Pass `some` for a validated response, including an empty board. Pass `none` for timeout, failure or invalid data. The latest successful fetch replaces the cache. On failure, `usable` decides whether to show that snapshot or switch to `.offline`.
+
+`RemoteView.complete_changes_iff` proves that the display changes exactly when the active ticket, queue head and loading generation match the callback. `complete_twice` proves that a duplicate callback cannot change the queue, display or cache. Use `receive` directly only when the caller has already checked the attempt. It accepts every successful cache write in arrival order.
 
 ### Merge receipts from two devices
 

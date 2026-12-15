@@ -110,4 +110,24 @@ def series := ((higher.index large).update [(0,11),(10000,12)]).update [(10000,7
 #guard series.view 3 9 ==
   ⟨[⟨0,12,1⟩,⟨10000,12,1⟩,⟨9,9,3⟩],some ⟨9,9,3⟩⟩
 
+#guard refreshed.ranks 2 2 == [⟨"ada",10,2⟩,⟨"pat",10,2⟩,⟨"sam",10,2⟩]
+#guard refreshed.ranks 3 4 == []
+#guard refreshed.ranks 5 1 == []
+#guard refreshed.rankOffset 4 == 4
+#guard refreshed.rankOffset 5 == 4
+#guard refreshed.ranks 0 (10^12) == refreshed.page 0 5
+#guard (lower.index splits).ranks 2 2 == [⟨"A",1/3,2⟩,⟨"B",1/3,2⟩]
+#guard (higher.index ([] : List (Nat × Nat))).ranks 1 1 == []
+#guard (higher.index large).rankOffset 2 == 1000
+
+def checkRanks (d : Direction) (xs : List (Nat × Int)) : Bool :=
+  let expected := d.rows xs
+  let idx := (d.index (xs.take 1)).update (xs.drop 1)
+  (List.range 5).all fun lo =>
+    idx.rankOffset lo == (expected.filter fun r => r.rank < lo).length &&
+    (List.range 5).all fun hi =>
+      idx.ranks lo hi == expected.filter (fun r => lo ≤ r.rank && r.rank ≤ hi)
+
+#guard (logs 3).all fun xs => checkRanks higher xs && checkRanks lower xs
+
 end LeaderboardTest

@@ -490,6 +490,99 @@ def size (n : Nat) (cs : List (Caption String)) :=
 
 `auditGain_iff` characterizes a passing report and `gainGap_spec` identifies the first missing qualifying tick. `auditGain_zero` proves that a zero threshold gives the same report as `audit`. Changing only the text preserves timing diagnostics by `auditGain_map`. Gain is a scheduled coefficient, so choose the threshold for your design and check intelligibility separately.
 
+### End captions when a voice is replaced
+
+A bell replaces a spoken line at tick 4. A second line tries to start during the protected bell. Check the first subtitle for lingering text and the second for a line that never played.
+
+```lean
+import Gamelib.Time.VoiceStealing
+import Gamelib.Presentation.Captions
+open Gamelib VoicePool
+
+def bus : Stealing String :=
+  ⟨1,fun _ v => if v.task == "bell" then none else some 0⟩
+def sounds : List (Booking Unit String) :=
+  [⟨(),"line",⟨0,8,by decide⟩⟩, ⟨(),"bell",⟨4,6,by decide⟩⟩,
+   ⟨(),"line",⟨5,9,by decide⟩⟩]
+def trace := bus.frames (prepare () sounds)
+def ds := traceDurations () sounds trace
+#guard ds.map Prod.snd == [4,2,0]
+
+def rows : List (Caption String) :=
+  [⟨0,"Wait.",⟨0,8,by decide⟩⟩, ⟨1,"[bell]",⟨4,6,by decide⟩⟩,
+   ⟨2,"Now!",⟨5,9,by decide⟩⟩]
+def audit (text : List (Caption String)) :=
+  Caption.auditTrace text () sounds (fun _ => true) 0 0 trace
+#guard (audit rows).outside.map Caption.booking == [0,2]
+#guard (audit [⟨0,"Wait.",⟨0,4,by decide⟩⟩, ⟨1,"[bell]",⟨4,6,by decide⟩⟩]).ok
+```
+
+Use the same bus and original booking list for playback and caption checks. Changing their order changes the occurrence IDs. `Stealing.durations` computes the trace and returns lengths in booking order. Use `traceDurations` to reuse existing frames. A sound displaced at its start tick has length zero.
+
+`Stealing.duration_iff` proves that a voice appears in the playback snapshot exactly from its start through the last tick before its computed end. This covers every tick, including those between arrivals. The result describes voice allocation before gain or mute settings.
+
+`Caption.auditTrace_iff` connects a passing report to coverage of every required playing voice and the permitted margins for each caption. `Caption.gapTrace_spec` identifies the first uncovered playing tick for each reported occurrence. Both proofs require the frames to account for every active voice and arrival. Supply `bus.follows_frames () sounds` for this example. The fixed-priority policy provides the same guarantee through `VoicePool.follows_frames`.
+
+### Check captions after volume and fades
+
+A line fades in at half volume. It reaches the output threshold of one quarter at tick 3. A muted bell takes the channel at tick 6. The line has five ticks of playback but only three qualifying ticks.
+
+```lean
+import Gamelib.Presentation.CaptionGain
+import Gamelib.Time.VoiceStealing
+open Gamelib VoicePool
+
+def sounds : List (Booking Unit String) :=
+  [⟨(),"line",⟨1,9,by decide⟩⟩, ⟨(),"bell",⟨6,8,by decide⟩⟩]
+def policy : Stealing String := ⟨1,fun _ _ => some 0⟩
+def trace := policy.frames (prepare () sounds)
+def fade (v : Voice String) : Fade := if v.task == "line" then ⟨4,4⟩ else {}
+def volume (v : Voice String) : Rat := if v.task == "bell" then 0 else 1/2
+def audit (rows : List (Caption String)) :=
+  Caption.auditMix rows () sounds fade (fun _ => true) 0 0
+    (fun _ => 4) volume (fun _ => 1/4) trace
+
+#guard (audit []).timing.gaps == [(0,3)]
+#guard (audit []).shortfalls == [⟨0,5,3,4,5⟩, ⟨1,2,0,4,0⟩]
+#guard (audit [⟨0,"Wait.",⟨3,6,by decide⟩⟩]).timing.ok
+```
+
+The line could reach five qualifying ticks with uninterrupted playback. The bell could reach zero at this volume. Adding a channel can help the line. Changing the bell's volume, threshold or minimum is necessary for its check to pass. Fixing the subtitle clears the timing issue while both playback shortfalls remain.
+
+Use a constant linear volume per occurrence. Nonpositive volume mutes a voice while it still occupies a channel. The threshold is inclusive, so choose a positive value to exclude silence. The check multiplies each voice’s fade gain by its volume. It does not sum simultaneous signals or apply time-varying ducking.
+
+`Caption.auditMix_iff` relates a passing report to playback minimums, caption coverage and display margins. `Caption.mixGap_spec` identifies the first qualifying tick without text. Supply `policy.follows_frames () sounds` with the original bookings and frames for either playback policy.
+
+### Check captions across ducking intervals
+
+A bell lowers a spoken line by 6 dB. An alert cuts the bell at tick 5. During the two-tick release the reduction falls to 3 dB at tick 6. This design requires a caption again as soon as attenuation is at most 3 dB.
+
+```lean
+import Gamelib.Presentation.CaptionDucking
+import Gamelib.Time.VoiceStealing
+open Gamelib VoicePool
+
+def clips : List (Booking String String) :=
+  [⟨"speech","line",⟨0,12,by decide⟩⟩, ⟨"fx","bell",⟨3,9,by decide⟩⟩,
+   ⟨"fx","alert",⟨5,8,by decide⟩⟩]
+def policy : Stealing String := ⟨1,fun _ _ => some 0⟩
+def effects := policy.frames (prepare "fx" clips)
+def speech := policy.frames (prepare "speech" clips)
+def reductions := traceDucks "fx" clips
+  (fun v => if v.task == "bell" then some {depth := 6,release := 2} else none) effects
+def gaps (rows : List (Caption String)) :=
+  Caption.duckGaps rows "speech" clips speech (fun _ => {}) (fun _ => 1)
+    (fun _ => reductions) (fun _ => 3) (fun _ => true)
+
+def opening : Caption String := ⟨0,"Listen.",⟨0,3,by decide⟩⟩
+#guard gaps [opening] == [(0,6)]
+#guard gaps [opening,⟨0,"Ready?",⟨6,12,by decide⟩⟩] == []
+```
+
+The two tests are independent. The voice must reach its linear fade threshold and the strongest active reduction must stay at or below its dB cap. To include a fixed volume, pass `Fade.levelFor volume threshold` as the fade threshold. For captions that must remain visible throughout speech regardless of ducking, use [the playback trace check](#end-captions-when-a-voice-is-replaced).
+
+`duckGaps` checks missing coverage only. Text may continue through a quiet interval. It merges caption windows with intervals above the cap, so long clips need no per-tick scan. A negative cap exempts every tick. `Caption.duckGaps_empty_iff` proves exact coverage of required ticks and `Caption.duckGap_spec` identifies the first missing tick per occurrence. `VoicePool.Follows.ducks_trigger` connects the trigger windows to actual playback on the source bus.
+
 ### Require both playback and captions
 
 In the example above, the line plays for five ticks before the bell interrupts it. Three ticks reach half gain, one short of the four required. The caption covers all three, so timing passes while playback fails. With two voices the line reaches half gain for five ticks. Now the caption ends two ticks early. Extending it to tick 8 makes two voices sufficient.

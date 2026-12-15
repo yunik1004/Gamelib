@@ -476,6 +476,8 @@ Use `fixedAttack` to model interruptions that the mixer cannot predict. The atta
 
 To check recovery, pass the deadline and the end of the monitoring period as a window to `Duck.firstExcess`. At tick 4 the mix still carries 2 dB of attenuation. A cap of 2 dB passes, but a requirement to restore the original level fails until tick 5. The check includes new triggers anywhere in the window. A negative cap fails at the start even with no requests. `Duck.firstExcess_spec` proves that the result is the earliest violation or that the whole window passes.
 
+Use [the caption coverage check](Text.md#check-captions-across-ducking-intervals) when a bus reduction changes which ticks require subtitles.
+
 ### Simulate voice stealing on an audio bus
 
 A warning interrupts a long ambient sound on a bus with one voice. A second ambient request arrives while the warning plays. The bus falls silent when the warning ends because neither ambient request resumes.
@@ -694,7 +696,92 @@ For an individual sound or visual effect, sample `Fade.gain` with independent `r
 
 `Fade.above` returns the window where scheduled gain strictly exceeds a cap, or `none` if no tick qualifies. The incoming clip reaches half gain at tick 6 and exceeds it at tick 7. The result stays within the scheduled window even for a negative cap. If playback ends early, restrict the result to the ticks actually played.
 
-#### Require playback above a gain threshold
+#### Find the peak combined gain
+
+A steady loop plays under a cue that rises for four ticks and falls for six. The cue lasts only eight ticks, so the ramps overlap. The combined gain peaks at tick 5, between the start and end of both clips.
+
+```lean
+import Gamelib.Time.GainMix
+open Gamelib VoicePool
+
+def clips : List (Booking Unit String) :=
+  [⟨(),"loop",⟨0,12,by decide⟩⟩, ⟨(),"cue",⟨2,10,by decide⟩⟩]
+def pool : VoicePool String := ⟨2,fun _ => 0⟩
+def ds := pool.durations () clips
+def curve (v : Voice String) : Fade := if v.task == "cue" then ⟨4,6⟩ else {}
+def query : Window := ⟨0,12,by decide⟩
+
+#guard GainMix.peakTick ds curve (fun _ => 1) query == 5
+#guard GainMix.peak ds curve (fun _ => 1) query == 7/4
+#guard GainMix.peak ds curve (fun _ => 1/2) query == 7/8
+```
+
+Pass the durations from either voice policy. Each occurrence contributes its linear fade gain times its constant volume until playback ends. A cut stops the contribution immediately. Nonpositive volumes contribute zero. This sum measures a gain budget. Actual sample peaks depend on the source waveforms, phase and mixer processing. The calculation omits time-varying ducking.
+
+`GainMix.total_trace` relates the sum to the voices playing at the sampled tick. `peakTick_spec` proves that the selected tick is the earliest maximum in the half-open query window. `peak_le_iff` proves that checking this peak against a limit covers every tick.
+
+The search splits at starts and actual ends. Between those boundaries the sum has nonincreasing increments, so binary search locates the first maximum. Each sample visits the supplied voices. Restrict the input to the buses and occurrences of interest for large schedules.
+
+### Fit a mix to a gain limit
+
+The design allows a combined linear gain of 5/4. At tick 3 the mix equals the limit. It first exceeds the limit at tick 4 and peaks at tick 5. Reduce both volumes by the same factor to keep their ratio.
+
+```lean
+import Gamelib.Time.GainMix
+open Gamelib VoicePool
+
+def clips : List (Booking Unit String) :=
+  [⟨(),"loop",⟨0,12,by decide⟩⟩, ⟨(),"cue",⟨2,10,by decide⟩⟩]
+def ds := (VoicePool.mk 2 (fun _ => 0)).durations () clips
+def fade (v : Voice String) : Fade := if v.task == "cue" then ⟨4,6⟩ else {}
+def volume (_ : Voice String) : Rat := 1
+def query : Window := ⟨0,12,by decide⟩
+
+#guard GainMix.firstExcess ds fade volume query (5/4) == some 4
+#guard GainMix.peakTick ds fade volume query == 5
+def factor := GainMix.fit ds fade volume query (5/4)
+#guard factor == some (5/7)
+#guard factor.map (fun k => GainMix.peak ds fade (fun v => volume v * k) query) == some (5/4)
+```
+
+`fit` returns the largest multiplier from zero through one that meets the budget at every tick in the window. A silent mix keeps its original settings even with a zero budget. A negative limit returns `none`. `GainMix.fit_spec` proves that any larger multiplier up to one would exceed the limit at the original peak tick.
+
+`firstExcess` searches progressively longer prefixes for the first strict violation. The gain itself can rise and fall repeatedly. Once a prefix contains a violation, all longer prefixes contain one too. `GainMix.firstExcess_spec` proves that all earlier ticks pass, or that the whole window passes when the result is `none`.
+
+### Keep dialogue fixed while reducing music
+
+A loud opening plays alone. Later, dialogue and music overlap. Keep dialogue at its original volume and adjust both music cues with a ten-step slider. The opening peaks at tick 0. Once the music is quieter, the overlap at tick 6 sets the limit.
+
+```lean
+import Gamelib.Time.GainMix
+open Gamelib VoicePool
+
+def clips : List (Booking Unit String) :=
+  [⟨(),"opening",⟨0,4,by decide⟩⟩, ⟨(),"line",⟨6,10,by decide⟩⟩,
+   ⟨(),"music",⟨6,9,by decide⟩⟩]
+def ds := (VoicePool.mk 2 (fun _ => 0)).durations () clips
+def flat (_ : Voice String) : Fade := {}
+def volume (v : Voice String) : Rat :=
+  match v.task with
+  | "opening" => 2
+  | "line" => 1
+  | _ => 1/2
+def fixed (v : Voice String) := v.task == "line"
+def query : Window := ⟨0,12,by decide⟩
+
+#guard GainMix.peakTick ds flat volume query == 0
+#guard GainMix.fitSlider ds flat volume fixed 10 query (6/5) matches .ok 4
+def adjusted := GainMix.sliderVolume volume fixed 10 4
+#guard GainMix.peakTick ds flat adjusted query == 6
+#guard GainMix.peak ds flat adjusted query == 6/5
+#guard GainMix.fitSlider ds flat volume fixed 10 query (9/10) matches .error 6
+```
+
+Settings run from zero through the supplied step count. At setting 4, the opening contributes 4/5. The later overlap contributes 1 from dialogue and 1/5 from music. A budget of 9/10 is impossible because the dialogue alone reaches 1.
+
+`fitSlider` searches the settings by binary search and recomputes the peak for each candidate. `fitSlider_spec` proves that every setting up to the returned value fits and every higher setting in range fails. An error gives a tick where every setting exceeds the budget. Zero steps leaves only the mute setting for adjustable voices. Playback decisions remain fixed, so muted sounds still occupy their channels.
+
+### Require playback above a gain threshold
 
 The intro starts at tick 1 and takes four ticks to reach full gain. At tick 3 its gain reaches one half. A higher-priority cue starts at tick 4. With one voice the intro gets just one tick at or above half gain. Two voices let it play all five qualifying ticks.
 
@@ -723,6 +810,38 @@ def requirement (n : Nat) :=
 Use `gainMinimum` with `minimumFor` or `Scenario.minimum`. The conversion includes time spent below the threshold during the rise. If the requested count exceeds what the full window can provide, `Fade.requiredTicks` returns one tick more than the booking length so that the check fails for any pool size. `meets_gainMinimum_iff` proves the conversion for all bookings on the bus.
 
 For a single sound or effect, `fade.gainTicks window level played` computes the count from the number of ticks played. It rounds the rising threshold up to the first qualifying tick and includes the last qualifying tick on the falling ramp. The calculation uses exact rational arithmetic without sampling each tick.
+
+### Protect dialogue and replace the oldest ambience
+
+Keep two voices on the effects bus. When another sound arrives, replace wind first, then music. Protect every other sound. If both voices are protected, reject the arrival.
+
+```lean
+import Gamelib.Time.VoiceStealing
+open Gamelib VoicePool
+
+def policy : Stealing String where
+  limit := 2
+  score _ v := match v.task with
+    | "wind" => some 0
+    | "music" => some 1
+    | _ => none
+
+def sounds : List (Booking String String) :=
+  [⟨"fx","wind",⟨0,9,by decide⟩⟩, ⟨"fx","wind",⟨1,9,by decide⟩⟩,
+   ⟨"fx","alert",⟨2,6,by decide⟩⟩, ⟨"fx","dialogue",⟨3,8,by decide⟩⟩,
+   ⟨"fx","music",⟨4,9,by decide⟩⟩]
+
+def trace := policy.frames (prepare "fx" sounds)
+#guard trace.map (fun f => f.lost.map Voice.index) == [[],[],[0],[1],[4]]
+#guard (snapshot trace 4).map Voice.task == ["alert","dialogue"]
+#guard (snapshot trace 6).map Voice.task == ["dialogue"]
+```
+
+`score incoming incumbent` returns `none` to protect a voice or `some n` to allow replacement. The lowest score goes first. Ties favor removing the earliest start, then the earliest booking. To require a more important arrival, return `none` whenever the incumbent has equal or higher priority.
+
+At each start tick the policy releases expired voices, then handles arrivals in booking order. A later arrival can displace one from the same tick. The frame lists only the final survivors in start order and records losses in decision order. Interrupted sounds never resume. Use [the resulting durations to check captions](Text.md#end-captions-when-a-voice-is-replaced). For simultaneous selection by fixed priority, use [the batch policy](#simulate-voice-stealing-on-an-audio-bus).
+
+`Stealing.victim_spec` and `replace_oldest` characterize the removed voice and the order of survivors. `keep_protected` proves that one admission preserves protected voices. `frames_bound` proves that no frame exceeds the limit.
 
 ## Selection and scheduling
 

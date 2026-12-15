@@ -142,5 +142,49 @@ theorem source_reachable (paid : List K) {s : S × List K}
     · exact .next ih actual
     · exact ih
 
+section Bundles
+
+variable {R : Type} (game : System S A E) (items : K → List R)
+  (give : K → S → R → Option (Change S E))
+
+/-- Apply the entire list in order. A failed item discards all changes and signals. -/
+def applyBundle (s : S) (k : K) :=
+  (System.mk s (give k)).runFrom s (items k)
+
+/-- A fixed list per key earns a single receipt. Empty lists are ineligible. -/
+def bundles : Claims S A K E where
+  game := ⟨game.initial,fun s a =>
+    match a with
+    | .inl action => game.step s action
+    | .inr k => applyBundle items give s k⟩
+  eligible _ k := !(items k).isEmpty
+
+theorem bundles_request_iff (s : S × List K) (k : K) (out : Change S E) :
+    (bundles game items give).request s k = .ok out ↔
+      k ∉ s.2 ∧ items k ≠ [] ∧ applyBundle items give s.1 k = some out := by
+  rw [request_iff]
+  simp [bundles]
+
+theorem bundles_blocked (s : S × List K) (k : K) (unpaid : k ∉ s.2)
+    (failed : applyBundle items give s.1 k = none) :
+    (bundles game items give).step s (.inr k) = some ⟨s,[.denied k .blocked]⟩ := by
+  apply blocked _ unpaid _ failed
+  have nonempty : items k ≠ [] := by
+    intro empty
+    simp [applyBundle,empty,System.runFrom] at failed
+  simp [bundles,nonempty]
+
+/-- Failure at any item rolls back the successful prefix, including its signals. -/
+theorem bundles_rollback (s : S × List K) (k : K) (unpaid : k ∉ s.2)
+    {before after : List R} {item : R} {prior : Change S E}
+    (split : items k = before ++ item :: after)
+    (ok : (System.mk s.1 (give k)).runFrom s.1 before = some prior)
+    (failed : give k prior.state item = none) :
+    (bundles game items give).step s (.inr k) = some ⟨s,[.denied k .blocked]⟩ := by
+  apply bundles_blocked _ _ _ _ _ unpaid
+  rw [applyBundle,split,System.run_append,ok]
+  simp [System.runFrom,failed]
+
+end Bundles
 end Claims
 end Gamelib

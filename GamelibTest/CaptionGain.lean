@@ -1,4 +1,5 @@
 import Gamelib.Presentation.CaptionGain
+import Gamelib.Time.VoiceStealing
 
 namespace GamelibTest.CaptionGain
 open Gamelib
@@ -81,5 +82,35 @@ private def compare (n start length lead linger : Nat) :=
 example : ((List.range 7).all fun n => (List.range 5).all fun start =>
     (List.range 8).all fun length => [0,2].all fun lead =>
       [0,2].all (compare n start length lead)) = true := by native_decide
+
+open VoicePool
+
+private def stealing : Stealing Nat :=
+  ⟨1,fun _ old => if old.task == 2 then none else some 0⟩
+private def trace := stealing.frames (prepare true clips)
+private def volume (v : Voice Nat) : Rat := if v.task == 2 then 0 else 1/2
+private def mix (rows : List (Caption String)) :=
+  Caption.auditMix rows true clips fade (fun _ => true) 0 0 (fun _ => 4)
+    volume (fun _ => 1/4) trace
+
+#guard (mix []).timing.gaps == [(1,3)]
+#guard (mix []).shortfalls == [⟨1,5,3,4,5⟩,⟨2,2,0,4,0⟩,⟨3,0,0,4,2⟩]
+#guard (mix [⟨1,"a",⟨3,6,by decide⟩⟩]).timing.ok
+#guard (mix [⟨2,"muted",⟨6,8,by decide⟩⟩]).timing.outside.map Caption.booking == [2]
+
+private def compareMix (frames : List (Frame Nat)) (rise fall : Nat) (gain cutoff : Rat) :=
+  let curve : Fade := ⟨rise,fall⟩
+  let ds := traceGainDurations true clips (fun _ => curve) (fun _ => Fade.levelFor gain cutoff) frames
+  ds.all fun (v,n) =>
+    let firstTick := v.slot.start + curve.riseTicks v.slot (Fade.levelFor gain cutoff)
+    (List.range 11).all fun t =>
+      let present := (snapshot frames t).any (·.index == v.index)
+      let output := curve.gain v.slot t * (if gain ≤ 0 then 0 else gain)
+      (present && decide (cutoff ≤ output)) == (decide (firstTick ≤ t) && decide (t < firstTick+n))
+
+#guard [trace,pool.frames true clips].all fun frames =>
+  [0,1,4,10].all fun rise => [0,1,4,10].all fun fall =>
+    ([-1,0,1/2,1,2] : List Rat).all fun gain =>
+      ([-1,0,1/4,1/2,1,2,3] : List Rat).all (compareMix frames rise fall gain)
 
 end GamelibTest.CaptionGain

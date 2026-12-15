@@ -319,6 +319,33 @@ theorem fullSpan_iff (f : Fade) (w : Window) (level : Rat) (need : Nat) (hi : le
     split <;> omega
   · omega
 
+/-- Constant linear volume per occurrence. Nonpositive settings mute the voice. -/
+def scaledGain (f : Fade) (w : Window) (volume : Rat) (tick : Nat) :=
+  if 0 < volume then f.gain w tick * volume else 0
+
+/-- Convert an inclusive output threshold to a threshold on the fade curve.
+A muted voice cannot reach a positive threshold since fade gain never exceeds one. -/
+def levelFor (volume threshold : Rat) : Rat :=
+  if 0 < volume then threshold / volume else if threshold ≤ 0 then 0 else 2
+
+theorem levelFor_iff (f : Fade) (w : Window) (volume threshold : Rat) (tick : Nat) :
+    levelFor volume threshold ≤ f.gain w tick ↔
+      threshold ≤ f.scaledGain w volume tick := by
+  unfold levelFor scaledGain
+  by_cases pos : 0 < volume
+  · rw [ite_eq_left pos,ite_eq_left pos]
+    have cancel := Rat.div_mul_cancel (a := threshold) (b := volume) (by grind)
+    constructor
+    · intro le
+      simpa only [cancel] using Rat.mul_le_mul_of_nonneg_right le (show 0 ≤ volume by grind)
+    · intro le
+      apply Rat.le_of_mul_le_mul_right _ pos
+      rw [cancel]
+      exact le
+  · have := f.gain_bounds w tick
+    rw [ite_eq_right pos,ite_eq_right pos]
+    split <;> grind
+
 end Fade
 
 /-- Sample only surviving voices. A silent tick still occupies the voice. -/
@@ -336,6 +363,32 @@ namespace VoicePool
 variable {T I : Type} [DecidableEq I] (pool : VoicePool T) (bus : I)
   (bookings : List (Booking I T)) (fade : Voice T → Fade) (level : Voice T → Rat)
 
+/-- Count qualifying ticks for each original booking in an existing frame trace. -/
+def traceGainDurations (trace : List (Frame T)) :=
+  (traceDurations bus bookings trace).map fun (v,n) => (v,(fade v).gainTicks v.slot (level v) n)
+
+theorem traceGainDurations_order (trace : List (Frame T)) :
+    (traceGainDurations bus bookings fade level trace).map Prod.fst = requests bus bookings := by
+  rw [traceGainDurations,List.map_map,← traceDurations_order bus bookings trace]
+  rfl
+
+theorem Follows.gainDurations_iff {trace : List (Frame T)}
+    (path : Follows (requests bus bookings) [] (times (requests bus bookings)) trace)
+    {v : Voice T} {n : Nat}
+    (mem : (v,n) ∈ traceGainDurations bus bookings fade level trace) (tick : Nat) :
+    let first := v.slot.start + (fade v).riseTicks v.slot (level v)
+    first ≤ tick ∧ tick < first + n ↔
+      v ∈ snapshot trace tick ∧ level v ≤ (fade v).gain v.slot tick := by
+  obtain ⟨⟨w,k⟩,played,eq⟩ := List.mem_map.mp mem
+  obtain ⟨rfl,rfl⟩ := Prod.mk.inj eq
+  refine ((fade w).gainTicks_iff w.slot (level w) k tick).trans ?_
+  rw [path.duration_iff bus bookings played]
+  have bound := (traceDuration_spec bus bookings trace (fun f h u lost =>
+    path.source (by simp) f h u (List.mem_append_right _ lost)) played).2.1
+  have ordered := w.slot.ordered
+  simp only [Window.active,Bool.and_eq_true,decide_eq_true_eq]
+  grind
+
 /-- Count ticks that reached the chosen gain before rejection, interruption or completion. -/
 def gainDurations :=
   (pool.durations bus bookings).map fun (v,n) => (v,(fade v).gainTicks v.slot (level v) n)
@@ -344,15 +397,8 @@ theorem gainDurations_iff {v : Voice T} {n : Nat}
     (mem : (v,n) ∈ pool.gainDurations bus bookings fade level) (tick : Nat) :
     let first := v.slot.start + (fade v).riseTicks v.slot (level v)
     first ≤ tick ∧ tick < first + n ↔
-      v ∈ pool.playingAt bus bookings tick ∧ level v ≤ (fade v).gain v.slot tick := by
-  obtain ⟨⟨w,k⟩,played,eq⟩ := List.mem_map.mp mem
-  obtain ⟨rfl,rfl⟩ := Prod.mk.inj eq
-  refine ((fade w).gainTicks_iff w.slot (level w) k tick).trans ?_
-  rw [pool.duration_iff bus bookings played]
-  have bound := (pool.duration_spec bus bookings played).2.1
-  have ordered := w.slot.ordered
-  simp only [Window.active,Bool.and_eq_true,decide_eq_true_eq]
-  grind
+      v ∈ pool.playingAt bus bookings tick ∧ level v ≤ (fade v).gain v.slot tick :=
+  (pool.follows_frames bus bookings).gainDurations_iff bus bookings fade level mem tick
 
 /-- A per-occurrence minimum suitable for minimumFor and Scenario.minimum. -/
 def gainMinimum (need : Voice T → Nat) (v : Voice T) :=

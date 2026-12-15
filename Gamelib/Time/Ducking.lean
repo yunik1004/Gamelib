@@ -215,10 +215,7 @@ private def crossing (w : Window) (cap : Rat) (r : Request S) : Option Nat := do
   let t := max w.start v.start
   if t < min w.stop v.stop then some t else none
 
-private theorem crossing_iff (w : Window) {cap : Rat} (lo : 0 ≤ cap) (r : Request S) (t : Nat) :
-    (∃ u, crossing w cap r = some u ∧ u ≤ t) ↔
-      ∃ u, w.active u ∧ cap < r.attenuation u ∧ u ≤ t := by
-  have eq (u : Nat) : cap < r.attenuation u ↔
+private theorem above_iff (r : Request S) {cap : Rat} (lo : 0 ≤ cap) (u : Nat) : cap < r.attenuation u ↔
       ∃ v, r.ramp.above r.span (cap/r.rule.depth) = some v ∧ v.active u := by
     rw [Fade.above_iff,Rat.div_lt_iff r.rule.positive,Request.attenuation]
     refine ⟨fun h => ⟨?_,h⟩,And.right⟩
@@ -226,6 +223,20 @@ private theorem crossing_iff (w : Window) {cap : Rat} (lo : 0 ≤ cap) (r : Requ
     intro off
     rw [Fade.gain_inactive _ off,Rat.zero_mul] at h
     exact Rat.not_lt.mpr lo h
+
+private theorem over_iff (rs : List (Request S)) {cap : Rat} (lo : 0 ≤ cap) (u : Nat) :
+    cap < attenuation rs u ↔ ∃ r ∈ rs, cap < r.attenuation u := by
+  induction rs with
+  | nil => simp [attenuation,Rat.not_lt.mpr lo]
+  | cons r rs ih =>
+    change cap < max (r.attenuation u) (attenuation rs u) ↔ _
+    simp only [List.mem_cons,Rat.max_def]
+    grind
+
+private theorem crossing_iff (w : Window) {cap : Rat} (lo : 0 ≤ cap) (r : Request S) (t : Nat) :
+    (∃ u, crossing w cap r = some u ∧ u ≤ t) ↔
+      ∃ u, w.active u ∧ cap < r.attenuation u ∧ u ≤ t := by
+  have eq := above_iff r lo
   simp only [eq,crossing]
   cases r.ramp.above r.span (cap/r.rule.depth) with
   | none => simp
@@ -256,13 +267,7 @@ theorem firstExcess_spec (rs : List (Request S)) (w : Window) (cap : Rat) :
   let ts := rs.filterMap (crossing w cap)
   have hits (t : Nat) : (∃ u ∈ ts, u ≤ t) ↔
       ∃ u, w.active u ∧ cap < attenuation rs u ∧ u ≤ t := by
-    have over (u) : cap < attenuation rs u ↔ ∃ r ∈ rs, cap < r.attenuation u := by
-      induction rs with
-      | nil => simp [attenuation,nonneg]
-      | cons r rs ih =>
-        change cap < max (r.attenuation u) (attenuation rs u) ↔ _
-        simp only [List.mem_cons,Rat.max_def]
-        grind
+    have over := over_iff rs (Rat.not_lt.mp nonneg)
     simp only [ts,List.mem_filterMap,over]
     constructor
     · rintro ⟨u,⟨r,m,h⟩,le⟩
@@ -288,6 +293,51 @@ theorem firstExcess_spec (rs : List (Request S)) (w : Window) (cap : Rat) :
     subst u
     exact ⟨on,above,fun v hv lt => Rat.not_lt.mp fun bad => Nat.not_le.mpr lt (earlier v hv bad)⟩
 
+/-- First tick in [start, stop) without coverage while attenuation is at most
+the cap. A negative cap exempts the entire interval. -/
+def firstUncovered (rs : List (Request S)) (cap : Rat) (ws : List Window)
+    (start stop : Nat) : Option Nat :=
+  if cap < 0 then none else
+    let exempt := rs.filterMap fun r => r.ramp.above r.span (cap / r.rule.depth)
+    let t := Window.coveredUntil (ws ++ exempt) start
+    if t < stop then some t else none
+
+theorem firstUncovered_spec (rs : List (Request S)) (cap : Rat) (ws : List Window)
+    (start stop : Nat) :
+    match firstUncovered rs cap ws start stop with
+    | none => ∀ t, start ≤ t → t < stop → attenuation rs t ≤ cap → ∃ w ∈ ws, w.active t
+    | some t => start ≤ t ∧ t < stop ∧ attenuation rs t ≤ cap ∧
+        (∀ w ∈ ws, ¬w.active t) ∧
+        ∀ u, start ≤ u → u < t → attenuation rs u ≤ cap → ∃ w ∈ ws, w.active u := by
+  unfold firstUncovered
+  by_cases neg : cap < 0
+  · rw [ite_eq_left neg]
+    intro t _ _ le
+    have := attenuation_nonneg rs t
+    grind
+  rw [ite_eq_right neg]
+  have lo := Rat.not_lt.mp neg
+  let exempt := rs.filterMap fun r => r.ramp.above r.span (cap / r.rule.depth)
+  have over (t : Nat) : cap < attenuation rs t ↔ ∃ w ∈ exempt, w.active t := by
+    simp only [over_iff rs lo,above_iff _ lo,exempt,List.mem_filterMap]
+    grind
+  obtain ⟨le,cover,miss⟩ := Window.coveredUntil_spec (ws ++ exempt) start
+  have covered (t : Nat) (a : start ≤ t) (b : t < Window.coveredUntil (ws ++ exempt) start)
+      (ok : attenuation rs t ≤ cap) : ∃ w ∈ ws, w.active t := by
+    obtain ⟨w,mem,on⟩ := cover t a b
+    rcases List.mem_append.mp mem with yes | no
+    · exact ⟨w,yes,on⟩
+    · exact (Rat.not_lt.mpr ok ((over t).mpr ⟨w,no,on⟩)).elim
+  dsimp only
+  by_cases lt : Window.coveredUntil (ws ++ exempt) start < stop
+  · rw [ite_eq_left lt]
+    refine ⟨le,lt,Rat.not_lt.mp ?_,fun w m => miss w (List.mem_append_left _ m),covered⟩
+    intro bad
+    obtain ⟨w,m,on⟩ := (over _).mp bad
+    exact miss w (List.mem_append_right _ m) on
+  · rw [ite_eq_right lt]
+    exact fun t a b => covered t a (Nat.lt_of_lt_of_le b (Nat.le_of_not_lt lt))
+
 end Duck
 
 namespace VoicePool
@@ -296,22 +346,31 @@ variable {I T : Type} [DecidableEq I] (pool : VoicePool T) (bus : I)
   (bookings : List (Booking I T)) (rule : Voice T → Option Duck)
 
 /-- Trigger only from admitted voices. A stolen voice starts releasing at the cut. -/
-def ducks : List (Duck.Request (Voice T)) :=
-  (pool.durations bus bookings).filterMap fun (v,n) =>
+def traceDucks (trace : List (Frame T)) : List (Duck.Request (Voice T)) :=
+  (traceDurations bus bookings trace).filterMap fun (v,n) =>
     if h : 0 < n then
       (rule v).map fun d => ⟨v,⟨v.slot.start,v.slot.start+n,by omega⟩,d⟩
     else none
 
-theorem ducks_trigger {r : Duck.Request (Voice T)} (mem : r ∈ pool.ducks bus bookings rule) :
+theorem Follows.ducks_trigger {trace : List (Frame T)}
+    (path : Follows (requests bus bookings) [] (times (requests bus bookings)) trace)
+    {r : Duck.Request (Voice T)} (mem : r ∈ traceDucks bus bookings rule trace) :
     rule r.source = some r.rule ∧ ∀ t,
-      r.trigger.active t ↔ r.source ∈ pool.playingAt bus bookings t := by
+      r.trigger.active t ↔ r.source ∈ snapshot trace t := by
   obtain ⟨⟨v,n⟩,m,h⟩ := List.mem_filterMap.mp mem
   dsimp only at h
   split at h
   · obtain ⟨d,yes,rfl⟩ := Option.map_eq_some_iff.mp h
     refine ⟨yes,fun t => ?_⟩
-    simp [Window.active,pool.duration_iff bus bookings m]
+    simp [Window.active,path.duration_iff bus bookings m]
   · contradiction
+
+def ducks := traceDucks bus bookings rule (pool.frames bus bookings)
+
+theorem ducks_trigger {r : Duck.Request (Voice T)} (mem : r ∈ pool.ducks bus bookings rule) :
+    rule r.source = some r.rule ∧ ∀ t,
+      r.trigger.active t ↔ r.source ∈ pool.playingAt bus bookings t :=
+  (pool.follows_frames bus bookings).ducks_trigger bus bookings rule mem
 
 end VoicePool
 end Gamelib

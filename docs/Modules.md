@@ -189,8 +189,16 @@ For tap charts, `import Gamelib.Interaction.TapPlan` loads all four modules unde
 | Verify a saved route and lap splits before resuming | [`TrialClock.snapshot`, `TrialClock.restore`](Systems.md#verify-a-saved-time-trial-against-its-log) |
 | Exclude pauses from timestamped trial results | [`TimeTrial.beginAt`, `TrialClock.read`, `TrialClock.result_total`](Systems.md#read-time-trials-from-wall-timestamps) |
 | Reconcile accepted runs and report conflicting scores | [`ReceiptBook.merge`, `ReceiptBook.merge_runs_iff`](Systems.md#merge-receipts-from-two-devices) |
+| Keep late results off the current panel | [`RemoteView.complete`, `RemoteView.complete_changes_iff`](Systems.md#keep-late-results-off-the-current-panel) |
+| Resume interrupted requests in order | [`Outbox.recover`, `Outbox.system`, `Outbox.run_tickets`](Systems.md#resume-a-queue-after-a-restart) |
+| Retry saved submissions and ignore late replies | [`Outbox.start`, `Outbox.finish`, `Outbox.resolve`](Systems.md#retry-a-timed-out-submission) |
 | Return the first accepted result on submission retries | [`ReceiptBook.run`, `ReceiptBook.Event.fresh`](Systems.md#count-a-submitted-run-only-once) |
 | Merge new scores without replaying earlier submissions | [`Index.update`, `Direction.update_eq`](Systems.md#merge-a-batch-of-new-scores) |
+| Reject backdated submissions and freeze results | [`Season.beginLedger`, `Ledger.ingest`, `Ledger.advance`](Systems.md#reject-backdated-submissions-during-live-play) |
+| Close play before the submission deadline | [`Season.accepted`, `Season.settle`, `Season.settled_stable`](Systems.md#close-a-season-after-a-submission-grace-period) |
+| Retry a season award without partial credit | [`Index.rewards`, `Claims.bundles`, `Claims.bundles_rollback`](Systems.md#claim-a-season-reward-as-one-bundle) |
+| Budget prizes and overlapping bonuses | [`Index.rewardBudget`, `Leaderboard.grants`](Systems.md#budget-rank-rewards-with-ties) |
+| Include every player tied at a cutoff | [`Index.ranks`, `Index.rankOffset`](Systems.md#include-every-player-tied-at-a-cutoff) |
 | Page through standings and center the display on a player | [`Leaderboard.higher.index`, `Index.page`, `Index.around`](Systems.md#reuse-a-leaderboard-across-player-queries) |
 | Rank lower times or penalties in their original units | [`Leaderboard.lower.rows`, `Leaderboard.lower.view`](Systems.md#rank-lower-times-first) |
 | Rank personal bests and show a player outside the top rows | [`Leaderboard.rows`, `Leaderboard.view`](Systems.md#rank-personal-bests-and-display-ties) |
@@ -387,6 +395,9 @@ For tap charts, `import Gamelib.Interaction.TapPlan` loads all four modules unde
 | Schedule clipped fades and custom per-row timing rules | [`Caption.FadePanel.retimeTogether`, `Caption.FadePanel.minimumTogether`, `Caption.Panel.retimeWhere`, `Caption.Panel.minimumWhere`](Text.md#schedule-captions-with-clipped-fades) |
 | Budget readable ticks across fading captions | [`Caption.readableTicks`, `Caption.Panel.checkFades`, `withTextFade`](Text.md#budget-reading-time-during-caption-fades) |
 | Generate caption times from playback | [`Caption.timeRows`, `Caption.readingShortfalls`](Text.md#generate-caption-times-from-playback) |
+| End captions when a protected sound takes over | [`Stealing.duration_iff`, `Caption.auditTrace`, `Caption.gapTrace_spec`](Text.md#end-captions-when-a-voice-is-replaced) |
+| Check captions across ducking intervals | [`Caption.duckGaps`, `Duck.firstUncovered`, `VoicePool.traceDucks`](Text.md#check-captions-across-ducking-intervals) |
+| Check captions after volume and fades | [`Caption.auditMix`, `Fade.levelFor`, `Caption.mixGap_spec`](Text.md#check-captions-after-volume-and-fades) |
 | Require both playback and captions | [`Caption.auditPlayback`, `Caption.minimumVoices`](Text.md#require-both-playback-and-captions) |
 | Align captions with a gain threshold | [`Caption.auditGain`, `Caption.gainGap_spec`](Text.md#align-captions-with-a-gain-threshold) |
 | Find missing or lingering captions after voice stealing | [`Caption.audit`, `Window.coveredUntil`](Text.md#check-captions-against-audible-playback) |
@@ -422,8 +433,12 @@ For tap charts, `import Gamelib.Interaction.TapPlan` loads all four modules unde
 | Size a bus when only some tracks can peak together | [`Cadence.Mix.overlapCount`, `Cycle.Pulse.overlaps`](Audio.md#size-a-bus-when-only-some-tracks-can-peak-together) |
 | Size an audio bus and identify overlapping clips | [`Capacity.peak`, `Capacity.overloadWindows`](Audio.md#limit-overlapping-sounds-and-effects) |
 | Check music ducking during interrupted playback | [`VoicePool.ducks`, `Duck.Request.fixedAttack`, `Duck.attenuation`, `Duck.firstGap`, `Duck.firstExcess`](Audio.md#duck-music-during-playback) |
+| Protect dialogue and replace the oldest ambience | [`VoicePool.Stealing.frames`, `Stealing.victim_spec`](Audio.md#protect-dialogue-and-replace-the-oldest-ambience) |
 | Size a voice pool and identify the first dropped clip | [`VoicePool.required`, `VoicePool.firstLoss`, `VoicePool.prepare`, `VoicePool.frames`](Audio.md#simulate-voice-stealing-on-an-audio-bus) |
 | Require playback above a gain threshold | [`VoicePool.gainMinimum`, `VoicePool.gainDurations`](Audio.md#require-playback-above-a-gain-threshold) |
+| Adjust music while keeping dialogue fixed | [`GainMix.fitSlider`, `GainMix.sliderVolume`](Audio.md#keep-dialogue-fixed-while-reducing-music) |
+| Find the first gain excess and reduce the master volume | [`GainMix.firstExcess`, `GainMix.fit`](Audio.md#fit-a-mix-to-a-gain-limit) |
+| Find the peak combined gain across overlapping fades | [`GainMix.peakTick`, `GainMix.peak_le_iff`](Audio.md#find-the-peak-combined-gain) |
 | Crossfade two clips | [`Fade.crossfade`, `Fade.above`, `VoicePool.gains`](Audio.md#crossfade-two-clips) |
 | Carry playback across scene transitions | [`Booking.Segment.compile`](Audio.md#carry-playback-across-scene-transitions) |
 | Share one priority policy across scenes | [`VoicePool.Scenario`, `VoicePool.bestAcross`](Audio.md#share-one-priority-policy-across-scenes) |
@@ -558,8 +573,9 @@ For tap charts, `import Gamelib.Interaction.TapPlan` loads all four modules unde
 | [Basic](../Gamelib/Logic/Basic.lean) | Property rules, source and target counts, and checks on every linked node |
 | [Contract](../Gamelib/Logic/Contract.lean) | Checks on states before and after a transition, event checks and first-failure reports |
 | [Decision](../Gamelib/Logic/Decision.lean) | Ordered decision tables with checks for gaps, overlaps and unused rows |
-| [Leaderboard](../Gamelib/Logic/Leaderboard.lean) | Per-player minima or maxima, competition ranks, batch updates, personal lookup and pages around tied players |
+| [Leaderboard](../Gamelib/Logic/Leaderboard.lean) | Per-player minima or maxima, competition ranks, inclusive rank ranges, batch updates, personal lookup and pages around tied players |
 | [Ranking](../Gamelib/Logic/Ranking.lean) | Comparators with ordered tie breakers |
+| [RankRewards](../Gamelib/Logic/RankRewards.lean) | Personal rewards, grant lists and indexed reward budgets for rank bands with ties and overlapping bonuses |
 | [Specification](../Gamelib/Logic/Specification.lean) | Composable specifications, reachability goals, invariants and sampled or exhaustive histories |
 | [Unlock](../Gamelib/Logic/Unlock.lean) | Permanent prerequisites, blocked producers and unreachable facts |
 
@@ -597,8 +613,9 @@ For tap charts, `import Gamelib.Interaction.TapPlan` loads all four modules unde
 | [Attribution.Diagnosis](../Gamelib/Presentation/Attribution/Diagnosis.lean) | Conflicting timing constraints, witness assignments and local repairs |
 | [Attribution.Offsets](../Gamelib/Presentation/Attribution/Offsets.lean) | Group and channel timing bounds generated from cue rules |
 | [Attribution.Slack](../Gamelib/Presentation/Attribution/Slack.lean) | Minimum worst-case timing changes under early and late limits |
+| [CaptionDucking](../Gamelib/Presentation/CaptionDucking.lean) | First missing caption per voice across fades, interruptions and ducking intervals |
 | [CaptionFade](../Gamelib/Presentation/CaptionFade.lean) | Readable ticks, fade shortfalls and scheduling with uncut ramps |
-| [CaptionGain](../Gamelib/Presentation/CaptionGain.lean) | Coverage, lead and linger for voices at or above a gain threshold |
+| [CaptionGain](../Gamelib/Presentation/CaptionGain.lean) | Playback minimums, caption coverage, lead and linger after per-voice volume and fades |
 | [CaptionLocale](../Gamelib/Presentation/CaptionLocale.lean) | Translation with per-occurrence substitutions and preserved timing |
 | [CaptionPanel](../Gamelib/Presentation/CaptionPanel.lean) | Minimum panel width, line breaks, overlapping rows and per-caption reading time |
 | [Captions](../Gamelib/Presentation/Captions.lean) | Caption timing against audible intervals with lead and linger allowances |
@@ -621,6 +638,7 @@ For tap charts, `import Gamelib.Interaction.TapPlan` loads all four modules unde
 | [Merge](../Gamelib/Presentation/Merge.lean) | Three-way assembly merge, conflicting fields and final mount checks |
 | [Placement](../Gamelib/Presentation/Placement.lean) | World poses and joint diagnostics along assembly paths |
 | [Playback](../Gamelib/Presentation/Playback.lean) | Track changes, playback log audits and peak snapshots |
+| [RemoteView](../Gamelib/Presentation/RemoteView.lean) | Loading generations, live and cached results, offline fallback and duplicate callbacks |
 | [Representation](../Gamelib/Presentation/Representation.lean) | Assets, colors, visuals, audio, animation, cameras and layout |
 | [Revision](../Gamelib/Presentation/Revision.lean) | Batch content edits, reversible part and mount changes, shared asset conflicts and final checks |
 | [Selection](../Gamelib/Presentation/Selection.lean) | All asset selection submodules |
@@ -640,15 +658,17 @@ For tap charts, `import Gamelib.Interaction.TapPlan` loads all four modules unde
 | [AttemptMenu](../Gamelib/Simulation/AttemptMenu.lean) | Optimal draws after each result and least budget across policies |
 | [AttemptPlan](../Gamelib/Simulation/AttemptPlan.lean) | State-dependent draws, budget-dependent choices, spending and completion costs |
 | [Bulletin](../Gamelib/Simulation/Bulletin.lean) | Ordered notices for public state changes and view reconstruction |
-| [Claims](../Gamelib/Simulation/Claims.lean) | Eligibility, blocked inventory grants, retries and payment receipts |
+| [Claims](../Gamelib/Simulation/Claims.lean) | Eligibility, atomic reward bundles, blocked inventory grants, retries and payment receipts |
 | [Dialogue](../Gamelib/Simulation/Dialogue.lean) | Typed speakers, message keys, guarded replies, effects and endings |
 | [Dynamics](../Gamelib/Simulation/Dynamics.lean) | State transitions, replay, system composition, projections, event summaries, trace audits, final transition inspection and reachability |
 | [Equilibrium](../Gamelib/Simulation/Equilibrium.lean) | Best-response vertices for finite two-player games and payoff checks at equilibrium |
 | [Exchange](../Gamelib/Simulation/Exchange.lean) | Sequential exchanges, missing ingredients, minimum opening stock and participant submission checks |
 | [Milestone](../Gamelib/Simulation/Milestone.lean) | First rewards, re-entry and loss of access at action boundaries |
+| [Outbox](../Gamelib/Simulation/Outbox.lean) | FIFO requests, duplicate keys, timeouts and acknowledgements for saved jobs |
 | [Policy](../Gamelib/Simulation/Policy.lean) | Finite-horizon optimization, clear rates and balance histories |
 | [Reaction](../Gamelib/Simulation/Reaction.lean) | Ordered event delivery, exclusive writes and bounded cascades |
 | [ReceiptBook](../Gamelib/Simulation/ReceiptBook.lean) | First accepted results by key, ordered replies, retry handling and merge conflicts |
+| [Season](../Gamelib/Simulation/Season.lean) | Play and receipt windows, first valid submissions, grace periods, incremental processing and settlement |
 | [Session](../Gamelib/Simulation/Session.lean) | Packet order invariance, rejected turns, replay and checkpoint recovery |
 | [SlotBag](../Gamelib/Simulation/SlotBag.lean) | Named slots, per-slot limits, moves, swaps and item conservation across replay |
 | [SlotCraft](../Gamelib/Simulation/SlotCraft.lean) | Exact search for legal layouts after crafting, with protected cells and failure diagnostics |
@@ -703,6 +723,7 @@ For tap charts, `import Gamelib.Interaction.TapPlan` loads all four modules unde
 | [CycleIntersection](../Gamelib/Time/CycleIntersection.lean) | First simultaneous start and recurrence of multiple cycles |
 | [Ducking](../Gamelib/Time/Ducking.lean) | Peak attenuation across playback requests and the first tick outside a required range |
 | [Fade](../Gamelib/Time/Fade.lean) | Linear gain ramps, matched crossfades and surviving voice levels |
+| [GainMix](../Gamelib/Time/GainMix.lean) | Peak combined gain, first budget violation and master volume and slider settings with fixed voices |
 | [ParallelRecharge](../Gamelib/Time/ParallelRecharge.lean) | Independent recharge timers, earliest reuse and peak outstanding uses |
 | [PausePlan](../Gamelib/Time/PausePlan.lean) | Shared pause windows and indexed lookups for elapsed playback and marker deadlines |
 | [Playback](../Gamelib/Time/Playback.lean) | Maximum-value schedules for fixed windows on one resource |
@@ -727,6 +748,7 @@ For tap charts, `import Gamelib.Interaction.TapPlan` loads all four modules unde
 | [Transition](../Gamelib/Time/Transition.lean) | Scene cuts across rolling budgets, cue windows, recurring beats and bounded delays |
 | [TrialClock](../Gamelib/Time/TrialClock.lean) | Wall timestamps, overlapping pauses, rewind detection, finish times and snapshot checks against replay |
 | [VoicePlan](../Gamelib/Time/VoicePlan.lean) | Mandatory playback and weighted priority selection across scenes |
+| [VoiceStealing](../Gamelib/Time/VoiceStealing.lean) | Sequential arrivals, protected voices, oldest-first replacement within a priority and playback snapshots |
 | [Voices](../Gamelib/Time/Voices.lean) | Priority admission, interruption, playback durations and snapshots on a shared bus |
 | [WeightedAdmission](../Gamelib/Time/WeightedAdmission.lean) | Maximum total booking score under a fixed channel limit |
 
