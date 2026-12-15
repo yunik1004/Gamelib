@@ -8,6 +8,15 @@ inductive RecoveryResult (S A : Type) [BEq S] [Hashable S] where
   | cutoff
   | invalidCertificate
 
+/-- A conditional recovery check distinguishes unreachable triggers from
+triggers that always admit a path to the goal. -/
+inductive ConditionalRecovery (S A : Type) [BEq S] [Hashable S] where
+  | inactive
+  | safe (setup : List A) (distances : Std.HashMap S Nat)
+  | trapped (path : List A)
+  | cutoff
+  | invalidCertificate
+
 inductive WorstRecovery (A : Type) where
   | longest (setup escape : List A)
   | trapped (path : List A)
@@ -63,16 +72,17 @@ States outside the table give none. A goal gives some []. -/
 def recoveryPath (actions : List A) (dist : Std.HashMap S Nat) (s : S) : Option (List A) :=
   dist[s]?.bind fun d => m.descend actions dist d s []
 
-private theorem descend_spec [LawfulBEq S] {actions : List A} {goal : S → Bool}
-    {dist : Std.HashMap S Nat} (h : m.checkRecovery actions goal dist)
+private theorem descend_spec {actions : List A} {goal : S → Bool}
+    {dist : Std.HashMap S Nat} (h : ∀ t n, dist[t]? = some n →
+      (goal t ↔ n = 0) ∧ (goal t ∨ m.recoveryKeys actions dist t ≠ []))
     {s : S} {d : Nat} (hit : dist[s]? = some d) (rev : List A) :
     ∃ path : List A, m.descend actions dist d s rev = some (rev.reverse ++ path) ∧
       path.length = d ∧ (∀ a ∈ path, a ∈ actions) ∧
       ∃ out, m.runFrom s path = some out ∧ goal out.state := by
   induction d generalizing s rev with
-  | zero => exact ⟨[],by simp [descend],rfl,by simp,⟨s,[]⟩,rfl,(m.check_rows h hit).1.mpr rfl⟩
+  | zero => exact ⟨[],by simp [descend],rfl,by simp,⟨s,[]⟩,rfl,(h _ _ hit).1.mpr rfl⟩
   | succ n ih =>
-    obtain ⟨eq,done | step,_⟩ := m.check_rows h hit
+    obtain ⟨eq,done | step⟩ := h _ _ hit
     · exact (Nat.succ_ne_zero _ (eq.mp done)).elim
     cases first : m.recoveryKeys actions dist s with
     | nil => exact (step first).elim
@@ -93,7 +103,8 @@ theorem recoveryPath_spec [LawfulBEq S] {actions : List A} {goal : S → Bool}
     ∃ path : List A, m.recoveryPath actions dist s = some path ∧
       path.length = d ∧ (∀ a ∈ path, a ∈ actions) ∧
       ∃ out, m.runFrom s path = some out ∧ goal out.state := by
-  simpa [recoveryPath,hit] using m.descend_spec h hit []
+  simpa [recoveryPath,hit] using m.descend_spec (goal := goal) (actions := actions)
+    (fun _ _ mem => ⟨(m.check_rows h mem).1,(m.check_rows h mem).2.1⟩) hit []
 
 theorem recovery_witness [LawfulBEq S] {actions : List A} {goal : S → Bool}
     {dist : Std.HashMap S Nat} (h : m.checkRecovery actions goal dist)
@@ -524,6 +535,401 @@ theorem worstRecoveryWith_replay [LawfulBEq S] {actions : List A} {limit : Nat}
   refine ⟨entry,last,run,back,done,?_⟩
   unfold replay at run ⊢
   simp [run_append,run,m.permitting_run back]
+
+private def descends (actions : List A) (goal : S → Bool) (dist : Std.HashMap S Nat) :=
+  dist.toList.all fun (s,n) =>
+    (goal s == (n == 0)) && (goal s || !(m.recoveryKeys actions dist s).isEmpty)
+
+/-- An absent distance denotes a state with no route. Any edge into a state
+with a distance must give its source a distance at most one larger. -/
+private def lowerBoundAt (actions : List A) (goal : S → Bool)
+    (dist : Std.HashMap S Nat) (s : S) : Bool :=
+  (!goal s || dist[s]? == some 0) && actions.all fun a =>
+    (m.step s a).all fun out => dist[out.state]?.all fun n =>
+      dist[s]?.any fun d => d ≤ n+1
+
+omit [DecidableEq A] in
+private theorem lowerBound_run [LawfulBEq S] {actions : List A} {goal : S → Bool}
+    {allow : S → A → Change S E → Bool} {depth dist : Std.HashMap S Nat}
+    (cert : m.excludes actions (fun s =>
+      !(m.permitting allow).lowerBoundAt actions goal dist s) none depth)
+    {xs : List A} {out : Change S E} (keys : ∀ a ∈ xs, a ∈ actions)
+    (run : m.replay xs = some out) {path : List A}
+    (esc : (m.permitting allow).Escapes actions goal out.state path) :
+    ∃ d, dist[out.state]? = some d ∧ d ≤ path.length := by
+  induction path generalizing xs out
+  all_goals
+    have row : (m.permitting allow).lowerBoundAt actions goal dist out.state := by
+      apply Classical.byContradiction
+      intro h
+      obtain ⟨_,bad,_⟩ := m.excludes_sound cert (path := xs)
+        ⟨keys,out,run,by simpa using h⟩
+      contradiction
+    obtain ⟨zero,edges⟩ := Bool.and_eq_true_iff.mp row
+    obtain ⟨allowed,last,exit,done⟩ := esc
+  case nil =>
+    simp [runFrom] at exit
+    cases exit
+    exact ⟨0,by simpa [done] using zero,by simp⟩
+  case cons a path ih =>
+    rw [List.forall_mem_cons] at allowed
+    cases step : (m.permitting allow).step out.state a with
+    | none => simp [runFrom,step] at exit
+    | some next =>
+      cases tail : (m.permitting allow).runFrom next.state path with
+      | none => simp [runFrom,step,tail] at exit
+      | some final =>
+        simp [runFrom,step,tail] at exit
+        cases exit
+        have orig : m.step out.state a = some next := (Option.filter_eq_some_iff.mp step).1
+        have more : m.replay (xs ++ [a]) =
+            some ⟨next.state,out.signals ++ next.signals⟩ := by
+          unfold replay at run ⊢
+          simp [run_append,run,runFrom,orig]
+        obtain ⟨n,hit,le⟩ := ih (by simp; grind) more ⟨allowed.2,final,tail,done⟩
+        have edge := List.all_eq_true.mp edges a allowed.1
+        simp [step,hit,Option.any_eq_true] at edge
+        obtain ⟨d,level,bound⟩ := edge
+        exact ⟨d,level,by simp; omega⟩
+
+/-- Search for a reachable trigger with no legal continuation to the goal.
+The return rule applies to the continuation only. Leaving the trigger
+does not count as success unless the goal is reached. -/
+def recoveryWhen (actions : List A) (limit : Nat) (trigger goal : S → Bool)
+    (allow : S → A → Change S E → Bool := fun _ _ _ => true) : ConditionalRecovery S A :=
+  match m.findRoute actions limit trigger with
+  | .unreachable => .inactive
+  | .cutoff => .cutoff
+  | .invalidCertificate => .invalidCertificate
+  | .found setup =>
+    let back := m.permitting allow
+    let search := m.exploreDepths actions limit
+    let reached := search.1
+    let dist := back.distances actions goal reached
+    match m.findRoute actions limit (fun s => trigger s && !dist.contains s) with
+    | .found path =>
+      let region := reached.paths.fold (fun (r : Std.HashMap S Nat) s _ =>
+        if dist.contains s then r else r.insert s 0) ∅
+      match m.replay path with
+      | some out =>
+        if ({back with initial := out.state}).excludes actions goal none region then
+          .trapped path
+        else .invalidCertificate
+      | none => .invalidCertificate
+    | .unreachable =>
+      if back.descends actions goal dist &&
+          m.excludes actions (fun s => !back.lowerBoundAt actions goal dist s) none search.2
+      then .safe setup dist else .invalidCertificate
+    | .cutoff => .cutoff
+    | .invalidCertificate => .invalidCertificate
+
+def ConditionalSpec (actions : List A) (limit : Nat) (trigger goal : S → Bool)
+    (allow : S → A → Change S E → Bool) : ConditionalRecovery S A → Prop
+  | .inactive => ∀ path, ¬ m.Reaches actions trigger path
+  | .safe setup dist =>
+    m.RouteSpec actions limit trigger (.found setup) ∧
+    ∀ path, (∀ a ∈ path, a ∈ actions) → ∀ out, m.replay path = some out → trigger out.state →
+      ∃ rest, (m.permitting allow).recoveryPath actions dist out.state = some rest ∧
+        (m.permitting allow).Escapes actions goal out.state rest
+  | .trapped path => path.length ≤ limit ∧ (∀ a ∈ path, a ∈ actions) ∧
+    ∃ out, m.replay path = some out ∧ trigger out.state ∧
+      ∀ rest, ¬ (m.permitting allow).Escapes actions goal out.state rest
+  | .cutoff | .invalidCertificate => True
+
+/-- Every reachable trigger has an exact distance and a shortest permitted
+continuation, even if other reachable states have no escape. -/
+theorem recoveryWhen_optimal [LawfulBEq S] {actions : List A} {limit : Nat}
+    {trigger goal : S → Bool} {allow : S → A → Change S E → Bool}
+    {setup : List A} {dist : Std.HashMap S Nat}
+    (safe : m.recoveryWhen actions limit trigger goal allow = .safe setup dist)
+    {path : List A} {out : Change S E} (keys : ∀ a ∈ path, a ∈ actions)
+    (run : m.replay path = some out) (yes : trigger out.state) :
+    ∃ rest, (m.permitting allow).recoveryPath actions dist out.state = some rest ∧
+      dist[out.state]? = some rest.length ∧
+      (m.permitting allow).Escapes actions goal out.state rest ∧
+      ∀ other, (m.permitting allow).Escapes actions goal out.state other →
+        rest.length ≤ other.length := by
+  unfold recoveryWhen at safe
+  dsimp only at safe
+  split at safe <;> try contradiction
+  split at safe
+  · split at safe <;> first | contradiction | split at safe <;> contradiction
+  all_goals try contradiction
+  split at safe <;> try contradiction
+  rename_i checked
+  cases safe
+  let back := m.permitting allow
+  let table := back.distances actions goal (m.exploreDepths actions limit).1
+  obtain ⟨down,cert⟩ := Bool.and_eq_true_iff.mp checked
+  have inside : table.contains out.state := by
+    apply Classical.byContradiction
+    intro no
+    have absent : m.findRoute actions limit (fun s => trigger s && !table.contains s) =
+        .unreachable := by assumption
+    exact m.findRoute_sound absent path ⟨keys,out,run,Bool.and_eq_true_iff.mpr ⟨yes,by simpa using no⟩⟩
+  obtain ⟨d,hit⟩ := Option.isSome_iff_exists.mp
+    (show table[out.state]?.isSome from by simpa using inside)
+  have rows : ∀ s n, table[s]? = some n →
+      (goal s ↔ n = 0) ∧ (goal s ∨ back.recoveryKeys actions table s ≠ []) := by
+    intro s n mem
+    have row := List.all_eq_true.mp down (s,n) (Std.HashMap.mem_toList_iff_getElem?_eq_some.mpr mem)
+    simp only [Bool.and_eq_true,beq_iff_eq,Bool.or_eq_true,Bool.not_eq_true',
+      List.isEmpty_eq_false_iff] at row
+    exact ⟨by simp [row.1],row.2⟩
+  obtain ⟨rest,res,len,esc⟩ := back.descend_spec rows hit []
+  have result : back.recoveryPath actions table out.state = some rest := by
+    simpa [recoveryPath,hit] using res
+  refine ⟨rest,result,len.symm ▸ hit,esc,?_⟩
+  intro other alt
+  obtain ⟨n,rank,le⟩ := m.lowerBound_run cert keys run alt
+  rw [hit] at rank
+  cases rank
+  exact len ▸ le
+
+theorem recoveryWhen_sound [LawfulBEq S] (actions : List A) (limit : Nat)
+    (trigger goal : S → Bool) (allow : S → A → Change S E → Bool := fun _ _ _ => true) :
+    m.ConditionalSpec actions limit trigger goal allow (m.recoveryWhen actions limit trigger goal allow) := by
+  unfold recoveryWhen
+  split
+  · exact m.findRoute_sound (by assumption : m.findRoute actions limit trigger = .unreachable)
+  · trivial
+  · trivial
+  rename_i setup found
+  dsimp only
+  split
+  · rename_i path trapped
+    have route := m.findRoute_sound trapped
+    split
+    · rename_i out run
+      split
+      · rename_i cert
+        obtain ⟨⟨allowed,c,h,yes⟩,bound,_⟩ := route
+        rw [run] at h
+        cases h
+        refine ⟨bound,allowed,out,run,(Bool.and_eq_true_iff.mp yes).1,?_⟩
+        rintro rest ⟨keys,last,back,done⟩
+        let ret := {m.permitting allow with initial := out.state}
+        have replay : ret.replay rest = some last := by
+          unfold ret
+          rw [replay_from]
+          exact back
+        obtain ⟨_,bad,_⟩ := ret.excludes_sound cert (path := rest) ⟨keys,last,replay,done⟩
+        contradiction
+      · trivial
+    · trivial
+  · rename_i absent
+    split
+    · rename_i checked
+      refine ⟨m.findRoute_sound found,?_⟩
+      intro path keys out run yes
+      let dist := (m.permitting allow).distances actions goal (m.exploreDepths actions limit).1
+      have safe : m.recoveryWhen actions limit trigger goal allow = .safe setup dist := by
+        simp only [recoveryWhen,found,absent,checked,ite_true]
+        rfl
+      obtain ⟨rest,result,_,esc,_⟩ := m.recoveryWhen_optimal safe keys run yes
+      exact ⟨rest,result,esc⟩
+    · trivial
+  · trivial
+  · trivial
+
+/-- No trigger yields none. A zero-length recovery from a reachable trigger
+is a longest result with an empty continuation. -/
+def worstRecoveryWhen (actions : List A) (limit : Nat) (trigger goal : S → Bool)
+    (allow : S → A → Change S E → Bool := fun _ _ _ => true) : Option (WorstRecovery A) :=
+  match m.recoveryWhen actions limit trigger goal allow with
+  | .inactive => none
+  | .trapped path => some (.trapped path)
+  | .cutoff => some .cutoff
+  | .invalidCertificate => some .invalidCertificate
+  | .safe _ dist =>
+    let score := fun s => if trigger s then dist.getD s 0 + 1 else 0
+    match m.peak actions limit score with
+    | .exact (_+1) setup =>
+      match m.replay setup with
+      | some out =>
+        match (m.permitting allow).recoveryPath actions dist out.state with
+        | some rest => some (.longest setup rest)
+        | none => some .invalidCertificate
+      | none => some .invalidCertificate
+    | _ => some .invalidCertificate
+
+theorem worstRecoveryWhen_none [LawfulBEq S] {actions : List A} {limit : Nat}
+    {trigger goal : S → Bool} {allow : S → A → Change S E → Bool}
+    (found : m.worstRecoveryWhen actions limit trigger goal allow = none) :
+    ∀ path, ¬ m.Reaches actions trigger path := by
+  have spec := m.recoveryWhen_sound actions limit trigger goal allow
+  unfold worstRecoveryWhen at found
+  cases eq : m.recoveryWhen actions limit trigger goal allow <;> rw [eq] at found spec
+  case inactive => exact spec
+  all_goals simp only at found; repeat' first | contradiction | split at found
+
+theorem worstRecoveryWhen_trapped [LawfulBEq S] {actions : List A} {limit : Nat}
+    {trigger goal : S → Bool} {allow : S → A → Change S E → Bool} {path : List A}
+    (found : m.worstRecoveryWhen actions limit trigger goal allow = some (.trapped path)) :
+    m.ConditionalSpec actions limit trigger goal allow (.trapped path) := by
+  have spec := m.recoveryWhen_sound actions limit trigger goal allow
+  unfold worstRecoveryWhen at found
+  cases eq : m.recoveryWhen actions limit trigger goal allow <;> rw [eq] at found spec
+  case trapped other => simp at found; exact found ▸ spec
+  all_goals simp at found
+  repeat' first | (solve | simp at found) | split at found
+
+/-- The returned continuation is shortest for the given setup. Every other
+trigger has a continuation at least as short, strictly shorter if its setup
+has fewer actions. -/
+theorem worstRecoveryWhen_longest [LawfulBEq S] {actions : List A} {limit : Nat}
+    {trigger goal : S → Bool} {allow : S → A → Change S E → Bool} {setup rest : List A}
+    (found : m.worstRecoveryWhen actions limit trigger goal allow = some (.longest setup rest)) :
+    setup.length ≤ limit ∧ (∀ a ∈ setup, a ∈ actions) ∧
+    (∃ out, m.replay setup = some out ∧ trigger out.state ∧
+      (m.permitting allow).Escapes actions goal out.state rest ∧
+      ∀ other, (m.permitting allow).Escapes actions goal out.state other →
+        rest.length ≤ other.length) ∧
+    ∀ xs, (∀ a ∈ xs, a ∈ actions) → ∀ c, m.replay xs = some c → trigger c.state →
+      ∃ ys, (m.permitting allow).Escapes actions goal c.state ys ∧ ys.length ≤ rest.length ∧
+        (xs.length < setup.length → ys.length < rest.length) := by
+  unfold worstRecoveryWhen at found
+  split at found <;> try solve | simp at found
+  rename_i entry dist safe
+  dsimp only at found
+  split at found <;> try solve | simp at found
+  rename_i n path peak
+  have h := m.peak_sound actions limit (fun s => if trigger s then dist.getD s 0 + 1 else 0)
+  rw [peak] at h
+  obtain ⟨⟨⟨keys,out,run,attained⟩,bound,shortest⟩,upper⟩ := h
+  have active : trigger out.state := by
+    cases eq : trigger out.state with
+    | true => rfl
+    | false => simp [eq] at attained
+  obtain ⟨escape,res,hit,legal,opt⟩ := m.recoveryWhen_optimal safe keys run active
+  simp only [run,res,Option.some.injEq,WorstRecovery.longest.injEq] at found
+  obtain ⟨rfl,rfl⟩ := found
+  have len : escape.length = n := by
+    simpa [active,Std.HashMap.getD_eq_getD_getElem?,hit] using attained
+  subst n
+  refine ⟨bound,keys,⟨out,run,active,legal,opt⟩,?_⟩
+  intro xs allowed c replay yes
+  obtain ⟨ys,_,level,route,_⟩ := m.recoveryWhen_optimal safe allowed replay yes
+  have le : ys.length ≤ escape.length := by
+    simpa [yes,Std.HashMap.getD_eq_getD_getElem?,level] using upper xs allowed c replay
+  refine ⟨ys,route,le,?_⟩
+  intro lt
+  have ne : ys.length ≠ escape.length := by
+    intro eq
+    exact Nat.not_le.mpr lt (shortest xs ⟨allowed,c,replay,by
+      simp [yes,Std.HashMap.getD_eq_getD_getElem?,level,eq]⟩)
+  omega
+
+/-- Exact bounded check used if the route certificate cannot be verified. -/
+private def boundedEscape (actions : List A) (goal : S → Bool) : Nat → S → Bool
+  | 0, s => goal s
+  | n+1, s => goal s || actions.any fun a =>
+    (m.step s a).any fun c => boundedEscape actions goal n c.state
+
+omit [BEq S] [Hashable S] [DecidableEq A] in
+private theorem boundedEscape_iff (actions : List A) (goal : S → Bool) (n : Nat) (s : S) :
+    m.boundedEscape actions goal n s ↔
+      ∃ path, path.length ≤ n ∧ m.Escapes actions goal s path := by
+  induction n generalizing s with
+  | zero => simp [boundedEscape,Escapes,runFrom]
+  | succ n ih =>
+    simp only [boundedEscape,Bool.or_eq_true,List.any_eq_true,Option.any_eq_true,ih]
+    constructor
+    · rintro (done | ⟨a,key,c,step,path,le,allowed,out,run,yes⟩)
+      · exact ⟨[],by simp,by simp,⟨s,[]⟩,rfl,done⟩
+      · exact ⟨a::path,by simpa using le,List.forall_mem_cons.mpr ⟨key,allowed⟩,
+          ⟨out.state,c.signals ++ out.signals⟩,by simp [runFrom,step,run],yes⟩
+    · rintro ⟨_|⟨a,path⟩,le,allowed,out,run,yes⟩
+      · simp [runFrom] at run
+        cases run
+        exact .inl yes
+      · cases step : m.step s a with
+        | none => simp [runFrom,step] at run
+        | some c =>
+          cases tail : m.runFrom c.state path with
+          | none => simp [runFrom,step,tail] at run
+          | some last =>
+            simp [runFrom,step,tail] at run
+            cases run
+            rw [List.forall_mem_cons] at allowed
+            exact .inr ⟨a,allowed.1,c,step,path,by simpa using le,allowed.2,last,tail,yes⟩
+
+/-- Test a continuation budget from a supplied state, including the empty path. -/
+def canEscape (actions : List A) (goal : S → Bool) (budget : Nat) (s : S) : Bool :=
+  match ({m with initial := s}).findRoute actions budget goal with
+  | .found _ => true
+  | .unreachable | .cutoff => false
+  | .invalidCertificate => m.boundedEscape actions goal budget s
+
+theorem canEscape_iff [LawfulBEq S] (actions : List A) (goal : S → Bool) (budget : Nat) (s : S) :
+    m.canEscape actions goal budget s ↔
+      ∃ path, path.length ≤ budget ∧ m.Escapes actions goal s path := by
+  have eq (path : List A) :
+      ({m with initial := s}).Reaches actions goal path ↔ m.Escapes actions goal s path := by
+    simp only [Reaches,Escapes,replay_from]
+  unfold canEscape
+  cases h : ({m with initial := s}).findRoute actions budget goal with
+  | found path =>
+    have hit := ({m with initial := s}).findRoute_sound h
+    exact iff_of_true rfl ⟨path,hit.2.1,(eq path).mp hit.1⟩
+  | unreachable =>
+    refine iff_of_false (by simp) ?_
+    rintro ⟨path,_,ok⟩
+    exact ({m with initial := s}).findRoute_sound h path ((eq path).mpr ok)
+  | cutoff =>
+    refine iff_of_false (by simp) ?_
+    rintro ⟨path,le,ok⟩
+    exact Nat.not_lt.mpr le (({m with initial := s}).findRoute_sound h path ((eq path).mpr ok))
+  | invalidCertificate => exact m.boundedEscape_iff actions goal budget s
+
+/-- A setup reaches a trigger with no permitted continuation within its budget.
+The goal can compare the endpoint with the state that triggered the obligation. -/
+def MissesRecovery (actions : List A) (trigger : S → Bool) (goal : S → S → Bool)
+    (budget : S → Nat) (allow : S → A → Change S E → Bool) (setup : List A) : Prop :=
+  (∀ a ∈ setup, a ∈ actions) ∧ ∃ out, m.replay setup = some out ∧ trigger out.state ∧
+    ∀ rest, (m.permitting allow).Escapes actions (goal out.state) out.state rest →
+      budget out.state < rest.length
+
+/-- Find the shortest setup that misses its input budget. The setup limit
+and the continuation budget are independent. -/
+def recoveryMiss (actions : List A) (limit : Nat) (trigger : S → Bool)
+    (goal : S → S → Bool) (budget : S → Nat)
+    (allow : S → A → Change S E → Bool := fun _ _ _ => true) :=
+  m.findRoute actions limit fun s =>
+    trigger s && !(m.permitting allow).canEscape actions (goal s) (budget s) s
+
+theorem recoveryMiss_sound [LawfulBEq S] (actions : List A) (limit : Nat) (trigger : S → Bool)
+    (goal : S → S → Bool) (budget : S → Nat)
+    (allow : S → A → Change S E → Bool := fun _ _ _ => true) :
+    RouteResult.Spec (m.MissesRecovery actions trigger goal budget allow) limit
+      (m.recoveryMiss actions limit trigger goal budget allow) := by
+  unfold recoveryMiss
+  apply RouteResult.Spec.transfer (m.findRoute_sound rfl)
+  intro path
+  simp only [Reaches,MissesRecovery,Bool.and_eq_true,Bool.not_eq_true',
+    ← Bool.not_eq_true,canEscape_iff,not_exists,not_and]
+  grind
+
+/-- An exhaustive pass covers every setup. A cutoff still covers setups
+through the inclusive search limit, regardless of the continuation budget. -/
+theorem recoveryMiss_pass [LawfulBEq S] {actions : List A} {limit : Nat} {trigger : S → Bool}
+    {goal : S → S → Bool} {budget : S → Nat} {allow : S → A → Change S E → Bool}
+    {path : List A} {out : Change S E}
+    (pass : m.recoveryMiss actions limit trigger goal budget allow = .unreachable ∨
+      m.recoveryMiss actions limit trigger goal budget allow = .cutoff ∧ path.length ≤ limit)
+    (keys : ∀ a ∈ path, a ∈ actions) (run : m.replay path = some out) (yes : trigger out.state) :
+    ∃ rest, rest.length ≤ budget out.state ∧
+      (m.permitting allow).Escapes actions (goal out.state) out.state rest := by
+  have spec := m.recoveryMiss_sound actions limit trigger goal budget allow
+  apply Classical.byContradiction
+  intro no
+  have miss : m.MissesRecovery actions trigger goal budget allow path :=
+    ⟨keys,out,run,yes,fun rest esc => Nat.lt_of_not_ge (fun le => no ⟨rest,le,esc⟩)⟩
+  rcases pass with h | ⟨h,bound⟩
+  · rw [h] at spec
+    exact spec path miss
+  · rw [h] at spec
+    exact Nat.not_lt.mpr bound (spec path miss)
 
 end System
 end Gamelib

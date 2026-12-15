@@ -556,6 +556,215 @@ def route := Orbit.prepare platform 0 5
 
 Tick zero is the initial state. A stop at index `i` leaves the state at tick `i` available as `some (.ok state)`. From tick `i+1` onward the answer is `some (.error reason)`. A cutoff leaves only ticks strictly beyond the limit unknown (`none`). Use `Routine.timeline` for the same queries on an autonomous AI. Its states pair the world with the routine's memory.
 
+## Revise a timetable without moving past appointments
+
+Use `Agenda.revise` to schedule shared appointments in priority order.
+An entry reserves every resource in its visit for the same half-open
+window. Use distinct resource keys for people, rooms and equipment.
+
+A shift occupies the guide until tick 10. A new duty takes the next tick.
+The guide needs two ticks to reach the meeting site, so the earliest
+meeting starts at tick 13.
+
+```lean
+import Gamelib.Time.Agenda
+open Gamelib Agenda
+
+inductive Resource where
+  | guide | guest | room
+  deriving DecidableEq
+
+def day : Agenda Resource Nat where
+  fromTick := 10
+  travel r a b := if r == .room || a == b then some 0 else some 2
+
+def previous : List (Entry String Resource Nat) :=
+  [("shift",⟨⟨8,10,by decide⟩,0,[.guide]⟩)]
+
+def duty : Request String Resource Nat :=
+  ⟨"duty",[⟨⟨10,11,by decide⟩,0,[.guide]⟩]⟩
+
+def meeting : Request String Resource Nat :=
+  ⟨"meeting",[13,10,12].map fun t =>
+    ⟨⟨t,t+1,by omega⟩,1,[.guide,.guest,.room]⟩⟩
+
+#guard match day.revise previous [duty,meeting.prefer (Visit.shift 10)] with
+  | none => false
+  | some out =>
+    out.state.map (fun (id,v) => (id,v.slot.start)) ==
+      [("shift",8),("duty",10),("meeting",13)] &&
+    out.signals.map Decision.skipped ==
+      [[],[.conflict "shift" .guide,.conflict "duty" .guide]]
+```
+
+`fromTick` is the first editable tick. Entries starting earlier stay fixed,
+including visits still in progress. To freeze visits starting now, use
+`now + 1`. Submit every future appointment you want to keep. Omitted
+future entries disappear. Conflicting fixed entries make `revise` return
+`none`. Use `system` directly only with consistent fixed entries.
+
+The planner processes requests in list order. For each choice it checks
+the cutoff, then accepted entries in order. A repeated ID or an unavailable
+shared resource blocks the choice. `travel resource fromPlace toPlace`
+returns the required gap in ticks, or `none` for an impossible trip.
+Use minimum travel times including transfers because the planner checks
+every pair of visits sharing a resource. A place label alone does not
+reserve a room. Include the room in the resource list to reserve it.
+
+Each decision records one reason per skipped choice, in preference order.
+`chosen = none` means no choice fit. `Request.prefer` sorts by increasing
+cost with input order breaking ties. `Visit.shift` measures the absolute
+change in start time. `prefer_minimum` proves that the selected choice
+minimizes cost given the entries already accepted. Earlier decisions stay
+fixed even if moving one would let more requests fit.
+
+`revise_spec` proves that successful revisions preserve the frozen entries
+and satisfy all pairwise constraints. `revise_iff` guarantees a decision for
+each request in order when the frozen history is valid.
+
+### Optimize appointments across the whole timetable
+
+Use `Agenda.optimize` when an earlier choice may move to make room for a
+later request. A tutor can meet at tick 3 or 4. A rehearsal needs the same
+room at tick 3. Taking the tutor's first choice would cancel the rehearsal.
+
+```lean
+import Gamelib.Time.AgendaPlan
+open Gamelib Agenda
+
+def day : Agenda String Unit := {}
+def room (t : Nat) : Visit String Unit := ⟨⟨t,t+1,by omega⟩,(),["studio"]⟩
+def tutor : Request String String Unit := ⟨"tutor",[room 3,room 4]⟩
+def rehearsal : Request String String Unit := ⟨"rehearsal",[room 3]⟩
+def policy : Policy String String Unit where
+  cancel id := if id == "rehearsal" then none else some 5
+  cost _ v := Visit.shift 3 v
+
+#guard match day.optimize [] policy [tutor,rehearsal] with
+  | some (picks,1) =>
+    (day.timetable [] picks).map (fun (id,v) => (id,v.slot.start)) ==
+      [("tutor",4),("rehearsal",3)]
+  | _ => false
+
+def recording : Request String String Unit := ⟨"recording",[room 3]⟩
+def mandatory : Policy String String Unit := {cancel := fun _ => none}
+#guard (day.isolate [] mandatory [tutor,rehearsal,recording]).map
+  (List.map Request.id) == some ["rehearsal","recording"]
+```
+
+Moving the tutor costs one. Cancelling the tutor costs five. Returning
+`none` from `cancel` makes the rehearsal mandatory. For a maximum number
+of visits, pass `{}` as the policy. This charges one per cancellation and
+zero per visit (`most_visits`).
+
+The result pairs one pick per request with the minimum total cost.
+A pick keeps its request ID even when its visit is `none`. Equal totals
+favor the first combination in request and choice order, with cancellation
+last. `timetable` preserves the frozen history and appends selected visits
+in request order. `optimize_spec` compares the result with every feasible
+combination. The search prunes incompatible choices and uses cost lower
+bounds, but the number of combinations can still grow exponentially.
+
+If optimization returns `none`, call `isolate` with the same arguments.
+An empty conflict means the frozen history itself is invalid. Otherwise
+every proper sublist of the reported conflict has a solution
+(`isolate_minimal`). Another conflict may involve fewer requests.
+When the timetable is feasible, `isolate` returns `none`.
+
+### Split independent appointments before optimization
+
+Use `Agenda.optimizeGroups` when conflicts cluster around separate rooms,
+people or time periods. The planner links two requests if any pair of
+available choices conflicts. It follows indirect links too. A guide who
+can work in either of two rooms can connect both rooms' schedules.
+
+```lean
+import Gamelib.Time.AgendaPlan
+open Gamelib Agenda
+
+def day : Agenda Nat Unit := {}
+def booking (id room : Nat) : Request Nat Nat Unit :=
+  ⟨id,[⟨⟨2,3,by decide⟩,(),[room]⟩]⟩
+
+def meetings := [booking 1 10,booking 2 20,booking 3 10,booking 4 20]
+
+#guard match day.optimizeGroups [] {} meetings with
+  | some (xs,2) =>
+    xs.map Prod.fst == [1,2,3,4] &&
+    (day.timetable [] xs).map Prod.fst == [1,2]
+  | _ => false
+```
+
+Each group uses the same frozen history. The planner restores request
+order and checks the combined picks against every pairwise rule.
+`Agenda.optimizeGroups_cost` proves that both planners agree on feasibility
+and minimum total cost. `Agenda.optimizeGroups_spec` certifies the returned
+picks. Group discovery adds work when most requests are connected, and
+search can still be exponential within a group.
+
+For other assignment problems, `Assignment.minimizeComponents` takes a
+pairwise compatibility test, a cost per candidate and a list of rows.
+It checks both directions when grouping and applies the rule in original
+row order when selecting. Use `Assignment.minimizeWithin` for constraints
+that span groups, such as a shared quota.
+
+### Notify players about visible timetable changes
+
+A meeting can move, change location or disappear from a player's calendar.
+Use `Bulletin` to compare the fields the player can see. This calendar
+shows only the start time and place for visits involving the player.
+Participant changes alone stay silent.
+
+```lean
+import Gamelib.Simulation.Bulletin
+import Gamelib.Time.Agenda
+import Gamelib.Logic.Decision
+open Gamelib
+
+abbrev Timetable := List (Agenda.Entry String String String)
+abbrev PublicVisit := Nat × String
+
+def calendar : Bulletin Timetable String PublicVisit where
+  keys := ["lesson","rehearsal"]
+  read entries id := do
+    let v ← entries.lookup id
+    guard (v.resources.contains "player")
+    return (v.slot.start,v.place)
+
+def old : Timetable :=
+  [("lesson",⟨⟨2,3,by decide⟩,"studio",["player","tutor"]⟩),
+   ("rehearsal",⟨⟨4,5,by decide⟩,"hall",["band"]⟩)]
+def revised : Timetable :=
+  [("lesson",⟨⟨6,7,by decide⟩,"hall",["player","tutor"]⟩)]
+
+def labels : Decision (Bulletin.Notice String PublicVisit) String :=
+  [onValue "hidden" (fun n => n.after.isNone) "Removed from calendar",
+   onValue "visible" (fun n => n.before.isNone) "Added to calendar",
+   onValue "time" (fun n => n.before.map Prod.fst != n.after.map Prod.fst) "Time changed",
+   onValue "place" (fun _ => true) "Location changed"]
+
+def notices := calendar.diff old revised
+#guard notices == [⟨"lesson",some (2,"studio"),some (6,"hall")⟩]
+#guard notices.filterMap (Decision.run labels) == ["Time changed"]
+```
+
+The lesson changed both time and place. The first matching decision row
+selects one label. The rehearsal was never visible, so removing it produces
+no notice. A removal means the player lost visibility. The event alone
+cannot tell whether anyone cancelled the meeting.
+
+Use stable IDs in `keys` to set the display order. Only the first occurrence
+of each key counts. `Bulletin.diff_congr` proves that identical public views
+before and after produce identical ordered notices. The projection controls
+which facts become public. Keep private fields out of its return value.
+
+`calendar.system game` emits notices after each accepted action and preserves
+the source game's endpoint and rejected inputs. Its state still contains
+the full timetable. Give the UI the public view and notices only.
+`Bulletin.apply_run` proves that folding the notices with `Bulletin.applyNotice`
+reconstructs the final view. The fold checks the old value and rejects
+no-op updates. It cannot detect a lost sequence that returns to the same value.
+
 ## Find the maximum reachable value
 
 A meter starts at zero and holds up to five charges. An input either adds two charges or empties the meter. Two inputs reach four. Three reach five, and further inputs cannot exceed it.
@@ -658,6 +867,142 @@ Use `worstRecoveryWith` to find the screen that takes the most inputs to leave u
 A `.trapped` path reaches a state with no permitted return of any length. For a `.safe` table, use `recoveryKeys` or `recoveryPath` on `shop.permitting freeReturn`. Querying the original system could recommend a forbidden action that happens to decrease the distance. The cutoff and certificate results have the same meanings as in `recovery`.
 
 `recoveryWith_sound` checks the trap or the distance table, including coverage of setup moves. `recoveryWith_path` proves that after every successful setup the suggested path is shortest among permitted returns and replays with the same final state and events on the original system.
+
+## Check recovery after a trigger
+
+Use `System.recoveryWhen` when only some reachable states carry an
+obligation. Here every player who earned a parcel must have a way to
+collect it. Players who skipped the quest never earned it. Checking for
+a route to payment from every state would flag that branch too.
+
+```lean
+import Gamelib.Simulation.Claims
+import Gamelib.Verification.Recovery
+open Gamelib
+
+inductive Stage where
+  | start | skipped | full | space
+  deriving DecidableEq, Hashable
+
+inductive Move where
+  | skip | finish | clear
+  deriving DecidableEq
+
+def parcel : Claims Stage Move Unit Unit where
+  game := ⟨.start,fun s a => match s,a with
+    | .start,.inl .skip => some ⟨.skipped,[]⟩
+    | .start,.inl .finish => some ⟨.full,[]⟩
+    | .full,.inl .clear => some ⟨.space,[]⟩
+    | .space,.inr () => some ⟨.full,[()]⟩
+    | _,_ => none⟩
+  eligible := fun s _ => s == .full || s == .space
+
+def game := parcel.system []
+def actions : List (Move ⊕ Unit) := [.inl .skip,.inl .finish,.inl .clear,.inr ()]
+def paid (s : Stage × List Unit) := s.2.contains ()
+def pending (s : Stage × List Unit) := parcel.eligible s.1 () && !paid s
+
+#guard game.worstRecoveryWhen actions 5 pending paid ==
+  some (.longest [.inl .finish] [.inl .clear,.inr ()])
+
+#guard match game.recoveryWhen actions 5 pending paid with
+  | .safe [.inl .finish] dist =>
+    game.recoveryPath actions dist (.full,[]) == some [.inl .clear,.inr ()]
+  | _ => false
+
+#guard match game.recoveryWhen actions 5 pending paid
+    (fun _ a _ => a != .inl .clear) with
+  | .trapped [.inl .finish] => true
+  | _ => false
+```
+
+The optional rule limits only the continuation. To replay a suggested
+route under that rule, use `(game.permitting allow).recoveryPath` with the
+returned table and the same actions. Dropping the trigger during recovery
+does not discharge the obligation. The continuation must reach the goal.
+
+`System.recoveryWhen_sound` proves the following results for the supplied
+actions and rules.
+
+- `.inactive` means no input sequence reaches the trigger.
+- `.safe setup dist` supplies a shortest path to a trigger and a table
+  that yields a shortest permitted route from every reachable trigger state
+  (`System.recoveryWhen_optimal`).
+  The player can choose that route. They can also postpone the goal.
+- `.trapped setup` supplies a path to a trigger from which no permitted
+  continuation of any length reaches the goal.
+- `.cutoff` and `.invalidCertificate` leave the question open.
+
+### Measure the largest number of required inputs
+
+In the parcel example, a player with space needs one action to claim the
+reward. A player with a full inventory needs two. The result
+`some (.longest setup rest)` gives the shortest setup for a worst case and a
+shortest continuation from there. Only `rest.length` counts toward the input
+budget. Replay `setup ++ rest` to reproduce both parts.
+
+`System.worstRecoveryWhen_longest` proves that every reachable trigger state
+admits a permitted continuation of at most `rest.length` actions and that
+the reported state requires that many. A shorter setup can only reach a
+trigger with a smaller minimum. Players who take detours can use more inputs.
+
+If every trigger already satisfies the goal, the continuation is empty.
+`none` means the trigger is unreachable. A trapped result retains the setup
+that leads to the trap. Cutoff and certificate failures provide no bound.
+
+### Find the shortest setup that misses an input budget
+
+A player who opens a menu from the map must be able to return to the map
+in one action. The same rule applies to the journal. A shortcut always
+opens the map, so it helps only players who started there.
+
+```lean
+import Gamelib.Verification.Recovery
+open Gamelib
+
+inductive Screen where
+  | map | journal
+  deriving DecidableEq, Hashable
+
+inductive Button where
+  | journal | openMenu | back | shortcut
+  deriving DecidableEq
+
+abbrev View := Screen × Nat
+
+def ui : Gamelib.System View Button Unit where
+  initial := (.map,0)
+  step s a := match a with
+    | .journal => if s.2 == 0 then some ⟨(.journal,0),[]⟩ else none
+    | .openMenu => some ⟨(s.1,min 2 (s.2+1)),[]⟩
+    | .back => some ⟨(s.1,s.2-1),[]⟩
+    | .shortcut => some ⟨(.map,0),[]⟩
+
+def buttons := [Button.journal,.openMenu,.back,.shortcut]
+def inMenu (s : View) : Bool := s.2 > 0
+def returned (start last : View) := start.1 == last.1 && last.2 == 0
+
+#guard ui.recoveryMiss buttons 4 inMenu returned (fun _ => 1) ==
+  .found [.journal,.openMenu,.openMenu]
+#guard ui.recoveryMiss buttons 4 inMenu returned
+    (fun s => if s.1 == .journal then 2 else 1) == .unreachable
+```
+
+The first argument to `returned` stays fixed throughout the return.
+The budget counts only return actions. An optional final predicate can
+restrict which transitions are legal during the return. A zero budget
+requires the goal to hold at the trigger itself.
+
+`System.recoveryMiss_sound` certifies a shortest failing setup for
+`.found`. A failure can mean the route is too long or that no route exists.
+`.unreachable` excludes failures at all depths, including when the trigger
+never fires. `.cutoff` excludes failures through the inclusive setup limit.
+`System.recoveryMiss_pass` gives a continuation within budget for each
+trigger covered by either result. An invalid certificate gives no guarantee.
+
+The search checks each trigger state with a separate bounded search.
+For one state use `System.canEscape`. For a shared goal and distances
+from every trigger, use `System.recoveryWhen`.
 
 ## Find the longest return to a goal
 

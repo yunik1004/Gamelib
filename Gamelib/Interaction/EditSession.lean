@@ -327,35 +327,14 @@ theorem observe_step {s : State V T} {a : Input T E} {out : Change (State V T) (
   all_goals cases ok <;> simp_all [State.record,close,observe,canApply,State.dirty,ne_comm]
   all_goals rfl
 
-private theorem observe_run (saved : V) (tab : T) (ticket : Nat) (path : List (Input T E))
-    (s : State V T) (out : Change (State V T) (Event V))
-    (ok : (plan.system saved tab ticket).runFrom s path = some out) :
-    out.signals.foldlM plan.observe s.record = some out.state.record := by
-  induction path generalizing s out with
-  | nil =>
-    simp [System.runFrom] at ok
-    cases ok
-    rfl
-  | cons a rest ih =>
-    rw [System.runFrom] at ok
-    cases step : (plan.system saved tab ticket).step s a with
-    | none => simp [step] at ok
-    | some c =>
-      cases run : (plan.system saved tab ticket).runFrom c.state rest with
-      | none => simp [step,run] at ok
-      | some tail =>
-        simp [step,run] at ok
-        cases ok
-        have first := plan.observe_step (s := s) (a := a) step
-        simp [List.foldlM_append,first,ih _ _ run]
-
 /-- Every accepted input trace produces a valid persistence log. Replaying
 the log recovers the final saved value, ticket, pending value and closed flag. -/
 theorem audit_replay {saved : V} {tab : T} {ticket : Nat} {path : List (Input T E)}
     {out : Change (State V T) (Event V)}
     (ok : (plan.system saved tab ticket).replay path = some out) :
     plan.audit saved out.signals ticket = some out.state.record :=
-  plan.observe_run saved tab ticket path _ out ok
+  ((plan.system saved tab ticket).audit_runFrom (fun _ => True) State.record plan.observe
+    (fun _ a _ _ h => ⟨trivial,plan.observe_step (a := a) h⟩) trivial ok).2
 
 end EditSession
 end Gamelib

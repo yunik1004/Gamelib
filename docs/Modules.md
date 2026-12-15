@@ -4,7 +4,7 @@
 
 To derive an import from a file path, drop `.lean` and replace each `/` with `.`. For `Gamelib/Time/Schedule.lean`, write `import Gamelib.Time.Schedule`. Add `open Gamelib` to refer to `Gamelib.Window` as `Window`.
 
-For assignment problems, `import Gamelib.Verification.Assignment` still exposes the complete API. To load a smaller set, use a submodule such as `Gamelib.Verification.Assignment.Path`. All six submodules use the `Gamelib.Assignment` namespace.
+For assignment problems, `import Gamelib.Verification.Assignment` still exposes the complete API. To load a smaller set, use a submodule such as `Gamelib.Verification.Assignment.Path`. The submodules use the `Gamelib.Assignment` namespace.
 
 For asset catalogs, `import Gamelib.Presentation.Selection.Basic` provides selection, viable IDs and direct attachments. The full `Gamelib.Presentation.Selection` import includes the count, budget and preference modules. All four use `Gamelib.AssetPlan`.
 
@@ -90,6 +90,10 @@ For tap charts, `import Gamelib.Interaction.TapPlan` loads all four modules unde
 | Compare paths with state-dependent choices across budgets | [`System.tradeoffsBy`, `FrontierBySpec.bestWithin`](Planning.md#reuse-local-choices-across-budgets) |
 | Query many budgets | [`BudgetIndex.build`, `Tradeoff.index`](Planning.md#query-many-budgets) |
 | Reuse time and energy alternatives across budgets | [`System.tradeoffs`, `Tradeoff.bestWithin`](Planning.md#compare-time-and-energy-across-deadlines) |
+| Reschedule appointments with travel time and shared resources | [`Agenda.revise`, `Agenda.Request.prefer`, `Agenda.issue`](Planning.md#revise-a-timetable-without-moving-past-appointments) |
+| Maximize scheduled visits or minimize rescheduling and cancellation costs | [`Agenda.optimize`, `Agenda.timetable`, `Agenda.isolate`](Planning.md#optimize-appointments-across-the-whole-timetable) |
+| Split independent timetable and assignment rows | [`Agenda.optimizeGroups`, `Assignment.minimizeComponents`](Planning.md#split-independent-appointments-before-optimization) |
+| Notify players when visible appointments change | [`Bulletin.diff`, `Bulletin.system`, `Bulletin.apply_run`](Planning.md#notify-players-about-visible-timetable-changes) |
 | Resume AI actions or interrupt them when priorities change | [`Routine.sequence`, `Routine.selector`, `Routine.system`](Planning.md#resume-or-interrupt-a-running-behavior) |
 | Find the shortest replay exceeding a consecutive input cap | [`System.findRunOver`](Planning.md#check-a-limit-on-consecutive-inputs) |
 | Find a repeatable loop or bound consecutive qualifying inputs | [`System.findLoop`, `System.longestRun`, `System.Loops.repeatable`](Planning.md#find-a-repeatable-input-sequence) |
@@ -98,6 +102,9 @@ For tap charts, `import Gamelib.Interaction.TapPlan` loads all four modules unde
 | Find a maximum reachable value and a shortest witness | [`System.peak`](Planning.md#find-the-maximum-reachable-value) |
 | Find a trapping input or the shortest escape keys from each reachable state | [`System.recovery`, `System.recoveryKeys`](Planning.md#check-for-an-escape-from-every-reachable-state) |
 | Check whether every screen has a way back without a purchase | [`System.recoveryWith`, `System.worstRecoveryWith`, `System.permitting`](Planning.md#check-for-a-way-back-without-a-purchase) |
+| Verify goal access from every reachable trigger state | [`System.recoveryWhen`, `System.recoveryWhen_sound`](Planning.md#check-recovery-after-a-trigger) |
+| Measure the largest minimum input count after a trigger | [`System.worstRecoveryWhen`, `System.recoveryWhen_optimal`](Planning.md#measure-the-largest-number-of-required-inputs) |
+| Find the shortest setup that misses a state-dependent budget | [`System.recoveryMiss`, `System.canEscape`, `System.recoveryMiss_pass`](Planning.md#find-the-shortest-setup-that-misses-an-input-budget) |
 | Reproduce the longest minimum escape | [`System.worstRecovery`, `System.recoveryPath`](Planning.md#find-the-longest-return-to-a-goal) |
 | Follow a subject inside map bounds | [`CameraRig.follow`, `CameraRig.camera`](Modeling.md#follow-a-subject-inside-map-bounds) |
 | Keep several subjects inside screen windows | [`CameraRig.frame`, `CameraRig.frame_spec`](Modeling.md#keep-several-subjects-inside-screen-windows) |
@@ -171,6 +178,11 @@ For tap charts, `import Gamelib.Interaction.TapPlan` loads all four modules unde
 
 | Task | API |
 |---|---|
+| Combine relationship changes and suppress duplicate rewards | [`Standing.settle`, `Standing.system`, `Standing.signal_keys`](Systems.md#settle-relationship-changes-at-scene-boundaries) |
+| Distinguish first rewards, lost access and re-entry | [`Milestone.system`, `Milestone.activeKeys`, `Milestone.replay_rewards`](Systems.md#grant-a-reward-once-and-track-re-entry) |
+| Retry blocked rewards and prevent duplicate claims | [`Claims.system`, `Claims.request`, `System.run_receipts`](Systems.md#retry-a-reward-when-inventory-is-full) |
+| Save relationship history and replay long campaigns | [`Standing.Index.system`, `Index.load?`, `Index.resume_eq`](Systems.md#save-and-resume-relationship-history) |
+| Locate missing, duplicate or changed save rows | [`TableAudit.diagnose`, `Standing.Index.rebuild`](Systems.md#compare-saved-rows-with-a-trusted-checkpoint) |
 | Identify changed saves and pairs of states with identical data | [`SaveCodec.findLoss`, `SaveCodec.findCollisionIndexed`](Systems.md#check-a-save-format-for-lost-progress) |
 | Detect changed gameplay after a partial save | [`SaveCodec.firstLoss`, `SaveCodec.findDrift`, `Observation.findDifference`, `Observation.diagnose`](Systems.md#check-gameplay-after-a-partial-save) |
 | Find reloads that fix an observed difference | [`SaveCodec.singleRepairs`, `SaveCodec.repairRecord`](Systems.md#check-gameplay-after-a-partial-save) |
@@ -325,6 +337,8 @@ For tap charts, `import Gamelib.Interaction.TapPlan` loads all four modules unde
 | Search every pointer position across changing screens | [`Panel.pointerInputs`, `Panel.findPointerIssue`](Controls.md#search-every-pointer-position) |
 | Find a button that the game rejects or handles incorrectly | [`Panel.checkAction`, `Panel.firstActionIssue`, `Panel.findActionIssue`](Controls.md#find-a-button-that-stops-working) |
 | Find a hit area that triggers one action | [`Panel.actionArea`, `Rect.findPatch`](Modeling.md#find-a-region-that-triggers-one-action) |
+| Preview settings and restore the saved display on timeout | [`EditSession.Preview.system`, `Preview.displayed`](Controls.md#preview-settings-with-a-confirmation-deadline) |
+| Ignore delayed confirmations from previous dialogs | [`Preview.Queued.system`, `Queued.request_iff`, `System.audit_runFrom`](Controls.md#ignore-replies-from-an-earlier-preview) |
 | Locate the first rejected save event across log chunks | [`EditSession.inspect`, `EditSession.inspectFrom`](Controls.md#diagnose-a-rejected-save-event) |
 | Apply or discard a draft across tabs and audit save events | [`EditSession.system`, `EditSession.canApply`, `EditSession.audit`](Controls.md#apply-or-discard-edits-across-tabs) |
 | Find unreachable widgets and focus traps by device | [`Panel.focusPaths`](Controls.md#find-focus-traps-on-one-screen) |
@@ -512,6 +526,8 @@ For tap charts, `import Gamelib.Interaction.TapPlan` loads all four modules unde
 | Time | [BoundedRate](../Gamelib/Time/BoundedRate.lean) | Bounded resource levels under signed rates and resumable updates |
 | Time | [RateTarget](../Gamelib/Time/RateTarget.lean) | First state matches, inclusive deadlines and cumulative targets under signed rates |
 | Time | [TimedModifier](../Gamelib/Time/TimedModifier.lean) | Overlapping effects, admission logs, replacement, stack limits and first stat violations |
+| Time | [Agenda](../Gamelib/Time/Agenda.lean) | Frozen appointments, directed travel times, priority choices and conflict reports |
+| Time | [AgendaPlan](../Gamelib/Time/AgendaPlan.lean) | Mandatory and optional appointments, global cost minimization and minimal conflicts |
 | Time | [Schedule](../Gamelib/Time/Schedule.lean) | Half-open windows, periods, scheduling conflicts, rolling quotas, cooldowns and continuous durations |
 | Time | [TrackPeak](../Gamelib/Time/TrackPeak.lean) | Peak channel demand and first overload for tracks with shared or independent periods |
 | Time | [TrackBookings](../Gamelib/Time/TrackBookings.lean) | Clip recurring playback to a window and count simultaneous occurrences per bus |
@@ -536,6 +552,7 @@ For tap charts, `import Gamelib.Interaction.TapPlan` loads all four modules unde
 | Physics | [RideCollision](../Gamelib/Physics/RideCollision.lean) | Solid overlap from fractional touchdown through the edge or deadline |
 | Physics | [Motion](../Gamelib/Physics/Motion.lean) | Box overlap on integer coordinates and axis-aligned movement between waypoints |
 | Interaction | [FocusScroll](../Gamelib/Interaction/FocusScroll.lean) | Shortest focus replays that expose scroll failures and their causes |
+| Interaction | [EditPreview](../Gamelib/Interaction/EditPreview.lean) | Timed draft previews, rollback, dialog IDs and save confirmation |
 | Interaction | [EditSession](../Gamelib/Interaction/EditSession.lean) | Tabbed drafts, discard confirmation, pending writes, save acknowledgements and first-error diagnostics |
 | Interaction | [Focus](../Gamelib/Interaction/Focus.lean) | Controller replay, modal focus scopes, required keys and focus restoration |
 | Interaction | [Analog](../Gamelib/Interaction/Analog.lean) | Axis calibration, dead zones, hysteresis and button changes from device samples |
@@ -625,11 +642,16 @@ For tap charts, `import Gamelib.Interaction.TapPlan` loads all four modules unde
 | Presentation | [Sequence](../Gamelib/Presentation/Sequence.lean) | Expansion and ordering of cues with relative timing |
 | Simulation | [Equilibrium](../Gamelib/Simulation/Equilibrium.lean) | Best-response vertices for finite two-player games and payoff checks at equilibrium |
 | Simulation | [Strategy](../Gamelib/Simulation/Strategy.lean) | Nash checks, pure equilibria, interior mixtures and private observations |
+| Simulation | [Bulletin](../Gamelib/Simulation/Bulletin.lean) | Ordered notices for public state changes and view reconstruction |
+| Simulation | [Claims](../Gamelib/Simulation/Claims.lean) | Eligibility, blocked inventory grants, retries and payment receipts |
+| Simulation | [Milestone](../Gamelib/Simulation/Milestone.lean) | First rewards, re-entry and loss of access at action boundaries |
+| Simulation | [Standing](../Gamelib/Simulation/Standing.lean) | Relationship axes, per-scene limits, cause history and change reports |
+| Simulation | [StandingIndex](../Gamelib/Simulation/StandingIndex.lean) | Indexed relationship updates, save validation and replay equivalence |
 | Simulation | [Reaction](../Gamelib/Simulation/Reaction.lean) | Ordered event delivery, exclusive writes and bounded cascades |
 | Simulation | [Session](../Gamelib/Simulation/Session.lean) | Packet order invariance, rejected turns, replay and checkpoint recovery |
 | Simulation | [Policy](../Gamelib/Simulation/Policy.lean) | Finite-horizon optimization, clear rates and balance histories |
 | Simulation | [Dialogue](../Gamelib/Simulation/Dialogue.lean) | Typed speakers, message keys, guarded replies, effects and endings |
-| Simulation | [Dynamics](../Gamelib/Simulation/Dynamics.lean) | State transitions, replay, system composition, projections, event summaries, final transition inspection and reachability |
+| Simulation | [Dynamics](../Gamelib/Simulation/Dynamics.lean) | State transitions, replay, system composition, projections, event summaries, trace audits, final transition inspection and reachability |
 | Simulation | [Workflow](../Gamelib/Simulation/Workflow.lean) | Route selection, retry limits and atomic batches of effects |
 | Simulation | [AttemptEfficiency](../Gamelib/Simulation/AttemptEfficiency.lean) | Optimal success with minimum mean spending |
 | Simulation | [AttemptMenu](../Gamelib/Simulation/AttemptMenu.lean) | Optimal draws after each result and least budget across policies |
@@ -655,6 +677,7 @@ For tap charts, `import Gamelib.Interaction.TapPlan` loads all four modules unde
 | Verification | [Assignment.Path](../Gamelib/Verification/Assignment/Path.lean) | Minimum-cost paths through rows with forbidden transitions |
 | Verification | [Assignment.Impact](../Gamelib/Verification/Assignment/Impact.lean) | Baseline and constrained costs, requests forcing a price increase and conflicts |
 | Verification | [Assignment.Optimization](../Gamelib/Verification/Assignment/Optimization.lean) | Final predicates, count rules, cost objectives and hard limits |
+| Verification | [Assignment.Components](../Gamelib/Verification/Assignment/Components.lean) | Additive optimization across independent groups with a final compatibility check |
 | Verification | [Assignment.Shared](../Gamelib/Verification/Assignment/Shared.lean) | Shared resource costs, distinct key limits and keys forced by candidate rows |
 | Verification | [Assignment.Limits](../Gamelib/Verification/Assignment/Limits.lean) | Budget conflicts and least-cost increases to flexible limits |
 | Verification | [Markov](../Gamelib/Verification/Markov.lean) | Competing outcomes, first-hit probabilities by deadline, hitting times and stationary distributions |
@@ -671,9 +694,10 @@ For tap charts, `import Gamelib.Interaction.TapPlan` loads all four modules unde
 | Verification | [Observation](../Gamelib/Verification/Observation.lean) | Shortest input failures, rejection diagnostics and differences in states or events |
 | Verification | [Ambiguity](../Gamelib/Verification/Ambiguity.lean) | Shortest indistinguishable input lists and uniqueness of successful recordings |
 | Verification | [Orbit](../Gamelib/Verification/Orbit.lean) | First repeat, stop reason and periodicity for deterministic transitions |
+| Verification | [TableAudit](../Gamelib/Verification/TableAudit.lean) | Exact table comparison and evidence for the first rejected row or a missing key |
 | Verification | [Save](../Gamelib/Verification/Save.lean) | Save restoration, encoding collisions and replay after conversion |
 | Verification | [Migration](../Gamelib/Verification/Migration.lean) | Save conversion, progress checks, continuation replay and chained upgrades |
-| Verification | [Recovery](../Gamelib/Verification/Recovery.lean) | Closed traps, minimum escape distances and recovery inputs |
+| Verification | [Recovery](../Gamelib/Verification/Recovery.lean) | Closed traps, conditional recovery, minimum escape distances and recovery inputs |
 | Verification | [StateSet](../Gamelib/Verification/StateSet.lean) | State membership and minimum input counts for bounded and exhaustive searches |
 | Verification | [Reachability](../Gamelib/Verification/Reachability.lean) | Shortest routes with fixed or state-dependent choices, maximum state values, depth certificates and unreachability proofs |
 | Verification | [Relocation](../Gamelib/Verification/Relocation.lean) | Ordered subtree moves, grants, consumption, roster changes and item balances |

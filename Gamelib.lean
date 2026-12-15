@@ -45,6 +45,7 @@ import Gamelib.Interaction.DoubleTapTracks
 import Gamelib.Interaction.Contrast
 import Gamelib.Interaction.LightLayer
 import Gamelib.Interaction.TextFade
+import Gamelib.Interaction.EditPreview
 import Gamelib.Interaction.EditSession
 import Gamelib.Interaction.Focus
 import Gamelib.Interaction.FocusScroll
@@ -129,12 +130,17 @@ import Gamelib.Presentation.Selection.Preferences
 import Gamelib.Presentation.Sequence
 import Gamelib.Presentation.Template
 import Gamelib.Presentation.Wrapping
+import Gamelib.Simulation.Bulletin
+import Gamelib.Simulation.Claims
 import Gamelib.Simulation.Dialogue
 import Gamelib.Simulation.Dynamics
 import Gamelib.Simulation.Equilibrium
 import Gamelib.Simulation.Exchange
+import Gamelib.Simulation.Milestone
 import Gamelib.Simulation.Policy
 import Gamelib.Simulation.Reaction
+import Gamelib.Simulation.Standing
+import Gamelib.Simulation.StandingIndex
 import Gamelib.Simulation.Session
 import Gamelib.Simulation.AttemptMenu
 import Gamelib.Simulation.AttemptEfficiency
@@ -191,6 +197,8 @@ import Gamelib.Time.TrackBookings
 import Gamelib.Time.TrackPeak
 import Gamelib.Time.Transition
 import Gamelib.Time.Schedule
+import Gamelib.Time.Agenda
+import Gamelib.Time.AgendaPlan
 import Gamelib.Time.Segments
 import Gamelib.Time.Spacetime
 import Gamelib.Time.VoicePlan
@@ -201,6 +209,7 @@ import Gamelib.Verification.Assignment.Basic
 import Gamelib.Verification.Assignment.Constraints
 import Gamelib.Verification.Assignment.Limits
 import Gamelib.Verification.Assignment.Optimization
+import Gamelib.Verification.Assignment.Components
 import Gamelib.Verification.Assignment.Impact
 import Gamelib.Verification.Assignment.Path
 import Gamelib.Verification.Assignment.Shared
@@ -247,6 +256,7 @@ import Gamelib.Verification.Replay
 import Gamelib.Verification.Response
 import Gamelib.Verification.Rig
 import Gamelib.Verification.Save
+import Gamelib.Verification.TableAudit
 import Gamelib.Verification.Search
 import Gamelib.Verification.Stream
 import Gamelib.Verification.Temporal

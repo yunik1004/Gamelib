@@ -1179,6 +1179,87 @@ Handle the `request` event in the storage adapter. Send `complete` with the same
 
 `saved_valid` proves that a valid starting value stays valid across all reachable states. `audit_replay` proves that replaying the emitted events reconstructs the saved value, ticket, outstanding request and closed flag. The audit accepts a log ending mid-request. Check `pending.isNone` when the write must have finished. The audit checks event consistency. It cannot establish whether a storage device wrote the data or whether a particular tab allowed the edit.
 
+### Preview settings with a confirmation deadline
+
+Use `EditSession.Preview.system` to try a display mode before saving it. In
+this example the player has 15 ticks to keep the new width. The first 10
+ticks pass without a response. A click four ticks later requests a save.
+A click five ticks later restores the saved width.
+
+```lean
+import Gamelib.Interaction.EditPreview
+open Gamelib EditSession.Preview
+
+def display : EditSession Nat Unit Nat where
+  edit := fun _ _ width => some width
+  valid := fun width => [1280,1920].contains width
+
+def trial (delay : Nat) :=
+  ((system display 15 1280 ()).replay
+    [.editor (.change 1920), .editor .apply, .respond 10 .wait, .respond delay .keep]).map
+    fun c => (c.state.displayed, c.state.editor.saved, c.signals)
+
+#guard trial 4 == some (1920,1280,[.request 1 1920])
+#guard trial 5 == some (1280,1280,[])
+```
+
+`.editor .apply` requires a positive duration and an eligible draft. During the
+countdown, send only `.respond elapsed decision`. Supply ticks since the last
+response or the start of this preview. Send `.wait` even when the player is
+idle. The caller chooses the clock and routes responses to the current dialog.
+Responses carry no dialog ID. A response outside a countdown has no effect.
+
+`.cancel` and expiry both restore the saved display and retain the draft for
+editing. An early `.keep` leaves the draft on screen while the write is pending.
+Pass the matching ticket to `.editor (.complete ticket success)`. Failure restores
+the saved display. A retry starts another countdown.
+
+`respond_add` proves that splitting the delay across frames preserves the
+result. `replay_spec` proves that every accepted trace with time remaining has
+an eligible draft and that the save log reconstructs the editor's persistence
+record for every accepted trace.
+
+### Ignore replies from an earlier preview
+
+Use `Preview.Queued.system` when a callback can outlive its dialog. Capture
+`state.dialog` when the preview opens and include that number in the reply.
+In this trace the first dialog expires at tick 15. The player immediately
+opens a second one. A delayed confirmation for dialog 1 arrives at tick 16.
+
+```lean
+import Gamelib.Interaction.EditPreview
+open Gamelib EditSession.Preview
+
+def menu : EditSession Nat Unit Nat where
+  edit := fun _ _ n => some n
+
+def trial := Queued.system menu 5 1280 ()
+def inputs : List (Queued.Delivery Unit Nat) :=
+  [⟨10,.editor (.change 1920)⟩, ⟨10,.editor .apply⟩,
+   ⟨15,.editor .apply⟩, ⟨16,.reply 1 .keep⟩]
+
+#guard (trial.replay inputs).map (fun c =>
+  (c.state.dialog,c.state.preview.remaining,c.signals)) == some (2,4,[])
+#guard (trial.replay (inputs ++ [⟨19,.reply 2 .keep⟩])).map Change.signals ==
+  some [.request 1 1920]
+```
+
+Supply absolute receipt ticks in nondecreasing order. Equal ticks follow list
+order. Send `.tick` during idle periods. The countdown advances before each
+message. A decreasing timestamp rejects the trace. A mismatched ID has the
+same effect as `.tick` (`Queued.stale`).
+
+Each accepted Apply increments the dialog counter (`Queued.dialog_count`).
+Only a save request increments the persistence ticket. When reopening a menu
+with outstanding callbacks, pass the previous `ticket`, `dialog` and `tick`
+to `Queued.system`. They default to zero.
+
+`Queued.request_iff` gives the exact ID and time checks for a confirmation
+in a valid state. `Queued.replay_spec` uses `System.audit_runFrom` to extend
+the one-step check across any accepted trace. The log recovers the saved
+value, pending write, ticket and closure flag. Dialog numbers and receipt
+times stay outside that log.
+
 ### Diagnose a rejected save event
 
 Use `inspect` to find the first invalid event. Here the first write fails and the

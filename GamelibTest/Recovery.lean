@@ -205,4 +205,84 @@ private def restrictedCheck (mask allowed : Nat) :=
 
 #guard (List.range 512).all fun mask => (List.range 8).all (restrictedCheck mask)
 
+private def conditionalCheck (mask triggers : Nat) : Bool :=
+  let m := graph mask
+  let eligible := fun s => triggers.testBit s
+  let permit := fun (s a : Nat) (_ : Change Nat Unit) => !(s == 1 && a == 0)
+  let back := m.permitting permit
+  let setups := paths.filter fun path => (m.replay path).any (fun c => eligible c.state)
+  let exits := fun s => paths.filter fun path =>
+    ((s :: path).zip path).all (fun p => p != (1,0)) &&
+    (m.runFrom s path).any (·.state == 0)
+  let worst := m.worstRecoveryWhen keys 2 eligible (· == 0) permit
+  match m.recoveryWhen keys 2 eligible (· == 0) permit with
+  | .inactive => setups.isEmpty && worst.isNone
+  | .safe setup dist =>
+    let maxOk := match worst with
+      | some (.longest xs ys) =>
+        setups.contains xs && (m.replay xs).any fun entry =>
+          (exits entry.state).head? == some ys && setups.all fun p =>
+            (m.replay p).any fun other => (exits other.state).head?.any fun best =>
+              best.length ≤ ys.length && (p.length ≥ xs.length || best.length < ys.length)
+      | _ => false
+    maxOk && setups.head? == some setup && setups.all fun path =>
+      (m.replay path).any fun c =>
+        let best := (exits c.state).head?
+        best.isSome && dist[c.state]? == best.map List.length && back.recoveryPath keys dist c.state == best
+  | .trapped setup =>
+    worst == some (.trapped setup) && setups.contains setup && (m.replay setup).any fun c => (exits c.state).isEmpty
+  | _ => false
+
+#guard (List.range 512).all fun mask => (List.range 8).all (conditionalCheck mask)
+
+-- Losing eligibility cannot substitute for reaching the goal.
+#guard match (graph 2).recoveryWhen keys 2 (· == 0) (· == 2) with
+  | .trapped [] => true
+  | _ => false
+
+#guard match (graph 2).recoveryWhen keys 0 (· == 1) (· == 1) with
+  | .cutoff => true
+  | _ => false
+
+-- The goal can be inaccessible from an unrelated branch.
+#guard match (graph 6).recoveryWhen keys 2 (· == 1) (· == 1) with
+  | .safe [1] _ => true
+  | _ => false
+
+#guard (graph 6).worstRecoveryWhen keys 2 (· == 1) (· == 1) == some (.longest [1] [])
+#guard (graph 2).worstRecoveryWhen keys 0 (· == 1) (· == 1) == some .cutoff
+
+-- A permitted detour is longer than the forbidden direct return.
+#guard (graph 98).worstRecoveryWhen keys 2 (· == 1) (· == 0) == some (.longest [1] [2,0])
+#guard (graph 106).worstRecoveryWhen keys 2 (· == 1) (· == 0)
+    (fun s a _ => !(s == 1 && a == 0)) == some (.longest [1] [2,0])
+
+-- Enumerate both legs. The goal and budget depend on the trigger state.
+private def checkMiss (mask triggers : Nat) : Bool :=
+  let m := graph mask
+  let eligible := fun s => triggers.testBit s
+  let permit := fun (s a : Nat) (_ : Change Nat Unit) => !(s == 1 && a == 0)
+  let goal := fun s t : Nat => t == (s+1)%3
+  let fits := fun (s limit : Nat) => paths.any fun p =>
+    p.length ≤ limit && ((s :: p).zip p).all (fun pair => pair != (1,0)) &&
+      (m.runFrom s p).any (fun c => goal s c.state)
+  [0,1,2].all fun offset =>
+    let budget := fun s => (s + offset)%3
+    let first := paths.find? fun p => (m.replay p).any fun c =>
+      eligible c.state && !fits c.state (budget c.state)
+    m.recoveryMiss keys 2 eligible goal budget permit ==
+      (first.map RouteResult.found).getD .unreachable
+
+#guard (List.range 512).all fun mask => (List.range 8).all (checkMiss mask)
+
+private def chain : Gamelib.System Nat Unit Unit :=
+  ⟨0,fun s _ => some ⟨s+1,[]⟩⟩
+
+-- The continuation may run past the setup horizon.
+#guard chain.recoveryMiss [()] 1 (· == 1) (fun s t => t == s+3) (fun _ => 3) == .cutoff
+#guard chain.recoveryMiss [()] 1 (· == 1) (fun s t => t == s+3) (fun _ => 2) == .found [()]
+#guard chain.recoveryMiss [()] 0 (fun _ => true) (fun s t => t == s) (fun _ => 0) == .cutoff
+#guard chain.recoveryMiss [()] 0 (fun _ => true) (fun s t => t == s+1) (fun _ => 0) == .found []
+#guard chain.recoveryMiss [] 0 (fun _ => true) (fun _ _ => false) (fun _ => 5) == .found []
+
 end RecoveryTest

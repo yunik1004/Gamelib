@@ -16,6 +16,9 @@ lake build GamelibTest.Navigation
 | Conditional bonuses, unreachable targets, before and after checks, 625 comparisons with exhaustive budgeted paths and a 500-stage capped stat | [ConditionalModifier](ConditionalModifier.lean) |
 | Recovery, depletion, equal limits, 5,103 interval totals and 5,832 first crossings against per-tick clipping | [BoundedRate](BoundedRate.lean) |
 | Cumulative targets, signed rates, fractional thresholds, long waits and 8,748 comparisons with tick sums | [RateTarget](RateTarget.lean) |
+| Shared appointments, fixed history, directed travel, duplicate IDs and 2,430 comparisons with the nearest legal start | [Agenda](Agenda.lean) |
+| Empty rows, interleaved groups, indirect conflicts and 1,536 comparisons with asymmetric compatibility tables | [AssignmentComponents](AssignmentComponents.lean) |
+| Required visits, frozen history, cancellation prices, conflict isolation 100 interleaved bookings and both optimizers against 4,096 enumerated timetables | [AgendaPlan](AgendaPlan.lean) |
 | Temporary effects, replacement, stack limits, rate totals, uptime, distant expiries, 972 tick simulations, 1,024 mixed admission logs and plan comparisons, 2,048 stack limits with peak request indices, 20,001 ordered bookings and queries across 5,000 staggered effects | [TimedModifier](TimedModifier.lean) |
 | Modifier order, signed rounding, caps, invalid tables, 512 independent and 3,584 budgeted comparisons with exhaustive enumeration, gated bonuses, final conditions and 1,000 binary choices | [Modifier](Modifier.lean) |
 | Shared periods and track conflicts across 2,401 plans, 3,456 playback windows, 1,568 channel allocations with overlapping clips, peak and first demand thresholds on 980 shared-period and 2,304 mixed-period schedules, 4,096 cycle intersections, 6,125 recurring window pairs, 384 partial overlap schedules, duplicate keys, ties and late playback | [Cadence](Cadence.lean) |
@@ -42,6 +45,7 @@ lake build GamelibTest.Navigation
 | All 256 sRGB channel codes, contrast thresholds, opacity choices, 2,916 opaque and 2,500 translucent grid cases, fade boundaries and a state-dependent HUD failure | [Contrast](Contrast.lean) |
 | Shared roles, self-comparisons, missing choices, unresolved colors and 1,728 themes with per-color prices, weighted repairs, edit counts and conflict diagnoses checked by enumeration | [Palette](Palette.lean) |
 | Fixed overlays across screen edges, companion frames, large offsets and 11,025 comparisons with exhaustive two-axis searches | [ScrollClear](ScrollClear.lean) |
+| Preview expiry, cancellation, failed saves, retries, 3,630 timing cases and 150 queued replies across dialog IDs | [EditPreview](EditPreview.lean) |
 | Cross-tab editing, validation, discard prompts, retries, stale acknowledgements and the first rejected event at every split of 4,096 four-event logs | [EditSession](EditSession.lean) |
 | Focus restoration behind a footer, missing targets, companion overflow, initial failures, restricted keys and depth cutoffs | [FocusScroll](FocusScroll.lean) |
 | Bounded scroll motion, clamped starts, zero speed and 5,760 comparisons with tick-by-tick reachability | [ScrollMotion](ScrollMotion.lean) |
@@ -99,6 +103,12 @@ lake build GamelibTest.Navigation
 | Unequal supports, three-way cycles and 4,096 binary-payoff games | [Equilibrium](Equilibrium.lean) |
 | Shortest trap paths, invalid witnesses and goal avoidance on 512 graphs | [Witness](Witness.lean) |
 | Fairness, rank certificates, budgets, all three-state graphs and replay against CTL at every loop position | [LinearTime](LinearTime.lean) |
+| Hidden appointments, notice order, stale values, rejected inputs and public view reconstruction across 19,683 two-step runs | [Bulletin](Bulletin.lean) |
+| Locked, blocked and duplicate claims, retained eligibility and 3,125 five-action inventory traces | [Claims](Claims.lean) |
+| First rewards, saved keys, re-entry, simultaneous changes, rejection and original events across 3,125 five-action traces | [Milestone](Milestone.lean) |
+| Directed relationships, independent axes, one report per changed key and 24,576 combinations of scene, history and initial level | [Standing](Standing.lean) |
+| Missing, extra, duplicate and changed rows in 3,906 lists, plus restoration from reordered relationship saves | [TableAudit](TableAudit.lean) |
+| Invalid relationship saves, silent changes, every save point in 1,296 four-scene traces and a 20,000-scene replay | [StandingIndex](StandingIndex.lean) |
 | Cascades, write conflicts, rollback, repeated completion and event limits | [Reaction](Reaction.lean) |
 | CTL against forward expansion on 512 graphs, infinite traces, fairness and safety | [Model](Model.lean) |
 | Pure and mixed equilibria, payoff gaps and observation-dependent choices | [Strategy](Strategy.lean) |
@@ -167,7 +177,7 @@ lake build GamelibTest.Navigation
 | Ticket lookup, ranks and event probabilities for 255 tables and eight predicates, plus weights up to 10^80 | [Tickets](Tickets.lean) |
 | Merged weights, ticket order, independent draws, unequal branch weights, variance, conditional scores, zero-mass filters and repeated draws | [Probability](Probability.lean) |
 | Crossing, tangency, reachable positions and indexed queries against a full scan | [Sweep](Sweep.lean) |
-| Shortest escapes, worst return paths, escape keys and traps across 512 graphs and eight goal sets, plus worst returns under eight rules per graph, event order across both legs, modal controllers and incomplete searches | [Recovery](Recovery.lean) |
+| Shortest escapes, worst return paths, escape keys and traps across 512 graphs and eight goal sets, plus 12,288 checks of state-dependent budgets, conditional distances and worst return paths under eight trigger sets and worst returns under eight rules per graph, event order across both legs, modal controllers and incomplete searches | [Recovery](Recovery.lean) |
 | Two-cost selection, last occurrence on ties, large integers, signed fractions, 6,561 comparisons per cost type and 8,192 incomparable choices | [Frontier](Frontier.lean) |
 | Stable ties, empty lists, large budgets, 26,244 comparisons with linear selection and 8,192 indexed choices | [BudgetIndex](BudgetIndex.lean) |
 | Weighted routes, zero-cost cycles, cutoff bounds, invalid certificates, 12,288 minimum-cost comparisons, 20,480 deadline checks and 4,096 route frontiers with fixed and state-dependent choices, 6,561 shared-state comparisons, 1,024 incomparable arrivals, stale queue entries and 1,024 expansion limit checks with an unbounded clock | [CostRoute](CostRoute.lean) |
