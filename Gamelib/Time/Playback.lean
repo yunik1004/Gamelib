@@ -163,7 +163,7 @@ private theorem event_perm (xs : List (Booking I T)) :
     (fun a b => decide (rank a ≤ rank b))).filterMap item
   simpa [List.filterMap_flatMap,List.filterMap_cons,item] using h
 
-private theorem perm_score {xs ys : List (Booking I T)} (h : xs.Perm ys) :
+theorem perm_score {xs ys : List (Booking I T)} (h : xs.Perm ys) :
     total value xs = total value ys := by
   induction h with
   | nil => rfl

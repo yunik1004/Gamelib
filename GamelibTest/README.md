@@ -14,6 +14,9 @@ lake build GamelibTest.Navigation
 |---|---|
 | Multi-stat choices, tied and dominated outcomes, three criteria, exact spending, 1,792 exhaustive comparisons, 4,096 incomparable pairs and a 500-stage budget | [ModifierFrontier](ModifierFrontier.lean) |
 | Conditional bonuses, unreachable targets, before and after checks, 625 comparisons with exhaustive budgeted paths and a 500-stage capped stat | [ConditionalModifier](ConditionalModifier.lean) |
+| Recovery, depletion, equal limits, 5,103 interval totals and 5,832 first crossings against per-tick clipping | [BoundedRate](BoundedRate.lean) |
+| Cumulative targets, signed rates, fractional thresholds, long waits and 8,748 comparisons with tick sums | [RateTarget](RateTarget.lean) |
+| Temporary effects, replacement, stack limits, rate totals, uptime, distant expiries, 972 tick simulations, 1,024 mixed admission logs and plan comparisons, 2,048 stack limits with peak request indices, 20,001 ordered bookings and queries across 5,000 staggered effects | [TimedModifier](TimedModifier.lean) |
 | Modifier order, signed rounding, caps, invalid tables, 512 independent and 3,584 budgeted comparisons with exhaustive enumeration, gated bonuses, final conditions and 1,000 binary choices | [Modifier](Modifier.lean) |
 | Shared periods and track conflicts across 2,401 plans, 3,456 playback windows, 1,568 channel allocations with overlapping clips, peak and first demand thresholds on 980 shared-period and 2,304 mixed-period schedules, 4,096 cycle intersections, 6,125 recurring window pairs, 384 partial overlap schedules, duplicate keys, ties and late playback | [Cadence](Cadence.lean) |
 | Axis calibration across 7,200 samples, 19,200 radial checks, 103,424 direction checks, margin ranges, conflicting recordings, ties, switches and repeat timing, 6,561 direction sequences, release order, duplicate keys, cancellation, held repeats and double taps | [Analog](Analog.lean) |
@@ -62,7 +65,7 @@ lake build GamelibTest.Navigation
 | Shared memory, reloads, releases, rolling budgets and earliest peaks. Compare 512 assignment masks, 560 scene splits, 1,170 single-budget transitions, 676 joint searches and 845 weighted choices and their time and cost tradeoffs with exhaustive scans, including removal of each reported conflict item | [Residency](Residency.lean) |
 | First failed cuts, delay tolerance and longest passing windows across every eight-tick pattern. Beat alignment against 256 cycle pairs over seven search ranges and 4,032 preparation plans against exhaustive enumeration. Minimum waits and five waiting limits across 1,024 variable-duration cases. Storage and waiting constraints in 4,096 exhaustive comparisons. Shared memory across three phases against direct simulation in 3,840 cases and minimum budgets in 768 cases. Earliest peak ticks across all allowed durations, ties and duplicate keys | [Transition](Transition.lean) |
 | Overlapping and adjacent effects, simultaneous starts, trillion-tick gaps and 729 schedules across seven widths and four limits | [Runs](Runs.lean) |
-| Load profiles on 256 calendars, peak ties, split window reports and weighted admission | [Capacity](Capacity.lean) |
+| Signed rate totals across 441 intervals, indexed tasks, boundary order and load profiles on 256 calendars, peak ties, split window reports and weighted admission | [Capacity](Capacity.lean) |
 | Ducking after voice stealing, 392 fixed attack cases, overlapping ramps, 22,680 tick scans for both minimum and maximum attenuation and a two-trillion-tick window | [Ducking](Ducking.lean) |
 | Matched crossfades, interrupted playback, adjacent windows, 800 ramp combinations, 2,688 inclusive and strict threshold cases and minimum voice counts | [Fade](Fade.lean) |
 | Playback through scene transitions, invalid start indices and 800 combinations of local windows, offsets and exit rules | [Segments](Segments.lean) |
@@ -75,7 +78,9 @@ lake build GamelibTest.Navigation
 | Localized caption timing, missing messages, unbound slots, font metrics, shared panel width, repeated locales, substitutions at original times and translated fades at adjusted times | [CaptionLocale](CaptionLocale.lean) |
 | Reading times, illegal line breaks, simultaneous captions and 250 panel width comparisons | [CaptionPanel](CaptionPanel.lean) |
 | Optimal selections, lower budgets and exact ties across 9,072 exhaustive comparisons | [Allocation](Allocation.lean) |
+| Fixed slot limits, finish ties, duplicate requests, 6,480 exhaustive comparisons and 10,000 staggered windows | [Admission](Admission.lean) |
 | Chronological playback, adjacent clips and exhaustive subsets on 1,296 schedules | [Playback](Playback.lean) |
+| Weighted channel pools, signed scores, duplicate windows, adjacent bursts and 5,184 comparisons against exhaustive subsets | [WeightedAdmission](WeightedAdmission.lean) |
 | Minimum channel counts, duplicate bookings, dense overlaps and channel reuse | [Channels](Channels.lean) |
 | Required and weighted requests, 1,280 exhaustive comparisons at four budgets each, 512 repeated preferences against one conflicting request and 10,000 compatible preferences | [Repair](Repair.lean) |
 | Forced choices, uniqueness by key and 12,288 pin combinations plus 12,288 weighted requests with budgets across 768 routing cases | [Routing](Routing.lean) |

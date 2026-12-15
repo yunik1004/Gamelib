@@ -117,6 +117,14 @@ For tap charts, `import Gamelib.Interaction.TapPlan` loads all four modules unde
 | Task | API |
 |---|---|
 | Combine stat modifiers and find the choices that reach each extreme | [`Modifier.bounds`, `Tuning.validWith`](Modeling.md#combine-stat-modifiers) |
+| Find the first recovery or depletion threshold by a deadline | [`TimedEffect.timeToLevel?`, `Capacity.FirstAt.by_deadline`](Modeling.md#keep-a-resource-within-its-limits) |
+| Cap resource recovery and depletion each tick | [`TimedEffect.balance`, `Tuning.Level.evolve`, `Capacity.foldSpans`](Modeling.md#keep-a-resource-within-its-limits) |
+| Find the earliest cumulative target crossing | [`TimedEffect.timeTo?`, `Capacity.firstTotal?`](Modeling.md#find-the-first-time-a-total-reaches-a-target) |
+| Sum a signed rate or count ticks above a threshold | [`TimedEffect.total`, `TimedEffect.uptime`, `Capacity.integralRatOn`](Modeling.md#schedule-temporary-stat-changes) |
+| Maximize complete requests under a slot limit | [`Window.select`, `TimedEffect.selectKey`](Modeling.md#fit-the-most-requests-into-a-fixed-number-of-slots) |
+| Size stack limits and identify peak requests | [`TimedEffect.requiredLimit`, `peakSources`, `noBlocks_iff`](Modeling.md#size-a-stack-limit) |
+| Identify blocked requests and trace replacements | [`TimedEffect.audit`, `TimedEffect.audit_entry`](Modeling.md#explain-a-blocked-or-replaced-effect) |
+| Schedule temporary stat changes and find the first violation | [`TimedEffect.compile`, `TimedEffect.firstFailure?`](Modeling.md#schedule-temporary-stat-changes) |
 | Restrict bonuses by equipment or prior choices | [`Modifier.Policy.bounds`, `Tuning.validUnder`](Modeling.md#restrict-modifier-combinations) |
 | Trigger an effect by current value or find the least reachable value above a threshold | [`Modifier.Conditional.bounds`, `Conditional.least?`](Modeling.md#trigger-a-modifier-at-a-stat-threshold) |
 | Compare multiple stats on the same choices | [`Modifier.Policy.tradeoffs`, `Policy.track`, `Policy.frontier`](Modeling.md#compare-stats-on-the-same-equipment-choices) |
@@ -262,6 +270,7 @@ For tap charts, `import Gamelib.Interaction.TapPlan` loads all four modules unde
 | Allow for a delayed scene change | [`TransitionRule.firstFailure?`, `TransitionRule.tolerate`, `TransitionRule.longestWindow?`](Transitions.md#allow-for-a-delayed-scene-change) |
 | Minimize the cost of missed transition cues | [`TransitionRule.prefer`, `TransitionRule.tradeoffs`, `TransitionRule.withinPenalty`](Transitions.md#minimize-the-cost-of-missed-transition-cues) |
 | Reserve memory while waiting for a beat | [`Capacity.roomFor`, `TransitionRule.storedPlan?`, `TransitionRule.Plan.reserve`](Transitions.md#reserve-memory-while-waiting-for-a-beat) |
+| Query active tasks at many ticks | [`Capacity.index`, `BookingIndex.lookup`](Transitions.md#query-one-calendar-at-many-ticks) |
 | Budget all three transition phases | [`TransitionRule.Resources.plan?`, `Resources.bookings`, `Resources.requiredLimit`, `Resources.peakReport`, `Resources.minimumLimit?`](Transitions.md#budget-all-three-transition-phases) |
 
 ### Controls and focus
@@ -381,6 +390,7 @@ For tap charts, `import Gamelib.Interaction.TapPlan` loads all four modules unde
 | Compare sound priorities at a fixed voice limit | [`VoicePool.bestPriority`, `VoicePool.shortfallCost`](Audio.md#choose-priorities-for-a-fixed-voice-limit) |
 | Guarantee minimum playback for selected sounds | [`VoicePool.minimumFor`, `VoicePool.shortfalls`](Audio.md#guarantee-a-minimum-playback-time) |
 | Maximize total value under a shared budget | [`Capacity.allocate`, `Capacity.frontier`](Audio.md#choose-effects-under-a-shared-budget) |
+| Maximize clip value across a fixed channel pool | [`Booking.scheduleWithin`, `Booking.scheduleWithin_channels`](Audio.md#maximize-playback-value-across-a-fixed-channel-pool) |
 | Schedule whole clips on one channel | [`Booking.schedule`](Audio.md#schedule-uninterrupted-clips-on-one-channel) |
 | Pack every clip into the fewest channels | [`Booking.channels`](Audio.md#play-every-clip-with-the-fewest-channels) |
 | Assign eligible channels or isolate a conflict | [`Booking.routeChannels`, `Booking.channelConflict`](Audio.md#route-clips-to-eligible-channels) |
@@ -462,15 +472,18 @@ For tap charts, `import Gamelib.Interaction.TapPlan` loads all four modules unde
 | Space | [Traffic](../Gamelib/Space/Traffic.lean) | Linear obstacle motion, collision times and shortest safe routes |
 | Time | [Transition](../Gamelib/Time/Transition.lean) | Scene cuts across rolling budgets, cue windows, recurring beats and bounded delays |
 | Time | [Acquisition](../Gamelib/Time/Acquisition.lean) | Loads, releases, initial resources and rolling load budgets |
-| Time | [Capacity](../Gamelib/Time/Capacity.lean) | Load profiles, peak demand, overload windows and priority admission per resource pool |
+| Time | [BookingIndex](../Gamelib/Time/BookingIndex.lean) | Repeated point queries in booking order and distinct endpoints per pool |
+| Time | [Capacity](../Gamelib/Time/Capacity.lean) | Load profiles, signed rate totals, peak demand, overload windows and priority admission per resource pool |
 | Time | [Allocation](../Gamelib/Time/Allocation.lean) | Optimal task selection and reusable cost and value tradeoffs |
 | Time | [ParallelRecharge](../Gamelib/Time/ParallelRecharge.lean) | Independent recharge timers, earliest reuse and peak outstanding uses |
+| Time | [Admission](../Gamelib/Time/Admission.lean) | Maximum number of complete windows in a shared pool, with deadline guarantees |
 | Time | [Playback](../Gamelib/Time/Playback.lean) | Maximum-value schedules for fixed windows on one resource |
 | Time | [Preparation](../Gamelib/Time/Preparation.lean) | Shared memory limits during preparation, waiting and playback |
 | Time | [Recharge](../Gamelib/Time/Recharge.lean) | Serial recharge, exact wait times, rejected requests and minimum capacity |
 | Time | [RechargePeriod](../Gamelib/Time/RechargePeriod.lean) | Exact range of feasible serial and parallel periods for a fixed capacity |
 | Time | [RechargeRegions](../Gamelib/Time/RechargeRegions.lean) | Joint feasibility and least-cost changes to period and capacity |
 | Time | [RechargeTuning](../Gamelib/Time/RechargeTuning.lean) | Shared periods and capacities for required successes, rejections and first failures |
+| Time | [WeightedAdmission](../Gamelib/Time/WeightedAdmission.lean) | Maximum total booking score under a fixed channel limit |
 | Time | [Channels](../Gamelib/Time/Channels.lean) | Minimum channel assignments for all fixed bookings in a pool |
 | Time | [Routing](../Gamelib/Time/Routing.lean) | Eligible channels, fixed pins, conflicts and minimum-cost routing |
 | Time | [Ducking](../Gamelib/Time/Ducking.lean) | Peak attenuation across playback requests and the first tick outside a required range |
@@ -484,6 +497,9 @@ For tap charts, `import Gamelib.Interaction.TapPlan` loads all four modules unde
 | Time | [VoicePlan](../Gamelib/Time/VoicePlan.lean) | Mandatory playback and weighted priority selection across scenes |
 | Time | [Voices](../Gamelib/Time/Voices.lean) | Priority admission, interruption, playback durations and snapshots on a shared bus |
 | Time | [Segments](../Gamelib/Time/Segments.lean) | Local booking windows, exit rules and global indices across segments |
+| Time | [BoundedRate](../Gamelib/Time/BoundedRate.lean) | Bounded resource levels under signed rates and resumable updates |
+| Time | [RateTarget](../Gamelib/Time/RateTarget.lean) | First state matches, inclusive deadlines and cumulative targets under signed rates |
+| Time | [TimedModifier](../Gamelib/Time/TimedModifier.lean) | Overlapping effects, admission logs, replacement, stack limits and first stat violations |
 | Time | [Schedule](../Gamelib/Time/Schedule.lean) | Half-open windows, periods, scheduling conflicts, rolling quotas, cooldowns and continuous durations |
 | Time | [TrackPeak](../Gamelib/Time/TrackPeak.lean) | Peak channel demand and first overload for tracks with shared or independent periods |
 | Time | [TrackBookings](../Gamelib/Time/TrackBookings.lean) | Clip recurring playback to a window and count simultaneous occurrences per bus |

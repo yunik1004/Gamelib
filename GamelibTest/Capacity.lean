@@ -63,7 +63,11 @@ private def check (mask : Nat) : Bool :=
   let maximum := loads.foldl max 0
   let cuts := ticks.filter fun t =>
     xs.any fun b => b.owner && (b.slot.start == t || b.slot.stop == t)
-  budget.profile true xs == cuts.map (fun t => (t,(tasksAt t).sum)) &&
+  let idx := Capacity.index true xs
+  let ordered := (xs.filter (·.owner)).flatMap fun b => [b.slot.start,b.slot.stop]
+  ticks.map idx.lookup == ticks.map tasksAt &&
+    Capacity.boundaries true xs == ordered.eraseDups &&
+    budget.profile true xs == cuts.map (fun t => (t,(tasksAt t).sum)) &&
     budget.peak true xs == maximum && budget.peakTime true xs == loads.idxOf maximum &&
     [0,2,5,10].all fun limit =>
       let c := { budget with limit }
@@ -86,5 +90,22 @@ private def longCalendar : List (Booking Bool Nat) :=
   ids == Gamelib.Capacity.activeAt true longCalendar start
 #guard budget.profile true swaps == [(1,5),(2,11),(8,11),(10,5),(11,5),(12,0)]
 #guard budget.profile false swaps == []
+
+private def duplicateRows := tasks.reverse ++ tasks
+#guard (BookingIndex.build true duplicateRows).lookup 4 == [3,4,8,8,4,3]
+#guard BookingIndex.boundaries true duplicateRows == [5,15,4,3,10,0]
+#guard (BookingIndex.build false duplicateRows).lookup 20 == []
+
+private def net (xs : List Nat) : Rat := (xs.sum : Rat) / 3 - 2
+
+#guard Capacity.integralRat false tasks 21 net == 6
+#guard Capacity.integralRatOn true tasks 4 1 net == 3
+#guard Capacity.integralRatOn true tasks 5 0 net == 0
+#guard Capacity.integralRatOn true tasks (10^18) (10^15) net == -2 * 10^15
+#guard (List.range 441).all fun i =>
+  let s := i / 21
+  let d := i % 21
+  Capacity.integralRatOn true tasks s d net ==
+    ((List.range' s d).map fun t => net (Capacity.activeAt true tasks t)).sum
 
 end GamelibTest.Capacity

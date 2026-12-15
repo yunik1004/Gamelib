@@ -45,6 +45,30 @@ Use [lead times](Audio.md#start-preparation-before-a-beat) when the scheduler co
 
 ## Memory over time
 
+### Query one calendar at many ticks
+
+Build an index once per resource pool when you need the active tasks at several ticks. In this schedule, two references to the menu coexist at tick 4. One expires at tick 5, when the next scene starts.
+
+```lean
+import Gamelib.Time.Capacity
+open Gamelib
+
+def slots : List (Booking String String) :=
+  [⟨"video", "menu", {start := 2, stop := 5}⟩,
+   ⟨"sound", "theme", {start := 1, stop := 9}⟩,
+   ⟨"video", "next", {start := 5, stop := 8}⟩,
+   ⟨"video", "menu", {start := 4, stop := 6}⟩]
+
+def video := Capacity.index "video" slots
+#guard [4,5,6,8].map video.lookup ==
+  [["menu","menu"],["next","menu"],["next"],[]]
+#guard Capacity.boundaries "video" slots == [2,5,8,4,6]
+```
+
+`Capacity.lookup_index` proves that each lookup returns the same list as `Capacity.activeAt`, preserving duplicates and input order. `Capacity.boundaries` keeps the first occurrence of each endpoint. Sort the endpoints if you need chronological order.
+
+The index splits the input into consecutive groups. A query skips a group if the tick precedes its earliest start or reaches its last stop. Grouping nearby times helps when few bookings overlap. A query can still visit the whole index if many groups span the requested tick. For a single lookup, `Capacity.activeAt` scans the list without building an index.
+
 ### Minimize peak memory across loading windows
 
 The menu texture stays loaded through tick 4. Both transition variants reuse it during the fade. The first variant loads the next texture at tick 3, while the second waits until tick 5. The two textures cost four and six units.

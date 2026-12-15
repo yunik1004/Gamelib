@@ -784,6 +784,46 @@ The scheduler sorts the start and stop events and scans backward. At each start,
 
 `Booking.schedule_optimal` proves that the result uses available occurrences, respects every selected window and scores at least as much as any compatible subset for the owner. `Booking.schedule_single` bounds the active count at every tick.
 
+When all clips have equal value and the bus has a fixed number of channels, use [`Window.select`](Modeling.md#fit-the-most-requests-into-a-fixed-number-of-slots). Pass `Booking.slot` and filter the input to one bus before selection. Use `Booking.channels` to assign the retained clips to channels.
+
+### Maximize playback value across a fixed channel pool
+
+Use `Booking.scheduleWithin` when each clip has a score and can use any channel on its bus. Each selected clip needs one channel throughout its window.
+
+With two channels, assigning the opening and closing cues to the first channel scores 16. The middle cues overlap, so the second channel can play only one of them for another 4. Planning both channels together scores 24. Put the opening and the second middle cue on one channel, then the first middle cue and the closing on the other.
+
+```lean
+import Gamelib.Time.WeightedAdmission
+open Gamelib
+
+abbrev Cue := Booking String (String × Int)
+def clips : List Cue := [
+  ⟨"fx", ("opening", 8), {start := 0, stop := 2}⟩,
+  ⟨"fx", ("middle A", 4), {start := 1, stop := 3}⟩,
+  ⟨"fx", ("middle B", 4), {start := 2, stop := 4}⟩,
+  ⟨"fx", ("closing", 8), {start := 3, stop := 5}⟩,
+  ⟨"fx", ("ambience", 1), {start := 0, stop := 5}⟩
+]
+
+def score (b : Cue) := b.task.2
+def chosen := Booking.scheduleWithin score 2 "fx" clips
+def tracks := Booking.channels "fx" chosen.entries
+#guard chosen.score == 24
+#guard tracks.length == 2
+#guard (Booking.scheduleWithin score 3 "fx" clips).score == 25
+
+example : tracks.length ≤ 2 :=
+  (Booking.scheduleWithin_channels score 2 "fx" clips).1
+```
+
+The scheduler ignores other buses and clips with nonpositive scores. A zero-channel pool scores zero. Use `Booking.channels` for playback order. The entry order and the choice among tied maxima are unspecified.
+
+`scheduleWithin_optimal` proves the score is maximal over all feasible subsets, including repeated occurrences. `scheduleWithin_channels` proves that the channel assignment uses each selected occurrence once, respects the channel count and plays each row in chronological order.
+
+When all positive clips fit, the scheduler keeps them all. Otherwise it starts a new group whenever all earlier clips end at or before the next start. If every clip in a group shares a tick, the scheduler takes the highest scores up to the channel limit.
+
+For other groups, it keeps the best score for each distinct list of active end times. The number of lists can grow exponentially when many overlapping clips have different end times. For one channel, use [the single-channel scheduler](#schedule-uninterrupted-clips-on-one-channel). For equal scores, use [maximum-count selection](Modeling.md#fit-the-most-requests-into-a-fixed-number-of-slots).
+
 ### Play every clip with the fewest channels
 
 Use `Booking.channels` when each booking needs one interchangeable channel for its whole window. In this queue, the chime overlaps both lines. The two lines can reuse the same channel because one ends when the next begins.

@@ -76,6 +76,193 @@ Each stage selects one alternative independently. Put mutually exclusive options
 
 `Tuning.validWith_iff` checks the base and every final result against the inclusive limits and requires a choice at every stage. Temporary values may exceed the limits, as the speed of 18 does here.
 
+### Schedule temporary stat changes
+
+A runner starts at speed 8. A bonus adds 2 for ten ticks. At tick 3, a shorter bonus replaces it and doubles the base speed. When the replacement ends at tick 5, speed returns to 8.
+
+```lean
+import Gamelib.Time.TimedModifier
+open Gamelib Gamelib.TimedEffect
+
+def bonuses : List (TimedEffect String (List Modifier)) :=
+  [⟨"pace", { start := 0, stop := 10 }, [.add 2]⟩,
+   ⟨"pace", { start := 3, stop := 5 }, [.multiply 2]⟩]
+
+def pace := compile (fun _ => .replace) bonuses
+
+#guard value pace 8 2 == 10
+#guard value pace 8 3 == 16
+#guard value pace 8 5 == 8
+#guard firstFailure? pace 8 (· ≥ 10) == some 5
+#guard firstFailure? pace 8 (· ≤ 16) == none
+#guard total pace 8 2 4 == 50
+#guard uptime pace 8 (· ≥ 10) 8 == 5
+```
+
+Choose a rule per key. Include the source in the key if two sources should act independently.
+
+| Rule | What happens at the start tick |
+| --- | --- |
+| `.stack` | Add the new effect alongside all active effects. |
+| `.replace` | End all active effects with this key and append the new effect. |
+| `.limit n` | Admit the effect if fewer than n effects with this key remain active. Drop any excess request permanently. |
+
+Use one tick unit. Each window includes its start and excludes its stop. `compile` sorts by start time and preserves input order for ties. `value` applies the active lists in that order to the base. With `.stack`, the example would give 20 at tick 3 and 10 at tick 5. With `.limit 1`, the second request would never take effect.
+
+Use `active` to inspect original requests. The booking's `slot` records its effective lifetime after replacements. `count_limit` proves the cap at every tick. `firstFailure_spec` proves that a returned tick is the earliest failure and that `none` covers all ticks, including tick zero and the time after all effects expire. The check evaluates the stat at zero and at window boundaries. Its cost depends on the number of bookings and distinct boundaries.
+
+The compiled implementation of `compile` groups consecutive expired bookings and unrestricted stacks. It keeps their output order and skips the group contents during later admission checks. Lean proves that this produces the same booking list as applying `admit` in order. When many limited or replaceable effects remain active together, compilation can still take quadratic time. This optimization applies to building the plan. A single `active` query scans the resulting bookings. The compiled versions of `total`, `uptime`, `firstFailure?` and `timeTo?` each reuse a [booking index](Transitions.md#query-one-calendar-at-many-ticks) across the boundaries they check.
+
+For a rate in units per tick, use `total plan base start duration`. In the example, ticks 2 through 5 contribute 10 + 16 + 16 + 8 = 50 distance units. If speeds use units per second and the clock runs at 60 ticks per second, divide the sum by 60 to get distance. The sum keeps signed fractions. Use `uptime plan base ok stop` to count ticks in [0, stop) where the stat meets a condition.
+
+`total_eq` and `uptime_eq` prove agreement with tick-by-tick evaluation. `total_split` lets you add adjacent intervals. For a rate derived from an arbitrary list of active tasks, use `Capacity.integralRatOn owner bookings start duration rate`. The rate function also receives the empty list during gaps.
+
+### Explain a blocked or replaced effect
+
+Use `TimedEffect.audit` when several requests share a key. Each entry pairs the original zero-based input index with the decision at admission. The log follows start time and keeps input order for ties. In this example, request 1 starts first. Request 0 arrives while it still occupies the only slot. Request 2 arrives at the exact tick when request 1 expires.
+
+```lean
+import Gamelib.Time.TimedModifier
+open Gamelib Gamelib.TimedEffect
+
+def boosts : List (TimedEffect String (List Modifier)) :=
+  [⟨"pace", { start := 2, stop := 7 }, [.add 3]⟩,
+   ⟨"pace", { start := 0, stop := 4 }, [.add 3]⟩,
+   ⟨"pace", { start := 4, stop := 8 }, [.add 3]⟩]
+
+def limited := audit (fun _ => .limit 1) boosts
+#guard limited.entries == [(1,.accepted),(0,.blocked 1 [1]),(2,.accepted)]
+#guard value (mapPlan Prod.snd limited.plan) 8 4 == 11
+
+def refreshed := audit (fun _ => .replace) boosts
+#guard refreshed.entries == [(1,.accepted),(0,.replaced [1]),(2,.replaced [0])]
+#guard refreshed.plan.map (fun b => (b.task.payload.1,b.slot.stop)) ==
+  [(1,2),(0,4),(2,8)]
+```
+
+`.blocked n ids` lists the requests occupying the n slots. A zero limit blocks every request with an empty list of occupants. `.replaced ids` means the incoming request took effect and ended the listed requests. If two replacements start together, the earlier one can disappear from the plan while retaining its log entry.
+
+`audit_sources` proves that each input index occurs once. `audit_entry` relates each decision to the plan immediately before that request. `blocked_iff` and `replaced_iff` identify the active requests involved. Use `mapPlan Prod.snd` to strip the indices from the plan. `audit_plan` proves that this gives the same bookings as `compile`.
+
+### Size a stack limit
+
+Count the original requests before any rejections. A plan compiled with two slots can show at most two active effects, even when three requests need a slot at once.
+
+```lean
+import Gamelib.Time.TimedModifier
+open Gamelib Gamelib.TimedEffect
+
+def requests : List (TimedEffect String String) :=
+  [⟨"light", { start := 3, stop := 6 }, "blue"⟩,
+   ⟨"light", { start := 1, stop := 5 }, "amber"⟩,
+   ⟨"sound", { start := 3, stop := 8 }, "bell"⟩,
+   ⟨"light", { start := 3, stop := 4 }, "green"⟩,
+   ⟨"light", { start := 4, stop := 5 }, "white"⟩]
+
+def rules (n : Nat) (key : String) : Rule :=
+  if key == "light" then .limit n else .replace
+
+#guard requiredLimit requests "light" == 3
+#guard peakTick requests "light" == 3
+#guard peakSources requests "light" == [0,1,3]
+#guard !(audit (rules 2) requests).noBlocks
+#guard (audit (rules 3) requests).noBlocks
+```
+
+Three lights overlap at ticks 3 and 4. `peakTick` returns the first of those ticks. `peakSources` lists the original indices in input order. Green ends when white starts, so white can reuse its slot. An unused key has a required limit of zero, a peak tick of zero and no sources.
+
+`peakSources_length` proves that the listed requests account for the required limit. `noBlocks_iff` proves that the audit has no rejections exactly when each key with a `.limit` rule has at least its required number of slots. A replacement can shorten an earlier effect even when `noBlocks` holds.
+
+### Fit the most requests into a fixed number of slots
+
+Use `TimedEffect.selectKey` when the full schedule is known and each completed request counts equally. A single long light effect occupies the only slot from tick 0 to tick 8. If you can omit it before playback, two shorter effects can share that slot.
+
+```lean
+import Gamelib.Time.TimedModifier
+open Gamelib Gamelib.TimedEffect
+
+def lights : List (TimedEffect String String) :=
+  [⟨"light", { start := 0, stop := 8 }, "long"⟩,
+   ⟨"light", { start := 4, stop := 7 }, "late"⟩,
+   ⟨"light", { start := 1, stop := 4 }, "early"⟩]
+
+def selected := selectKey (numbered lights) "light" 1
+
+#guard (compile (fun _ => .limit 1) lights).length == 1
+#guard selected.map (·.payload.1) == [1,2]
+#guard (audit (fun _ => .limit 1) selected).noBlocks
+```
+
+`compile` processes requests as they arrive and keeps the long effect. `selectKey` plans ahead for one key and returns the selected requests in original input order. Pass the result to `compile` to schedule them by start tick. Use `numbered` before selection to retain the original indices, including for duplicate requests.
+
+For any item type, `Window.select slot limit items` accepts a function from an item to its window. The planner considers starts in chronological order, breaking ties by input order. On overflow it discards the request that ends last. Among equal finishes it discards the most recently considered request. It keeps each selected window intact.
+
+`Window.select_optimal` proves that the result fits the limit and no feasible sublist contains more requests. `Window.select_finished` proves the same bound for completions by any deadline. For a single slot with different values per request, see [weighted playback](Audio.md#schedule-uninterrupted-clips-on-one-channel).
+
+### Find the first time a total reaches a target
+
+A meter gains 2.5 units per tick from tick 3 through tick 4. It then loses 9 per tick for three ticks. The meter starts at zero and permits negative balances.
+
+```lean
+import Gamelib.Time.TimedModifier
+open Gamelib Gamelib.TimedEffect
+
+def changes : List (TimedEffect Unit (List Modifier)) :=
+  [⟨(), { start := 3, stop := 5 }, [.set (5/2)]⟩,
+   ⟨(), { start := 5, stop := 8 }, [.set (-9)]⟩]
+
+def meter := compile (fun _ => .stack) changes
+
+#guard timeTo? meter 0 3 5 == some 2
+#guard timeTo? meter 0 3 (51/10) == none
+#guard total meter 0 3 5 == -22
+```
+
+`timeTo? plan base start goal` returns **elapsed ticks**. Starting at tick 3, the meter reaches 5 after two ticks, at tick 5. A check at tick 8 alone would miss this crossing. The base rate resumes after the last effect. For a nonzero starting balance, subtract it from the goal. A target of zero or less takes zero ticks.
+
+`timeTo_spec` proves that the returned duration reaches the target and every shorter duration falls below it. A result of `none` rules out every finite duration. The search checks rate changes in time order and rounds the required duration up within a positive-rate interval. For a rate computed from active bookings, use `Capacity.firstTotal? owner bookings rate start goal`.
+
+### Keep a resource within its limits
+
+Stamina starts at 8 and caps at 10. Five ticks of recovery at 3 per tick fill the meter. The next tick costs 4 and leaves 6. The meter discards recovery above 10.
+
+```lean
+import Gamelib.Time.BoundedRate
+open Gamelib Gamelib.TimedEffect
+
+def stamina : Tuning := ⟨"stamina", "points", 0, 8, 10⟩
+def initial := stamina.initialLevel (by decide)
+
+def rates : List (TimedEffect Unit (List Modifier)) :=
+  [⟨(), { start := 0, stop := 5 }, [.set 3]⟩,
+   ⟨(), { start := 5, stop := 10 }, [.set (-4)]⟩]
+
+def schedule := compile (fun _ => .stack) rates
+def afterSix := balance schedule (1/3) initial 0 6
+
+#guard afterSix.val == 6
+#guard (balance schedule (1/3) afterSix 6 4).val == 0
+#guard (balance schedule (1/3) initial 0 11).val == 1/3
+#guard timeToLevel? schedule (1/3) initial 0 (.atMost 0) == some 8
+#guard timeToLevel? schedule (1/3) afterSix 6 (.atMost 0) == some 2
+#guard timeToLevel? schedule (1/3) initial 0 (.atLeast 11) == none
+
+example (bound : Nat) :
+    (timeToLevel? schedule (1/3) initial 0 (.atMost 0)).any (· ≤ bound) ↔
+      ∃ d ≤ bound, (balance schedule (1/3) initial 0 d).val ≤ 0 :=
+  (timeToLevel_spec schedule (1/3) initial 0 (.atMost 0)).by_deadline bound
+```
+
+Pass the base rate, starting level, start tick and duration to `balance` after the plan. Modifiers change the rate. Each tick adds that rate to the level and discards any excess at either limit. The base rate resumes at tick 10. Use `total` and `timeTo?` for totals that carry the full surplus or deficit forward.
+
+Use `timeToLevel?` with `.atLeast` for recovery or `.atMost` for depletion. Both include equality. Stamina reaches zero at tick 8. From the saved level at tick 6, that takes two more ticks. A condition that already holds takes zero ticks. The result is `none` if the threshold stays out of reach, even after the last effect ends. The deadline check above includes a crossing followed by recovery.
+
+A `Tuning.Level` contains the value and a proof that it lies within the row's limits. `initialLevel` requires a valid row. For fractional literals, `by decide +kernel` can discharge the validity check. `balance_eq` proves agreement with per-tick updates. `balance_add` proves that resuming from a saved level at the next tick gives the same result as one continuous calculation.
+
+For other state types, `Capacity.foldSpans` passes the current state, active tasks and elapsed ticks to an update function. `foldSpans_eq` requires two laws. A zero-length update preserves the state. An update of length d + 1 must equal an update of length d followed by one tick with the same tasks.
+
+To search for a condition on a custom state, pass the same update function and a solver to `Capacity.firstState?`. The solver returns the first elapsed tick count assuming the current tasks stay active indefinitely. The search accepts a hit through the end of the current interval. For a later hit, it advances the state to the next boundary and asks the solver again. `firstState_spec` requires the two update laws and a `Capacity.FirstAt` proof for the solver.
+
 ### Restrict modifier combinations
 
 Use `Modifier.Policy` when an earlier choice changes which later effects are available. A runner can choose light shoes for a speed bonus of 2 or skates for a bonus of 1. Only skates unlock the glide multiplier. The fastest allowed result is 18. Combining light shoes with glide would give 20, but the policy rejects that path.

@@ -1,4 +1,5 @@
 import Gamelib.Time.Schedule
+import Gamelib.Time.BookingIndex
 import Gamelib.Core.History
 import Gamelib.Logic.Ranking
 
@@ -58,6 +59,22 @@ def activeAt (t : Nat) :=
 
 def boundaries :=
   (bookings.filter (·.owner == owner) |>.flatMap fun b => [b.slot.start,b.slot.stop]).eraseDups
+
+/-- Prepare a lookup once when sampling multiple times on the same calendar. -/
+def index : BookingIndex T := ⟨activeAt owner bookings⟩
+
+theorem lookup_index : (index owner bookings).lookup = activeAt owner bookings := rfl
+
+@[csimp] private theorem index_fast : @index = @BookingIndex.build := by
+  funext T I inst owner bookings
+  unfold index
+  congr
+  funext t
+  exact (BookingIndex.lookup_build owner bookings t).symm
+
+@[csimp] private theorem boundaries_fast : @boundaries = @BookingIndex.boundaries := by
+  funext T I inst owner bookings
+  exact (BookingIndex.boundaries_eq owner bookings).symm
 
 def loadAt (t : Nat) := c.load (activeAt owner bookings t)
 
@@ -414,6 +431,106 @@ theorem activeAt_stable {t u : Nat}
     simp [Window.active,e,lo,show t < b.slot.stop ↔ u < b.slot.stop by omega]
   · simp [beq_eq_false_iff_ne.mpr e]
 
+section SpanFold
+variable {S : Type} (step : S → List T → Nat → S)
+
+private def runSpans (idx : BookingIndex T) (stop start : Nat) (s : S) : List Nat → S
+  | [] => step s (idx.lookup start) (stop-start)
+  | n :: ns =>
+    runSpans idx stop n (step s (idx.lookup start) (n-start)) ns
+
+/-- Update state once per interval with an unchanged active list. -/
+def foldSpans (start duration : Nat) (s : S) :=
+  let cuts := (boundaries owner bookings).filter fun n => start < n && n < start + duration
+  runSpans step (index owner bookings) (start+duration) start s (cuts.mergeSort (· ≤ ·))
+
+variable (zero : ∀ s xs, step s xs 0 = s)
+  (succ : ∀ s xs d, step s xs (d+1) = step (step s xs d) xs 1)
+include zero succ
+
+private theorem constant_span (start duration : Nat) (s : S)
+    (stable : ∀ n ∈ boundaries owner bookings, start < n → start + duration ≤ n) :
+    step s (activeAt owner bookings start) duration =
+      (List.range' start duration).foldl (fun x t => step x (activeAt owner bookings t) 1) s := by
+  induction duration with
+  | zero => simp [zero]
+  | succ d ih =>
+    have same : activeAt owner bookings (start+d) = activeAt owner bookings start := by
+      apply activeAt_stable
+      intro n m
+      have := stable n m
+      omega
+    rw [List.range'_concat,List.foldl_append,Nat.one_mul,List.foldl_cons,List.foldl_nil,
+      same,succ,ih (fun n m h => by have := stable n m h; omega)]
+
+theorem foldSpans_eq (start duration : Nat) (s : S) :
+    foldSpans owner bookings step start duration s =
+      (List.range' start duration).foldl (fun x t => step x (activeAt owner bookings t) 1) s := by
+  suffices aux : ∀ (ns : List Nat) (a d : Nat) (x : S), ns.Pairwise (· ≤ ·) →
+      (∀ n ∈ ns, a ≤ n ∧ n ≤ a+d) →
+      (∀ n ∈ boundaries owner bookings, a < n → n < a+d → n ∈ ns) →
+      runSpans step (index owner bookings) (a+d) a x ns =
+        (List.range' a d).foldl (fun y t => step y (activeAt owner bookings t) 1) x by
+    apply aux
+    · exact (List.pairwise_mergeSort (le := fun x y : Nat => x ≤ y)
+        (by simp; intros; omega) (by simp; intros; omega) _).imp (by simp)
+    · intro n m
+      simp at m
+      omega
+    · intro n m lo hi
+      simp [m,lo,hi]
+  intro ns
+  induction ns with
+  | nil =>
+    intro a d x _ _ covers
+    rw [runSpans,Nat.add_sub_cancel_left]
+    apply constant_span owner bookings step zero succ
+    intro n m lo
+    have := covers n m lo
+    simp at this
+    omega
+  | cons n ns ih =>
+    intro a d x sorted inside covers
+    obtain ⟨first,tail⟩ := List.pairwise_cons.mp sorted
+    obtain ⟨lo,hi⟩ := inside n (by simp)
+    have line : ∀ k ∈ boundaries owner bookings, a < k → a + (n-a) ≤ k := by
+      intro k m lt
+      by_cases hk : k < a+d
+      · rcases List.mem_cons.mp (covers k m lt hk) with rfl | mem
+        · omega
+        · have := first k mem
+          omega
+      · omega
+    have rest := ih n (a+d-n) (step x (activeAt owner bookings a) (n-a)) tail
+      (fun k m => by have := inside k (List.mem_cons_of_mem _ m); have := first k m; omega)
+      (fun k m l h => (List.mem_cons.mp (covers k m (by omega) (by omega))).resolve_left (by omega))
+    rw [show n+(a+d-n) = a+d by omega] at rest
+    have parts : List.range' a d = List.range' a (n-a) ++ List.range' n (a+d-n) := by
+      have eq := List.range'_append (s := a) (step := 1) (m := n-a) (n := a+d-n)
+      rw [Nat.one_mul,show a+(n-a) = n by omega,show n-a+(a+d-n) = d by omega] at eq
+      exact eq.symm
+    rw [runSpans,lookup_index,rest,parts,List.foldl_append,← constant_span owner bookings step zero succ a _ x line]
+
+theorem foldSpans_add (start a b : Nat) (s : S) :
+    foldSpans owner bookings step start (a+b) s =
+      foldSpans owner bookings step (start+a) b (foldSpans owner bookings step start a s) := by
+  simp only [foldSpans_eq owner bookings step zero succ,← List.range'_append,Nat.one_mul,
+    List.foldl_append]
+
+omit zero succ in
+theorem foldSpans_constant (start d : Nat) (s : S)
+    (no : ∀ n ∈ boundaries owner bookings, start < n → start + d ≤ n) :
+    foldSpans owner bookings step start d s = step s (activeAt owner bookings start) d := by
+  have empty : ((boundaries owner bookings).filter fun n =>
+      start < n && n < start + d) = [] := by
+    simp only [List.filter_eq_nil_iff,Bool.and_eq_true,decide_eq_true_eq]
+    intro n m
+    have := no n m
+    grind
+  simp only [foldSpans,empty,List.mergeSort_nil,runSpans,lookup_index,Nat.add_sub_cancel_left]
+
+end SpanFold
+
 private def accumulate (score : Nat → Nat) (stop : Nat) (start : Nat) : List Nat → Nat
   | [] => (stop - start) * score start
   | n :: ns =>
@@ -495,9 +612,39 @@ theorem sumAtCuts_eq (cuts : List Nat) (stop : Nat) (score : List T → Nat)
   exact congrArg score (activeAt_stable owner bookings fun n mem =>
     ⟨same n (List.mem_mergeSort.mpr (covers mem)),fun h => Nat.le_trans h le⟩)
 
+/-- Integrate a signed rate over a duration, skipping boundaries outside the interval. -/
+def integralRatOn (start duration : Nat) (rate : List T → Rat) :=
+  foldSpans owner bookings (fun v xs d => v + (d : Rat) * rate xs) start duration 0
+
+theorem integralRatOn_eq (start duration : Nat) (rate : List T → Rat) :
+    integralRatOn owner bookings start duration rate =
+      ((List.range' start duration).map fun t => rate (activeAt owner bookings t)).sum := by
+  rw [integralRatOn,foldSpans_eq owner bookings _ (by simp [Rat.add_zero]) (by simp [Rat.add_mul,Rat.add_assoc])]
+  generalize List.range' start duration = ts
+  suffices ∀ v : Rat, ts.foldl (fun x t => x + rate (activeAt owner bookings t)) v =
+      v + (ts.map fun t => rate (activeAt owner bookings t)).sum by
+    simpa [Rat.zero_add] using this 0
+  induction ts with
+  | nil => simp [Rat.add_zero]
+  | cons t ts ih => simp [ih,Rat.add_assoc]
+
+/-- Sum signed rational rates on [0,stop) without rounding individual ticks. -/
+def integralRat (stop : Nat) (rate : List T → Rat) :=
+  integralRatOn owner bookings 0 stop rate
+
+theorem integralRat_eq (stop : Nat) (rate : List T → Rat) :
+    integralRat owner bookings stop rate =
+      ((List.range stop).map fun t => rate (activeAt owner bookings t)).sum := by
+  rw [integralRat,integralRatOn_eq,List.range_eq_range']
+
+-- Pass the index across a call boundary so the compiler builds it once per query.
+@[noinline] private def sumIndexed (idx : BookingIndex T) (cuts : List Nat)
+    (stop : Nat) (score : List T → Nat) :=
+  sumAtCuts cuts stop (fun t => score (idx.lookup t))
+
 /-- Total demand over [0,stop), including the score of empty intervals. -/
 def integralBy (stop : Nat) (score : List T → Nat) :=
-  sumAtCuts (boundaries owner bookings) stop (fun t => score (activeAt owner bookings t))
+  sumIndexed (index owner bookings) (boundaries owner bookings) stop score
 
 theorem integralBy_eq (stop : Nat) (score : List T → Nat) :
     integralBy owner bookings stop score =
@@ -629,11 +776,15 @@ private theorem best_spec (score : Nat → Nat) (start : Nat) (times : List Nat)
         omega
       · exact ih start t (by simp [mem])
 
+@[noinline] private def peakIndexed (idx : BookingIndex T) (cuts : List Nat)
+    (score : List T → Nat) :=
+  let value := fun t => score (idx.lookup t)
+  best 0 (value 0) (cuts.map fun t => (t,value t))
+
 /-- First maximum of a score that depends only on the active tasks.
 Check zero and every boundary, including stops where the score may rise. -/
 def peakTimeBy (score : List T → Nat) :=
-  let value := fun t => score (activeAt owner bookings t)
-  best 0 (value 0) ((boundaries owner bookings).map fun t => (t,value t))
+  peakIndexed (index owner bookings) (boundaries owner bookings) score
 
 def peakBy (score : List T → Nat) :=
   score (activeAt owner bookings (peakTimeBy owner bookings score))

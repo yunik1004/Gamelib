@@ -151,8 +151,14 @@ import Gamelib.Tactic
 import Gamelib.Tactic.Attr
 import Gamelib.Time.Acquisition
 import Gamelib.Time.Allocation
+import Gamelib.Time.BookingIndex
+import Gamelib.Time.Admission
 import Gamelib.Time.Capacity
+import Gamelib.Time.RateTarget
+import Gamelib.Time.TimedModifier
+import Gamelib.Time.BoundedRate
 import Gamelib.Time.Channels
+import Gamelib.Time.WeightedAdmission
 import Gamelib.Time.Clock
 import Gamelib.Time.PlaybackRate
 import Gamelib.Time.PausePlan
