@@ -126,4 +126,69 @@ private def missing (checkRejection : Bool) (shown key : Bool)
 #guard menu.firstInputIssue (missing true) false [false,true,true] == none
 #guard menu.replay [true,true] |>.isNone
 
+#guard original.capture stopped [true,false] == none
+#guard original.capture stopped [true] == some (original.record stopped [true])
+#guard current.reproduce newer [false,true] (original.record old [false,true]) == .found [false,true]
+#guard original.reproduce late [()] (original.record early [(),()]) == .unreachable
+#guard original.reproduce early [] (true,[]) == .unreachable
+#guard original.reproduce early [] (false,[]) == .found []
+#guard original.reproduce early [] (original.record early [()]) == .unreachable
+
+-- Different keys can merge at the same hidden state on the first step.
+private def merged : Gamelib.System Nat Bool Bool :=
+  ⟨0,fun i a => if i == 0 || a then some ⟨i+1,[]⟩ else none⟩
+private def number : Observation Nat Bool Nat Bool := ⟨id,fun b => [b]⟩
+private def recording := number.record merged [true,true]
+#guard number.classifyRecording merged [false,true] recording ==
+  .ambiguous [false,true] [true,true]
+#guard number.classifyRecording merged [true,true] recording == .unique [true,true]
+#guard number.classifyRecording merged [false] recording == .impossible
+#guard number.classifyRecording merged [] (0,[]) == .unique []
+#guard number.classifyRecording merged [true] (1,[]) == .impossible
+
+-- In each graph, compare reconstruction against all original input lists
+-- of the requested length, including hidden states and rejected inputs.
+private def reconstruct : Bool := Id.run do
+  for code in [:81] do
+    let game := graph code
+    for n in [:4] do
+      let candidates := paths n
+      for bits in candidates do
+        let target := ((),bits.map fun b => ((),[b]))
+        let fitsTarget := fun path =>
+          (game.replay path).isSome && hidden.record game path == target
+        let valid := candidates.filter fitsTarget
+        match hidden.classifyRecording game [false,true] target with
+        | .impossible => if !valid.isEmpty then return false
+        | .unique xs => if valid != [xs] then return false
+        | .ambiguous xs ys =>
+          if xs == ys || !valid.contains xs || !valid.contains ys then return false
+        | .invalidCertificate => return false
+        match hidden.reproduce game [false,true] target with
+        | .found xs => if xs.length != n || !fitsTarget xs then return false
+        | .unreachable => if candidates.any fitsTarget then return false
+        | _ => return false
+  return true
+
+#guard reconstruct
+
+-- Check the general route search independently of recording length.
+-- A route can diverge, rejoin the reference and still be a valid alternative.
+private def alternatives : Bool := Id.run do
+  for code in [:81] do
+    let game := graph code
+    for ref in (List.range 3).flatMap paths do
+      for goal in [false,true] do
+        let accepts := fun xs =>
+          xs != ref && (game.replay xs).any fun c => c.state == goal
+        let expected := samples.find? accepts
+        match game.otherRoute ref [false,true] 4 (· == goal),expected with
+        | .found xs,some ys =>
+          if xs.length != ys.length || !accepts xs then return false
+        | .unreachable,none | .cutoff,none => pure ()
+        | _,_ => return false
+  return true
+
+#guard alternatives
+
 end GamelibTest.Observation

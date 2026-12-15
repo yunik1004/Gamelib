@@ -18,10 +18,14 @@ lake build GamelibTest.Navigation
 | Single and double taps, pending deadlines, overlapping keys, hold ordering, cancellation and 3,072 four-tap sequences with and without extra ticks | [DoubleTap](DoubleTap.lean) |
 | Tap and hold boundaries, simultaneous keys, duplicate edges, cancellation, late updates, menu rejection, 1,225 deadline pairs checked by exhaustive search, 26,880 timing constraints checked against replay and 2,400 comparisons between per-tick and batched input | [Hold](Hold.lean) |
 | All 32,768 line acceptance patterns on five tokens, 6,144 width comparisons and shared box limits | [Wrapping](Wrapping.lean) |
+| Conditional dialogue, repeated visits, hidden replies, rollback and missing menu inputs | [Dialogue](Dialogue.lean) |
+| Ending reachability, optional cycles, 4,096 single-ending graphs and 256 graphs with two endings | [DialogueEndings](DialogueEndings.lean) |
+| Hidden labels, conflicting replies, missing translations, variable substitution and display limits on revisits | [DialogueText](DialogueText.lean) |
 | Translation coverage on 81 tables, reordered slots, empty samples, substitution and display limits | [Localization](Localization.lean) |
 | Shared tools, setup recipes, 1,024 production audits, 4,096 crafting goals, 16,384 grant budgets and 49,152 budget and step limit combinations, and 64 price tables checked across seven deadlines | [Production](Production.lean) |
 | Settlement order, unlock fees, maximum balances and 1,875 two-state cash audits | [Economy](Economy.lean) |
 | Entry and exit routes across 64 focus tables, finite and unbounded nesting, shortest overflows, stack-clearing and balanced loops, and 100 repetitions of a growing loop | [Modal](Modal.lean) |
+| Conditional dialogue replies, missing keys, focus restoration, direct shortcuts, shortest action sequences and 625 two-key bindings | [Activation](Activation.lean) |
 | Conflicts, locks and minimum changes on 1,728 slot combinations, plus 6,912 restricted key sets | [Rebinding](Rebinding.lean) |
 | Context changes, unmapped inputs, replay extension, 4,096 transition and eligibility combinations and a 10,000-step translation | [Remap](Remap.lean) |
 | 10,000-step replay migration and shortest lost actions across 81 games and 16 layouts | [Keymap](Keymap.lean) |
@@ -34,6 +38,9 @@ lake build GamelibTest.Navigation
 | Fixed fees, block boundaries and 2,000 comparisons with per-unit tier prices | [Charge](Charge.lean) |
 | Linear and nonlinear budget repairs across 729 combinations of fixed, flexible and omitted limits, budget conflicts across 320 combinations of labels and required counts, simultaneous limits, combined slot prices, shared resource costs, per-unit penalties and ties across 2,048 cases, minimum penalty across 729 combinations of required, optional and omitted counts, count conflicts across 64 rule sets, 2,048 quota searches with and without pruning against ordered triples, forced counts and distinct resource bounds across 64 slots, weighted rule repair across 8,192 cases, conflicts across 64 request sets in both slot orders, catalog feasibility, directed relations, viable IDs, conflicts, least-cost choices and mounted paths across all 512 three-slot eligibility masks | [Selection](Selection.lean) |
 | Link counts, checked mounts, shared parts, slot restrictions, visual rules and ordered comparisons across paths | [Relations](Relations.lean) |
+| Opening errors, rejection, priority on ties and shortest combined failures across 256 check pairs | [ReplayAudit](ReplayAudit.lean) |
+| Item count mismatches, ordered grants and costs, rejected actions and 1,024 signed balance comparisons | [Ledger](Ledger.lean) |
+| Handoffs, event-dependent appearance changes, invalid snapshots and 216 tint and slot combinations | [Mounts](Mounts.lean) |
 | Composed requirements, empty history samples and coverage proofs | [Specification](Specification.lean) |
 | Fixed and maximum-scale point and region searches against all origins in 12,800 cases each, partially hidden controls and all 512 unit-blocker arrangements on a three-by-three grid | [Clearance](Clearance.lean) |
 | Doorway clearance, long moves and four footprints across 512 wall layouts | [Passage](Passage.lean) |
@@ -70,9 +77,13 @@ lake build GamelibTest.Navigation
 | First rejection diagnostics for 7,056 period and capacity pairs, 128 cost comparisons, 6,400 capacity checks against first rejections, period limits for 480 input combinations, divergent rejections, 7,200 comparisons per mode with reference timers and 100,000-request traces | [Recharge](Recharge.lean) |
 | Equal timestamps, key repeats, early and late presses, held keys and single use | [Consumption](Consumption.lean) |
 | Box separation, translating capsules, grazing contact and damping tolerances | [Contact](Contact.lean) |
+| Rebound, sliding, moving walls, corner impacts and initial penetration | [Impact](Impact.lean) |
+| Simultaneous floor and wall contacts, squeeze conflicts and order independence | [JointImpact](JointImpact.lean) |
+| Repeated reflections, moving corridors, response budgets and resumption | [TickMotion](TickMotion.lean) |
+| Friction against moving belts, resting walls, tied contacts and resumed motion | [Friction](Friction.lean) |
 | Rotated pieces, duplicate cells, illegal placements and incomplete boards | [Cover](Cover.lean) |
 | Route ranking, frame anchors, payment, timing, contact and assignment limits | [Composition](Composition.lean) |
-| Shared actions, blocked prerequisites, 1,296 comparisons of contract searches, summaries before failed inputs, chunk boundaries and 200,000 ordered events | [Search](Search.lean) |
+| Alternative routes, shared actions, blocked prerequisites, 1,296 comparisons of contract searches, summaries before failed inputs, chunk boundaries and 200,000 ordered events | [Search](Search.lean) |
 | Deadlines, pending responses, dead ends and optional loops | [Temporal](Temporal.lean) |
 | Decision priority, multiple blockers, final-step inspection over 10,000 inputs, shortest triggers and peak scores at four limits on 512 graphs | [Branch](Branch.lean) |
 | Profit after setup, liquidity, dominance and growth | [Balance](Balance.lean) |
@@ -84,12 +95,19 @@ lake build GamelibTest.Navigation
 | Two-resource attempts, refunds and minimum grants across 125 schedules, 16 inventories and 16 grants, outcome-specific payouts, shortfalls, merged paths, replay errors, all 12 ticket pairs across eight inventories, 10,000 paid draws and 10,000 exchanges before a new resource appears | [StockAttempt](StockAttempt.lean) |
 | First success and exhaustion, deadlines, guarantees and expected attempts against all ticket tuples in 625 schedules, 18,750 inclusive and strict threshold checks, 1,875 priced schedules with free and unaffordable attempts, and exact thresholds at attempt 1,000 | [FirstHit](FirstHit.lean) |
 | Empty hands, overdraws, duplicate cards, 255 decks checked by positional masks, a 50-card hand from 100 cards and 19,530 replay checks | [Deck](Deck.lean) |
-| Units, stable key grouping, Pareto ties, rounding, weights, history, reserves, ramps, growth and 4,290 threshold searches | [Core](Core.lean) |
+| Units, stable key grouping, conflicting values, Pareto ties, rounding, weights, history, reserves, ramps, growth and 4,290 threshold searches | [Core](Core.lean) |
 | Natural-number range intersections, closest values by key, conflicting pairs, duplicate row names, decision priority and specification validity | [Logic](Logic.lean) |
 | Retries, repeated costs, participant order, batch failures and the first contract violation | [Contracts](Contracts.lean) |
 | Asset channels, clip and loop boundaries, text limits, cue conflicts, rolling quotas and cooldowns | [Feedback](Feedback.lean) |
 | Time boundaries, overlapping widgets, disabled controls, repeated warnings, missing hints and event order | [Interaction](Interaction.lean) |
 | Grid spacing, 3D boxes and attachment points | [Space](Space.lean) |
+| Fractional boarding, carriage through reversals and walking off either edge | [Ride](Ride.lean) |
+| Ceiling and wall clearance between boarding and the platform edge | [RideCollision](RideCollision.lean) |
+| Rising lifts, repeated crossings, platform-relative motion and obstructions | [MovingPlatform](MovingPlatform.lean) |
+| Moving boxes, reversals, relative speeds and moving gates at touchdown | [Trajectory](Trajectory.lean) |
+| Wall and ceiling sweeps, simultaneous obstacles and exact touchdown boundaries | [Flight](Flight.lean) |
+| Midair steering, end-of-tick and interpolated contacts, simultaneous landings | [Landing](Landing.lean) |
+| Jump apex ties, ceiling contact, descending platform crossings and signed landing speeds | [Jump](Jump.lean) |
 | Collision area, waypoints and direction at rest | [Motion](Motion.lean) |
 | Shared parts, cycles, 512 quota cases, 512 comparisons of relative and full mount paths, and cue order at equal timestamps | [Presentation](Presentation.lean) |
 | Image and mesh measurements, skeletons and keyframes | [Inspection](Inspection.lean) |
@@ -105,7 +123,9 @@ lake build GamelibTest.Navigation
 | AI memory, preemption, terminal resets, external actions, rejected ticks and reactive behavior equivalence | [Routine](Routine.lean) |
 | Stops, cycle boundaries, 20,000 distinct transitions, 15,000 scans, 135,000 cached queries, 32,500 cumulative totals, 15,000 reserve checks and 75,000 shortage queries across all four-state partial functions | [Orbit](Orbit.lean) |
 | Horizon and discount changes, missing targets, difficulty bands and 10,000 settlements with two cash flows each | [Policy](Policy.lean) |
-| Event order and first differences on 31 paths for each of 6,561 game pairs, 1,296 input checks and missing cues after acceptance or rejection | [Observation](Observation.lean) |
+| Event order and first differences on 31 paths for each of 6,561 game pairs, 1,215 reconstruction and uniqueness checks, 1,134 alternative route checks, 1,296 input checks and missing cues after acceptance or rejection | [Observation](Observation.lean) |
+| Shortest ambiguous recordings under three observation formats across 625 systems | [Ambiguity](Ambiguity.lean) |
+| Event projections, exact sequences, longest prefixes, final state failures and 1,555 input sequences through depth four | [SignalRoute](SignalRoute.lean) |
 | First restoration failures across 17,496 cases, single reload corrections across 7,290 cases, repeated reloads, delayed rewards, save conversion, two collision searches on 4,096 graph and encoder pairs at five limits, and a 10,001-state chain | [Save](Save.lean) |
 | Save conversion, dropped progress, event ordering, chained upgrades and 6,561 pairs of game versions | [Migration](Migration.lean) |
 | 5,184 packet pairs, rejection diagnostics, checkpoint recovery and divergent histories | [Session](Session.lean) |

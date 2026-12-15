@@ -203,29 +203,6 @@ private theorem issue_iff_monitor (rules : List (Contract S A E)) (i : Nat)
         · simp [firstInputIssue,contractIssue,step,monitorFrom,ite_eq_right pass,throw]
           exact ⟨_,rfl⟩
 
-private theorem issue_at_end {s : S} {path : List A} {out c : Change S E} {a : A}
-    {rules : List (Contract S A E)} (run : m.runFrom s path = some out)
-    (step : m.step out.state a = some c)
-    (failed : ¬ ∀ r ∈ rules, r.test out.state a c = true) :
-    (m.firstInputIssue (contractIssue rules) s (path ++ [a])).isSome := by
-  induction path generalizing s out with
-  | nil =>
-    simp [runFrom] at run
-    subst out
-    simp [firstInputIssue,contractIssue,step,ite_eq_right failed]
-  | cons b rest ih =>
-    cases first : m.step s b with
-    | none => simp [runFrom,first] at run
-    | some next =>
-      cases tail : m.runFrom next.state rest with
-      | none => simp [runFrom,first,tail] at run
-      | some last =>
-        simp [runFrom,first,tail] at run
-        subst out
-        have hit := ih tail step failed
-        cases check : contractIssue rules s b (some next) <;>
-          simp [firstInputIssue,first,check,hit]
-
 variable [DecidableEq S] [Hashable S] [DecidableEq A]
 
 /-- Find a shortest accepted replay that violates a contract. Rejected actions
@@ -270,18 +247,8 @@ theorem findBreach_unreachable {choices : List A} {limit : Nat} {rules : List (C
     (covers : ∀ s, m.Reachable s → ∀ a c, m.step s a = some c → a ∈ choices)
     {s : S} (reachable : m.Reachable s) {a : A} {c : Change S E}
     (step : m.step s a = some c) : ∀ r ∈ rules, r.test s a c = true := by
-  obtain ⟨path,allowed,events,run⟩ := m.covered_trace covers reachable
-  have spec := m.findInputIssue_sound (contractIssue rules) choices limit
-  unfold findBreach at clean
-  rw [clean] at spec
-  apply Classical.byContradiction
-  intro failed
-  refine spec (path ++ [a]) ⟨?_,m.issue_at_end run step failed⟩
-  intro key mem
-  rcases List.mem_append.mp mem with h | h
-  · exact allowed key h
-  cases List.mem_singleton.mp h
-  exact covers s reachable a c step
+  have pass := m.findInputIssue_unreachable (contractIssue rules) clean covers reachable step
+  simpa [contractIssue] using pass
 
 /-- Monitoring a shortest witness reports the last action and all failed labels. -/
 theorem findBreach_last {choices : List A} {limit : Nat} {rules : List (Contract S A E)}
@@ -322,7 +289,7 @@ theorem findBreach_last {choices : List A} {limit : Nat} {rules : List (Contract
         intro a mem
         apply allowed
         simp at mem ⊢
-        grind,m.issue_at_end (rules := rules) before step bad⟩
+        grind,m.input_issue_at_end (contractIssue rules) before step (by simp [contractIssue,ite_eq_right bad])⟩
       have empty : rest = [] := by simpa using bound
       exact ⟨f,c,failed,by simp [empty,index,Nat.add_comm],h,nonempty,labels⟩
 

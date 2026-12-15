@@ -209,5 +209,64 @@ theorem run_reachable {s : S} (h : m.Reachable s) {actions : List A}
         subst c
         exact ih (c := tail) (.next h hs) ht
 
+section Signals
+variable {F G : Type} (emit : E → List F)
+
+/-- Drop, rename or expand signals in order. Retain the original state,
+inputs and transition failures. -/
+def mapSignals : System S A F where
+  initial := m.initial
+  step s a := (m.step s a).map fun c => ⟨c.state,c.signals.flatMap emit⟩
+
+theorem mapSignals_runFrom (s : S) (xs : List A) :
+    (m.mapSignals emit).runFrom s xs =
+      (m.runFrom s xs).map fun c => ⟨c.state,c.signals.flatMap emit⟩ := by
+  induction xs generalizing s with
+  | nil => rfl
+  | cons a xs ih =>
+    rw [runFrom,runFrom]
+    have step : (m.mapSignals emit).step s a =
+        (m.step s a).map (fun c => ⟨c.state,c.signals.flatMap emit⟩) := rfl
+    rw [step]
+    cases h : m.step s a with
+    | none => simp
+    | some c =>
+      cases tail : m.runFrom c.state xs <;>
+        simp [ih,tail,List.flatMap_append]
+
+theorem mapSignals_replay (xs : List A) :
+    (m.mapSignals emit).replay xs =
+      (m.replay xs).map fun c => ⟨c.state,c.signals.flatMap emit⟩ :=
+  m.mapSignals_runFrom emit m.initial xs
+
+theorem mapSignals_endpoint (s : S) (xs : List A) :
+    (m.mapSignals emit).endpoint s xs = m.endpoint s xs := by
+  rw [endpoint_eq,endpoint_eq,mapSignals_runFrom]
+  simp [Function.comp_def]
+
+theorem mapSignals_reachable (s : S) :
+    (m.mapSignals emit).Reachable s ↔ m.Reachable s := by
+  constructor
+  · intro h
+    induction h with
+    | start => exact .start
+    | @next prev a change _ step ih =>
+      obtain ⟨c,ok,eq⟩ := Option.map_eq_some_iff.mp step
+      cases eq
+      exact .next ih ok
+  · intro h
+    induction h with
+    | start => exact .start
+    | @next prev a c _ step ih =>
+      exact Reachable.next (a := a) (c := ⟨c.state,c.signals.flatMap emit⟩) ih
+        (by simp [mapSignals,step])
+
+theorem mapSignals_comp (next : F → List G) :
+    (m.mapSignals emit).mapSignals next =
+      m.mapSignals (fun e => (emit e).flatMap next) := by
+  simp [mapSignals,Function.comp_def,List.flatMap_assoc]
+
+end Signals
+
 end System
 end Gamelib

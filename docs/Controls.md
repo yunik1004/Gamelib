@@ -844,6 +844,85 @@ The search follows the first matching move for each key. A move outside the scop
 
 `focusPaths_spec` proves coverage of the scope and the route guarantees in both directions. A cutoff excludes paths through the scope size. An invalid certificate leaves the result undecided. `movement_replay` proves that movement paths replay on the matching controller with unchanged game state and no emitted events.
 
+### Check whether a device can perform every action
+
+A player can reach both buttons from the opening focus. A controller without a left key strands the player on button 1. The action on button 0 still works from the opening focus, so checking the opening alone misses the problem.
+
+```lean
+import Gamelib.Verification.Activation
+open Gamelib
+
+def bar : Panel Nat Unit Unit Nat where
+  viewport := ⟨0,0,80,40⟩
+  widgets := (List.range 2).map fun i =>
+    {id := i, frame := ⟨40*i,0,40,40⟩, handle := fun _ _ => none}
+
+def game : System Unit Nat Nat where
+  initial := ()
+  step _ a := if a < 2 then some ⟨(),[a]⟩ else none
+
+def pad : FocusPlan Nat Unit String Nat where
+  moves _ := [⟨0,"right",1⟩,⟨1,"left",0⟩]
+  activate _ i k := if k == "ok" then some i else none
+
+def required (_ : Unit) := [0,1]
+def keys := ["right","ok"]
+
+#guard bar.activationPath game pad keys () 0 1 == .found ["right","ok"]
+#guard bar.activationPath game pad keys () 1 0 == .unreachable
+#guard bar.activationGap? game pad keys required ((),1) == some (0,.unreachable)
+
+def check (device : List String) :=
+  (bar.controller game pad 0).toOption.map fun ui =>
+    bar.auditActions game pad device required ui 2
+
+#guard check keys == some (.found ["right"])
+#guard check ("left" :: keys) == some .unreachable
+```
+
+Build the controller with the same panel, game and plan used for the audit. Handle any controller setup error first. The example maps setup errors to `none`. Supply the actions the player needs at each game state. For a [dialogue menu](Text.md#check-branching-dialogue), map each visible reply ID to `.choose`, request `.advance` on lines and return an empty list at endings. Keep a live focus target on the ending screen so the last activation can restore focus.
+
+- `activationPath` searches for a shortest sequence of moves followed by one activation. The last key counts toward the length. Movement takes precedence over activation. The game must accept the action and the restored focus must be in scope.
+- `auditActions` searches for a shortest sequence of device keys that reaches a focus position with an unresolved action. Its depth limit counts the keys before the access check. Replay the path on the controller and pass the resulting state to `activationGap?` to inspect the first unresolved action.
+- An inner `.unreachable` proves that the action cannot be performed by navigation and a single activation. An outer `.unreachable` proves that every required action has a route from every focus position reachable with the supplied keys. A cutoff or invalid certificate on the inner search leaves that action undecided.
+
+`activationPath_spec` proves minimality. `Activates.replay` links a route to the matching controller and preserves the game step's events. `auditActions_replay` applies that guarantee after any successful device prefix. When the required list covers every legal action, `auditActions_trace` proves that each game trace has a device trace with the same final game state and event sequence.
+
+### Minimize presses for a sequence of actions
+
+A shortcut can leave focus far from the next action. Here “open” at widget 0 restores focus to widget 2. Moving right first keeps focus on widget 1, where “run” works.
+
+```lean
+import Gamelib.Verification.Activation
+open Gamelib
+
+def game : System Unit String Unit := ⟨(),fun _ _ => some ⟨(),[]⟩⟩
+def bar : Panel Nat Unit Unit String where
+  viewport := ⟨0,0,90,30⟩
+  widgets := (List.range 3).map fun i =>
+    {id := i,frame := ⟨30*i,0,30,30⟩,handle := fun _ _ => none}
+
+def pad : FocusPlan Nat Unit String String where
+  moves _ := [⟨2,"right",0⟩,⟨0,"right",1⟩]
+  activate _ i k :=
+    if k == "open" && i != 2 then some "open"
+    else if k == "run" && i == 1 then some "run" else none
+  restore _ i _ _ := if i == 0 then 2 else i
+
+def keys := ["open","run","right"]
+#guard bar.activationPath game pad keys () 0 "open" == .found ["open"]
+#guard (bar.actionSequence game pad 0 keys ["open","run"] 4).toOption ==
+  some (.found ["right","open","run"])
+#guard ((bar.actionLog game pad 0).replay ["open","right","right","run"]).map
+  (·.signals) == some ["open","run"]
+```
+
+`actionSequence` validates the panel and initial focus before searching. The limit counts all key presses. `actionLog` records accepted actions in order and omits focus moves. Two actions can have identical game effects and still count as different inputs.
+
+`actionSequence_spec` proves the [exact sequence search](Verification.md#reproduce-an-exact-event-sequence) minimizes the total number of presses. `actionLog_endpoint` proves that recording preserves rejected inputs and the final focus and game state. `actionSequence_replay` proves that the matching controller reproduces the requested game trace's final state and events. Use [the device audit](#check-whether-a-device-can-perform-every-action) to check access from every reachable focus position.
+
+To [diagnose a failed sequence](Verification.md#diagnose-a-recording-that-fails-to-replay), validate the controller and call `(bar.actionLog game pad 0).diagnoseSignals ["open","run"] ["open","run"] 4 (fun _ => true)`. Without the right key, this returns `.blocked 1 ["open"]`. The count refers to game actions. The path contains device keys.
+
 ### Follow controller focus across screens
 
 This menu keeps the background button visible while a dialog is open. The confirm key toggles the dialog. Opening it must move focus from widget 0 to widget 1. Closing it must restore focus to widget 0.

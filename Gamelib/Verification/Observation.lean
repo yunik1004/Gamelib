@@ -1,4 +1,5 @@
 import Gamelib.Verification.Reachability
+import Gamelib.Verification.SignalRoute
 
 namespace Gamelib
 
@@ -24,6 +25,182 @@ def steps (s : S) : List A → List (V × List W)
 
 def record (path : List A) :=
   (left.state first.initial,left.steps first first.initial path)
+
+section Reconstruction
+variable (view : Observation S E V W) (game : System S A E)
+
+/-- Emit one state and signal list per accepted input, including silent steps. -/
+def frames : System S A (V × List W) where
+  initial := game.initial
+  step s a := (game.step s a).map fun c => ⟨c.state,[view.read c]⟩
+
+theorem frames_runFrom (s : S) (xs : List A) :
+    (view.frames game).runFrom s xs =
+      (game.runFrom s xs).map fun c => ⟨c.state,view.steps game s xs⟩ := by
+  induction xs generalizing s with
+  | nil => rfl
+  | cons a xs ih =>
+    rw [System.runFrom,System.runFrom,steps]
+    have step : (view.frames game).step s a =
+        (game.step s a).map (fun c => ⟨c.state,[view.read c]⟩) := rfl
+    rw [step]
+    cases h : game.step s a with
+    | none => simp
+    | some c =>
+      cases tail : game.runFrom c.state xs <;> simp [ih,tail]
+
+/-- Reject the entire recording when an input fails. Use record to inspect
+the accepted prefix of a failing path. -/
+def capture (xs : List A) : Option (V × List (V × List W)) :=
+  ((view.frames game).replay xs).map fun c => (view.state game.initial,c.signals)
+
+theorem capture_eq (xs : List A) :
+    view.capture game xs = (game.replay xs).map (fun _ => view.record game xs) := by
+  unfold capture System.replay
+  rw [frames_runFrom]
+  simp [frames,record,Function.comp_def]
+
+theorem capture_length {xs : List A} {target : V × List (V × List W)}
+    (ok : view.capture game xs = some target) : target.2.length = xs.length := by
+  rw [capture_eq] at ok
+  obtain ⟨c,run,rfl⟩ := Option.map_eq_some_iff.mp ok
+  have len (s : S) (path : List A) (out : Change S E) (hit : game.runFrom s path = some out) :
+      (view.steps game s path).length = path.length := by
+    induction path generalizing s out with
+    | nil => rfl
+    | cons a rest ih =>
+      cases step : game.step s a with
+      | none => simp [System.runFrom,step] at hit
+      | some next =>
+        cases tail : game.runFrom next.state rest with
+        | none => simp [System.runFrom,step,tail] at hit
+        | some last => simp [steps,step,ih _ last tail]
+  exact len game.initial xs c run
+
+variable [BEq S] [Hashable S] [DecidableEq A] [DecidableEq V] [DecidableEq W]
+
+/-- Reconstruct inputs from an observed recording. The source and target
+games may use different action types. Each accepted input consumes one frame. -/
+def reproduce (actions : List A) (target : V × List (V × List W)) : RouteResult A :=
+  if view.state game.initial = target.1 then
+    match (view.frames game).signalRoute target.2 actions target.2.length (fun _ => true) with
+    | .cutoff => .unreachable
+    | result => result
+  else .unreachable
+
+theorem reproduce_spec [LawfulBEq S] (actions : List A) (target : V × List (V × List W)) :
+    RouteResult.Spec (fun path => (∀ a ∈ path, a ∈ actions) ∧ view.capture game path = some target)
+      target.2.length (view.reproduce game actions target) := by
+  unfold reproduce
+  split
+  · rename_i same
+    have cert := (view.frames game).signalRoute_spec target.2 actions target.2.length (fun _ => true)
+    have matched := cert.transfer (q := fun path =>
+        (∀ a ∈ path, a ∈ actions) ∧ view.capture game path = some target) (by
+      intro path
+      unfold capture
+      cases h : (view.frames game).replay path <;> simp [same,Prod.ext_iff])
+    cases h : (view.frames game).signalRoute target.2 actions target.2.length (fun _ => true) <;>
+      rw [h] at matched
+    case cutoff =>
+      intro path hit
+      exact (Nat.ne_of_lt (matched path hit)) (view.capture_length game hit.2)
+    all_goals exact matched
+  · rename_i diff
+    rintro path ⟨_,run⟩
+    obtain ⟨out,_,eq⟩ := Option.map_eq_some_iff.mp run
+    exact diff (congrArg Prod.fst eq)
+
+theorem reproduce_found [LawfulBEq S] {actions path : List A} {target : V × List (V × List W)}
+    (found : view.reproduce game actions target = .found path) :
+    (∀ a ∈ path, a ∈ actions) ∧ path.length = target.2.length ∧
+    (game.replay path).isSome ∧ view.record game path = target := by
+  have spec := view.reproduce_spec game actions target
+  rw [found] at spec
+  obtain ⟨⟨allowed,ok⟩,_,_⟩ := spec
+  have len := view.capture_length game ok
+  rw [capture_eq] at ok
+  obtain ⟨out,run,same⟩ := Option.map_eq_some_iff.mp ok
+  exact ⟨allowed,len.symm,by simp [run],same⟩
+
+inductive Reconstruction (A : Type) where
+  | impossible
+  | unique (path : List A)
+  | ambiguous (first second : List A)
+  | invalidCertificate
+  deriving DecidableEq, Repr
+
+private def alternative (actions : List A) (target : V × List (V × List W)) (path : List A) :=
+  ((view.frames game).markPath path).signalRoute target.2 actions target.2.length
+    (fun x => x.2 != some path.length)
+
+/-- Classify the input lists that reproduce the entire recording.
+Two different inputs can produce the same frame and reach the same state. -/
+def classifyRecording (actions : List A) (target : V × List (V × List W)) : Reconstruction A :=
+  match view.reproduce game actions target with
+  | .unreachable => .impossible
+  | .found first =>
+    match view.alternative game actions target first with
+    | .found second => .ambiguous first second
+    | .unreachable | .cutoff => .unique first
+    | .invalidCertificate => .invalidCertificate
+  | _ => .invalidCertificate
+
+omit [BEq S] [Hashable S] [DecidableEq A] [DecidableEq V] [DecidableEq W] in
+def Reproduces (actions : List A) (target : V × List (V × List W)) (path : List A) : Prop :=
+  (∀ a ∈ path, a ∈ actions) ∧ view.capture game path = some target
+
+def ReconstructionSpec (actions : List A) (target : V × List (V × List W)) : Reconstruction A → Prop
+  | .impossible => ∀ path, ¬ view.Reproduces game actions target path
+  | .unique path => view.Reproduces game actions target path ∧
+      ∀ other, view.Reproduces game actions target other → other = path
+  | .ambiguous first second => view.Reproduces game actions target first ∧
+      view.Reproduces game actions target second ∧ second ≠ first
+  | .invalidCertificate => True
+
+variable [LawfulBEq S]
+
+private theorem alternative_spec (actions : List A) (target : V × List (V × List W))
+    (first : List A) (hit : view.Reproduces game actions target first) :
+    RouteResult.Spec (fun path => view.Reproduces game actions target path ∧ path ≠ first)
+      target.2.length (view.alternative game actions target first) := by
+  obtain ⟨_,_,eq⟩ := Option.map_eq_some_iff.mp hit.2
+  have initial : view.state game.initial = target.1 := congrArg Prod.fst eq
+  apply (((view.frames game).markPath first).signalRoute_spec target.2 actions target.2.length
+    (fun x => x.2 != some first.length)).transfer
+  intro path
+  obtain ⟨pos,same,run⟩ := (view.frames game).markPath_replay first path
+  unfold Reproduces capture
+  rw [run]
+  cases (view.frames game).replay path <;> simp [initial,same,Prod.ext_iff,and_assoc]
+
+theorem classifyRecording_spec (actions : List A) (target : V × List (V × List W)) :
+    view.ReconstructionSpec game actions target (view.classifyRecording game actions target) := by
+  unfold classifyRecording
+  have cert := view.reproduce_spec game actions target
+  cases h : view.reproduce game actions target <;> rw [h] at cert
+  case unreachable => exact cert
+  case invalidCertificate => trivial
+  case cutoff => trivial
+  case found first =>
+    simp only
+    have alt := view.alternative_spec game actions target first cert.1
+    cases other : view.alternative game actions target first <;> rw [other] at alt
+    case found => exact ⟨cert.1,alt.1⟩
+    case unreachable =>
+      exact ⟨cert.1,fun xs ok => by
+        apply Classical.byContradiction
+        intro diff
+        exact alt xs ⟨ok,diff⟩⟩
+    case cutoff =>
+      refine ⟨cert.1,?_⟩
+      intro xs ok
+      apply Classical.byContradiction
+      intro diff
+      exact (Nat.ne_of_lt (alt xs ⟨ok,diff⟩)) (view.capture_length game ok.2)
+    case invalidCertificate => trivial
+
+end Reconstruction
 
 variable [DecidableEq V] [DecidableEq W]
 
@@ -381,5 +558,48 @@ theorem findInputIssue_last [DecidableEq S] [Hashable S] [DecidableEq A]
   have empty : rest = [] := by simpa using bound
   subst rest
   exact ⟨setup,a,out,d,rfl,run,reason,diag⟩
+
+
+theorem input_issue_at_end {s : S} {path : List A} {out c : Change S E} {a : A}
+    (run : m.runFrom s path = some out)
+    (step : m.step out.state a = some c)
+    (failed : (issue out.state a (some c)).isSome) :
+    (m.firstInputIssue issue s (path ++ [a])).isSome := by
+  induction path generalizing s out with
+  | nil =>
+    simp [runFrom] at run
+    subst out
+    obtain ⟨d,h⟩ := Option.isSome_iff_exists.mp failed
+    simp [firstInputIssue,step,h]
+  | cons b rest ih =>
+    cases first : m.step s b with
+    | none => simp [runFrom,first] at run
+    | some next =>
+      cases tail : m.runFrom next.state rest with
+      | none => simp [runFrom,first,tail] at run
+      | some last =>
+        simp [runFrom,first,tail] at run
+        subst out
+        have hit := ih tail step failed
+        cases check : issue s b (some next) <;>
+          simp [firstInputIssue,first,check,hit]
+
+/-- With complete input coverage, an exhaustive input check accepts every
+successful transition from a reachable state. -/
+theorem findInputIssue_unreachable [DecidableEq S] [Hashable S] [DecidableEq A]
+    {actions : List A} {limit : Nat}
+    (clear : m.findInputIssue issue actions limit = .unreachable)
+    (covers : ∀ s, m.Reachable s → ∀ a c, m.step s a = some c → a ∈ actions)
+    {s : S} (seen : m.Reachable s) {a : A} {c : Change S E}
+    (step : m.step s a = some c) : issue s a (some c) = none := by
+  have spec := m.findInputIssue_sound issue actions limit
+  rw [clear] at spec
+  obtain ⟨xs,allowed,events,run⟩ := m.covered_trace covers seen
+  cases h : issue s a (some c) with
+  | none => rfl
+  | some d =>
+    have hit := m.input_issue_at_end issue run (a := a) step (by simp [h])
+    exact (spec (xs ++ [a]) ⟨List.forall_mem_append.mpr
+      ⟨allowed,by simpa using covers s seen a c step⟩,hit⟩).elim
 
 end Gamelib.System

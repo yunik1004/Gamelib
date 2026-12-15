@@ -168,6 +168,34 @@ theorem run_add {s out : Stock K} {es : List (Exchange K)} (h : run s es = some 
       exact ih h
     · contradiction
 
+/-- All kinds mentioned by costs or outputs, including zero entries. -/
+def kinds (rules : List (Exchange K)) :=
+  (rules.flatMap fun e => (e.costs ++ e.outputs).map Prod.fst).eraseDups
+
+theorem amount_absent {entries : List (K × Nat)} {k : K}
+    (h : ∀ x ∈ entries, x.1 ≠ k) : amount entries k = 0 := by
+  have empty : entries.filter (fun x => x.1 == k) = [] :=
+    List.filter_eq_nil_iff.mpr (by simpa using h)
+  simp [amount,empty]
+
+theorem unchanged {s out : Stock K} {steps : List (Exchange K)} {k : K}
+    (h : run s steps = some out) (outside : k ∉ kinds steps) : out k = s k := by
+  induction steps generalizing s with
+  | nil => simp [run] at h; rw [h]
+  | cons e es ih =>
+    cases first : e.settle s with
+    | none => simp [run,first] at h
+    | some next =>
+      simp [run,first] at h
+      simp only [kinds,List.flatMap_cons,List.mem_eraseDups,List.mem_append,
+        List.mem_map,not_or] at outside
+      have c : amount e.costs k = 0 :=
+        amount_absent fun x hx eq => outside.1 ⟨x,.inl hx,eq⟩
+      have o : amount e.outputs k = 0 :=
+        amount_absent fun x hx eq => outside.1 ⟨x,.inr hx,eq⟩
+      rw [ih h (by simpa only [kinds,List.mem_eraseDups] using outside.2)]
+      simpa [c,o] using e.balance _ _ first k
+
 end Exchange
 
 structure Submission (Player Choice : Type) where

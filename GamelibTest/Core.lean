@@ -89,4 +89,9 @@ private def grouped := groupByKey Prod.fst [("b",1),("a",3),("b",2),("b",1)]
 #guard grouped.getD "b" [] == [("b",1),("b",2),("b",1)]
 #guard grouped.getD "missing" [] == []
 
+#guard keyConflict? Prod.fst Prod.snd ([] : List (String × Nat)) == none
+#guard keyConflict? Prod.fst Prod.snd [("a",1),("a",1),("b",1)] == none
+#guard keyConflict? Prod.fst Prod.snd [("b",1),("a",3),("b",1),("b",2),("a",1)] ==
+  some (("b",1),("b",2))
+
 end GamelibTest.Core

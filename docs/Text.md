@@ -1,10 +1,257 @@
-# Localization and captions
+# Dialogue, localization and captions
 
 [Module guide](Modules.md) · [Verification guide](Verification.md) · [Modeling guide](Modeling.md) · [Interacting systems](Systems.md)
 
 Run each example in its own file with `lake env lean Check.lean`.
 
-[Translations and layout](#translations-and-layout) · [Caption timing and space](#caption-timing-and-space)
+[Branching dialogue](#check-branching-dialogue) · [Endings](#check-whether-every-conversation-ends) · [Visible text](#find-a-missing-translation-during-play) · [Translations and layout](#translations-and-layout) · [Caption timing and space](#caption-timing-and-space)
+
+## Check branching dialogue
+
+A script maps each node to a spoken line, a menu or an ending. Use a finite node type and an exhaustive pattern match to give every destination a page. The script below tracks whether the player has a pass. The clerk offers the pass once. A second visit to the same menu lets the player return it and leave.
+
+```lean
+import Gamelib.Verification.Dialogue
+open Gamelib Gamelib.Dialogue
+
+inductive Scene where
+  | greeting | desk | departure
+  deriving DecidableEq, Hashable
+
+inductive Answer where
+  | request | returnPass
+  deriving DecidableEq
+
+inductive Speaker where
+  | clerk
+
+inductive Message where
+  | welcome | prompt | ask | giveBack | farewell
+  deriving DecidableEq
+
+inductive Signal where
+  | issued | returned
+  deriving DecidableEq
+
+def request : Reply Scene Bool Answer Message Signal :=
+  ⟨.request, .ask, .desk,
+    [Effect.require (!·), Effect.update (fun _ => true), Effect.emit .issued]⟩
+
+def giveBack : Reply Scene Bool Answer Message Signal :=
+  ⟨.returnPass, .giveBack, .departure,
+    [Effect.require id, Effect.update (fun _ => false), Effect.emit .returned]⟩
+
+def visit (rows : List (Reply Scene Bool Answer Message Signal)) :
+    Script Scene Bool Answer Speaker Message Unit Signal where
+  start := .greeting
+  initial := false
+  page
+    | .greeting => .line .clerk .welcome .desk
+    | .desk => .menu .clerk .prompt rows
+    | .departure => .ending .clerk .farewell ()
+
+def script := visit [request, giveBack]
+def answers := [Answer.request, .returnPass]
+def path := [Input.advance, .choose Answer.request, .choose .returnPass]
+
+#guard script.keys .desk == [.prompt, .ask, .giveBack]
+#guard script.choices (.desk, false) == [(.request, .ask)]
+#guard script.choices (.desk, true) == [(.returnPass, .giveBack)]
+#guard (script.system.replay path).map (·.signals) == some [.issued, .returned]
+#guard script.audit answers 4 == .unreachable
+#guard (visit [request]).audit answers 2 == .found [.advance, .choose .request]
+#guard (visit [request]).problem? answers (.desk, true) == some .empty
+#guard script.audit [.request] 4 == .found [.advance, .choose .request]
+```
+
+Use `script.line` for the speaker and message key. `keys` includes every reply label on that page, even if its guard fails. Collect the keys across pages and remove duplicates before checking [translation coverage](#check-translations-and-display-budgets). `choices` returns only the visible input and label pairs in declaration order. A failed effect hides the reply and discards all state changes and signals from its batch. Replaying the selection applies the same effects to the current state.
+
+`audit` counts each advance or choice as one input. The search distinguishes visits by node and game state. The last two searches reach the same menu with the pass in hand. Removing the return reply leaves the menu empty. Omitting its input from the audit list gives `.unlisted .returnPass`. A menu with multiple visible replies for one input gives `.duplicate` and rejects that input. Mutually exclusive replies may share an input.
+
+- `.found path` gives a shortest playable path to a problem. Replay it and call `problem?` on the resulting state.
+- `.cutoff` excludes problems through the supplied depth. Depth zero includes the opening page.
+- `.unreachable` excludes menu problems in every reachable state. A valid menu can still lead into a loop. Check a specific ending with [route search](Planning.md#find-a-reachable-goal).
+- `.invalidCertificate` gives no guarantee.
+
+`Script.audit_spec` covers all playable inputs. If the supplied list misses an input, the search can report the menu where that input first becomes available. `Script.audit_unreachable` gives the corresponding guarantee for a reachable state.
+
+## Check whether every conversation ends
+
+A dialogue can offer an exit from every state and still let the player repeat a question forever. Use `Script.completion` to distinguish that case from a branch that loses all access to an ending.
+
+```lean
+import Gamelib.Verification.DialogueEndings
+open Gamelib.Dialogue
+
+inductive Place where
+  | lobby | desk | outside
+  deriving DecidableEq, Hashable
+
+inductive ReplyId where
+  | ask | leave
+  deriving DecidableEq
+
+def visit (afterQuestion exit : Place) :
+    Script Place Unit ReplyId Unit Nat Unit Unit where
+  start := .lobby
+  initial := ()
+  page
+    | .lobby => .line () 0 .desk
+    | .desk => .menu () 1 [
+        ⟨.ask, 2, afterQuestion, []⟩, ⟨.leave, 3, exit, []⟩]
+    | .outside => .ending () 4 ()
+
+def answers := [ReplyId.ask, .leave]
+#guard (visit .desk .outside).completion answers 3 ==
+  .loop [.advance] [.choose .ask] [.choose .leave]
+#guard (visit .desk .desk).completion answers 3 == .trapped []
+#guard (visit .outside .outside).completion answers 3 ==
+  .bounded [.advance, .choose .ask] [.advance, .choose .ask]
+```
+
+In the first script the player can ask any number of times, then leave. In the second, even the opening page has no route to an ending. The empty path identifies that starting state. The third script always ends after two inputs.
+
+| Result | What the check establishes |
+|---|---|
+| `.menu path` | Replay the path and call `problem?` to diagnose the menu before checking endings. |
+| `.trapped path` | After this path, no playable continuation reaches an ending. |
+| `.loop setup cycle escape` | Every reachable state has an exit. After setup the nonempty cycle returns to the same page and game state. Repeat it any number of times before taking the escape. |
+| `.bounded shortest longest` | Both paths reach endings. Every playable prefix can finish. No path exceeds the longest length, and every path of that length ends. |
+| `.cutoff` | The search needs more depth to classify the conversation. |
+| `.invalidCertificate` | The result failed validation. Draw no conclusion about termination. |
+
+The limit bounds the depth needed to discover states. A shortcut can make this smaller than the longest playable conversation. The check counts successful inputs, including line advances. It assumes the player continues to supply inputs. It treats all declared endings as goals.
+
+`Script.completion_spec` proves the result guarantees. `Script.loop_ends` proves that replaying the setup, any finite number of cycles and then the escape reaches an ending. Returning to the same page with different game state does not by itself form a cycle.
+
+## Find the choice that closes a route
+
+Use `Script.endingAccess` to select endings by result and final state. Here the player can leave the archive with or without a copy. Both replies lead to the same page.
+
+```lean
+import Gamelib.Verification.DialogueEndings
+open Gamelib Gamelib.Dialogue
+
+inductive ReplyId where
+  | leave | copy
+  deriving DecidableEq
+
+def archive : Script Nat Bool ReplyId Unit Nat Nat Unit where
+  start := 0
+  initial := false
+  page
+    | 0 => .line () 10 1
+    | 1 => .menu () 11 [
+        ⟨.leave, 12, 2, []⟩,
+        ⟨.copy, 13, 2, [Effect.update (fun _ => true)]⟩]
+    | _ => .ending () 14 7
+
+def replies := [ReplyId.leave, .copy]
+#guard archive.endingAccess replies (fun r copied => r == 7 && copied) 2 ==
+  .lost [.advance, .choose .leave] [.choose .copy]
+#guard archive.endingAccess replies (fun r _ => r == 7) 2 ==
+  .available [.advance, .choose .leave]
+#guard archive.endingAccess replies (fun r _ => r == 8) 2 == .impossible
+```
+
+For `.lost path alternative`, replay `path.dropLast` and then `alternative`. This gives a shortest way to reach an accepted ending from the last decision. Taking the final input of `path` instead rules out every accepted ending, even if another ending remains possible.
+
+`.available shortest` gives a shortest route from the opening and guarantees a route from every reachable state. The player can still loop. `.impossible` rules out every route from the opening. As with `completion`, handle `.menu`, `.cutoff` and `.invalidCertificate` before drawing conclusions about endings.
+
+`Script.endingAccess_spec` proves these guarantees for every playable input sequence. `Script.lost_alternative` proves that replaying the replacement from the opening succeeds and that no extension of the original path succeeds. The depth limit applies to discovery from the opening. A route from the last decision can take more inputs if a shortcut reaches later pages from the opening.
+
+## Find a missing translation during play
+
+Use `Script.auditText` to find the shortest input sequence that exposes a menu or text error. This script has a French prompt and ending, but the French label for the only reply is missing.
+
+```lean
+import Gamelib.Verification.DialogueText
+open Gamelib Gamelib.Dialogue
+
+def tour : Script Nat Unit Unit Unit Nat Unit Unit where
+  start := 0
+  initial := ()
+  page
+    | 0 => .line () 0 1
+    | 1 => .menu () 1 [⟨(),2,2,[]⟩]
+    | _ => .ending () 3 ()
+
+def messages : Localization String Nat Unit where
+  locales := ["en","fr"]
+  keys := [0,1,2,3]
+  parameters _ := []
+  entries := [
+    (("en",0),[.literal "Welcome"]), (("fr",0),[.literal "Bienvenue"]),
+    (("en",1),[.literal "Ready?"]), (("fr",1),[.literal "Prêt ?"]),
+    (("en",2),[.literal "Go"]),
+    (("en",3),[.literal "Done"]), (("fr",3),[.literal "Terminé"])]
+
+def screen : TextPlan Nat Unit Unit String Nat Unit where
+  catalog := messages.prepare
+  locales := messages.locales
+  value _ _ _ _ := none
+  measure _ _ _ := String.length
+  limit _ _ row := if row.action.isSome then 8 else 16
+
+#guard tour.auditText [()] screen 2 == .found [.advance]
+#guard ((tour.system.replay [.advance]).bind fun out =>
+  tour.textIssue? [()] screen out.state) ==
+    some (.display "fr" ⟨some (),2⟩ .missing)
+
+def fixed := {messages with entries := (("fr",2),[.literal "Aller"]) :: messages.entries}
+#guard tour.auditText [()] {screen with catalog := fixed.prepare} 2 == .unreachable
+```
+
+`TextPlan` supplies slot values, a metric and a limit for each state, locale and row. The example counts characters. Supply a font measurement for pixel limits. The line uses `action := none`. Reply labels use the state before the player chooses a reply. The audit checks menu errors first at each state, then checks each requested locale in list order, starting with the line. An empty locale list gives `.noLocales`.
+
+`auditText_spec` proves that a found path is shortest. A cutoff excludes errors through the given depth. An invalid certificate gives no guarantee. After an exhaustive search returns `.unreachable`, `auditText_render` proves that each visible row renders nonblank and fits its budget on every playable visit. `textIssue_display` ties each reported error to a visible row and its render result.
+
+Use `Localization.issues` separately for undeclared entries and missing translations on hidden or unreachable branches. For other state checks, `Script.auditWhere_spec` extends the same shortest-path guarantee to a predicate that flags every menu error.
+
+## Check for indistinguishable replies
+
+Two replies can fit the display and still look alike. Use `auditLabels` when players rely on the text to distinguish choices. Supply a comparison function for each locale. Here the menu draws every label in uppercase, so the player sees two buttons marked “READ”.
+
+```lean
+import Gamelib.Verification.DialogueText
+open Gamelib Gamelib.Dialogue
+
+def library : Script Bool Unit Bool Unit Nat Unit Unit where
+  start := false
+  initial := ()
+  page
+    | false => .menu () 0 [⟨false,1,true,[]⟩, ⟨true,2,true,[]⟩]
+    | true => .ending () 3 ()
+
+def copy : Localization String Nat Unit where
+  locales := ["en"]
+  keys := [0,1,2,3]
+  parameters _ := []
+  entries := [
+    (("en",0),[.literal "Choose a book"]),
+    (("en",1),[.literal "Read"]),
+    (("en",2),[.literal "READ"]),
+    (("en",3),[.literal "Opening book"])]
+
+def screen : TextPlan Bool Unit Bool String Nat Unit where
+  catalog := copy.prepare
+  locales := copy.locales
+  value _ _ _ _ := none
+  measure _ _ _ := String.length
+  limit _ _ _ := 20
+
+def upper (_ : String) := String.toUpper
+#guard library.auditText [false,true] screen 1 == .unreachable
+#guard library.auditLabels [false,true] screen upper 1 == .found []
+#guard library.labelIssue? [false,true] screen upper (false,()) ==
+  some (.conflict "en" ⟨false,1,"Read"⟩ ⟨true,2,"READ"⟩)
+```
+
+The check compares visible replies after slot substitution. It excludes the prompt and compares each locale separately. Pass `fun _ text => text` for exact equality. The comparison function affects equality alone. If capitalization changes the width, apply it inside `TextPlan.measure` too.
+
+At each state, menu and rendering errors take priority. `labelIssue_conflict` proves that the two reported labels belong to different inputs and compare equal. `auditLabels_spec` gives the shortest path guarantee. After `.unreachable`, `auditLabels_visible` proves every visible reply has a label in each requested locale. `auditLabels_unique` proves that equal labels identify the same input on every playable visit.
+
+The underlying `keyConflict? key value rows` compares each row with the first row under its key. It returns the first disagreeing pair in input order. `keyConflict_none` proves that a clear result means every key maps to a single value among the supplied rows.
 
 ## Translations and layout
 

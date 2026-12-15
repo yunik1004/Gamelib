@@ -146,6 +146,215 @@ The search keeps one shortest path per state and checks each outgoing action, in
 
 `findBreach_sound` proves that a found path is a shortest accepted replay that fails monitoring. By `findBreach_last`, the failure index equals the path length and the report lists all failed labels in rule order. A cutoff rules out failures through the inclusive limit. An unreachable result rules them out at every depth for the listed inputs. With a proof that these inputs cover all enabled actions, `findBreach_unreachable` establishes the contracts on every reachable transition. An invalid certificate gives no verdict.
 
+### Search several checks in one pass
+
+Use `ReplayAudit` to check the opening state and accepted transitions. This example tracks inventory capacity and a missing pickup sound. The missing sound occurs first, so the combined search reports it even though capacity has priority on ties.
+
+```lean
+import Gamelib.Verification.ReplayAudit
+open Gamelib
+
+def pickup : System Nat Unit String :=
+  ⟨0,fun n _ => some ⟨n+1,[]⟩⟩
+
+def capacity : ReplayAudit Nat Unit String Nat where
+  initial n := if n > 1 then some n else none
+  step _ _ out := if out.state > 1 then some out.state else none
+
+def sound : ReplayAudit Nat Unit String String where
+  step _ _ out := if out.signals.contains "pickup" then none else some "pickup"
+
+def checks := capacity.combine sound
+#guard checks.findIssue pickup [()] 2 == .found [()]
+#guard checks.diagnose pickup [(),()] == some (.inr "pickup")
+#guard checks.diagnose {pickup with initial := 1} [()] == some (.inl 2)
+#guard checks.findIssue {pickup with initial := 2} [] 0 == .found []
+```
+
+`.inl` carries the first check's diagnostic and `.inr` carries the second's. The search checks the opening once at depth zero. At each accepted input, it runs the second check only if the first passes. A rejected input stops that branch. Use `System.findInputIssue` when the rejection itself matters.
+
+`combine_findIssue_spec` proves that a found path is shortest across the checks. `findIssue_last` identifies the failing transition or opening state. A cutoff excludes failures through the limit. If the listed inputs cover every enabled action, `findIssue_unreachable` establishes `Valid` for the opening and every reachable transition. Apply `combine_valid` to recover each component's guarantee.
+
+### Reproduce an exact event sequence
+
+A single input can emit several signals. Other inputs may move the player without emitting anything. Use `System.signalRoute` when the event order and final state both matter.
+
+```lean
+import Gamelib.Verification.SignalRoute
+open Gamelib
+
+def tour : System Nat String String where
+  initial := 0
+  step s key := match s, key with
+    | 0, "enter" => some ⟨1, ["bell", "welcome"]⟩
+    | 0, "skip" => some ⟨1, ["welcome"]⟩
+    | 1, "leave" => some ⟨2, []⟩
+    | _, _ => none
+
+def keys := ["enter","skip","leave"]
+#guard tour.signalRoute ["bell","welcome"] keys 2 (· == 2) == .found ["enter","leave"]
+#guard tour.signalRoute ["welcome"] keys 2 (· == 2) == .found ["skip","leave"]
+#guard tour.signalRoute ["bell"] keys 2 (· == 2) == .unreachable
+```
+
+The search counts inputs and compares the complete signal list, including repetitions. An empty target permits only silent steps. Pass `fun _ => true` to accept any final state. The search tracks the game state and the number of matched signals. It can revisit the same state after a different number of signals.
+
+`signalRoute_spec` proves that a found path is shortest among paths using the listed inputs. A cutoff rules out matches through the input limit. An unreachable result rules out all matches. An invalid certificate gives no guarantee.
+
+### Reproduce selected events or complete steps
+
+A new build might add telemetry, rename controls or move an audio cue to a later input. Choose the comparison that matches the requirement.
+
+Use `System.mapSignals` to select a channel. Return an empty list to drop an event, a singleton to rename it or several signals to expand it. The following check finds the shortest way to play the chime and reach the exit. It permits any number of telemetry events.
+
+```lean
+import Gamelib.Verification.SignalRoute
+open Gamelib
+
+def tour : System Nat String String where
+  initial := 0
+  step s key := match s, key with
+    | 0, "enter" => some ⟨1, ["log","bell","log"]⟩
+    | 1, "leave" => some ⟨2, ["log"]⟩
+    | _, _ => none
+
+def audio := tour.mapSignals fun e => if e == "bell" then ["chime"] else []
+#guard audio.signalRoute ["chime"] ["enter","leave"] 2 (· == 2) ==
+  .found ["enter","leave"]
+```
+
+`mapSignals_replay` proves that projection preserves the order of the selected signals. `mapSignals_endpoint` and `mapSignals_reachable` preserve input rejection, final states and reachability. `mapSignals_route` proves minimality against the original game's replays.
+
+Use `Observation.capture` when each event must occur on the same input as in a reference recording. It stores the initial observation and one entry per accepted input, including silent steps. `Observation.reproduce` finds inputs in a second game that match this recording. The games can use different input, state and event types.
+
+```lean
+import Gamelib.Verification.Observation
+open Gamelib
+
+def old : System Bool Unit Bool :=
+  ⟨false,fun s _ => some ⟨!s, if s then [] else [true]⟩⟩
+
+def updated : System Nat String String where
+  initial := 0
+  step s key := match s, key with
+    | 0, "skip" => some ⟨1, ["log"]⟩
+    | 0, "open" => some ⟨1, ["log","chime"]⟩
+    | 1, "close" => some ⟨0, []⟩
+    | _, _ => none
+
+def before : Observation Bool Bool Bool Bool := ⟨id,fun b => [b]⟩
+def after : Observation Nat String Bool Bool :=
+  ⟨(· == 1),fun e => if e == "chime" then [true] else []⟩
+
+def reconstruct (keys : List String) :=
+  (before.capture old [(),()]).map (after.reproduce updated keys)
+
+#guard reconstruct ["skip","open","close"] == some (.found ["open","close"])
+#guard reconstruct ["skip","close"] == some .unreachable
+#guard after.capture updated ["open","open"] == none
+```
+
+`capture` returns `none` if any input fails. `record` retains the accepted prefix. `capture_length` proves that a successful recording has one entry per input after the initial observation, so the search uses that count as its depth limit. `reproduce_spec` covers the supplied inputs. `reproduce_found` proves that the returned path replays successfully and reproduces every recorded step. Multiple paths can give the same observations. A match establishes the observed states and events without identifying the original controls or hidden state.
+
+### Check whether a recording identifies the inputs
+
+Two buttons can produce the same observation and reach the same hidden state. Use `Observation.classifyRecording` before inferring which button the player pressed.
+
+```lean
+import Gamelib.Verification.Observation
+open Gamelib
+
+def menu : System Nat String Unit where
+  initial := 0
+  step s key := match s, key with
+    | 0, "enter" | 0, "tap" => some ⟨1,[]⟩
+    | 1, "next" => some ⟨2,[]⟩
+    | _, _ => none
+
+def screen : Observation Nat Unit Nat Unit := ⟨id,fun _ => []⟩
+def target : Nat × List (Nat × List Unit) := (0,[(1,[]),(2,[])])
+
+#guard screen.classifyRecording menu ["enter","tap","next"] target ==
+  .ambiguous ["enter","next"] ["tap","next"]
+#guard screen.classifyRecording menu ["enter","next"] target == .unique ["enter","next"]
+#guard screen.classifyRecording menu ["enter"] target == .impossible
+
+#guard menu.otherRoute ["enter","next"] ["enter","tap","next"] 2 (· == 2) ==
+  .found ["tap","next"]
+```
+
+`classifyRecording_spec` proves the classification for the supplied inputs. An ambiguous result gives two distinct paths that reproduce every frame. A unique result rules out every other input list. An impossible result excludes all matches. An invalid certificate gives no conclusion. The recording length bounds the search because each accepted input produces one frame.
+
+For a state goal alone, `System.otherRoute` excludes one exact input list and finds a shortest alternative. A shorter prefix, a longer path with an extra loop or a path through the same states can qualify. The reference need not reach the goal. `otherRoute_spec` proves minimality and the usual depth guarantees. `markPath` tracks the matching input position until the first difference so that converging paths stay distinguishable.
+
+### Find the shortest ambiguous recording
+
+Use `Observation.findAmbiguity` to test a recording format before collecting logs. This menu records a tone for either answer. Keeping the destination screen distinguishes the choices.
+
+```lean
+import Gamelib.Verification.Ambiguity
+open Gamelib
+
+def menu : System Nat String String where
+  initial := 0
+  step s key := match s, key with
+    | 0, "open" => some ⟨1,[]⟩
+    | 1, "accept" => some ⟨2,["tone"]⟩
+    | 1, "decline" => some ⟨3,["tone"]⟩
+    | _, _ => none
+
+def keys := ["open","accept","decline"]
+def sound : Observation Nat String Unit String := ⟨fun _ => (),fun e => [e]⟩
+def screen : Observation Nat String Nat String := ⟨id,fun e => [e]⟩
+
+#guard sound.findAmbiguity menu keys 1 == .cutoff
+#guard sound.findAmbiguity menu keys 2 == .found ["open"] "accept" "decline"
+#guard screen.findAmbiguity menu keys 3 == .unreachable
+```
+
+For `.found setup a b`, append `[a]` and `[b]` separately to the shared setup. Both input lists succeed and give the same observation after every step. No shorter pair does. To inspect a known state directly, use `sound.ambiguity? menu keys 1`.
+
+The limit includes the differing input. A cutoff rules out ambiguous recordings through that length. A limit of zero yields a cutoff. An unreachable result proves uniqueness for successful paths of any length over the listed inputs. An invalid certificate leaves the question open.
+
+Two different paths with the same recording must first diverge at a shared game state. The search visits reachable states in breadth-first order and compares the accepted inputs at each state. `findAmbiguity_spec` proves the result guarantees. `capture_injective` lets a proof recover equality of input lists from a shared recording after an exhaustive check. If every enabled input at each reachable state appears in the list, `System.run_covered` supplies the membership proof and `capture_injective_of_coverage` applies to all successful paths.
+
+### Diagnose a recording that fails to replay
+
+Use `System.diagnoseSignals` to separate a missing event sequence from a final state that the recording cannot reach. The returned path counts inputs. The reported count measures signals.
+
+```lean
+import Gamelib.Verification.SignalRoute
+open Gamelib
+
+def tour : System Nat String String where
+  initial := 0
+  step s key := match s, key with
+    | 0, "enter" => some ⟨1, ["bell", "welcome"]⟩
+    | 1, "leave" => some ⟨2, []⟩
+    | _, _ => none
+
+def check (events : List String) (limit target : Nat) :=
+  tour.diagnoseSignals events ["enter","leave"] limit (· == target)
+
+#guard check ["bell","welcome"] 2 2 == .matched ["enter","leave"]
+#guard check ["bell","welcome"] 1 2 == .cutoff 2 ["enter"]
+#guard check ["bell","welcome"] 2 0 == .wrongState ["enter"]
+#guard check ["bell","welcome","music"] 2 2 == .blocked 2 ["enter"]
+#guard check ["bell"] 2 1 == .blocked 0 []
+```
+
+Each input emits its entire batch. In the last check, the player cannot stop after the bell because the same input also emits the welcome.
+
+| Result | Guarantee for the supplied inputs |
+|---|---|
+| `.matched path` | A shortest replay emits exactly the recording and ends in the requested state. |
+| `.blocked n path` | The path emits the first `n` signals. No path emits a longer prefix without extra or different signals. |
+| `.wrongState path` | A shortest replay emits the full recording. Every replay that emits it misses the state condition. |
+| `.cutoff n path` | The path emits a longest prefix through the input limit. No full match meets the state condition within that limit. |
+| `.invalidCertificate` | The checks did not establish a result. |
+
+Use `System.signalPrefix` to ignore the final state. It returns a shortest input sequence among the longest reproducible prefixes. `.exact` covers all input lengths. `.throughLimit` covers lengths up to the limit. `signalPrefix_spec` and `diagnoseSignals_spec` prove the bounds. `blocked_signals` and `wrongState_signals` give the corresponding replay guarantees.
+
 ### Summarize a long replay
 
 Each room grants two rewards. Sum the rewards as the player collects them and carry the room number and total into the next chunk.

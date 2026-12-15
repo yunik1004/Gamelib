@@ -84,6 +84,90 @@ Each `MountSpec` requires the full path to exist even when the rule list is empt
 
 `audit_iff` characterizes an empty report. By `audit_resolves`, all rules for a path hold on the same asset. Supply a custom rule type and a function from a rule and an asset to `Bool` for other payloads. These checks cover declared asset data. They do not inspect rendered pixels or infer properties from the intent string.
 
+### Check a carried item across game states
+
+The courier moves a lantern from one hand to the other. Either blue tint is valid in each pose. During a handoff, the lantern must keep its ID and color.
+
+```lean
+import Gamelib.Verification.Mounts
+open Gamelib
+
+abbrev Look := Visual String String RGB
+abbrev Rule := VisualRule String String String RGB
+abbrev Plan := MountPlan Bool Unit Unit String String Look Rule VisualRelation
+
+def blue : RGB := ⟨0,100,220⟩
+def ice : RGB := ⟨180,220,255⟩
+def hand (right : Bool) := if right then "right" else "left"
+
+def pose (right : Bool) (tint : RGB) : Assembly String String Look :=
+  [⟨⟨"body","",⟨"courier","cloth",blue⟩⟩,[⟨hand right,"lamp"⟩]⟩,
+   ⟨⟨"lamp","",⟨"lantern","glass",tint⟩⟩,[]⟩]
+
+def carry (tint : RGB) : Plan where
+  parts right := pose right (if right then tint else blue)
+  accept := VisualRule.accepts
+  rules s := [⟨"body",[hand s],[.geometry "lantern",.palette [blue,ice]],some []⟩]
+  compare := VisualRelation.accepts
+  changes s _ out := [⟨⟨"body",[hand s]⟩,⟨"body",[hand out.state]⟩,
+    [.same .id,.same .color]⟩]
+
+def game : System Bool Unit Unit := ⟨false,fun s _ => some ⟨!s,[]⟩⟩
+
+#guard (carry ice).audit false == []
+#guard (carry ice).audit true == []
+#guard (carry ice).findIssue game [()] 2 == .found [()]
+#guard (carry ice).diagnose game [()] ==
+  some (.comparison (.rejected ⟨"body",["left"]⟩ ⟨"body",["right"]⟩
+    "lamp" "lamp" (.same .color)))
+#guard (carry blue).findIssue game [()] 2 == .unreachable
+```
+
+`MountPlan.changes` receives the prior state, action and full result. For example, require a different color when the action emits a dye event. Each pair resolves its left path before the action and its right path after it. Both paths must exist even when the comparison list is empty.
+
+Use `auditStep` for all issues on a supplied transition. It calls `Assembly.auditChange` to check both snapshots first. Issues carry `.before` or `.after` tags. When both snapshots pass, `.comparison` identifies the two paths and the failed relation. A supplied transition need not be playable.
+
+`findIssue` checks the opening state at depth zero and searches accepted transitions in input order. `diagnose` returns the first issue on a path. Rejected inputs end the branch. A cutoff excludes issues through the limit. An invalid certificate gives no guarantee.
+
+`findIssue_spec` and `findIssue_last` prove that a shortest failing path either starts with an invalid assembly or ends on the reported transition. If the action list covers every enabled input, `findIssue_unreachable` proves all reachable snapshots and transitions satisfy their rules. It uses `System.findInputIssue_unreachable` to cover accepted transitions. The checks use declared asset data.
+
+### Detect duplicated or lost attachments
+
+A transfer can leave the same lantern in both hands. Comparing the old left hand with the new right hand alone would miss the duplicate. List all possible locations on both sides of the transfer.
+
+```lean
+import Gamelib.Verification.Mounts
+open Gamelib
+
+def outfit : MountPlan Bool Unit Unit String String Unit Unit Unit where
+  parts moved :=
+    let slots := if moved then ["left","right"] else ["left"]
+    [⟨⟨"body","",()⟩,slots.map fun s => ⟨s,"lamp"⟩⟩,⟨⟨"lamp","",()⟩,[]⟩]
+  accept _ _ := true
+  compare _ _ _ := true
+  rules _ := []
+  changes _ _ _ := []
+
+def hands : List (MountPath String String) :=
+  [⟨"body",["left"]⟩,⟨"body",["right"]⟩]
+
+def game : System Bool Unit Unit := ⟨false,fun _ _ => some ⟨true,[]⟩⟩
+def lamps := outfit.ledger (fun _ => hands) Asset.id (fun _ => [])
+
+#guard lamps.items false == ["lamp"]
+#guard lamps.items true == ["lamp","lamp"]
+def checks := outfit.replayAudit.combine (lamps.audit ["lamp"])
+#guard checks.findIssue game [()] 1 == .found [()]
+#guard checks.diagnose game [()] == some (.inr (.count "lamp" 1 2))
+#guard checks.findIssue {game with initial := true} [] 0 == .found []
+```
+
+`Assembly.mountedItems` counts each distinct path once. Two different paths to one asset contribute two placements. Choose `Asset.id` to track IDs or a key such as `fun a => (a.id,a.content.color)` to track tinted variants. Supply [exchanges for events](Economy.md#reconcile-item-counts-with-events) that grant or remove items.
+
+Only listed, resolved paths contribute. Include optional slots even when empty. The [combined audit](Verification.md#search-several-checks-in-one-pass) checks the mount plan first, then compares counts with the declared starting list and the event history. A broken link or missing required item gives `.inl`. A count mismatch or unpaid cost gives `.inr`. If both fail at the same step, the mount error takes priority.
+
+After an exhaustive check with complete input coverage, apply `ReplayAudit.combine_valid` to separate the results. `MountPlan.replayAudit_valid` covers each reachable assembly and transition. `Ledger.balance_of_valid` relates the declared opening inventory to the final counts of every successful replay.
+
 ### Require a matching asset in either hand
 
 Exactly one hand must hold a blue brass lantern. A blue bag in one hand and an amber lantern in the other fail the rule.

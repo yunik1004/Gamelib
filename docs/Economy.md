@@ -6,6 +6,42 @@ Run each example in its own file with `lake env lean Check.lean`.
 
 [Trading](#find-repeatable-gains) · [Attempt costs](#fund-repeated-attempts-with-several-resources) · [Crafting](#check-crafting-and-exchanges-across-several-resources) · [Inventory grants](#find-the-smallest-grants-that-unlock-crafting) · [Repeatable production](#sum-production-and-consumption-over-many-cycles) · [Reserves](#size-a-reserve-for-repeated-production) · [Shortages](#find-the-first-inventory-shortage)
 
+## Reconcile item counts with events
+
+A player earns one token. A second action silently adds a duplicate. Use `Ledger.findIssue` to locate the first unexplained inventory change.
+
+```lean
+import Gamelib.Verification.Ledger
+open Gamelib
+
+def rewards : System Nat Unit String where
+  initial := 0
+  step n _ := match n with
+    | 0 => some ⟨1,["award"]⟩
+    | 1 => some ⟨2,[]⟩
+    | _ => none
+
+def credit : Exchange String := ⟨[],[("token",1)]⟩
+def debit : Exchange String := ⟨[("token",1)],[]⟩
+
+def book : Ledger Nat String String where
+  items n := List.replicate n "token"
+  entries e := if e == "award" then [credit] else []
+
+#guard (book.audit ["token"]).findIssue rewards [] 0 == .found []
+#guard (book.audit ["token"]).diagnose rewards [] == some (.count "token" 1 0)
+#guard book.findIssue rewards [()] 2 == .found [(),()]
+#guard book.diagnose rewards [(),()] == some (.count "token" 1 2)
+#guard Exchange.discrepancy? [] [] [credit,debit] == none
+#guard Exchange.discrepancy? [] [] [debit,credit] == some (.unfunded 0)
+```
+
+Each list entry represents one item. Order does not affect counts. `entries` turns each emitted event into zero or more exchanges. The ledger applies them in order and charges costs before crediting outputs. It checks inventory after every accepted action. `Ledger.findIssue` uses the observed opening inventory as its starting balance. Use `book.audit opening` to require specific opening counts. Repeated items contribute one unit each. This check can [run alongside other audits](Verification.md#search-several-checks-in-one-pass).
+
+`.unfunded i` identifies the first unpaid exchange, numbered from zero within the action. `.count kind expected actual` reports the first discrepancy in the order of the opening items, closing items and exchange kinds for that step. The check includes items mentioned only by the events. `Exchange.discrepancy_none` proves that a clear result means settlement succeeds and every count agrees.
+
+`Ledger.findIssue_spec` and `findIssue_last` prove that the shortest failing replay ends at the reported discrepancy. Rejected inputs stop a branch. A cutoff covers the supplied depth. If the input list covers every enabled action and the search returns `.unreachable`, `Ledger.replay_balance` proves the complete event history of any successful replay settles to the observed final inventory.
+
 ## Find repeatable gains
 
 ```lean

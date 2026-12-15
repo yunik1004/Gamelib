@@ -570,14 +570,20 @@ inductive MountPairIssue (I S R : Type) where
   | rejected (left right : MountPath I S) (leftId rightId : I) (rule : R)
   deriving DecidableEq, Repr
 
+inductive MountChangeIssue (I S R C : Type) where
+  | before (issue : MountIssue I S R)
+  | after (issue : MountIssue I S R)
+  | comparison (issue : MountPairIssue I S C)
+  deriving DecidableEq, Repr
+
 namespace Assembly
 variable {I S D R : Type} [DecidableEq I] [DecidableEq S] (parts : Assembly I S D)
     (test : R → Asset I D → Asset I D → Bool)
 
-private def checkPair (pair : MountPair I S R) : List (MountPairIssue I S R) :=
+private def checkPair (after : Assembly I S D) (pair : MountPair I S R) : List (MountPairIssue I S R) :=
   let l := pair.left
   let r := pair.right
-  match parts.resolve l.root l.path, parts.resolve r.root r.path with
+  match parts.resolve l.root l.path, after.resolve r.root r.path with
   | none, none => [.missingLeft l r, .missingRight l r]
   | none, some _ => [.missingLeft l r]
   | some _, none => [.missingRight l r]
@@ -588,26 +594,28 @@ private def checkPair (pair : MountPair I S R) : List (MountPairIssue I S R) :=
 even when the pair has no rules. Structural errors take precedence. -/
 def auditPairs (pairs : List (MountPair I S R)) : List (MountPairIssue I S R) :=
   match parts.issues with
-  | [] => pairs.flatMap (parts.checkPair test)
+  | [] => pairs.flatMap (parts.checkPair test parts)
   | errors => errors.map .invalid
 
-def MeetsPair (pair : MountPair I S R) : Prop :=
+def MeetsAcross (after : Assembly I S D) (pair : MountPair I S R) : Prop :=
   ∃ a b, parts.resolve pair.left.root pair.left.path = some a ∧
-    parts.resolve pair.right.root pair.right.path = some b ∧
+    after.resolve pair.right.root pair.right.path = some b ∧
     ∀ r ∈ pair.rules, test r a b
 
-private theorem checkPair_iff (pair : MountPair I S R) :
-    parts.checkPair test pair = [] ↔ parts.MeetsPair test pair := by
-  unfold checkPair MeetsPair
+def MeetsPair (pair : MountPair I S R) : Prop := parts.MeetsAcross test parts pair
+
+private theorem checkPair_iff (after : Assembly I S D) (pair : MountPair I S R) :
+    parts.checkPair test after pair = [] ↔ parts.MeetsAcross test after pair := by
+  unfold checkPair MeetsAcross
   dsimp only
   cases parts.resolve pair.left.root pair.left.path <;>
-    cases parts.resolve pair.right.root pair.right.path <;>
+    cases after.resolve pair.right.root pair.right.path <;>
       simp [List.filter_eq_nil_iff]
 
 theorem auditPairs_iff (pairs : List (MountPair I S R)) :
     parts.auditPairs test pairs = [] ↔
       parts.issues = [] ∧ ∀ pair ∈ pairs, parts.MeetsPair test pair := by
-  unfold auditPairs
+  unfold auditPairs MeetsPair
   cases parts.issues <;> simp [List.flatMap_eq_nil_iff,checkPair_iff]
 
 theorem auditPairs_allPairs_iff (rules : List R) (paths : List (MountPath I S)) :
@@ -621,6 +629,26 @@ theorem auditPairs_allPairs_iff (rules : List R) (paths : List (MountPath I S)) 
   | cons p ps ih =>
     simp only [MountPair.allPairs,List.forall_mem_append,List.forall_mem_map,
       List.pairwise_cons,ih]
+
+variable {B : Type} (after : Assembly I S D) (accept : B → Asset I D → Bool)
+  (beforeRules afterRules : List (MountSpec I S B)) (pairs : List (MountPair I S R))
+
+/-- Audit each snapshot once. Compare earlier left paths against later
+right paths only after both snapshots satisfy their own rules. -/
+def auditChange : List (MountChangeIssue I S B R) :=
+  let issues := (parts.audit accept beforeRules).map MountChangeIssue.before ++
+    (after.audit accept afterRules).map MountChangeIssue.after
+  if issues.isEmpty then
+    (pairs.flatMap (parts.checkPair test after)).map MountChangeIssue.comparison
+  else issues
+
+theorem auditChange_iff :
+    parts.auditChange test after accept beforeRules afterRules pairs = [] ↔
+      parts.audit accept beforeRules = [] ∧ after.audit accept afterRules = [] ∧
+        ∀ pair ∈ pairs, parts.MeetsAcross test after pair := by
+  unfold auditChange
+  dsimp only
+  split <;> simp [List.flatMap_eq_nil_iff,checkPair_iff] at * <;> grind
 
 end Assembly
 end Gamelib

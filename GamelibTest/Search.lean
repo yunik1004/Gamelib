@@ -1,6 +1,7 @@
 import Gamelib.Logic.Contract
 import Gamelib.Simulation.Dynamics
 import Gamelib.Verification.Search
+import Gamelib.Verification.Reachability
 import Gamelib.Logic.Unlock
 
 namespace GamelibTest.Search
@@ -133,5 +134,16 @@ private def converging : Gamelib.System Nat Nat Nat :=
   .unreachable
 #guard converging.findBreach [0,1,2,3] 1000 [⟨"last",fun s a _ => s != 999 || a != 3⟩] ==
   .found (List.replicate 999 1 ++ [3])
+
+-- Only the exact reference is excluded. A prefix, an extension and a
+-- different input that converges on the same state are all admissible.
+#guard (counter 2).otherRoute [true,true] [true] 2 (· == 1) == .found [true]
+#guard (counter 2).otherRoute [true] [true] 2 (· == 2) == .found [true,true]
+#guard (counter 2).otherRoute [true] [true] 2 (· == 1) == .unreachable
+#guard (counter 2).otherRoute [true] [true,false] 1 (· == 1) == .cutoff
+#guard (counter 2).otherRoute [true] [true,false] 2 (· == 1) == .found [true,false]
+#guard (counter 2).otherRoute [] [false] 1 (· == 0) == .found [false]
+#guard (counter 2).otherRoute [false] [] 0 (· == 0) == .found []
+#guard converging.otherRoute [1] [1,2] 1 (· == 1) == .found [2]
 
 end GamelibTest.Search

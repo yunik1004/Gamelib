@@ -18,6 +18,12 @@ For nested assets, `import Gamelib.Presentation.Hierarchy.Paths` loads path oper
 
 | Task | API |
 |---|---|
+| Check several opening and transition rules in one search | [`ReplayAudit.combine`](Verification.md#search-several-checks-in-one-pass) |
+| Reproduce a recorded sequence of signals | [`System.signalRoute`](Verification.md#reproduce-an-exact-event-sequence) |
+| Select an event channel or reconstruct inputs from observed steps | [`System.mapSignals`, `Observation.capture`, `Observation.reproduce`](Verification.md#reproduce-selected-events-or-complete-steps) |
+| Check whether a recording identifies one input list or find an alternative route | [`Observation.classifyRecording`, `System.otherRoute`](Verification.md#check-whether-a-recording-identifies-the-inputs) |
+| Test a recording format for ambiguous input histories | [`Observation.findAmbiguity`](Verification.md#find-the-shortest-ambiguous-recording) |
+| Find the longest reproducible prefix and distinguish an unreachable final state | [`System.signalPrefix`, `System.diagnoseSignals`](Verification.md#diagnose-a-recording-that-fails-to-replay) |
 | Check requirements on an object | [`Requirement`, `Specification.Valid`](Verification.md#compose-design-requirements) |
 | Check properties of related objects | [`Graph`, `Rule.needs`, `violations`](../Gamelib/Logic/Basic.lean) |
 | Find inputs that match multiple rows | [`Decision.labels`, `Decision.audit`](Verification.md#1-find-overlapping-rules) |
@@ -45,6 +51,18 @@ For nested assets, `import Gamelib.Presentation.Hierarchy.Paths` loads path oper
 
 | Task | API |
 |---|---|
+| Find jump speeds that reach a platform under a ceiling | [`Jump.speeds?`, `Jump.clears`](Platforming.md#check-a-platform-jump) |
+| Check which ledge catches a jump after a direction change | [`Jump.steer`, `Jump.landings`](Platforming.md#change-direction-in-the-air) |
+| Detect a thin ledge between ticks | [`Jump.sweptLandings`, `Jump.crossingTime`](Platforming.md#catch-a-ledge-between-ticks) |
+| Check for walls and solid undersides before landing | [`Flight.blockers`, `Flight.safeLandings`](Platforming.md#check-the-approach-to-a-ledge) |
+| Check a moving obstacle against a jump or another path | [`Trajectory.blockers`, `Flight.safeLandingsWith`](Platforming.md#move-obstacles-during-a-jump) |
+| Land on a rising or reversing platform | [`Flight.movingLandings`, `Flight.safeMovingLandings`](Platforming.md#land-on-a-moving-platform) |
+| Follow a platform after touchdown and find the edge time | [`Flight.rides`, `Ride.position?`, `Ride.edgeTime?`](Platforming.md#ride-and-walk-after-touchdown) |
+| Check clearance while riding or walking | [`Ride.blockers`, `Ride.sweep`](Platforming.md#check-collisions-after-boarding) |
+| Calculate sliding or bouncing velocity | [`Body.impact?`, `Impact.outgoing?`](Platforming.md#slide-or-bounce-after-impact) |
+| Resolve simultaneous contacts or detect a squeeze | [`Body.respond`, `Impact.joint?`](Platforming.md#resolve-simultaneous-contacts) |
+| Continue through multiple collisions in a tick | [`TickMotion.run`, `Result.resume`](Platforming.md#continue-after-a-bounce) |
+| Limit slip against a moving surface | [`Friction.tangent`, `TickMotion.respondWith`](Platforming.md#apply-friction-at-impact) |
 | Separate a search cutoff from an unreachable goal | [`System.findRoute`](Planning.md#find-a-reachable-goal) |
 | Minimize action costs that depend on state and emitted events | [`System.cheapest`, `System.checkCost`](Planning.md#find-the-cheapest-action-sequence) |
 | Minimize one cost while limiting another | [`System.cheapestWithin`, `System.capped`](Planning.md#minimize-energy-under-a-deadline) |
@@ -65,6 +83,7 @@ For nested assets, `import Gamelib.Presentation.Hierarchy.Paths` loads path oper
 | Task | API |
 |---|---|
 | Replay recorded payouts and check the final inventory | [`FirstHit.replayStock`, `FirstHit.replayStock_spec`](Economy.md#replay-recorded-payouts) |
+| Reconcile inventory snapshots with ordered grants and costs | [`Ledger.findIssue`, `Exchange.discrepancy?`](Economy.md#reconcile-item-counts-with-events) |
 | Track balances when payouts vary by outcome | [`FirstHit.stockOutcomes`, `FirstHit.PayoutAttempt`](Economy.md#track-balances-when-payouts-vary-by-outcome) |
 | Fund repeated attempts with several resources and refunds | [`FirstHit.minimumStock`, `FirstHit.minimumGrant`, `FirstHit.stockDraw`, `Exchange.affordablePrefix`](Economy.md#fund-repeated-attempts-with-several-resources) |
 | Find a reward budget and expected spending | [`FirstHit.probabilityWithin`, `FirstHit.minimumBudget`, `FirstHit.spending`, `FirstHit.expectedSpend`](Finite.md#budget-for-a-sequence-of-attempts) |
@@ -105,6 +124,8 @@ For nested assets, `import Gamelib.Presentation.Hierarchy.Paths` loads path oper
 | Task | API |
 |---|---|
 | Check mounted assets, palettes and allowed slots | [`Assembly.audit`, `VisualRule`](Assets.md#check-a-character-and-its-mounted-assets) |
+| Check attachment and appearance changes across game states | [`MountPlan.findIssue`, `Assembly.auditChange`](Assets.md#check-a-carried-item-across-game-states) |
+| Detect lost or duplicated attachments | [`MountPlan.ledger`](Assets.md#detect-duplicated-or-lost-attachments) |
 | Count matching slots or distinct asset IDs across alternatives | [`MountQuota`, `Assembly.auditQuotas`, `Assembly.explainQuota`](Assets.md#require-a-matching-asset-in-either-hand) |
 | Check details under every matching mount | [`MountGroup`, `Assembly.auditGroups`](Assets.md#check-details-under-every-matching-mount) |
 | Break preference ties across layouts | [`AssetPlan.repairLayouts`, `AssetPlan.repairRebuild`](Assets.md#break-preference-ties-across-layouts) |
@@ -169,6 +190,8 @@ For nested assets, `import Gamelib.Presentation.Hierarchy.Paths` loads path oper
 | Find a button that the game rejects or handles incorrectly | [`Panel.checkAction`, `Panel.firstActionIssue`, `Panel.findActionIssue`](Controls.md#find-a-button-that-stops-working) |
 | Find a hit area that triggers one action | [`Panel.actionArea`, `Rect.findPatch`](Modeling.md#find-a-region-that-triggers-one-action) |
 | Find unreachable widgets and focus traps by device | [`Panel.focusPaths`](Controls.md#find-focus-traps-on-one-screen) |
+| Verify access to each required action from every reachable focus position | [`Panel.activationPath`, `Panel.auditActions`](Controls.md#check-whether-a-device-can-perform-every-action) |
+| Minimize presses across several actions | [`Panel.actionSequence`](Controls.md#minimize-presses-for-a-sequence-of-actions) |
 | Check controller input across screens | [`Panel.controller`, `Panel.requiredKeys`](Controls.md#follow-controller-focus-across-screens) |
 | Restore the opening widget after nested dialogs | [`Panel.modalController`, `Panel.modalStep`](Controls.md#restore-focus-through-nested-dialogs) |
 | Check maximum nesting and repeatable dialog loops | [`Panel.nesting`, `System.focusOverflow`, `Panel.findFocusGrowth`](Controls.md#detect-unbounded-dialog-nesting) |
@@ -183,6 +206,11 @@ For nested assets, `import Gamelib.Presentation.Hierarchy.Paths` loads path oper
 | Price individual colors | [`Palette.choose`](Systems.md#price-individual-colors) |
 | Budget for changes to shared colors | [`Palette.repairWith`, `Palette.changeCost`](Systems.md#budget-for-shared-colors) |
 | Separate palette conflicts from uncertain comparisons | [`Palette.diagnose`](Systems.md#isolate-conflicting-palette-requirements) |
+| Write conditional dialogue and find a shortest path to a broken menu | [`Dialogue.Script.choices`, `Dialogue.Script.audit`](Text.md#check-branching-dialogue) |
+| Find a dialogue trap, replay a loop or bound every conversation | [`Dialogue.Script.completion`](Text.md#check-whether-every-conversation-ends) |
+| Identify a choice that blocks a specific ending and find a shortest alternative | [`Dialogue.Script.endingAccess`](Text.md#find-the-choice-that-closes-a-route) |
+| Reproduce a translation or layout error on a playable path | [`Dialogue.Script.auditText`](Text.md#find-a-missing-translation-during-play) |
+| Find two visible replies that display the same label | [`Dialogue.Script.auditLabels`](Text.md#check-for-indistinguishable-replies) |
 | Check translations and substituted UI text | [`Localization.audit`](Text.md#check-translations-and-display-budgets) |
 | Find focus labels that collide after substitution | [`LabelPlan.audit`, `LabelPlan.findFailure`](Text.md#find-ambiguous-controls-after-translation) |
 | Fit dialogue into a fixed number of lines | [`LineWrap.fit`, `Localizer.substitute`](Text.md#fit-translated-dialogue-into-a-text-box) |
@@ -251,7 +279,7 @@ For nested assets, `import Gamelib.Presentation.Hierarchy.Paths` loads path oper
 | Core | [Resources](../Gamelib/Core/Resources.lean) | Resource spending, balance conservation, minimum reserves and distributions with integer weights |
 | Core | [Scale](../Gamelib/Core/Scale.lean) | Rates with units, ramps, geometric growth, rounding, clamping, expected values and probabilities |
 | Core | [History](../Gamelib/Core/History.lean) | First-value retention, recovery candidates, sequence numbers, threshold crossings and percentiles |
-| Core | [Grouping](../Gamelib/Core/Grouping.lean) | Ordered key lookup with input order and duplicates preserved within each group |
+| Core | [Grouping](../Gamelib/Core/Grouping.lean) | Stable key grouping and first conflicting values for a shared key |
 | Logic | [Unlock](../Gamelib/Logic/Unlock.lean) | Permanent prerequisites, blocked producers and unreachable facts |
 | Logic | [Bands](../Gamelib/Logic/Bands.lean) | Natural-number ranges, nearest settings by key, conflicting pairs and exact decision table coverage |
 | Logic | [Basic](../Gamelib/Logic/Basic.lean) | Property rules, source and target counts, and checks on every linked node |
@@ -292,8 +320,19 @@ For nested assets, `import Gamelib.Presentation.Hierarchy.Paths` loads path oper
 | Time | [Cadence](../Gamelib/Time/Cadence.lean) | Exact delay and period ranges for indexed event deadlines |
 | Physics | [Drag](../Gamelib/Physics/Drag.lean) | Rational bounds and tolerance checks for exponential damping |
 | Physics | [Contact](../Gamelib/Physics/Contact.lean) | 2D box normals, overlap depth and axial separation |
+| Physics | [Impact](../Gamelib/Physics/Impact.lean) | Frictionless response against a translating box and separation after impact |
+| Physics | [JointImpact](../Gamelib/Physics/JointImpact.lean) | Joint velocity bounds for simultaneous contacts and incompatible constraints |
+| Physics | [TickMotion](../Gamelib/Physics/TickMotion.lean) | Bounded collision sequences, exact remaining time and resumable motion |
 | Physics | [Capsule](../Gamelib/Physics/Capsule.lean) | Closest-axis direction and continuous contact for translating 3D capsules |
 | Physics | [Sweep](../Gamelib/Physics/Sweep.lean) | Quarter turns, continuous box overlap, indexed queries and reachable positions |
+| Physics | [Jump](../Gamelib/Physics/Jump.lean) | Discrete jump height, ceiling clearance and landing speeds |
+| Physics | [Landing](../Gamelib/Physics/Landing.lean) | Horizontal steering, end-of-tick and interpolated landings |
+| Physics | [Flight](../Gamelib/Physics/Flight.lean) | Solid obstacles along a jump path and clearance before touchdown |
+| Physics | [Friction](../Gamelib/Physics/Friction.lean) | Tangential impulses, moving surfaces and simultaneous face limits |
+| Physics | [Trajectory](../Gamelib/Physics/Trajectory.lean) | First overlap between moving boxes, including ties and changes of direction |
+| Physics | [MovingPlatform](../Gamelib/Physics/MovingPlatform.lean) | Relative crossings and first touchdown on translating spans |
+| Physics | [Ride](../Gamelib/Physics/Ride.lean) | Exact contact coordinates, carried positions and walking limits |
+| Physics | [RideCollision](../Gamelib/Physics/RideCollision.lean) | Solid overlap from fractional touchdown through the edge or deadline |
 | Physics | [Motion](../Gamelib/Physics/Motion.lean) | Box overlap on integer coordinates and axis-aligned movement between waypoints |
 | Interaction | [Focus](../Gamelib/Interaction/Focus.lean) | Controller replay, modal focus scopes, required keys and focus restoration |
 | Interaction | [Analog](../Gamelib/Interaction/Analog.lean) | Axis calibration, dead zones, hysteresis and button changes from device samples |
@@ -352,11 +391,13 @@ For nested assets, `import Gamelib.Presentation.Hierarchy.Paths` loads path oper
 | Simulation | [Reaction](../Gamelib/Simulation/Reaction.lean) | Ordered event delivery, exclusive writes and bounded cascades |
 | Simulation | [Session](../Gamelib/Simulation/Session.lean) | Packet order invariance, rejected turns, replay and checkpoint recovery |
 | Simulation | [Policy](../Gamelib/Simulation/Policy.lean) | Finite-horizon optimization, clear rates and balance histories |
+| Simulation | [Dialogue](../Gamelib/Simulation/Dialogue.lean) | Typed speakers, message keys, guarded replies, effects and endings |
 | Simulation | [Dynamics](../Gamelib/Simulation/Dynamics.lean) | State transitions, replay, system composition, event summaries, final transition inspection and reachability |
 | Simulation | [Workflow](../Gamelib/Simulation/Workflow.lean) | Route selection, retry limits and atomic batches of effects |
 | Simulation | [StockAttempt](../Gamelib/Simulation/StockAttempt.lean) | Success probabilities, minimum opening stock and grants with fixed refunds, final balances and ticket replay with outcome-specific payouts |
 | Simulation | [Exchange](../Gamelib/Simulation/Exchange.lean) | Sequential exchanges, minimum opening stock and participant submission checks |
 | Tactic | [Tactic](../Gamelib/Tactic.lean), [Attr](../Gamelib/Tactic/Attr.lean) | Named simplification rules for `simp only [game_simps]` |
+| Verification | [Ledger](../Gamelib/Verification/Ledger.lean) | Ordered exchanges, unexplained item counts and replay balances |
 | Verification | [LinearTime](../Gamelib/Verification/LinearTime.lean) | LTL counterexamples over finite models with optional fairness assumptions |
 | Verification | [Replay](../Gamelib/Verification/Replay.lean) | Proofs that finite loop evaluation agrees with infinite runs at every time |
 | Verification | [Response](../Gamelib/Verification/Response.lean) | Online controller synthesis, safe state sets and inconclusive searches |
@@ -376,19 +417,27 @@ For nested assets, `import Gamelib.Presentation.Hierarchy.Paths` loads path oper
 | Verification | [Assignment.Limits](../Gamelib/Verification/Assignment/Limits.lean) | Budget conflicts and least-cost increases to flexible limits |
 | Verification | [Markov](../Gamelib/Verification/Markov.lean) | Competing outcomes, first-hit probabilities by deadline, hitting times and stationary distributions |
 | Verification | [Modal](../Gamelib/Verification/Modal.lean) | Focus paths, shortest nesting overflows and proofs of repeatable caller growth |
+| Verification | [Mounts](../Gamelib/Verification/Mounts.lean) | State-specific assembly rules and shortest failing mount transitions |
+| Verification | [Activation](../Gamelib/Verification/Activation.lean) | Shortest key sequences for game actions and device coverage across screens |
 | Verification | [Model](../Gamelib/Verification/Model.lean) | CTL on finite graphs, LTL and fairness on repeating traces, inductive safety certificates |
 | Verification | [CostRoute](../Gamelib/Verification/CostRoute.lean) | Dijkstra search, replay costs and checked lower bounds |
 | Verification | [Tradeoffs](../Gamelib/Verification/Tradeoffs.lean) | Pareto frontiers of replayable paths and optimal choices under changing budgets |
 | Verification | [Cover](../Gamelib/Verification/Cover.lean) | Exact cell coverage, rotated footprints and exhaustive placement search |
 | Verification | [Observation](../Gamelib/Verification/Observation.lean) | Shortest input failures, rejection diagnostics and differences in states or events |
+| Verification | [Ambiguity](../Gamelib/Verification/Ambiguity.lean) | Shortest indistinguishable input lists and uniqueness of successful recordings |
 | Verification | [Orbit](../Gamelib/Verification/Orbit.lean) | First repeat, stop reason and periodicity for deterministic transitions |
 | Verification | [Save](../Gamelib/Verification/Save.lean) | Save restoration, encoding collisions and replay after conversion |
 | Verification | [Migration](../Gamelib/Verification/Migration.lean) | Save conversion, progress checks, continuation replay and chained upgrades |
 | Verification | [Recovery](../Gamelib/Verification/Recovery.lean) | Closed traps, minimum escape distances and recovery inputs |
 | Verification | [Reachability](../Gamelib/Verification/Reachability.lean) | Shortest routes, maximum state values, depth certificates and unreachability proofs |
+| Verification | [ReplayAudit](../Gamelib/Verification/ReplayAudit.lean) | Opening conditions, typed transition errors and shortest combined failures |
+| Verification | [SignalRoute](../Gamelib/Verification/SignalRoute.lean) | Shortest inputs matching an exact signal sequence and final state condition |
 | Verification | [Branch](../Gamelib/Verification/Branch.lean) | Peak transition scores, shortest paths and priority checks for reachable decision rows |
 | Verification | [Production](../Gamelib/Verification/Production.lean) | Minimal grants, shortest crafting plans, production cycles and inventory bounds |
 | Verification | [RecipeCost](../Gamelib/Verification/RecipeCost.lean) | Sequential recipe costs, inclusive budgets and global cost bounds |
+| Verification | [Dialogue](../Gamelib/Verification/Dialogue.lean) | Shortest paths to empty menus, ambiguous replies and missing inputs |
+| Verification | [DialogueEndings](../Gamelib/Verification/DialogueEndings.lean) | Ending reachability, repeatable choices and shortest and longest conversations |
+| Verification | [DialogueText](../Gamelib/Verification/DialogueText.lean) | Visible lines, reply labels and state-dependent text budgets |
 | Verification | [Economy](../Gamelib/Verification/Economy.lean) | Funded setup paths, unbounded gains and attainable balance ceilings |
 | Verification | [Balance](../Gamelib/Verification/Balance.lean) | Repeatable gains, startup costs, growth limits and payoff comparisons |
 | Verification | [Temporal](../Gamelib/Verification/Temporal.lean) | Response deadlines and progress on every path |
