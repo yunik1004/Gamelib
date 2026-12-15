@@ -4,6 +4,7 @@ import Gamelib.Core.Charge
 import Gamelib.Core.Checked
 import Gamelib.Core.Deck
 import Gamelib.Core.FirstHit
+import Gamelib.Core.CompletionCost
 import Gamelib.Core.Foundation
 import Gamelib.Core.Grouping
 import Gamelib.Core.History
@@ -17,6 +18,7 @@ import Gamelib.Core.Threshold
 import Gamelib.Core.Tickets
 import Gamelib.Interaction.Access
 import Gamelib.Interaction.Pointer
+import Gamelib.Interaction.PointerArea
 import Gamelib.Interaction.Basic
 import Gamelib.Interaction.Buffer
 import Gamelib.Interaction.BufferTuning
@@ -63,6 +65,12 @@ import Gamelib.Physics.TickMotion
 import Gamelib.Physics.Trajectory
 import Gamelib.Presentation.Assembly
 import Gamelib.Presentation.Attribution
+import Gamelib.Presentation.Attribution.Adjustment
+import Gamelib.Presentation.Attribution.Basic
+import Gamelib.Presentation.Attribution.Cost
+import Gamelib.Presentation.Attribution.Diagnosis
+import Gamelib.Presentation.Attribution.Offsets
+import Gamelib.Presentation.Attribution.Slack
 import Gamelib.Presentation.CaptionFade
 import Gamelib.Presentation.CaptionGain
 import Gamelib.Presentation.CaptionLocale
@@ -84,6 +92,9 @@ import Gamelib.Presentation.Lifecycle
 import Gamelib.Presentation.Localization
 import Gamelib.Presentation.Playback
 import Gamelib.Presentation.Representation
+import Gamelib.Presentation.Revision
+import Gamelib.Presentation.ContentRepair
+import Gamelib.Presentation.Merge
 import Gamelib.Presentation.Selection
 import Gamelib.Presentation.Selection.Basic
 import Gamelib.Presentation.Selection.Budgets
@@ -99,6 +110,9 @@ import Gamelib.Simulation.Exchange
 import Gamelib.Simulation.Policy
 import Gamelib.Simulation.Reaction
 import Gamelib.Simulation.Session
+import Gamelib.Simulation.AttemptMenu
+import Gamelib.Simulation.AttemptEfficiency
+import Gamelib.Simulation.AttemptPlan
 import Gamelib.Simulation.StockAttempt
 import Gamelib.Simulation.Strategy
 import Gamelib.Simulation.Workflow
@@ -168,6 +182,7 @@ import Gamelib.Verification.Matching
 import Gamelib.Verification.Migration
 import Gamelib.Verification.Modal
 import Gamelib.Verification.Mounts
+import Gamelib.Verification.MountWaivers
 import Gamelib.Verification.Activation
 import Gamelib.Verification.Model
 import Gamelib.Verification.Observation
@@ -177,6 +192,7 @@ import Gamelib.Verification.Production
 import Gamelib.Verification.RecipeCost
 import Gamelib.Verification.Progress
 import Gamelib.Verification.Reachability
+import Gamelib.Verification.StateSet
 import Gamelib.Verification.Relocation
 import Gamelib.Verification.ReplayAudit
 import Gamelib.Verification.SignalRoute

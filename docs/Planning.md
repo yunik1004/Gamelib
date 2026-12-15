@@ -58,6 +58,63 @@ Here `native_decide` trusts Lean's compiled evaluation for the concrete search r
 
 Stateless `Behavior` trees restart at the root each tick. A sequence stops on failure or a running action. A selector stops on success or a running action. Utility scores skip disabled choices and favor the first maximum. Check `shadowed` and `invalidActions` over the states you want to cover.
 
+## List reachable states
+
+Use `System.checkedStates` to compute a set of states for another check. A menu with three pages reaches its last page after two presses. Further presses leave the state unchanged.
+
+```lean
+import Gamelib.Verification.StateSet
+open Gamelib
+
+def pages : Gamelib.System Nat Unit Unit :=
+  ⟨0,fun s _ => some ⟨min 2 (s+1),[]⟩⟩
+
+#guard (pages.checkedStates [()] 1).map (fun xs => xs.mergeSort) == .throughLimit [0,1]
+#guard (pages.checkedStates [()] 2).map (fun xs => xs.mergeSort) == .exact [0,1,2]
+#guard pages.checkedStates [] 0 == .exact [0]
+```
+
+The input limit counts successful steps from the initial state. `.throughLimit` includes every state reachable in at most that many steps. `.exact` covers paths of any finite length over the supplied actions. The state list has no specified order. `StateReport.map` preserves the range when transforming the result.
+
+The checker verifies a transition from the preceding depth for each state after the initial one. It checks successor depths to rule out missing states. This avoids replaying every path from the start. `checkedStates_sound` proves both directions of the membership test. A failed check returns `.invalidCertificate`. Use `System.explore` if you need the stored paths themselves.
+
+### Count the fewest inputs to each state
+
+A shortcut opens the last page directly. The last page takes one input even though two forward presses also reach it.
+
+```lean
+import Gamelib.Verification.StateSet
+open Gamelib
+
+def menu : Gamelib.System Nat Bool Unit :=
+  ⟨0,fun s shortcut => some ⟨if shortcut then 2 else min 2 (s+1),[]⟩⟩
+
+#guard (menu.checkedDepths [false,true] 1).map (fun rows => rows.mergeSort (fun a b => a.1 ≤ b.1)) ==
+  .exact [(0,0),(1,1),(2,1)]
+#guard (menu.checkedDepths [false] 1).map (fun rows => rows.mergeSort (fun a b => a.1 ≤ b.1)) ==
+  .throughLimit [(0,0),(1,1)]
+
+def distances := Std.HashMap.ofList [(0,0),(1,1),(2,2)]
+#guard menu.checkDepths [false] none distances
+#guard !menu.checkDepths [false,true] none distances
+#guard menu.depthIssues [false,true] none distances == [.successor 0 0 true 2 (some 2)]
+```
+
+Use `checkDepths` to verify a supplied table. Pass `none` for an exhaustive table or `some n` for exactly the states reachable within `n` inputs. A missing successor, an unreachable state or a wrong depth fails the check. The table maps the initial state to zero.
+
+The shortcut takes state 0 at depth 0 to state 2 in one step. The table still lists depth 2 for that state. `depthIssues` reports the input and both states so you can reproduce the discrepancy.
+
+| Issue | What to check |
+|---|---|
+| `.initial state actual` | The initial row is missing or its recorded depth differs from zero. |
+| `.outside state depth` | The row exceeds the requested limit. |
+| `.unsupported state depth` | No listed action from a row one level earlier reaches this noninitial state. |
+| `.successor source depth action target actual` | The target row is missing (`none`) or its depth exceeds `depth + 1`. |
+
+The initial issue comes first if present. Other issues follow hash map order, with actions in input order for each source. An incorrect row can cause several issues. A bounded check skips outgoing transitions from the last level.
+
+`depthIssues_nil_iff` and `checkDepths_iff` prove that the issue list is empty exactly when the table satisfies `System.DepthSpec`. For generated tables, `checkedDepths_sound` establishes the same specification. Each row has a path of the recorded length. `DepthSpec.minimal` proves that no shorter path over the listed actions reaches that state, even for a bounded report.
+
 ## Find a repeatable input sequence
 
 A menu can open once and switch between two tabs indefinitely. The opening action may emit a sound. Only the repeated part must stay silent.

@@ -71,6 +71,20 @@ def expectation (d : Distribution O) (score : O → Rat) : Rat :=
   let weighted := d.entries.map fun (o,n) => score o * (n : Rat)
   weighted.sum / ((d.entries.map Prod.snd).sum : Rat)
 
+-- A score can itself solve a decision problem. Avoid evaluating it for
+-- impossible outcomes while retaining the original table and ticket order.
+private def skipZero (d : Distribution O) (score : O → Rat) : Rat :=
+  let weighted := d.entries.map fun (o,n) => if n == 0 then 0 else score o * (n : Rat)
+  weighted.sum / ((d.entries.map Prod.snd).sum : Rat)
+
+@[csimp] private theorem expectation_fast : @expectation = @skipZero := by
+  funext O d score
+  have eq : (fun e : O × Nat => score e.1 * (e.2 : Rat)) =
+      (fun e : O × Nat => if e.2 == 0 then 0 else score e.1 * (e.2 : Rat)) := by
+    funext e
+    by_cases h : e.2 = 0 <;> simp [h,Rat.mul_zero]
+  exact congrArg (fun f => (d.entries.map f).sum / ((d.entries.map Prod.snd).sum : Rat)) eq
+
 def probability (d : Distribution O) (test : O → Bool) :=
   d.expectation fun x => if test x then 1 else 0
 

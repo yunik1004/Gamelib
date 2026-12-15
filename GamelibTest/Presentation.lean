@@ -1,3 +1,4 @@
+import Gamelib.Presentation.Revision
 import Gamelib.Presentation.Assembly
 import Gamelib.Presentation.Sequence
 
@@ -34,6 +35,235 @@ private def mounts : List (MountPath Nat Nat) :=
 private def single : MountQuota Nat Nat Nat :=
   { paths := mounts, rules := [3], count := ⟨1,1,by decide⟩ }
 private def same (n : Nat) (asset : Asset Nat Nat) := asset.content == n
+-- Two paths to asset 3 must observe the same edit.
+private def bothPaths (direct nested : Nat) : List (MountSpec Nat Nat Nat) :=
+  [⟨1,[2],[direct],none⟩,⟨1,[1,1],[nested],none⟩]
+
+#guard match dag.reviseAt same 1 [2] (· + 10) (bothPaths 13 13) with
+  | .ok changed =>
+    changed.resolve 1 [2] == some ⟨3,"base",13⟩ &&
+    changed.resolve 1 [1,1] == some ⟨3,"base",13⟩ &&
+    changed.resolve 1 [1] == dag.resolve 1 [1] &&
+    changed.issues.isEmpty
+  | .error _ => false
+#guard match dag.reviseAt same 1 [1,1] (· + 10) (bothPaths 3 13) with
+  | .error errors => errors == [.atPath 1 [2] (.rejected 3 3)]
+  | _ => false
+#guard match dag.reviseAt same 1 [1,9] id [] with
+  | .error errors => errors == [.atPath 1 [1,9] (.missingSlot 2 9)]
+  | _ => false
+#guard match dag.reviseAt same 1 [] (· + 10) [] with
+  | .ok changed => changed.resolve 1 [] == some ⟨1,"base",11⟩
+  | _ => false
+#guard match loop.reviseAt same 1 [] id [] with
+  | .error errors => errors == [.invalid (.cycle [2,3,2])]
+  | _ => false
+#guard match invalid.reviseAt same 9 [] id [] with
+  | .error errors => errors == invalid.issues.map MountIssue.invalid
+  | _ => false
+#guard (invalid.mapContent (fun _ _ => 0)).issues == invalid.issues
+#guard (loop.mapContent (fun _ _ => 0)).issues == loop.issues
+
+private def batch (x y : Nat) : List (ContentEdit Nat Nat Nat) :=
+  [⟨⟨1,[1]⟩,12⟩,⟨⟨1,[2]⟩,x⟩,⟨⟨1,[1,1]⟩,y⟩]
+
+#guard match dag.reviseMany same (batch 13 13) (bothPaths 13 13) with
+  | .ok changed => changed.resolve 1 [1] == some ⟨2,"base",12⟩ &&
+      changed.resolve 1 [1,1] == some ⟨3,"base",13⟩ &&
+      changed.resolve 1 [] == dag.resolve 1 []
+  | _ => false
+#guard match dag.reviseMany same (batch 13 14) [] with
+  | .error e => e == .conflict 3 ⟨1,[2]⟩ ⟨1,[1,1]⟩
+  | _ => false
+#guard match dag.reviseMany same (batch 13 14).reverse [] with
+  | .error e => e == .conflict 3 ⟨1,[1,1]⟩ ⟨1,[2]⟩
+  | _ => false
+#guard match dag.reviseMany same (batch 13 13) (bothPaths 13 3) with
+  | .error e => e == .rejected [.atPath 1 [1,1] (.rejected 3 3)]
+  | _ => false
+#guard match dag.reviseMany same [⟨⟨1,[9]⟩,21⟩] [] with
+  | .error e => e == .unresolved ⟨1,[9]⟩
+  | _ => false
+#guard match invalid.reviseMany same [⟨⟨1,[9]⟩,21⟩] [] with
+  | .error e => e == .invalid invalid.issues
+  | _ => false
+#guard match dag.reviseMany same [] (bothPaths 3 3) with
+  | .ok changed => changed.resolve 1 [2] == dag.resolve 1 [2]
+  | _ => false
+
+-- Enumerate three replacements across two IDs, one reachable by two paths.
+private def checkBatch (code : Nat) :=
+  let paths : List (MountPath Nat Nat) := [⟨1,[1]⟩,⟨1,[2]⟩,⟨1,[1,1]⟩]
+  let edits := (List.range 3).map fun i =>
+    let digit := code / 9^i % 9
+    ContentEdit.mk (paths[digit%3]'(by change digit % 3 < 3; omega)) (digit/3)
+  let values := fun group => edits.filterMap fun e =>
+    if (e.target.path == [1]) == group then some e.value else none
+  let consistent := [true,false].all fun group => (values group).eraseDups.length ≤ 1
+  let expected := fun id => if id == 1 then 1 else (values (id == 2)).headD id
+  let snapshot := fun (parts : Assembly Nat Nat Nat) =>
+    parts.map fun p => (p.asset.id,p.asset.content)
+  [edits,edits.reverse,edits ++ edits].all fun changes =>
+    match dag.reviseMany same changes [] with
+    | .error (.conflict ..) => !consistent
+    | .ok updated =>
+      let forward := dag.contentDiff updated
+      let undo := updated.contentDiff dag
+      let changed := [2,3].filter fun id => expected id != id
+      consistent && forward == changed.map (fun id => ⟨⟨id,[]⟩,expected id⟩) &&
+        undo == changed.map (fun id => ⟨⟨id,[]⟩,id⟩) &&
+        (dag.reviseMany same forward []).toOption.any (fun replay =>
+          snapshot replay == snapshot updated) &&
+        (updated.reviseMany same undo []).toOption.any (fun original =>
+          snapshot original == snapshot dag) &&
+        snapshot updated == [1,2,3].map (fun i => (i,expected i)) &&
+      (updated.reviseMany same changes []).toOption.any fun again =>
+        snapshot again == snapshot updated
+    | _ => false
+
+example : (List.range 729).all checkBatch = true := by native_decide
+
+#guard dag.contentDiff dag == []
+#guard dag.contentDiff [node 4 []] == []
+#guard match dag.reviseMany same (batch 13 13) [] with
+  | .ok updated =>
+    updated.contentDiff dag == [⟨⟨2,[]⟩,2⟩,⟨⟨3,[]⟩,3⟩] &&
+      (updated.reviseMany same (updated.contentDiff dag) (bothPaths 13 13)).toOption.isNone
+  | _ => false
+
+private def revised : Assembly Nat Nat Nat :=
+  [node 3 [],node 1 [⟨2,3⟩,⟨3,4⟩],node 4 []]
+#guard dag.partDiff revised ==
+  [.keep 3,.relink 1 [⟨2,3⟩,⟨3,4⟩],.put (node 4 [])]
+private def patchError (result : Except (PatchIssue Nat Nat Nat) (Assembly Nat Nat Nat)) :=
+  match result with
+  | .error e => some e
+  | .ok _ => none
+
+#guard (dag.applyPatch same (dag.partDiff revised) []).toOption == some revised
+#guard (revised.applyPatch same (revised.partDiff dag) []).toOption == some dag
+#guard patchError (dag.applyPatch same [.keep 4] []) == some (.missingSource 4)
+#guard patchError (dag.applyPatch same [.keep 3,.keep 3] []) ==
+  some (.rejected [.invalid (.duplicate 3)])
+#guard patchError (dag.applyPatch same [.keep 2] []) ==
+  some (.rejected [.invalid (.missing 2 1 3)])
+#guard patchError (dag.applyPatch same (dag.partDiff loop) []) ==
+  some (.rejected [.invalid (.cycle [2,3,2])])
+#guard patchError (loop.applyPatch same [] []) == some (.invalidSource [.cycle [2,3,2]])
+#guard (dag.applyPatch same [] []).toOption == some []
+#guard patchError (dag.applyPatch same [] (bothPaths 3 3)) ==
+  some (.rejected [.atPath 1 [2] (.missingPart 1),.atPath 1 [1,1] (.missingPart 1)])
+
+private def layout (n : Nat) : Assembly Nat Nat Nat :=
+  let root := node 1 ((if n.testBit 0 then [⟨1,2⟩] else []) ++
+    (if n.testBit 1 then [⟨2,3⟩] else []))
+  let mid := node 2 (if n.testBit 2 then [⟨1,3⟩] else [])
+  let leaf := node 3 []
+  let leaf := if n.testBit 3 then {leaf with asset := {leaf.asset with intent := "new"}} else leaf
+  let parts := [root,mid,leaf] ++ if n.testBit 4 then [node 4 []] else []
+  if n.testBit 5 then parts.reverse else parts
+
+private def patchCheck (i j : Nat) :=
+  let src := layout i
+  let dst := layout j
+  let patch := src.partDiff dst
+  let changed := dst.countP fun p => !(src.any fun q => q.asset == p.asset)
+  (src.applyPatch same patch []).toOption == some dst && Assembly.payloadCount patch == changed
+
+example : ((List.range 64).all fun i => (List.range 64).all (patchCheck i)) = true :=
+  by native_decide
+
+private def delta := dag.partDiff revised
+private def rewired : Assembly Nat Nat Nat := [node 1 [],node 3 []]
+#guard rewired.patchConflicts dag delta == []
+#guard (rewired.applyPatchFrom same dag delta []).toOption == some revised
+#guard (dag.editContent 2 (· + 1)).patchConflicts dag delta == []
+#guard (dag.editContent 3 (· + 1)).patchConflicts dag delta == [.keep 3]
+#guard (dag.editContent 1 (· + 1)).patchConflicts dag delta ==
+  [.relink 1 [⟨2,3⟩,⟨3,4⟩]]
+#guard match (dag.mapContent fun _ x => x+1).applyPatchFrom same dag delta [] with
+  | .error (.stale entries) => entries == delta.take 2
+  | _ => false
+#guard match rewired.applyPatchFrom same dag [.keep 2] [] with
+  | .error (.stale [.keep 2]) => true
+  | _ => false
+#guard match rewired.applyPatchFrom same dag [.keep 42] [] with
+  | .error (.failed (.missingSource 42)) => true
+  | _ => false
+#guard match loop.applyPatchFrom same dag [] [] with
+  | .error (.failed (.invalidSource _)) => true
+  | _ => false
+
+-- Compare the dependency check with actually reconstructing the target.
+private def replayCheck (i j k : Nat) :=
+  let base := layout i
+  let target := layout j
+  let current := layout k
+  let edits := base.partDiff target
+  let compatible := (current.applyPatch same edits []).toOption == some target
+  (current.patchConflicts base edits).isEmpty == compatible &&
+    (current.applyPatchFrom same base edits []).toOption ==
+      (if compatible then some target else none)
+
+example : ((List.range 16).all fun i => (List.range 16).all fun j =>
+    (List.range 64).all (replayCheck i j)) = true := by native_decide
+
+private def uniform (variant slot : Nat) : MountSpec Nat Nat Nat :=
+  if slot == 0 then ⟨1,[],[1],none⟩ else ⟨1,[slot],[variant],none⟩
+
+#guard dag.matchVariants same [2,3] uniform [0,1,2] == .conflict [1,2]
+#guard dag.matchVariants same [2,3,2] uniform [1] == .matches [2,2]
+#guard dag.matchVariants same [3,2] uniform [] == .matches [3,2]
+#guard dag.matchVariants same [] uniform [] == .noVariants
+#guard dag.matchVariants same [2,3] uniform [9] == .conflict [9]
+#guard invalid.matchVariants same [] uniform [] == .invalid invalid.issues
+
+-- Each bit selects one allowed (variant, requirement) pair.
+private def variantCheck (mask : Nat) :=
+  let ids := [0,1,2]
+  let allowed := fun v a => mask.testBit (3*v+a)
+  let spec := fun v a => MountSpec.mk 1 ([] : List Nat) [if allowed v a then 1 else 0] none
+  let viable := fun (items : List Nat) => ids.filter fun v => items.all (allowed v)
+  match dag.matchVariants same ids spec ids with
+  | .matches vs => !vs.isEmpty && vs == viable ids
+  | .conflict core => (viable core).isEmpty && !core.isEmpty &&
+      core.all fun a => !(viable (core.erase a)).isEmpty
+  | _ => false
+
+example : (List.range 512).all variantCheck = true := by native_decide
+
+private def prefer := dag.preferVariants same [2,3] uniform
+#guard prefer [0] [1,2] (fun _ a => a) ==
+  .matches [⟨3,[(1,[.atPath 1 [1] (.rejected 2 3)])],1⟩]
+#guard prefer [1,2] [] (fun _ _ => 0) == .conflict [1,2]
+#guard prefer [1] [2,2] (fun _ _ => 3) ==
+  .matches [⟨2,List.replicate 2 (2,[.atPath 1 [2] (.rejected 3 2)]),6⟩]
+#guard invalid.preferVariants same [2] uniform [] [] (fun _ _ => 0) == .invalid invalid.issues
+#guard dag.preferVariants same [] uniform [] [] (fun _ _ => 0) == .noVariants
+#guard dag.preferVariants same [3] (fun v a => {uniform v a with rules := [4,5]})
+    [] [1] (fun _ _ => 7) ==
+  .matches [⟨3,[(1,[.atPath 1 [1] (.rejected 2 4),.atPath 1 [1] (.rejected 2 5)])],7⟩]
+
+private def checkPrices (mask requiredMask : Nat) :=
+  let ids := [0,1,2]
+  let allowed := fun v a => mask.testBit (3*v+a)
+  let spec := fun v a => MountSpec.mk 1 ([] : List Nat) [if allowed v a then 1 else 0] none
+  let hard := ids.filter requiredMask.testBit
+  let prefs := ids.filter fun a => !requiredMask.testBit a
+  let eligible := ids.filter fun v => hard.all (allowed v)
+  let price := fun v a : Nat => (v+2*a)%4
+  let misses := fun v => prefs.filter fun a => !allowed v a
+  let cost := fun v => ((misses v).map (price v)).sum
+  let best := eligible.filter fun v => eligible.all fun u => cost v ≤ cost u
+  match dag.preferVariants same ids spec hard prefs price with
+  | .matches rows => rows.map Assembly.VariantReport.variant == best && rows.all fun r =>
+      r.cost == cost r.variant && r.misses.map Prod.fst == misses r.variant
+  | .conflict _ => eligible.isEmpty
+  | _ => false
+
+example : ((List.range 512).all fun mask => (List.range 8).all (checkPrices mask)) = true :=
+  by native_decide
+
 private def shared := {single with unit := MountUnit.asset}
 
 #guard dag.mountCount same single == 2

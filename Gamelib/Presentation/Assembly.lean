@@ -1,15 +1,16 @@
+import Gamelib.Verification.Assignment.Basic
 import Gamelib.Presentation.Representation
 namespace Gamelib
 
 structure Mount (Slot Id : Type) where
   slot : Slot
   child : Id
-  deriving Repr
+  deriving Repr, DecidableEq
 
 structure Part (Id Slot Data : Type) where
   asset : Asset Id Data
   children : List (Mount Slot Id) := []
-  deriving Repr
+  deriving Repr, DecidableEq
 
 abbrev Assembly (Id Slot Data : Type) := List (Part Id Slot Data)
 
@@ -84,6 +85,55 @@ def issues : List (AssetIssue I S) :=
   match ids.foldlM (fun seen i => a.visit [] i (ids.length+1) seen) [] with
   | .ok _ => duplicates ++ links
   | .error path => duplicates ++ links ++ [.cycle path]
+
+variable (edit : I → D → D)
+
+/-- Update payloads by asset ID. Keep identifiers, intent, links and part order. -/
+def mapContent : Assembly I S D :=
+  a.map fun p => {p with asset := {p.asset with content := edit p.asset.id p.asset.content}}
+
+omit [DecidableEq S] in
+theorem findPart_mapContent (id : I) :
+    (a.mapContent edit).findPart id = (a.findPart id).map fun p =>
+      {p with asset := {p.asset with content := edit p.asset.id p.asset.content}} := by
+  rw [mapContent,findPart,List.find?_map]
+  rfl
+
+theorem child_mapContent : (a.mapContent edit).child = a.child := by
+  funext id slot
+  unfold child
+  rw [findPart_mapContent]
+  cases a.findPart id <;> rfl
+
+theorem resolve_mapContent (root : I) (path : List S) :
+    (a.mapContent edit).resolve root path = (a.resolve root path).map fun x =>
+      {x with content := edit x.id x.content} := by
+  unfold resolve
+  rw [child_mapContent]
+  cases path.foldlM a.child root with
+  | none => rfl
+  | some i =>
+    simp only [bind,Option.bind,findPart_mapContent]
+    cases a.findPart i <;> rfl
+
+omit [DecidableEq S] in
+private theorem visit_mapContent (fuel : Nat) (path : List I) (id : I) (seen : List I) :
+    (a.mapContent edit).visit path id fuel seen = a.visit path id fuel seen := by
+  induction fuel generalizing path id seen with
+  | zero => rfl
+  | succ n ih =>
+    rw [visit,visit,findPart_mapContent]
+    have same : (fun acc (m : Mount S I) =>
+        (a.mapContent edit).visit (id::path) m.child n acc) =
+        (fun acc m => a.visit (id::path) m.child n acc) := by
+      funext acc m
+      exact ih _ _ _
+    cases a.findPart id <;> simp [same]
+
+theorem issues_mapContent : (a.mapContent edit).issues = a.issues := by
+  unfold issues
+  simp only [visit_mapContent]
+  simp only [mapContent,List.map_map,Function.comp_def,List.flatMap_map]
 
 end Assembly
 end Gamelib
@@ -186,6 +236,105 @@ def audit (specs : List (MountSpec I S R)) : List (MountIssue I S R) :=
     (parts.checkMount test spec).map (.atPath spec.root spec.path ·)
   | errors => errors.map .invalid
 
+section Filter
+variable (keep : I → List S → I → R → Bool)
+
+/-- Retain rules by root, slot path, resolved asset ID and rule. The resulting
+specifications are specific to this assembly's links. -/
+def filterRules (specs : List (MountSpec I S R)) :=
+  specs.map fun s =>
+    match parts.resolve s.root s.path with
+    | none => s
+    | some a => {s with rules := s.rules.filter (keep s.root s.path a.id)}
+
+theorem filterRules_mapContent (specs : List (MountSpec I S R)) (edit : I → D → D) :
+    (parts.mapContent edit).filterRules keep specs = parts.filterRules keep specs := by
+  unfold filterRules
+  apply congrArg (fun f => specs.map f)
+  funext s
+  rw [resolve_mapContent]
+  cases parts.resolve s.root s.path <;> rfl
+
+private theorem locate_not_rejected (id : I) (path : List S) (i : I) (r : R) :
+    parts.locate id path ≠ .error (.rejected i r) := by
+  induction path generalizing id with
+  | nil => unfold locate; split <;> simp
+  | cons slot path ih =>
+    rw [locate]
+    split
+    · exact ih _
+    · split <;> simp
+
+private theorem resolve_locate (root : I) (path : List S) :
+    parts.resolve root path = (parts.locate (R := R) root path).toOption.map Part.asset := by
+  rw [locate_eq]
+  unfold resolve
+  cases path.foldlM parts.child root with
+  | none => rfl
+  | some id => cases h : parts.findPart id <;> simp [h]
+
+/-- Filtering payload rules removes exactly their rejections from the audit.
+Missing paths, structural issues and unexpected slots stay visible. -/
+theorem audit_filterRules (specs : List (MountSpec I S R)) :
+    parts.audit test (parts.filterRules keep specs) =
+      (parts.audit test specs).filter fun issue => match issue with
+        | .atPath root path (.rejected i r) => keep root path i r
+        | _ => true := by
+  unfold audit filterRules
+  cases parts.issues with
+  | cons e es =>
+    have h : es.filter (fun _ => true) = es := List.filter_eq_self.mpr (by simp)
+    simp [List.filter_map,Function.comp_def,h]
+  | nil =>
+    simp only [List.filter_flatMap,List.flatMap_map]
+    apply congrArg (fun f => specs.flatMap f)
+    funext s
+    rw [parts.resolve_locate (R := R)]
+    cases h : parts.locate (R := R) s.root s.path with
+    | error e =>
+      cases e with
+      | rejected i r => exact False.elim (parts.locate_not_rejected _ _ i r h)
+      | _ => simp [Except.toOption,checkMount,h]
+    | ok p =>
+      cases hs : s.allowedSlots <;>
+        simp [Except.toOption,checkMount,h,hs,List.filter_map,Function.comp_def,
+          List.filter_append,List.filter_filter,Bool.and_comm]
+
+end Filter
+
+private theorem checkMount_rejected (s : MountSpec I S R) (i : I) (r : R) :
+    .rejected i r ∈ parts.checkMount test s ↔ r ∈ s.rules ∧
+      ∃ a, parts.resolve s.root s.path = some a ∧ a.id = i ∧ ¬test r a := by
+  rw [parts.resolve_locate (R := R)]
+  unfold checkMount
+  cases h : parts.locate (R := R) s.root s.path with
+  | error e =>
+    have ne : MountFailure.rejected i r ≠ e := by
+      rintro rfl
+      exact parts.locate_not_rejected _ _ i r h
+    simp [Except.toOption,ne]
+  | ok p =>
+    cases s.allowedSlots <;> simp [Except.toOption] <;> grind
+
+/-- A rejection identifies both the declared rule and the resolved asset
+that failed it. Invalid assemblies report structural errors first. -/
+theorem mem_rejected (specs : List (MountSpec I S R)) (root : I) (path : List S) (i : I) (r : R) :
+    .atPath root path (.rejected i r) ∈ parts.audit test specs ↔
+      parts.issues = [] ∧
+      (∃ s ∈ specs, s.root = root ∧ s.path = path ∧ r ∈ s.rules) ∧
+      ∃ a, parts.resolve root path = some a ∧ a.id = i ∧ ¬test r a := by
+  unfold audit
+  cases parts.issues with
+  | cons => simp
+  | nil =>
+    simp only [List.mem_flatMap,List.mem_map,MountIssue.atPath.injEq,true_and]
+    constructor
+    · rintro ⟨s,ms,f,m,hr,hp,rfl⟩
+      obtain ⟨mr,a,found,id,bad⟩ := (parts.checkMount_rejected test s i r).mp m
+      exact ⟨⟨s,ms,hr,hp,mr⟩,a,by rwa [← hr,← hp],id,bad⟩
+    · rintro ⟨⟨s,ms,rfl,rfl,mr⟩,hit⟩
+      exact ⟨s,ms,_,(parts.checkMount_rejected test s i r).mpr ⟨mr,hit⟩,rfl,rfl,rfl⟩
+
 def Meets (spec : MountSpec I S R) : Prop :=
   ∃ p, (spec.path.foldlM parts.child spec.root).bind parts.findPart = some p ∧
     (∀ r ∈ spec.rules, test r p.asset) ∧
@@ -219,6 +368,270 @@ theorem audit_resolves {specs : List (MountSpec I S R)} {spec : MountSpec I S R}
   | some id =>
     simp [h] at found
     simp [found]
+
+/-- Edit the asset shared by all paths to a given ID. -/
+def editContent (id : I) (edit : D → D) : Assembly I S D :=
+  parts.mapContent fun i d => if i = id then edit d else d
+
+theorem resolve_editContent (id : I) (edit : D → D) (root : I) (path : List S) :
+    (parts.editContent id edit).resolve root path = (parts.resolve root path).map fun asset =>
+      if asset.id = id then {asset with content := edit asset.content} else asset := by
+  rw [editContent,resolve_mapContent]
+  cases parts.resolve root path with
+  | none => rfl
+  | some a => by_cases h : a.id = id <;> simp [h]
+
+/-- Resolve the edit target once and return the revised assembly only when
+its structure and all supplied mount requirements pass. -/
+def reviseAt (root : I) (path : List S) (edit : D → D) (specs : List (MountSpec I S R)) :
+    Except (List (MountIssue I S R)) (Assembly I S D) :=
+  match parts.locate (R := R) root path with
+  | .error failure =>
+    match parts.issues with
+    | [] => .error [.atPath root path failure]
+    | errors => .error (errors.map .invalid)
+  | .ok p =>
+    let updated := parts.editContent p.asset.id edit
+    match updated.audit test specs with
+    | [] => .ok updated
+    | issues => .error issues
+
+theorem reviseAt_iff (root : I) (path : List S) (edit : D → D)
+    (specs : List (MountSpec I S R)) (updated : Assembly I S D) :
+    parts.reviseAt test root path edit specs = .ok updated ↔
+      parts.issues = [] ∧
+      (∃ asset, parts.resolve root path = some asset ∧ updated = parts.editContent asset.id edit) ∧
+      ∀ s ∈ specs, updated.Meets test s := by
+  have found : parts.resolve root path =
+      (parts.locate (R := R) root path).toOption.map Part.asset := by
+    rw [locate_eq]
+    unfold resolve
+    cases path.foldlM parts.child root with
+    | none => rfl
+    | some i => simp only [bind,Option.bind]; cases parts.findPart i <;> rfl
+  rw [found]
+  unfold reviseAt
+  cases parts.locate (R := R) root path with
+  | error e => cases parts.issues <;> simp [Except.toOption]
+  | ok p =>
+    simp only [Except.toOption,Option.map_some,Option.some.injEq,exists_eq_left']
+    have audited := (parts.editContent p.asset.id edit).audit_iff test specs
+    have same : (parts.editContent p.asset.id edit).issues = parts.issues :=
+      parts.issues_mapContent _
+    rw [same] at audited
+    cases eq : (parts.editContent p.asset.id edit).audit test specs with
+    | nil =>
+      obtain ⟨ok,all⟩ := audited.mp eq
+      constructor
+      · rintro h
+        cases h
+        exact ⟨ok,rfl,all⟩
+      · rintro ⟨_,rfl,_⟩
+        rfl
+    | cons e es =>
+      constructor
+      · intro h; contradiction
+      · rintro ⟨ok,rfl,all⟩
+        have := audited.mpr ⟨ok,all⟩
+        rw [eq] at this
+        contradiction
+
+end Assembly
+
+/-- Match a single variant across a list of named mount requirements. -/
+inductive VariantMatch (I S V A : Type) where
+  | invalid (issues : List (AssetIssue I S))
+  | noVariants
+  | matches (variants : List V)
+  | conflict (requirements : List A)
+  deriving Repr, DecidableEq
+
+namespace Assembly
+variable {I S D R V A : Type} [DecidableEq I] [DecidableEq S]
+  (parts : Assembly I S D) (test : R → Asset I D → Bool)
+  (variants : List V) (spec : V → A → MountSpec I S R)
+
+private def candidates (items : List A) :=
+  variants.filter fun v => items.all fun a => (parts.checkMount test (spec v a)).isEmpty
+
+private theorem mem_candidates (items : List A) (v : V) :
+    v ∈ parts.candidates test variants spec items ↔
+      v ∈ variants ∧ ∀ a ∈ items, parts.Meets test (spec v a) := by
+  simp [candidates,checkMount_iff]
+
+/-- Keep all matching variants in input order. If none match, isolate a
+conflicting subset of the requirements. Check the assembly structure once. -/
+def matchVariants (items : List A) : VariantMatch I S V A :=
+  let errors := parts.issues
+  if !errors.isEmpty then .invalid errors
+  else if variants.isEmpty then .noVariants
+  else
+    let viable := parts.candidates test variants spec
+    let hits := viable items
+    if hits.isEmpty then .conflict (Assignment.isolate (fun xs => !(viable xs).isEmpty) items)
+    else .matches hits
+
+theorem matchVariants_spec (items : List A) :
+    let fits := fun v xs => v ∈ variants ∧ ∀ a ∈ xs, parts.Meets test (spec v a)
+    match parts.matchVariants test variants spec items with
+    | .invalid errors => errors = parts.issues ∧ errors ≠ []
+    | .noVariants => parts.issues = [] ∧ variants = []
+    | .matches hits => parts.issues = [] ∧ hits ≠ [] ∧ hits.Sublist variants ∧
+        ∀ v, v ∈ hits ↔ fits v items
+    | .conflict core => parts.issues = [] ∧ core.Sublist items ∧ core ≠ [] ∧
+        (¬ ∃ v, fits v core) ∧
+        ∀ ys, ys.Sublist core → ys.length < core.length → ∃ v, fits v ys := by
+  let viable := parts.candidates test variants spec
+  let P := fun xs : List A => ∃ v, v ∈ variants ∧ ∀ a ∈ xs, parts.Meets test (spec v a)
+  have check (xs : List A) : (!(viable xs).isEmpty) = true ↔ P xs := by
+    rw [Bool.not_eq_true',List.isEmpty_eq_false_iff]
+    constructor
+    · intro h
+      obtain ⟨v,hv⟩ := List.exists_mem_of_ne_nil _ h
+      exact ⟨v,(parts.mem_candidates test variants spec xs v).mp hv⟩
+    · rintro ⟨v,h⟩
+      exact List.ne_nil_of_mem ((parts.mem_candidates test variants spec xs v).mpr h)
+  unfold matchVariants
+  dsimp only
+  by_cases clean : parts.issues = []
+  case neg =>
+    simp [clean]
+  rw [ite_eq_right (by simp [clean])]
+  by_cases nonempty : variants = []
+  · rw [ite_eq_left (by simp [nonempty])]
+    exact ⟨clean,nonempty⟩
+  rw [ite_eq_right (by simpa using nonempty)]
+  by_cases empty : viable items = []
+  · rw [ite_eq_left (List.isEmpty_iff.mpr empty)]
+    have bad : ¬ P items := by rw [← check]; simp [empty]
+    have minimal := Assignment.isolate_spec _ P check (by
+      rintro xs ys sub ⟨v,h,all⟩
+      exact ⟨v,h,fun a mem => all a (sub.subset mem)⟩) items bad
+    obtain ⟨sub,fail,smaller⟩ := minimal
+    refine ⟨clean,sub,?_,fail,smaller⟩
+    intro nil
+    apply fail
+    unfold P
+    rw [nil]
+    obtain ⟨v,hv⟩ := List.exists_mem_of_ne_nil _ nonempty
+    exact ⟨v,hv,by simp⟩
+  · rw [ite_eq_right (fun h => empty (List.isEmpty_iff.mp h))]
+    exact ⟨clean,empty,List.filter_sublist ..,parts.mem_candidates test variants spec items⟩
+
+/-- One charge per unmet preference, even when several checks fail at its path. -/
+structure VariantReport (I S R V A : Type) where
+  variant : V
+  misses : List (A × List (MountIssue I S R))
+  cost : Nat
+  deriving Repr, DecidableEq
+
+variable (required preferred : List A) (price : V → A → Nat)
+
+/-- Score one candidate on an already validated assembly. -/
+def variantReport (v : V) : VariantReport I S R V A :=
+  let misses := preferred.filterMap fun a =>
+    let s := spec v a
+    let failures := parts.checkMount test s
+    if failures.isEmpty then none
+    else some (a,failures.map (.atPath s.root s.path ·))
+  ⟨v,misses,(misses.map fun row => price v row.1).sum⟩
+
+private theorem variantReport_misses (v : V) :
+    (parts.variantReport test spec preferred price v).misses.map Prod.fst =
+      preferred.filter fun a => !(parts.checkMount test (spec v a)).isEmpty := by
+  induction preferred with
+  | nil => rfl
+  | cons a as ih =>
+    unfold variantReport at *
+    simp only [List.filterMap_cons,List.filter_cons]
+    by_cases h : parts.checkMount test (spec v a) = [] <;> simp [h] at ih ⊢ <;> exact ih
+
+theorem variantReport_miss_iff (v : V) (a : A) :
+    a ∈ (parts.variantReport test spec preferred price v).misses.map Prod.fst ↔
+      a ∈ preferred ∧ ¬ parts.Meets test (spec v a) := by
+  rw [variantReport_misses]
+  simp [checkMount_iff]
+
+theorem variantReport_issues (v : V) (clean : parts.issues = []) :
+    (parts.variantReport test spec preferred price v).misses.flatMap Prod.snd =
+      parts.audit test (preferred.map (spec v)) := by
+  induction preferred with
+  | nil => simp [variantReport,audit,clean]
+  | cons a as ih =>
+    by_cases h : parts.checkMount test (spec v a) = [] <;>
+      simp [variantReport,audit,clean,h] at ih ⊢ <;> simp [ih]
+
+theorem variantReport_cost (v : V) (clean : parts.issues = []) :
+    (parts.variantReport test spec preferred price v).cost =
+      ((preferred.filter fun a => !(parts.audit test [spec v a]).isEmpty).map (price v)).sum := by
+  have same := parts.variantReport_misses test spec preferred price v
+  have keys : (parts.variantReport test spec preferred price v).misses.map Prod.fst =
+      preferred.filter fun a => !(parts.audit test [spec v a]).isEmpty := by
+    rw [same]
+    simp [audit,clean]
+  rw [← keys,List.map_map]
+  rfl
+
+/-- Keep every least-cost variant satisfying the required mounts. Diagnose
+conflicts using only the required mounts, before pricing any preferences. -/
+def preferVariants : VariantMatch I S (VariantReport I S R V A) A :=
+  match parts.matchVariants test variants spec required with
+  | .invalid errors => .invalid errors
+  | .noVariants => .noVariants
+  | .conflict core => .conflict core
+  | .matches hits =>
+    let rows := hits.map (parts.variantReport test spec preferred price)
+    let best := (rows.map VariantReport.cost).min?
+    .matches (rows.filter fun row => some row.cost == best)
+
+theorem preferVariants_spec :
+    let report := parts.variantReport test spec preferred price
+    let eligible := fun v => v ∈ variants ∧ ∀ a ∈ required, parts.Meets test (spec v a)
+    match parts.preferVariants test variants spec required preferred price with
+    | .invalid errors => parts.matchVariants test variants spec required = .invalid errors
+    | .noVariants => parts.matchVariants test variants spec required = .noVariants
+    | .conflict core => parts.matchVariants test variants spec required = .conflict core
+    | .matches rows => parts.issues = [] ∧ rows ≠ [] ∧
+        rows.Sublist (variants.map report) ∧
+        ∀ row, row ∈ rows ↔ row = report row.variant ∧ eligible row.variant ∧
+          ∀ v, eligible v → row.cost ≤ (report v).cost := by
+  have h := parts.matchVariants_spec test variants spec required
+  unfold preferVariants
+  cases eq : parts.matchVariants test variants spec required with
+  | invalid | noVariants | conflict => rfl
+  | «matches» hits =>
+    rw [eq] at h
+    obtain ⟨clean,nonempty,sub,mem⟩ := h
+    let report := parts.variantReport test spec preferred price
+    let rows := hits.map report
+    have someMin : (rows.map VariantReport.cost).min? ≠ none := by
+      simp [rows,nonempty]
+    obtain ⟨n,hn⟩ := Option.ne_none_iff_exists'.mp someMin
+    obtain ⟨found,least⟩ := List.min?_eq_some_iff.mp hn
+    obtain ⟨winner,win,cost⟩ := List.mem_map.mp found
+    refine ⟨clean,?_,(List.filter_sublist ..).trans (sub.map report),?_⟩
+    · apply List.ne_nil_of_mem (a := winner)
+      exact List.mem_filter.mpr ⟨win,beq_iff_eq.mpr (by rw [cost]; exact hn.symm)⟩
+    · intro row
+      rw [List.mem_filter,beq_iff_eq]
+      constructor
+      · rintro ⟨inRows,best⟩
+        obtain ⟨x,hx,rfl⟩ := List.mem_map.mp inRows
+        refine ⟨rfl,(mem x).mp hx,?_⟩
+        intro y hy
+        have same := Option.some.inj (best.trans hn)
+        rw [same]
+        exact least _ (List.mem_map.mpr ⟨report y,List.mem_map_of_mem ((mem y).mpr hy),rfl⟩)
+      · rintro ⟨same,valid,low⟩
+        have member : row ∈ rows := List.mem_map.mpr ⟨_,(mem _).mpr valid,same.symm⟩
+        refine ⟨member,?_⟩
+        obtain ⟨x,hx,hwin⟩ := List.mem_map.mp win
+        have top := low x ((mem x).mp hx)
+        change row.cost ≤ (report x).cost at top
+        rw [hwin,cost] at top
+        have equal := Nat.le_antisymm top (least _ (List.mem_map_of_mem member))
+        rw [equal]
+        exact hn.symm
 
 end Assembly
 

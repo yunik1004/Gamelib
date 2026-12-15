@@ -72,6 +72,47 @@ theorem find_spec (check : ∀ n, test n ↔ P n) (mono : ∀ {a b}, P a → a �
   · rw [ite_eq_right yes]
     exact fun n le ok => yes ((check _).mpr (mono ok le))
 
+-- Avoid evaluating an expensive cap when a much smaller input already passes.
+private def grow (cap n : Nat) : Nat :=
+  if n < cap then
+    if test n then n else grow cap (max 1 (2*n))
+  else cap
+termination_by cap - n
+decreasing_by omega
+
+private theorem grow_spec (cap n : Nat) :
+    grow test cap n ≤ cap ∧ (grow test cap n = cap ∨ test (grow test cap n)) := by
+  rw [grow]
+  split
+  · split
+    · exact ⟨by omega,Or.inr (by assumption)⟩
+    · exact grow_spec cap _
+  · exact ⟨Nat.le_refl _,Or.inl rfl⟩
+termination_by cap - n
+decreasing_by omega
+
+/-- Search an upward-closed test at zero and powers of two before binary search.
+Use this when evaluating the test gets more expensive as the input grows. -/
+def findGrowing? (cap : Nat) : Option Nat :=
+  let upper := grow test cap 0
+  if upper < cap then some (least test upper) else find? test cap
+
+theorem findGrowing_spec (check : ∀ n, test n ↔ P n) (mono : ∀ {a b}, P a → a ≤ b → P b)
+    (cap : Nat) :
+    match findGrowing? test cap with
+    | none => ∀ n, n ≤ cap → ¬ P n
+    | some n => P n ∧ n ≤ cap ∧ ∀ k, P k → n ≤ k := by
+  obtain ⟨le,bound⟩ := grow_spec test cap 0
+  unfold findGrowing?
+  dsimp only
+  by_cases lt : grow test cap 0 < cap
+  · rw [ite_eq_left lt]
+    have ok := (check _).mp (bound.resolve_left (Nat.ne_of_lt lt))
+    have spec := least_spec test P check mono _ ok
+    exact ⟨spec.1,Nat.le_trans (spec.2 _ ok) le,spec.2⟩
+  · rw [ite_eq_right lt]
+    exact find_spec test P check mono cap
+
 section Witness
 variable {α : Type u} (run : Nat → Option α)
 
@@ -300,4 +341,228 @@ theorem firstBetween_spec (check : ∀ n, test n ↔ P n) (lo hi : Nat) (breaks 
     intro k lk kh
     omega
 
+section Changes
+variable {α : Type u} [DecidableEq α] (value : Nat → α)
+
+-- Report changes in (lo, hi]. Pass both endpoint values down so each midpoint
+-- is evaluated once, even when both halves contain changes.
+private def changes (lo hi : Nat) (left right : α) : List (Nat × α) :=
+  if left = right then []
+  else if lo + 1 < hi then
+    let mid := (lo + hi) / 2
+    let v := value mid
+    changes lo mid left v ++ changes mid hi v right
+  else [(hi,right)]
+termination_by hi - lo
+decreasing_by all_goals omega
+
+private theorem changes_spec
+    (flat : ∀ a b k, a ≤ k → k ≤ b → value a = value b → value k = value a)
+    (lo hi : Nat) (le : lo ≤ hi) :
+    let xs := changes value lo hi (value lo) (value hi)
+    xs.Pairwise (fun x y => x.1 < y.1) ∧
+    ∀ x, x ∈ xs ↔ lo < x.1 ∧ x.1 ≤ hi ∧ x.2 = value x.1 ∧ value (x.1-1) ≠ value x.1 := by
+  rw [changes]
+  split
+  · rename_i same
+    refine ⟨by simp,fun x => ⟨by simp,?_⟩⟩
+    rintro ⟨lt,ub,_,diff⟩
+    exact False.elim (diff ((flat lo hi _ (by omega) (by omega) same).trans
+      (flat lo hi _ (by omega) ub same).symm))
+  · rename_i diff
+    split
+    · let mid := (lo+hi)/2
+      obtain ⟨ls,lm⟩ := changes_spec flat lo mid (by unfold mid; omega)
+      obtain ⟨rs,rm⟩ := changes_spec flat mid hi (by unfold mid; omega)
+      refine ⟨List.pairwise_append.mpr ⟨ls,rs,?_⟩,?_⟩
+      · intro x hx y hy
+        exact Nat.lt_of_le_of_lt ((lm x).mp hx).2.1 ((rm y).mp hy).1
+      intro x
+      rw [List.mem_append,lm,rm]
+      have bounds : lo ≤ mid ∧ mid ≤ hi := by unfold mid; omega
+      grind
+    · have eq : hi = lo + 1 := by
+        have ne : lo ≠ hi := fun e => diff (congrArg value e)
+        omega
+      subst hi
+      refine ⟨by simp,?_⟩
+      rintro ⟨k,v⟩
+      simp only [List.mem_singleton,Prod.mk.injEq]
+      constructor
+      · rintro ⟨rfl,rfl⟩
+        exact ⟨by omega,by omega,rfl,by simpa using diff⟩
+      · rintro ⟨lt,ub,rfl,_⟩
+        have e : k = lo + 1 := by omega
+        exact ⟨e,congrArg value e⟩
+termination_by hi - lo
+decreasing_by all_goals omega
+
+/-- Return the value at zero and each subsequent change through the inclusive cap.
+Equal endpoint values must imply constancy between them. -/
+def changePoints (cap : Nat) : List (Nat × α) :=
+  let first := value 0
+  (0,first) :: (if cap = 0 then [] else changes value 0 cap first (value cap))
+
+theorem changePoints_spec
+    (flat : ∀ a b k, a ≤ k → k ≤ b → value a = value b → value k = value a)
+    (cap : Nat) :
+    (changePoints value cap).Pairwise (fun x y => x.1 < y.1) ∧
+    ∀ k v, (k,v) ∈ changePoints value cap ↔
+      k ≤ cap ∧ v = value k ∧ (k = 0 ∨ value (k-1) ≠ value k) := by
+  have eq : changePoints value cap =
+      (0,value 0) :: changes value 0 cap (value 0) (value cap) := by
+    by_cases h : cap = 0
+    · simp [changePoints,h,changes]
+    · simp [changePoints,h]
+  obtain ⟨sorted,mem⟩ := changes_spec value flat 0 cap (Nat.zero_le _)
+  rw [eq]
+  refine ⟨List.pairwise_cons.mpr ⟨fun x h => ((mem x).mp h).1,sorted⟩,?_⟩
+  intro k v
+  rw [List.mem_cons,mem,Prod.mk.injEq]
+  dsimp only
+  grind
+
+end Changes
+
+section Pairs
+variable (passes : Nat → Nat → Bool)
+
+private def required (cap x : Nat) :=
+  (find? (passes x) cap).getD (cap+1)
+
+private def pairsThrough (maxX maxY : Nat) : List (Nat × Nat) :=
+  (changePoints (required passes maxY) maxX).filter (fun p => p.2 ≤ maxY)
+
+variable (mono : ∀ {x y a b}, x ≤ a → y ≤ b → passes x y → passes a b)
+
+include mono in
+private theorem required_le (cap x y : Nat) (bound : y ≤ cap) :
+    required passes cap x ≤ y ↔ passes x y := by
+  have spec := find_spec (passes x) (fun k => passes x k) (fun _ => Iff.rfl)
+    (fun h le => mono (Nat.le_refl _) le h) cap
+  unfold required
+  cases h : find? (passes x) cap <;> rw [h] at spec
+  · exact iff_of_false (by simp; omega) (spec y bound)
+  · exact ⟨fun le => mono (Nat.le_refl _) le spec.1,spec.2.2 y⟩
+
+include mono in
+private theorem required_anti (cap : Nat) {x a : Nat} (le : x ≤ a) :
+    required passes cap a ≤ required passes cap x := by
+  by_cases bound : required passes cap x ≤ cap
+  · exact (required_le passes mono cap a _ bound).mpr
+      (mono le (Nat.le_refl _) ((required_le passes mono cap x _ bound).mp (Nat.le_refl _)))
+  have upper : required passes cap a ≤ cap+1 := by
+    have spec := find_spec (passes a) (fun k => passes a k) (fun _ => Iff.rfl)
+      (fun h le => mono (Nat.le_refl _) le h) cap
+    unfold required
+    cases h : find? (passes a) cap <;> rw [h] at spec
+    · exact Nat.le_refl _
+    · exact Nat.le_succ_of_le spec.2.1
+  omega
+
+include mono in
+private theorem pairsThrough_spec (maxX maxY : Nat) :
+    (pairsThrough passes maxX maxY).Pairwise (fun p q => p.1 < q.1) ∧
+    ∀ x y, (x,y) ∈ pairsThrough passes maxX maxY ↔
+      x ≤ maxX ∧ y ≤ maxY ∧ passes x y ∧
+      ∀ a b, a ≤ x → b ≤ y → passes a b → a = x ∧ b = y := by
+  have anti := @required_anti passes mono maxY
+  obtain ⟨sorted,mem⟩ := changePoints_spec (required passes maxY) (by
+    intro a b k lo hi same
+    exact Nat.le_antisymm (anti lo) (same.symm ▸ anti hi)) maxX
+  refine ⟨sorted.filter _,?_⟩
+  intro x y
+  simp only [pairsThrough,List.mem_filter,mem,decide_eq_true_eq]
+  constructor
+  · rintro ⟨⟨hx,eq,change⟩,hy⟩
+    refine ⟨hx,hy,(required_le passes mono maxY x y hy).mp ?_,?_⟩
+    · omega
+    intro a b ax by' ok
+    have low := (required_le passes mono maxY a b (by omega)).mpr ok
+    have rel := anti ax
+    by_cases e : a = x
+    · exact ⟨e,by omega⟩
+    have before := anti (show a ≤ x-1 by omega)
+    have after := anti (Nat.sub_le x 1)
+    omega
+  · rintro ⟨hx,hy,ok,minimal⟩
+    have low := (required_le passes mono maxY x y hy).mpr ok
+    have eq := (minimal x _ (Nat.le_refl _) low
+      ((required_le passes mono maxY x _ (by omega)).mp (Nat.le_refl _))).2
+    refine ⟨⟨hx,eq.symm,?_⟩,hy⟩
+    by_cases zero : x = 0
+    · exact Or.inl zero
+    right
+    intro same
+    have e := (minimal (x-1) y (Nat.sub_le _ _) (Nat.le_refl _)
+      ((required_le passes mono maxY _ y hy).mp (by omega))).1
+    omega
+
+/-- For an upward-closed test in both coordinates, return every minimal passing
+pair within the inclusive bounds. Search the second coordinate by binary search
+and skip intervals of the first coordinate with the same minimum. -/
+def minimalPairs (maxX maxY : Nat) : List (Nat × Nat) :=
+  pairsThrough passes (grow (fun x => passes x 0) maxX 0) maxY
+
+include mono in
+theorem minimalPairs_spec (maxX maxY : Nat) :
+    (minimalPairs passes maxX maxY).Pairwise (fun p q => p.1 < q.1) ∧
+    ∀ x y, (x,y) ∈ minimalPairs passes maxX maxY ↔
+      x ≤ maxX ∧ y ≤ maxY ∧ passes x y ∧
+      ∀ a b, a ≤ x → b ≤ y → passes a b → a = x ∧ b = y := by
+  obtain ⟨le,bound⟩ := grow_spec (fun x => passes x 0) maxX 0
+  obtain ⟨sorted,mem⟩ := pairsThrough_spec passes mono (grow (fun x => passes x 0) maxX 0) maxY
+  refine ⟨sorted,?_⟩
+  intro x y
+  rw [minimalPairs,mem]
+  constructor
+  · exact fun h => ⟨Nat.le_trans h.1 le,h.2⟩
+  · intro h
+    refine ⟨?_,h.2⟩
+    rcases bound with eq|hit
+    · exact eq.symm ▸ h.1
+    · apply Nat.le_of_not_lt
+      intro lt
+      exact (Nat.ne_of_lt lt) (h.2.2.2 _ 0 (Nat.le_of_lt lt) (Nat.zero_le _) hit).1
+
+/-- Restrict the second coordinate to [minY, maxY]. Probe at minY first to
+avoid testing long horizons when a short one already attains that bound. -/
+def minimalPairsFrom (minY maxX maxY : Nat) : List (Nat × Nat) :=
+  if minY ≤ maxY then
+    (minimalPairs (fun x y => passes x (minY+y)) maxX (maxY-minY)).map
+      (fun p => (p.1,minY+p.2))
+  else []
+
+include mono in
+theorem minimalPairsFrom_spec (minY maxX maxY : Nat) :
+    (minimalPairsFrom passes minY maxX maxY).Pairwise (fun p q => p.1 < q.1) ∧
+    ∀ x y, (x,y) ∈ minimalPairsFrom passes minY maxX maxY ↔
+      x ≤ maxX ∧ minY ≤ y ∧ y ≤ maxY ∧ passes x y ∧
+      ∀ a b, a ≤ x → minY ≤ b → b ≤ y → passes a b → a = x ∧ b = y := by
+  unfold minimalPairsFrom
+  split
+  · obtain ⟨order,mem⟩ := minimalPairs_spec (fun x y => passes x (minY+y))
+      (fun hx hy => mono hx (Nat.add_le_add_left hy minY)) maxX (maxY-minY)
+    refine ⟨List.pairwise_map.mpr order,?_⟩
+    intro x y
+    rw [List.mem_map]
+    constructor
+    · rintro ⟨⟨a,b⟩,m,eq⟩
+      obtain ⟨rfl,rfl⟩ := Prod.mk.inj eq
+      obtain ⟨ax,by',hit,minimal⟩ := (mem a b).mp m
+      refine ⟨ax,by omega,by omega,hit,?_⟩
+      intro i j le lo hi ok
+      obtain ⟨rfl,e⟩ := minimal i (j-minY) le (by omega) (by rwa [Nat.add_sub_of_le lo])
+      exact ⟨rfl,by omega⟩
+    · rintro ⟨hx,lo,hi,hit,minimal⟩
+      refine ⟨(x,y-minY),(mem _ _).mpr ⟨hx,by omega,by rwa [Nat.add_sub_of_le lo],?_⟩,
+        by simp [Nat.add_sub_of_le lo]⟩
+      intro a b ax by' ok
+      obtain ⟨rfl,e⟩ := minimal a (minY+b) ax (by omega) (by omega) ok
+      exact ⟨rfl,by omega⟩
+  · refine ⟨by simp,fun x y => ⟨by simp,?_⟩⟩
+    rintro ⟨_,lo,hi,_⟩
+    omega
+
+end Pairs
 end Gamelib.Threshold

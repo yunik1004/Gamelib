@@ -440,6 +440,128 @@ theorem variance_compact [DecidableEq A] (d : Distribution A) (score : A → Rat
 def evolve [DecidableEq A] (d : Distribution A) (step : A → Distribution A) (ticks : Nat) :=
   Nat.repeat (fun current : Distribution A => (current.bind step).compact) ticks d
 
+/-- Raising the score of every listed outcome cannot lower the mean. -/
+theorem expectation_mono (d : Distribution A) {f g : A → Rat}
+    (le : ∀ x ∈ d.entries.map Prod.fst, f x ≤ g x) : d.expectation f ≤ d.expectation g := by
+  have pos := Rat.natCast_pos.mpr d.positive
+  apply Rat.not_lt.mp
+  unfold expectation
+  rw [Rat.div_lt_iff pos,Rat.div_mul_cancel (Rat.ne_of_gt pos)]
+  apply Rat.not_lt.mpr
+  generalize d.entries = xs at le ⊢
+  induction xs with
+  | nil => exact Rat.le_refl
+  | cons x xs ih =>
+    simp only [List.map_cons,List.sum_cons]
+    exact Rat.le_trans (Rat.add_le_add_right.mpr
+      (Rat.mul_le_mul_of_nonneg_right (le x.1 (by simp)) Rat.natCast_nonneg))
+      (Rat.add_le_add_left.mpr (ih fun y mem => le y (List.mem_cons_of_mem _ mem)))
+
+theorem expectation_add_const (d : Distribution A) (c : Rat) (f : A → Rat) :
+    d.expectation (fun x => c + f x) = c + d.expectation f := by
+  have nz := Rat.ne_of_gt (Rat.natCast_pos.mpr d.positive)
+  rw [← Rat.mul_div_cancel (a := c + d.expectation f) nz]
+  change weighted (fun x => c + f x) d.entries / ((d.entries.map Prod.snd).sum : Rat) = _
+  congr 1
+  rw [Rat.add_mul,expectation_total]
+  generalize d.entries = xs
+  induction xs with
+  | nil => simp [weighted,Rat.add_zero]
+  | cons x xs ih =>
+    obtain ⟨a,n⟩ := x
+    rw [weighted_cons,weighted_cons,ih,List.map_cons,List.sum_cons,Rat.natCast_add,
+      Rat.mul_add,Rat.add_mul,Rat.add_assoc,Rat.add_assoc,← Rat.add_assoc (f a * n),
+      Rat.add_comm (f a * n),Rat.add_assoc]
+
+/-- When pointwise improvements leave the mean unchanged, a secondary comparison
+on tied outcomes holds in expectation. Zero-weight entries need no special premise. -/
+theorem expectation_mono_on_ties (d : Distribution A) {f g u v : A → Rat}
+    (le : ∀ x, f x ≤ g x) (tie : ∀ x, f x = g x → u x ≤ v x)
+    (eq : d.expectation f = d.expectation g) : d.expectation u ≤ d.expectation v := by
+  apply Rat.le_of_mul_le_mul_right _ (Rat.natCast_pos.mpr d.positive)
+  have same := congrArg (fun x : Rat => x * ((d.entries.map Prod.snd).sum : Rat)) eq
+  simp only [expectation_total] at same ⊢
+  suffices ∀ xs, weighted f xs ≤ weighted g xs ∧
+      (weighted f xs = weighted g xs → weighted u xs ≤ weighted v xs) from
+    (this _).2 same
+  intro xs
+  induction xs with
+  | nil => exact ⟨Rat.le_refl,fun _ => Rat.le_refl⟩
+  | cons x xs ih =>
+    obtain ⟨a,n⟩ := x
+    simp only [weighted_cons]
+    have head := Rat.mul_le_mul_of_nonneg_right (le a) (Rat.natCast_nonneg (a := n))
+    refine ⟨Rat.le_trans (Rat.add_le_add_right.mpr head) (Rat.add_le_add_left.mpr ih.1),?_⟩
+    intro h
+    have tail := Rat.le_antisymm ih.1 (Rat.add_le_add_left.mp
+      (Rat.le_trans (Rat.add_le_add_right.mpr head) (by rw [h]; exact Rat.le_refl)))
+    rw [tail] at h
+    refine Rat.le_trans (Rat.add_le_add_right.mpr ?_) (Rat.add_le_add_left.mpr (ih.2 tail))
+    by_cases z : n = 0
+    · simp [z]
+    have rev : g a * n ≤ f a * n := (Rat.add_le_add_right (c := weighted g xs)).mp (by rw [h]; exact Rat.le_refl)
+    exact Rat.mul_le_mul_of_nonneg_right (tie a (Rat.le_antisymm (le a)
+      (Rat.le_of_mul_le_mul_right rev (Rat.natCast_pos.mpr (by omega))))) Rat.natCast_nonneg
+
+theorem expectation_certain (x : A) (score : A → Rat) :
+    (certain x).expectation score = score x := by
+  have nz : (1 : Rat) ≠ 0 := by decide
+  simpa [certain,expectation,Rat.add_zero] using (Rat.mul_div_cancel (a := score x) nz)
+
+theorem expectation_zero (d : Distribution A) : d.expectation (fun _ => 0) = 0 := by
+  have h : (d.entries.map fun _ => (0 : Rat)).sum = 0 := by
+    induction d.entries with
+    | nil => rfl
+    | cons x xs ih => simp [ih,Rat.add_zero]
+  simp [expectation,h,Rat.div_def,Rat.zero_mul]
+
+/-- Compaction cannot introduce a new outcome. -/
+theorem compact_subset [DecidableEq A] (d : Distribution A) :
+    d.compact.entries.map Prod.fst ⊆ d.entries.map Prod.fst := by
+  apply List.Subset.trans (reduced_keys (merged d.entries) _).subset
+  suffices ∀ xs acc : List (A × Nat),
+      ((xs.foldl (fun ys (a,n) => addWeight a n ys) acc).map Prod.fst) ⊆
+        acc.map Prod.fst ++ xs.map Prod.fst by simpa [merged] using this d.entries []
+  intro xs
+  induction xs with
+  | nil => simp
+  | cons x xs ih =>
+    intro acc a mem
+    have h := ih (addWeight x.1 x.2 acc) mem
+    rw [addWeight_keys] at h
+    split at h <;> simp only [List.mem_append,List.map_cons,List.mem_cons,List.not_mem_nil] at h ⊢ <;>
+      grind
+
+theorem bind_mem (d : Distribution A) (f : A → Distribution B) {y : B}
+    (mem : y ∈ (d.bind f).entries.map Prod.fst) :
+    ∃ x ∈ d.entries.map Prod.fst, y ∈ (f x).entries.map Prod.fst := by
+  suffices ∀ (xs : List (A × Nat)) (k : Nat), y ∈ (combine f k xs).2.map Prod.fst →
+      ∃ x ∈ xs.map Prod.fst, y ∈ (f x).entries.map Prod.fst from this d.entries 1 mem
+  intro xs
+  induction xs with
+  | nil => simp [combine]
+  | cons x xs ih =>
+    rintro k h
+    obtain ⟨a,n⟩ := x
+    simp only [combine,List.map_append,List.mem_append] at h
+    rcases h with h|h
+    · exact ⟨a,by simp,by simpa [scale,List.map_map,Function.comp_def] using h⟩
+    · obtain ⟨v,hv,hy⟩ := ih _ h
+      exact ⟨v,List.mem_cons_of_mem _ hv,hy⟩
+
+/-- Propagate an invariant that may depend on the number of transitions taken. -/
+theorem evolve_preserves [DecidableEq A] (d : Distribution A) (step : A → Distribution A)
+    (inv : Nat → A → Prop) (start : ∀ x ∈ d.entries.map Prod.fst, inv 0 x)
+    (next : ∀ n x, inv n x → ∀ y ∈ (step x).entries.map Prod.fst, inv (n+1) y)
+    (ticks : Nat) : ∀ y ∈ (d.evolve step ticks).entries.map Prod.fst, inv ticks y := by
+  induction ticks with
+  | zero => exact start
+  | succ n ih =>
+    intro y mem
+    rw [evolve,Nat.repeat.eq_2] at mem
+    obtain ⟨x,hx,hy⟩ := bind_mem _ step (compact_subset _ mem)
+    exact next n x (ih x hx) y hy
+
 /-- Evaluate a terminal score by averaging it one transition at a time. -/
 theorem expectation_evolve [DecidableEq A] (d : Distribution A) (step : A → Distribution A)
     (ticks : Nat) (score : A → Rat) :

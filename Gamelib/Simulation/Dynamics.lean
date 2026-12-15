@@ -140,6 +140,12 @@ def endpoint (s : S) : List A → Option S
     | none => none
     | some c => endpoint c.state rest
 
+theorem endpoint_append (s : S) (xs ys : List A) :
+    m.endpoint s (xs ++ ys) = (m.endpoint s xs).bind (fun t => m.endpoint t ys) := by
+  induction xs generalizing s with
+  | nil => rfl
+  | cons a rest ih => cases h : m.step s a <;> simp [endpoint,h,ih]
+
 theorem endpoint_eq (s : S) (path : List A) :
     m.endpoint s path = (m.runFrom s path).map Change.state := by
   induction path generalizing s with

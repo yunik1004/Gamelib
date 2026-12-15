@@ -59,6 +59,75 @@ private def forbidden := {sound with count := ⟨0,0,by decide⟩,variants := [1
   | .error [.count 1 1] => true
   | _ => false
 
+private def together := CuePlan.Offset.group [1,0,1,0]
+#guard (together 5).length == 1
+#guard (CuePlan.Offset.group [0,0] 1).isEmpty
+#guard (CuePlan.Offset.group [] 0).isEmpty
+#guard plan.synchronize 105 good (together 5) == .assigned [0,1]
+#guard plan.synchronize 105 good.reverse (together 4) == .impossible
+#guard plan.synchronize 105 good (CuePlan.Offset.group [1,2] 5) == .invalidOffset 0
+#guard plan.minimumSlack 105 good (together 0) == some 5
+
+-- Compare every pair against the difference between the first and last start.
+private def checkGroup (a b c ticks : Nat) :=
+  let cues := [(0,a),(1,b),(2,c)]
+  let offsets := CuePlan.Offset.group [2,0,1,2] ticks
+  let pass := cues.all fun (i,t) => cues.all fun (j,u) =>
+    offsets.all fun o => o.allows i j t u
+  pass == decide (max a (max b c) ≤ min a (min b c) + ticks)
+
+example : (List.range 6).all (fun a => (List.range 6).all fun b =>
+    (List.range 6).all fun c => (List.range 6).all (checkGroup a b c)) = true := by
+  native_decide
+
+-- Two occurrences can share a trigger tick. Keep their responses independent.
+private def repeated := {plan with rules := [sound,{sound with trigger := ⟨100,8⟩},
+  flash,{flash with trigger := ⟨100,8⟩}]}
+private def byId := repeated.groupOffsets (fun r => some r.trigger.event)
+private def responses : Timeline Nat (Cue Nat Bool Nat) :=
+  [⟨100,7,true,0⟩,⟨101,7,false,2⟩,⟨104,8,false,2⟩,⟨105,8,true,1⟩]
+#guard ((byId 1).map fun o => (o.source,o.target)) == [(0,2),(1,3)]
+#guard repeated.synchronize 105 responses (byId 1) == .assigned [0,2,3,1]
+#guard repeated.synchronize 105 responses (byId 0) == .impossible
+#guard repeated.synchronize 105 responses (CuePlan.Offset.group [0,1,2,3] 1) == .impossible
+#guard repeated.minimumSlack 105 responses (byId 0) == some 1
+private def firstOnly := repeated.groupOffsets
+  (fun r => if r.trigger.event == 7 then some () else none) 1
+#guard firstOnly.length == 1
+#guard repeated.synchronize 105 (responses.take 2) firstOnly == .impossible
+#guard (repeated.groupOffsets (fun _ => none : _ → Option Unit) 1).isEmpty
+
+private def afterSound (first last : Int) (h : first ≤ last) :=
+  repeated.triggerOffsets fun source target =>
+    if source && !target then some ⟨first,last,h⟩ else none
+
+#guard ((afterSound 0 1 (by decide)).map fun o => (o.source,o.target)) == [(0,2),(1,3)]
+#guard repeated.synchronize 105 responses (afterSound 0 1 (by decide)) == .impossible
+#guard repeated.explainSync 105 responses (afterSound 0 1 (by decide)) == .conflict [1]
+#guard repeated.synchronize 105 responses.reverse (afterSound (-1) 1 (by decide)) ==
+  .assigned [1,3,2,0]
+#guard (plan.offsetsBy (fun _ _ => none)).isEmpty
+#guard (plan.offsetsBy (fun _ _ => some ⟨1,5,by decide⟩)).length == 2
+#guard plan.synchronize 105 good (plan.offsetsBy (fun _ _ => some ⟨1,5,by decide⟩)) ==
+  .impossible
+
+-- Both directions apply. The reverse bound tightens the maximum lag to one.
+private def bothDirections := repeated.triggerOffsets fun source target =>
+  if source && !target then some ⟨-2,3,by decide⟩
+  else if !source && target then some ⟨-1,4,by decide⟩
+  else none
+
+private def checkDirected (a b ta tb : Nat) :=
+  let pass := bothDirections.all fun o => o.allows a b ta tb
+  let expected := if a == b || a % 2 != b % 2 then true
+    else if a < b then decide (ta ≤ tb + 2 ∧ tb ≤ ta + 1)
+    else decide (tb ≤ ta + 2 ∧ ta ≤ tb + 1)
+  pass == expected
+
+example : (List.range 4).all (fun a => (List.range 4).all fun b =>
+    (List.range 6).all fun ta => (List.range 6).all (checkDirected a b ta)) = true := by
+  native_decide
+
 private def lag (ticks : Int) : Gamelib.CuePlan.Offset := ⟨0,1,⟨ticks,ticks,by omega⟩⟩
 #guard plan.synchronize 105 good [lag 5] == .assigned [0,1]
 #guard plan.synchronize 105 good.reverse [lag 5] == .assigned [1,0]
@@ -98,6 +167,13 @@ private def ordering : List Gamelib.CuePlan.Offset :=
    ⟨0,2,⟨-1,1,by decide⟩⟩,lag 1,lag (-2),⟨1,2,⟨-2,-1,by decide⟩⟩,lag 0]
 #guard triple.explainSync 105 ticks (ordering.take 3) == .conflict [0,1,2]
 
+#guard (repeated.conflictWitness? responses (afterSound 0 1 (by decide)) [1] 1).any fun w =>
+  w.source.trigger.event == 8 && w.source.channel && !w.target.channel &&
+    w.adjustment.early == 1 && w.adjustment.late == 0
+#guard (triple.conflictWitness? ticks ordering [0,1,2] 3).isNone
+#guard (triple.conflictWitness? ticks ordering [0,99] 0).isNone
+#guard (plan.conflictWitness? good [{lag 0 with source := 1}] [0] 0).isNone
+
 private def orders : List (List Nat) :=
   [[0,1,2],[0,2,1],[1,0,2],[1,2,0],[2,0,1],[2,1,0]]
 
@@ -113,7 +189,17 @@ private def explainAgrees (mask : Nat) : Bool :=
   | .assigned xs => orders.contains xs && accepts all xs
   | .conflict core =>
     !feasible all && !core.isEmpty && !feasible core && core.all fun i =>
-      all.contains i && feasible (core.erase i)
+      all.contains i && feasible (core.erase i) &&
+        (triple.conflictWitness? ticks offsets core i).any fun w =>
+          let check := fun os =>
+            (triple.matching ticks).acceptsPairs (Gamelib.CuePlan.offsetCheck ticks os) w.owners
+          let adjust := fun e l => check (w.adjustment.offset.extend e l :: w.remaining)
+          let e := w.adjustment.early
+          let l := w.adjustment.late
+          w.repaired.length == core.length && check w.repaired &&
+          (e == 0 || !adjust (e-1) l) && (l == 0 || !adjust e (l-1)) &&
+          orders.contains w.owners && accepts (core.erase i) w.owners &&
+          !accepts [i] w.owners && w.adjustment.early + w.adjustment.late > 0
   | _ => false
 
 example : ((List.range 256).all explainAgrees) = true := by native_decide
@@ -142,7 +228,18 @@ private def slackAgrees (mask : Nat) : Bool :=
   let best := (orders.map needed).min?
   let sumOK := (triple.minimumTotalSlack 105 ticks offsets).any fun (n,owners) =>
     (orders.map total).min? == some n && orders.contains owners && total owners == n
-  sumOK &&
+  let priced := fun (owners : List Nat) => offsets.foldl (fun n o =>
+    let delta := (owners.idxOf o.target : Int) - (owners.idxOf o.source : Int)
+    n + (o.lag.first - delta).toNat + 5 * (delta - o.lag.last).toNat) 0
+  let priceOK := (triple.minimumSlackCost (fun _ => {late := .linear 5}) 105 ticks offsets).any
+    fun (n,owners) => (orders.map priced).min? == some n && orders.contains owners &&
+      priced owners == n
+  let tieOK := (triple.repairAtMinimumSlack? (fun _ => {late := .linear 5}) 105 ticks offsets).any
+    fun (n,r) =>
+      let tied := orders.filter fun xs => needed xs == n
+      best == some n && tied.contains r.owners &&
+        (tied.map priced).min? == some r.total && priced r.owners == r.total
+  sumOK && priceOK && tieOK &&
   (triple.assignAtMinimumSlack 105 ticks offsets).any fun (n,owners) =>
     best == some n && orders.contains owners && needed owners == n
 
@@ -174,6 +271,39 @@ private def earlyOnly : Budget := {offset := lag 7,early := 2}
 #guard multi.minimumSlackWithin 105 (good ++ [⟨101,7,true,1⟩]) [{offset := lag 5,early := 1}] ==
   some 1
 
+private def expensiveDelay (_ : Gamelib.CuePlan.Offset) : Gamelib.CuePlan.SlackPrice :=
+  { late := .linear 5 }
+
+#guard twice.minimumTotalSlack 105 reversed [lag 1] == some (1,[1,0])
+#guard twice.minimumSlackCost expensiveDelay 105 reversed [lag 1] == some (3,[0,1])
+#guard (twice.repairAtMinimumSlack? expensiveDelay 105 reversed [lag 1]).any fun (n,r) =>
+  n == 1 && r.total == 5 && r.owners == [1,0]
+#guard (twice.repairAtMinimumSlackWithin? expensiveDelay 105 reversed [⟨lag 1,3,0⟩]).any
+  fun (n,r) => n == 3 && r.total == 3 && r.owners == [0,1]
+#guard (plan.repairAtMinimumSlack? expensiveDelay 104 good []).isNone
+#guard (plan.repairAtMinimumSlackWithin? expensiveDelay 105 good []).any
+  fun (n,r) => n == 0 && r.total == 0 && r.changes.isEmpty
+#guard twice.minimumSlackCostWithin expensiveDelay 105 reversed [⟨lag 1,2,1⟩] ==
+  some (5,[1,0])
+#guard twice.minimumSlackCostWithin expensiveDelay 105 reversed [⟨lag 1,2,0⟩] == none
+#guard plan.minimumSlackCost expensiveDelay 104 good [] == none
+#guard plan.minimumSlackCost expensiveDelay 105 good [{lag 5 with target := 0}] == none
+
+#guard (twice.repairSlack? expensiveDelay 105 reversed [lag 1]).any fun r =>
+  r.total == 3 && r.owners == [0,1] &&
+    (r.changes.map fun row => (row.change.early,row.change.late,row.earlyCost,row.lateCost)) ==
+      [(3,0,3,0)]
+#guard (twice.repairSlackWithin? expensiveDelay 105 reversed [⟨lag 1,2,0⟩]).isNone
+#guard (plan.repairSlack? expensiveDelay 105 good [lag 4,lag 5,lag 4]).any fun r =>
+  r.total == 10 && (r.changes.map (·.lateCost)) == [5,0,5] &&
+    plan.synchronize 105 good r.repaired == .assigned [0,1]
+#guard (plan.repairSlack? expensiveDelay 104 good []).isNone
+#guard (plan.repairSlack? expensiveDelay 105 good []).any fun r =>
+  r.total == 0 && r.changes.isEmpty && r.owners == [0,1]
+
+private def price (o : Gamelib.CuePlan.Offset) : Gamelib.CuePlan.SlackPrice :=
+  ⟨.fixed (o.source+1),.blocks 2 (o.target+2)⟩
+
 -- Compute separate endpoint deficits for all six assignments without widening any interval.
 private def withinAgrees (mask pattern : Nat) : Bool :=
   let bs : List Budget := ordering.zipIdx.filterMap fun (o,i) =>
@@ -189,9 +319,33 @@ private def withinAgrees (mask pattern : Nat) : Bool :=
     | none => (orders.filterMap total).isEmpty
     | some (n,owners) =>
       (orders.filterMap total).min? == some n && orders.contains owners && total owners == some n
+  let priced := fun (owners : List Nat) => bs.foldl (fun best b => do
+    let n ← best
+    let o := b.offset
+    let delta := (owners.idxOf o.target : Int) - (owners.idxOf o.source : Int)
+    let early := (o.lag.first - delta).toNat
+    let late := (delta - o.lag.last).toNat
+    if early > b.early || late > b.late then none
+    else some (n + (if early == 0 then 0 else o.source+1) + (late+1)/2*(o.target+2))) (some 0)
+  let priceOK := match triple.repairSlackWithin? price 105 ticks bs with
+    | none => (orders.filterMap priced).isEmpty
+    | some r =>
+      (orders.filterMap priced).min? == some r.total && orders.contains r.owners &&
+        priced r.owners == some r.total &&
+        (triple.matching ticks).acceptsPairs (Gamelib.CuePlan.offsetCheck ticks r.repaired) r.owners &&
+        r.changes.length == bs.length && (r.changes.zip bs).all fun (row,b) =>
+          row.change.early ≤ b.early && row.change.late ≤ b.late &&
+          row.earlyCost == (if row.change.early == 0 then 0 else b.offset.source+1) &&
+          row.lateCost == (row.change.late+1)/2*(b.offset.target+2)
   let required := required max
   let best := (orders.filterMap required).min?
-  sumOK &&
+  let tieOK := match triple.repairAtMinimumSlackWithin? price 105 ticks bs with
+    | none => best.isNone
+    | some (n,r) =>
+      let tied := orders.filter fun xs => required xs == some n
+      best == some n && tied.contains r.owners &&
+        (tied.filterMap priced).min? == some r.total && priced r.owners == some r.total
+  sumOK && priceOK && tieOK &&
   match triple.assignAtMinimumSlackWithin 105 ticks bs with
   | none => best.isNone
   | some (n,owners) => best == some n && orders.contains owners && required owners == some n

@@ -69,7 +69,7 @@ structure Audio (Clip Bus Gain : Type) where
   clip : Clip
   bus : Bus
   gain : Gain
-  deriving Repr
+  deriving Repr, DecidableEq
 
 structure Animation (Time Pose : Type) where
   frames : Timeline Time Pose

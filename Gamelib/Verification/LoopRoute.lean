@@ -28,12 +28,6 @@ def Loops (actions setup loop : List A) : Prop :=
   (∀ a ∈ setup ++ loop, a ∈ actions) ∧ loop ≠ [] ∧
     ∃ s, m.endpoint m.initial setup = some s ∧ (m.loopSteps keep).endpoint s loop = some s
 
-theorem endpoint_append (s : S) (xs ys : List A) :
-    m.endpoint s (xs ++ ys) = (m.endpoint s xs).bind (fun t => m.endpoint t ys) := by
-  induction xs generalizing s with
-  | nil => rfl
-  | cons a rest ih => cases h : m.step s a <;> simp [endpoint,h,ih]
-
 private theorem loop_endpoint (s t : S) (xs : List A)
     (ok : (m.loopSteps keep).endpoint s xs = some t) : m.endpoint s xs = some t := by
   induction xs generalizing s with

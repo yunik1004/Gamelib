@@ -147,6 +147,8 @@ def net (r : Run) : Rat := r.2.2
 
 ## Combine weighted draws
 
+Compiled `Distribution.expectation` skips score evaluation on entries with zero weight. Those entries remain in the original table. This matters when scoring an outcome requires exploring further draws.
+
 A chest has a 3 in 4 chance of using the common table. The common table awards a key on one of four tickets. The rare table awards a key on two of three tickets.
 
 ```lean
@@ -339,6 +341,312 @@ For [multiple resources and refunds](Economy.md#fund-repeated-attempts-with-seve
 `minimumBudget` returns the smallest starting balance that reaches the target probability. A result of `none` rules out every budget. `minimumBudget_iff` proves that a balance covers this minimum exactly when `probabilityWithin` reaches the target.
 
 `spending` gives the joint distribution of the first successful attempt and actual cost. An outcome of `(none,2)` means that the player spent two keys without finding a map. With seven keys available, only the 3/8 of runs that miss twice pay for the third chest. The expected cost is 2 + 5 × 3/8 = 31/8 keys. `spending_bound` proves that no entry exceeds the budget. `spending_probability` proves that the success probability agrees with `probabilityWithin`.
+
+### Budget for several rewards after odds reset
+
+A player needs two map fragments. Each chest costs two keys and has a one-half chance of giving a fragment. After a miss, three more keys guarantee the fragment. Each success resets the schedule.
+
+```lean
+import Gamelib.Core.CompletionCost
+open Gamelib
+
+def chest : Distribution Bool := ⟨[(true,1),(false,1)],by decide⟩
+def fragment : List (FirstHit.Attempt Bool) := [⟨2,chest⟩,⟨3,.certain true⟩]
+def both := FirstHit.completionCosts id [fragment,fragment]
+
+#guard both.chanceWithin 4 == 1/4
+#guard both.chanceWithin 7 == 3/4
+#guard both.minimumCost (1/2) == some 7
+#guard both.minimumCost 1 == some 10
+
+def oneChance := FirstHit.completionCosts id [fragment,[⟨2,chest⟩]]
+#guard oneChance.chanceWithin 100 == 1/2
+#guard oneChance.minimumCost (3/4) == none
+```
+
+Two immediate hits cost four keys. One miss costs seven keys in total, regardless of which chest misses. Missing once on each fragment costs ten keys. In `oneChance`, the second fragment has no retry, so extra keys cannot raise the completion probability above one half.
+
+Pass one schedule per required success. Use `List.replicate n fragment` for identical resets. Each stage starts independently of the previous outcomes. Within a stage, each attempt's table applies after all previous attempts missed. For different hit rules, combine individual `FirstHit.hitCost` distributions with `Distribution.plusCost`.
+
+A `some n` outcome records the total cost to finish. A `none` outcome retains the probability that a stage runs out of attempts. Use [spending](#budget-for-a-sequence-of-attempts) to measure what a player pays on failed attempts within one stage. An empty list of stages finishes for free. An empty required stage makes completion impossible.
+
+`chanceWithin_plusCost` proves that a first stage costing `n` leaves the remaining stages a budget of `budget - n`. Failed and unaffordable outcomes contribute zero. The calculation merges equal total costs after each stage. The number of distinct costs can still grow rapidly if stages have different prices.
+
+`minimumCost_spec` proves that the returned budget is the least one meeting the target. A nonpositive target needs zero keys. A result of `none` rules out every budget. `completionCosts_single` proves agreement with `FirstHit.probabilityWithin` for a single stage.
+
+### Change the next attempt after a draw
+
+An expedition needs a map. The first search costs two keys and finds either a clue or a locked box. A clue leads to the map for one more key. Opening the box costs three keys. Half the boxes contain the map. The others contain a voucher for a free final search.
+
+```lean
+import Gamelib.Simulation.AttemptPlan
+open Gamelib
+
+inductive Search where
+  | start | clue | box | voucher | map
+  deriving DecidableEq, Repr
+
+def expedition : AttemptPlan Search where
+  goal := (· == .map)
+  next
+    | .start => some ⟨2,⟨[(.clue,1),(.box,1)],by decide⟩⟩
+    | .clue => some ⟨1,.certain .map⟩
+    | .box => some ⟨3,⟨[(.map,1),(.voucher,1)],by decide⟩⟩
+    | .voucher => some ⟨0,.certain .map⟩
+    | .map => none
+
+def costs := expedition.completionCosts .start 3
+#guard costs.minimumCost (1/2) == some 3
+#guard costs.minimumCost 1 == some 5
+#guard (expedition.completionCosts .start 2).chanceWithin 5 == 3/4
+
+def runs := expedition.outcomes .start 4 3
+#guard runs.expectation (fun r => r.spent) == 5/2
+#guard runs.probability (fun r =>
+  expedition.stopReason 4 3 r == some (.insufficient 3)) == 1/2
+```
+
+With four keys, half the players follow the clue and spend three. The rest spend two and cannot afford the box. The mean spend is 5/2 keys. Five keys guarantee the map in three attempts. The voucher still consumes an attempt, so two attempts leave a one-quarter chance of failure even with unlimited keys.
+
+Use `AttemptPlan` when the next price or distribution depends on the current state. Include any relevant history in that state, such as the number of consecutive misses. Each transition charges a nonnegative price before the draw. Use [a policy](#choose-a-draw-using-the-remaining-budget) when the next choice depends on available funds. For [independent resets](#budget-for-several-rewards-after-odds-reset), a list of schedules suffices.
+
+`outcomes` records the final state, actual spending and number of attempts. Call `stopReason` with the same budget and limit. It checks success first, then the attempt limit, then whether another attempt exists and whether it is affordable. `.insufficient` reports the next price. `none` means play can continue. `outcomes_spec` proves every final record has a stop reason and stays within both bounds.
+
+`completionCosts` computes one table for a fixed attempt limit. `completionCosts_probability` proves that `chanceWithin` gives the same success probability as running `outcomes` with that budget. Equal records merge after each transition. The state space can still grow quickly when recorded histories differ.
+
+### Choose a draw using the remaining budget
+
+A player searches for a map twice. A search costs one key and succeeds half the time. On the last attempt, the player buys a guaranteed map if exactly two keys remain. With more keys, the player saves them for the next expedition and tries the cheaper search again.
+
+```lean
+import Gamelib.Simulation.AttemptPlan
+open Gamelib
+
+def search : AttemptPolicy Bool where
+  goal := id
+  choose _ funds remaining :=
+    if remaining == 1 && funds == 2 then some ⟨2,.certain true⟩
+    else some ⟨1,⟨[(false,1),(true,1)],by decide⟩⟩
+
+#guard search.successChance false 3 2 == 1
+#guard search.successChance false 4 2 == 3/4
+#guard search.minimumBudget false 2 4 1 == some 3
+#guard search.minimumBudget false 2 2 1 == none
+#guard (search.outcomes false 3 2).expectation (fun r => r.spent) == 2
+```
+
+After a miss with three starting keys, two remain and the player buys the map. With four starting keys, three remain and the player risks another miss. A larger budget can lower this policy’s success probability.
+
+`choose` receives the current state, unspent funds and attempts remaining, including the current one. Return `none` to stop with `.exhausted`. An unaffordable choice stops immediately with `.insufficient`. A free draw uses one attempt. `outcomes_spec` proves that every returned record respects both limits and has a stop reason. `successChance_step` relates the success probability to the weighted chances after paying for the selected draw.
+
+`minimumBudget start limit cap target` checks budgets from zero through the inclusive cap. `minimumBudget_spec` proves that a returned budget is the smallest passing one. A result of `none` excludes budgets only through the cap. To compare all available choices, [optimize a menu of draws](#choose-the-best-draw-after-each-result).
+
+Use `AttemptPlan.toPolicy` for a [state-only plan](#change-the-next-attempt-after-a-draw). It preserves the full outcome distribution. For repeated budget queries on such a plan, compute its completion table once and use `Distribution.minimumCost`.
+
+### Choose the best draw after each result
+
+A map costs four keys. Searching costs one key and finds the map half the time. A miss gives the player a clue that reduces the purchase price to one key. With two attempts, the player can guarantee a map for at most two keys.
+
+```lean
+import Gamelib.Simulation.AttemptMenu
+open Gamelib
+
+inductive State where
+  | start | clue | map
+  deriving DecidableEq, Hashable
+
+inductive Action where
+  | search | buy
+  deriving DecidableEq
+
+def expedition : AttemptMenu State Action where
+  goal := (· == .map)
+  actions _ := [.search,.buy]
+  draw s a := match a with
+    | .search => ⟨1,⟨[(.map,1),(.clue,1)],by decide⟩⟩
+    | .buy => ⟨if s == .clue then 1 else 4,.certain .map⟩
+
+#guard expedition.best .start 2 2 == ⟨some .search,1⟩
+#guard expedition.best .clue 1 1 == ⟨some .buy,1⟩
+#guard expedition.minimumBudget .start 2 4 1 == some 2
+#guard expedition.minimumBudget .start 1 4 1 == some 4
+#guard expedition.policy.expectedSpend .start 2 2 == 3/2
+#guard expedition.budgetCurve .start 1 4 == [(0,0),(1,1/2),(4,1)]
+#guard expedition.budgetCurve .start 2 4 == [(0,0),(1,1/2),(2,1)]
+#guard expedition.resourceFrontier .start 4 4 1 == [(1,4),(2,2)]
+#guard expedition.resourceFrontier .start 4 1 1 == []
+```
+
+`best state budget attempts` returns the next action and the maximum success probability. `policy` makes a fresh decision after each draw. It stops at the goal, when the attempt limit runs out or when every affordable option has zero success probability. On a positive tie, the first listed action wins. The objective is success probability alone. Reordering tied choices can change expected spending.
+
+`best_choice` proves that each selected action is available and affordable. `policy_successChance` proves that running the policy achieves the reported probability. `best_optimal` bounds every [policy](#choose-a-draw-using-the-remaining-budget) with the same goal that stops or uses a listed draw at each decision.
+
+`minimumBudget start limit cap target` searches budgets from zero through the inclusive cap. Extra funds preserve every affordable choice, so `best_mono` allows binary search. `minimumBudget_spec` proves that no allowed policy can achieve the target with less money. If the search returns `none`, no allowed policy meets the target within the cap.
+
+The direct search evaluates each affordable action and its successor branches recursively. It needs no list of states. Use [cached decisions](#reuse-decisions-across-repeated-draws) when different paths reach the same situation.
+
+### Find budgets that improve success
+
+Read each pair from `budgetCurve start limit cap` as a budget and its maximum success probability. In the map example above, with one attempt the second and third keys buy no improvement. The fourth key guarantees success. With two attempts the guarantee starts at two keys. The last probability holds through the inclusive cap.
+
+`budgetCurve_spec` proves the list starts at zero and contains every strict increase in budget order. `budgetCurve_minimum` proves each budget is the least that attains its probability. Changes in the chosen action or expected spending alone do not add rows.
+
+The search compares endpoint probabilities and skips intervals where they agree. Each tested budget uses a fresh decision cache. If every key improves success, the search visits every budget. For one target, use `minimumBudgetCached`.
+
+For other functions on natural numbers, `Threshold.changePoints` uses the same search. Its guarantee requires equal endpoints to imply a constant value throughout the interval. A reward that rises and later returns to its initial value can hide changes from this search.
+
+### Find the fewest attempts at a fixed budget
+
+Each free draw succeeds half the time. The chance of missing all four draws is 1/16. Four attempts therefore suffice for a 15/16 target. Three attempts give only 7/8.
+
+```lean
+import Gamelib.Simulation.AttemptMenu
+open Gamelib
+
+def freeDraw : AttemptMenu Bool Unit where
+  goal := id
+  actions _ := [()]
+  draw _ _ := ⟨0,⟨[(true,1),(false,1)],by decide⟩⟩
+
+#guard freeDraw.minimumAttempts false 0 3 (15/16) == none
+#guard freeDraw.minimumAttempts false 0 (10^12) (15/16) == some 4
+#guard freeDraw.resourceFrontier false (10^12) 10 (15/16) == [(4,0)]
+```
+
+`minimumAttempts start budget cap target` uses `Threshold.findGrowing?` to try zero, one, two, four and so on up to the inclusive cap. Once a probe succeeds, binary search finds the first passing limit. Each probe uses cached decisions. `minimumAttempts_spec` proves the policy reaches the target at the returned limit and no allowed policy reaches it sooner. A result of `none` rules out every limit through the cap.
+
+### Trade attempts for budget
+
+Use `resourceFrontier start maxAttempts maxBudget target` to find every minimal pair of **(attempt limit, budget)** that reaches a probability target. Both caps are inclusive. The map example gives two ways to guarantee success.
+
+| Attempts | Keys | Plan |
+|---|---|---|
+| 1 | 4 | Buy the map immediately. |
+| 2 | 2 | Search once and buy the map after a miss. |
+
+With one key, the list is empty. With a target of zero, the only row is `(0,0)`. A free draw can reduce the budget to zero while still consuming an attempt. To inspect the policy for a row `(n,b)`, run `solve start b n` or `solveEfficient start b n`. The budget caps spending on any path. Mean spending can be lower.
+
+`resourceFrontier_spec` proves that the list is ordered by increasing attempts and contains exactly the feasible pairs where reducing either resource without increasing the other makes the target unreachable. `resourceFrontier_covers` proves every feasible allocation within the caps has a listed alternative that uses no more of either resource.
+
+When a positive target requires a draw, the cheapest opening sets a lower bound on the budget. The search probes increasing attempt limits at that price. Once the target is reachable, extra attempts cannot lower the budget further. If the cheapest opening exceeds the cap, the result is empty.
+
+For example, a player can pay nine keys to finish immediately or three keys for a draw with free retries. Each draw succeeds half the time. Four draws suffice for a 15/16 chance, so even a trillion-attempt cap only yields two choices.
+
+```lean
+import Gamelib.Simulation.AttemptMenu
+open Gamelib
+
+def entry : AttemptMenu Nat Bool where
+  goal := (· == 2)
+  actions s := if s == 0 then [true,false] else [false]
+  draw s fast := if fast then ⟨9,.certain 2⟩
+    else ⟨if s == 0 then 3 else 0,⟨[(2,1),(1,1)],by decide⟩⟩
+
+#guard entry.resourceFrontier 0 (10^12) 10 (15/16) == [(1,9),(4,3)]
+#guard entry.resourceFrontier 0 3 10 (15/16) == [(1,9)]
+#guard entry.resourceFrontier 0 4 2 (15/16) == []
+```
+
+If the cheapest opening budget never reaches the target, the search can still reach the full attempt cap. Each probability query builds its own decision cache.
+
+For other tests that stay true when either coordinate increases, use `Threshold.minimalPairs test maxX maxY`. It searches the second coordinate by binary search and skips stretches where the minimum stays constant. `Threshold.minimalPairsFrom test minY maxX maxY` restricts the second coordinate to the inclusive interval from `minY` to `maxY`. Its results are minimal within that interval.
+
+### Compare first draws and their costs
+
+Buying a map guarantees success for four keys. Searching costs one key. On a miss, a clue reduces the purchase price to one key. Compare the choices with one attempt left and again with two.
+
+```lean
+import Gamelib.Simulation.AttemptMenu
+open Gamelib
+
+def maps : AttemptMenu Nat String where
+  goal := (· == 2)
+  actions _ := ["search","buy"]
+  draw state action :=
+    if action == "search" then ⟨1,⟨[(1,1),(2,1)],by decide⟩⟩
+    else ⟨if state == 1 then 1 else 4,.certain 2⟩
+
+#guard maps.actionValues 0 4 1 ==
+  [.available "search" 1 (1/2) (1/2),.available "buy" 4 1 0]
+#guard maps.actionValues 0 4 2 ==
+  [.available "search" 1 1 0,.available "buy" 4 1 0]
+#guard maps.actionValues 0 2 2 ==
+  [.available "search" 1 1 0,.unavailable "buy" 4]
+
+def meanCost (action : String) :=
+  (maps.startWith? 0 4 2 action).map fun p =>
+    p.expectedSpend 0 4 2
+
+#guard meanCost "search" == some (3/2)
+#guard meanCost "buy" == some 4
+```
+
+Each `.available` row lists the action, upfront price, probability of success and probability lost relative to the best first draw. The chance assumes optimal choices after the first draw. With one attempt, searching costs 50 percentage points of success probability. With two attempts, both choices guarantee success, but searching first saves 5/2 keys on average.
+
+`actionValues` keeps menu order and uses one cache across the choices. An unaffordable draw gets an `.unavailable` row with its price. An affordable draw can have zero chance of success. If every chance is zero, every loss is zero and `best` recommends stopping. The list is empty at the goal or with no attempts left.
+
+`startWith?` returns a policy for the requested opening draw. Use the same initial state, budget and attempt limit when running it. It returns `none` for an unlisted or unaffordable action or when the run has ended. `available_spec` proves that the policy attains the reported chance, that no allowed policy starting with that draw can do better, and that the loss is nonnegative.
+
+### Minimize spending at maximum success
+
+Use `efficient` when the order of equally successful actions should depend on their expected total cost. In this menu, buying comes first. With one attempt, buying is the only guaranteed win. With two attempts, searching guarantees success too. Half the runs finish after spending one key. The other half need one more key to buy the map.
+
+```lean
+import Gamelib.Simulation.AttemptEfficiency
+open Gamelib
+
+def shop : AttemptMenu Nat String where
+  goal := (· == 2)
+  actions _ := ["buy","search"]
+  draw state action :=
+    if action == "search" then ⟨1,⟨[(1,1),(2,1)],by decide⟩⟩
+    else ⟨if state == 1 then 1 else 4,.certain 2⟩
+
+#guard shop.best 0 4 2 == ⟨some "buy",1⟩
+#guard shop.efficient 0 4 1 == ⟨some "buy",⟨1,4⟩⟩
+#guard shop.efficient 0 4 2 == ⟨some "search",⟨1,3/2⟩⟩
+#guard shop.efficientPolicy.expectedSpend 0 4 2 == 3/2
+#guard shop.efficientPolicy.expectedSpend 0 1 1 == 1
+```
+
+The score pairs success probability with mean spending across **all** runs. With one key and one attempt, even a failed search costs one key. If both scores tie, stopping takes priority, then menu order.
+
+`efficient_spec` proves that running `efficientPolicy` yields both reported means. `efficient_chance` proves that its success probability matches `best`. By `efficient_optimal`, no allowed policy with that probability spends less on average. For repeated states, use `solveEfficient` to cache both means.
+
+### Reuse decisions across repeated draws
+
+Two actions cost one key each. One has a one-half chance of success and the other a one-quarter chance. Both return the player to the same state on a miss. After any miss, both branches need the same decision for the remaining keys and attempts.
+
+```lean
+import Gamelib.Simulation.AttemptEfficiency
+open Gamelib
+
+def draws : AttemptMenu Bool Bool where
+  goal := id
+  actions _ := [false,true]
+  draw _ rare := if rare then ⟨1,⟨[(true,1),(false,3)],by decide⟩⟩
+    else ⟨1,⟨[(true,1),(false,1)],by decide⟩⟩
+
+def result := draws.solve false 256 256
+#guard result.first == ⟨some false,((2^256-1 : Nat) : Rat) / 2^256⟩
+#guard result.count == 513
+
+def efficientResult := draws.solveEfficient false 256 256
+#guard efficientResult.count == 513
+#guard efficientResult.first.score.chance == result.first.value
+#guard efficientResult.first.score.spend == 2 * result.first.value
+#guard draws.minimumBudgetCached false 64 64 (15/16) == some 4
+```
+
+`solve` stores one decision per state, remaining balance and remaining attempt count. The example stores the initial decision and two entries for each draw, one for success and one for a miss. The cache includes terminal states and zero attempts. It skips unaffordable actions and zero-weight outcomes.
+
+Use `result.first` for the initial action and probability. Use `result.policy` to compute the spending distribution or to make subsequent choices. When queried outside the prepared branches, it falls back to the direct search. `solve_spec` proves equality with both `best` and `policy`, including ties.
+
+`solveEfficient` uses the same cache algorithm and breaks success ties by mean spending. In this example each draw costs one key. The chance of paying for the next draw halves after each attempt, so the expected cost is the sum of 1, 1/2, …, 1/2²⁵⁵. This equals twice the chance of winning within 256 draws. `solveEfficient_spec` proves that the initial decision and the entire policy match `efficient` and `efficientPolicy`.
+
+The cache requires `Hashable` and `DecidableEq` for the state. It saves work when branches meet again. If every path leads to a distinct state or balance, the table can grow as fast as the decision tree. `minimumBudgetCached` starts a new table at each budget it tests. `minimumBudgetCached_eq` proves that it returns the same minimum as `minimumBudget`.
+
+To cache a custom decision rule, define an `AttemptMenu.Recurrence`. Supply a direct function, a step that reads values with one fewer attempt, and a proof that the step agrees with the direct function away from the goal. `Recurrence.prepare` returns a lookup function and the entry count. It prepares all affordable positive-weight branches. `Recurrence.prepare_eq` proves that the lookup agrees with the direct function on every query.
 
 ## Draw cards without replacement
 

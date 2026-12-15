@@ -183,27 +183,11 @@ theorem guarantee_iff (ds : List (Distribution A)) (deadline : Nat) :
 def expectedAttempts (ds : List (Distribution A)) : Rat :=
   (draw hit ds).expectation fun out => (out.getD ds.length : Rat)
 
-private theorem weight_mono {p q : A → Bool} (implies : ∀ a, p a → q a) (xs : List (A × Nat)) :
-    weight p xs ≤ weight q xs := by
-  induction xs with
-  | nil => exact Nat.le_refl _
-  | cons x xs ih =>
-    simp only [weight,List.map_cons,List.sum_cons] at ih ⊢
-    apply Nat.add_le_add _ ih
-    by_cases h : p x.1
-    · simp [h,implies _ h]
-    · simp [h]
-
 theorem probabilityBy_mono (ds : List (Distribution A)) {a b : Nat} (le : a ≤ b) :
     probabilityBy hit ds a ≤ probabilityBy hit ds b := by
-  rw [probabilityBy_eq,probabilityBy_eq,probability_weight,probability_weight]
-  have pos := Rat.natCast_pos.mpr (draw hit ds).positive
-  apply Rat.not_lt.mp
-  rw [Rat.div_lt_iff pos,Rat.div_mul_cancel (Rat.ne_of_gt pos),
-    Rat.natCast_lt_natCast]
-  apply Nat.not_lt.mpr
-  apply weight_mono
-  intro out
+  rw [probabilityBy_eq,probabilityBy_eq]
+  apply Distribution.probability_mono
+  rintro ⟨out,_⟩ _
   cases out <;> simp [unresolved] <;> omega
 
 /-- Attempt zero is eligible. An absent result rules out the target at every deadline. -/

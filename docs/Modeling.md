@@ -327,6 +327,30 @@ def pager : Panel Nat Unit Unit String := ⟨⟨0,0,60,32⟩,[
 
 For other point tests, use `Rect.findPatch`. It tries top edges in increasing y order and picks the leftmost passing run of columns. It checks each column at most once per top edge and can revisit points in overlapping bands. For rectangular blockers alone, `Rect.findSpace` avoids scanning individual coordinates.
 
+### Find the first failing pixel
+
+A banner covers part of the playfield. Report the first covered pixel and its horizontal offset within the banner. The playfield clips the left edge of the banner.
+
+```lean
+import Gamelib.Space.Clearance
+open Gamelib
+
+def view : Rect := ⟨100,20,800,600⟩
+def banner : Rect := ⟨80,50,160,40⟩
+def check (p : Point2) : Option Nat :=
+  if banner.contains p then some (p.1 - banner.x) else none
+
+#guard view.firstRegionIssue [banner] check == some ((100,50),20)
+
+example : Rect.RegionTest [banner] (fun p => (check p).isNone) := by
+  intro p q same
+  cases h : banner.contains q <;> simp [check,same banner (by simp),h]
+```
+
+`Rect.firstRegionIssue` checks the top-left point of each cell formed by the listed boundaries. `firstRegionIssue_spec` guarantees the first failure in increasing y order, then increasing x within a row. A result of `none` means every point passes, including the case of an empty view.
+
+The guarantee requires `RegionTest`. Points with the same membership in the listed rectangles must agree on whether they fail. The reported offset can vary within a failing cell. Include any additional boundaries that change the pass condition. For [pointer targets](Controls.md#reproduce-a-blocked-button-at-a-fixed-position), `RegionPanel.diagnose_stable` supplies the proof for `inputRegions`.
+
 ## Placement and constraints
 
 ### Cover a board with multi-cell pieces

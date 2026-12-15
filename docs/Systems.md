@@ -753,7 +753,7 @@ Neither mode searches later ticks after a failure. The minimum, coverage and unr
 Two presses of the same button can share a sound and have overlapping response windows. Use `CuePlan.assign` when each recorded sound must count toward exactly one press.
 
 ```lean
-import Gamelib.Presentation.Attribution
+import Gamelib.Presentation.Attribution.Basic
 open Gamelib
 
 def click (tick : Nat) : CueRule Unit Unit Nat :=
@@ -789,6 +789,70 @@ A zero maximum forbids every matching cue, even when another rule could own it. 
 
 For other allocation problems, pass eligible bin indices and inclusive bin limits to `Matching.solve`. Each item needs exactly one owner. A bin with zero capacity takes no items. An item with no eligible bins produces an overload of the empty set when the minima are feasible. `Matching.solve_spec` checks the returned assignment or capacity inequality.
 
+### Synchronize each trigger occurrence separately
+
+Two players press confirm at tick 100. Each press needs a highlight, a click and a flash within five ticks. The three responses to each press must start within one tick of each other. Grouping by trigger time would combine both presses. Use the occurrence ID to keep them separate.
+
+```lean
+import Gamelib.Presentation.Attribution.Diagnosis
+import Gamelib.Presentation.Attribution.Slack
+import Gamelib.Verification.Cues
+open Gamelib
+
+def confirm : CueProgram Unit String String where
+  catalog := ⟨[("highlight",["ui"]),("click",["audio"]),("flash",["vfx"])]⟩
+  responses _ :=
+    [⟨"ui",["highlight"],⟨0,5,by decide⟩,⟨1,1,by decide⟩⟩,
+     ⟨"audio",["click"],⟨0,5,by decide⟩,⟨1,1,by decide⟩⟩,
+     ⟨"vfx",["flash"],⟨0,5,by decide⟩,⟨1,1,by decide⟩⟩]
+
+def presses : CuePlan Nat String String := confirm.plan [⟨100,7,()⟩,⟨100,8,()⟩]
+def perPress := presses.groupOffsets (fun r => some r.trigger.event)
+def recording : Timeline Nat (Cue Nat String String) :=
+  [⟨100,7,"ui","highlight"⟩,⟨100,7,"audio","click"⟩,⟨101,7,"vfx","flash"⟩,
+   ⟨104,8,"ui","highlight"⟩,⟨105,8,"audio","click"⟩,⟨105,8,"vfx","flash"⟩]
+
+#guard presses.synchronize 105 recording (perPress 1) == .assigned [0,1,2,3,4,5]
+#guard presses.synchronize 105 recording (perPress 0) == .impossible
+#guard presses.minimumSlack 105 recording (perPress 0) == some 1
+
+def timing : String → String → Option (Interval Int)
+  | "ui", "audio" => some ⟨-1,1,by decide⟩
+  | "ui", "vfx" => some ⟨1,2,by decide⟩
+  | _, _ => none
+
+def order := presses.triggerOffsets timing
+#guard presses.synchronize 105 recording order == .assigned [0,1,2,3,4,5]
+def earlyFlash := recording.set 2 ⟨100,7,"vfx","flash"⟩
+#guard presses.synchronize 105 earlyFlash (perPress 1) == .assigned [0,1,2,3,4,5]
+#guard presses.synchronize 105 earlyFlash order == .impossible
+
+def inspectFlash := match presses.explainSync 105 earlyFlash order with
+  | .conflict core => core.filterMap (presses.conflictWitness? earlyFlash order core)
+  | _ => []
+
+#guard inspectFlash.map (fun w =>
+  (w.source.trigger.event,w.source.channel,w.target.channel,
+   w.adjustment.offset.lag.first,w.adjustment.offset.lag.last,
+   w.adjustment.early,w.adjustment.late)) == [(7,"ui","vfx",1,2,1,0)]
+#guard inspectFlash.all fun w =>
+  (presses.matching earlyFlash).acceptsPairs (CuePlan.offsetCheck earlyFlash w.repaired) w.owners
+```
+
+`groupOffsets` generates offsets between distinct rules with the same `some` key. Return `none` to exclude a rule from timing comparisons while keeping its count, delay and asset checks. For example, use `fun r => if r.channel == "vfx" then none else some r.trigger.event` to synchronize only the highlight and click.
+
+Use a unique ID per press. Reusing an ID merges its groups. `groupOffsets_valid` proves the generated indices are in range and distinct. `groupOffsets_allows_iff` proves the time bound applies exactly to pairs selected by the key. Starting with zero ticks lets `minimumSlack` find the smallest common tolerance across groups.
+
+Use `triggerOffsets` when channel order matters. The interval measures the target start minus the source start. The click may lead or follow the highlight by one tick. The flash must follow it by one or two ticks. Moving the first flash to tick 100 meets the one-tick group limit but breaks the order rule. To enforce both, pass `perPress 1 ++ order` to `synchronize`.
+
+`triggerOffsets_allows_iff` proves that the bounds apply only between distinct rules with the same occurrence ID, in either recording order. Returning intervals in both directions enforces both constraints. Returning `none` skips that direction. For a condition that also depends on asset variants or trigger times, `offsetsBy` takes two complete rules. It considers every ordered pair of distinct rules, so include the occurrence ID check in your function if needed.
+
+Pass the conflict indices from `explainSync` to `conflictWitness?` with the same plan, recording and offsets. The example identifies press 7 and the UI-to-flash bound of one to two ticks. For the returned owners, lowering the minimum by one tick admits the observed flash. The upper bound needs no change.
+
+Each call solves the assignment once with the selected offset removed from the conflict. `conflictWitness_spec` proves that every reported index yields an assignment that satisfies the remaining conflict constraints and fails the original conflict.
+
+`w.repaired` puts the adjusted offset first and preserves the other offsets in the conflict. `conflictWitness_repaired` proves that the returned owners satisfy this list. `conflictWitness_adjustment_iff` proves that reducing either allowance below the reported value fails for those owners, even if the other allowance grows. Offsets outside the conflict may still fail. Use [the full slack search](#synchronize-ui-sound-and-effects) to account for all offsets and alternative assignments.
+
 ### Synchronize UI, sound and effects
 
 A confirmation triggers a checkmark, a chime and a burst. All three must start within ten ticks. The chime may lead or follow the checkmark by two ticks. The burst must start with the checkmark or up to three ticks later.
@@ -819,6 +883,11 @@ def recording (chime : Nat) : Timeline Nat (Cue Unit String String) :=
 #guard confirmation.explainSync 110 ((recording 102).drop 1) offsets == .shortage [1]
 #guard confirmation.synchronize 110 (recording 102) offsets == .assigned [1,0,2]
 
+def together := CuePlan.Offset.group [0,1,2]
+#guard confirmation.synchronize 110 (recording 102) (offsets ++ together 4) == .impossible
+#guard confirmation.synchronize 110 (recording 102) (offsets ++ together 5) == .assigned [1,0,2]
+#guard confirmation.minimumSlack 110 (recording 102) (together 0) == some 5
+
 def budgets : List CuePlan.OffsetBudget :=
   [{offset := chimeOffset, early := 1, late := 1},
    {offset := burstOffset, late := 2}]
@@ -838,6 +907,10 @@ def adjustments : Option (List CuePlan.OffsetBudget) := do
 ```
 
 Each offset names two distinct zero-based rule indices. The inclusive interval bounds the target time minus the source time. Tick 101 passes the chime's own window but precedes the checkmark by three ticks. Moving it to 102 meets the lower bound.
+
+The chime at tick 102 and burst at tick 107 both meet their offsets from the checkmark at tick 104. They still start five ticks apart. Use `Offset.group [0,1,2] 4` to require every pair of distinct rules to start within four ticks. Append the group to the original offsets to keep the burst from preceding the checkmark.
+
+`Offset.group` ignores duplicate indices. Fewer than two distinct indices produce no constraints, so a lone index receives no bounds check. `group_allows_iff` proves the inclusive time bound in either recording order. To measure the smallest possible spread across distinct rules, pass the zero-width group alone to `minimumSlack`. By `Offset.widen_group_zero`, widening the group by five gives exactly the constraints of `together 5`. Including other offsets in the slack search widens those too.
 
 The check applies to every pair of occurrences assigned to the two rules. If either has no assigned occurrences, the offset adds no restriction. Set a positive minimum count to require a response. For repeated triggers that need separate timing, give each occurrence its own rule.
 
@@ -871,12 +944,59 @@ When a rule owns several cues, the earliest target and latest source determine t
 
 For other pair constraints use `Matching.solvePairs`. Its predicate takes two `(owner, itemIndex)` pairs in input order. `none` means no owner list passes `acceptsPairs`, which also requires valid bin indices.
 
+### Price early and late responses separately
+
+Two rules accept the same sound. The second rule should start one tick after the first. The recording contains two sounds separated by two ticks. Assigning them in recording order needs one extra tick of delay. Swapping owners needs three ticks of early allowance.
+
+```lean
+import Gamelib.Presentation.Attribution.Cost
+open Gamelib
+
+def sound : CueRule Unit String String :=
+  ⟨⟨100,()⟩,"audio",["ping"],⟨0,5,by decide⟩,⟨1,1,by decide⟩⟩
+def plan : CuePlan Unit String String := ⟨⟨[("ping",["audio"])]⟩,[sound,sound]⟩
+def trace : Timeline Nat (Cue Unit String String) :=
+  [100,102].map fun t => ⟨t,(),"audio","ping"⟩
+def lag : CuePlan.Offset := ⟨0,1,⟨1,1,by decide⟩⟩
+def price (_ : CuePlan.Offset) : CuePlan.SlackPrice := { late := .linear 5 }
+
+#guard plan.minimumTotalSlack 105 trace [lag] == some (1,[0,1])
+#guard plan.minimumSlackCost price 105 trace [lag] == some (3,[1,0])
+#guard plan.minimumSlackCostWithin price 105 trace [⟨lag,2,1⟩] == some (5,[0,1])
+#guard plan.minimumSlackCostWithin price 105 trace [⟨lag,2,0⟩] == none
+
+#guard (plan.repairAtMinimumSlack? price 105 trace [lag]).any fun (ticks,r) =>
+  ticks == 1 && r.total == 5 && r.owners == [0,1]
+#guard (plan.repairAtMinimumSlackWithin? price 105 trace [⟨lag,3,0⟩]).any fun (ticks,r) =>
+  ticks == 3 && r.total == 3 && r.owners == [1,0]
+
+def proposal := plan.repairSlackWithin? price 105 trace [⟨lag,2,1⟩]
+#guard proposal.any fun r =>
+  r.total == 5 && r.owners == [0,1] &&
+  (r.changes.map fun row =>
+    (row.change.early,row.change.late,row.earlyCost,row.lateCost)) == [(0,1,0,5)] &&
+  (plan.matching trace).acceptsPairs (CuePlan.offsetCheck trace r.repaired) r.owners
+```
+
+Each early tick costs one point by default. Charging five points per late tick makes the three-tick change cheaper. Capping early changes at two ticks forces the five-point solution. A zero late allowance then leaves no solution.
+
+Use `repairAtMinimumSlack?` to minimize the largest endpoint change first. In this example the one-tick repair wins even though it costs five points. With a zero late allowance, `repairAtMinimumSlackWithin?` selects the three-tick early change. Both return the smallest feasible maximum in ticks and the cheapest repair at that maximum. They preserve the original count and response windows. If several assignments tie on both measures, the search returns one of them.
+
+The price function receives the offset, including its source and target rule indices. Each direction accepts a `Charge`, including [block and tier prices](Assets.md#charge-for-blocks-and-tiers). Prices apply once per offset entry. A zero price makes a change free. Use a zero allowance to forbid it.
+
+`minimumSlackCostWithin_le` proves that no feasible changes within the limits cost less, even with different owners. The returned number measures cost.
+
+Use `repairSlack?` or `repairSlackWithin?` to get the changes in ticks alongside their prices. The example keeps the lower bound at one tick and raises the upper bound to two ticks at a cost of five points. Each row retains the original offset in `row.change.offset`. Unchanged and duplicate entries keep their input positions.
+
+`r.repaired` contains the adjusted offsets. The last check tests the selected owners directly. Running `synchronize` again may find a different assignment. `repairSlackWithin_spec` proves that the selected owners satisfy the adjusted offsets, that the changes stay within their limits and that the row costs sum to the minimum. The recorded timestamps stay fixed.
+
 ### Minimize the sum of timing changes
 
 Three identical sounds play at ticks 100, 101 and 102. Each rule must own one sound. The offsets form a cycle, so at least one bound has to change.
 
 ```lean
-import Gamelib.Presentation.Attribution
+import Gamelib.Presentation.Attribution.Cost
+import Gamelib.Presentation.Attribution.Slack
 open Gamelib
 
 def sound : CueRule Unit String String :=
@@ -900,7 +1020,7 @@ def limits : List CuePlan.OffsetBudget := cycle.map fun o => ⟨o,2,2⟩
 
 With owners `[0,1,2]`, the last offset needs a lower bound of −2 instead of 1. Moving that endpoint by three ticks minimizes the sum. Capping each change at two ticks rules out this assignment. Owners `[0,2,1]` need two changes of two ticks each.
 
-Both total-cost searches return the sum and one owner per recorded cue. `CuePlan.totalSlack` adds the early and late changes from `Offset.required` once per offset entry, including duplicates. Multiple occurrences of a cue affect the required bounds without multiplying the cost. Use `minimumTotalSlackWithin` with both limits set to the result of `minimumSlack` to minimize the sum among assignments with the smallest maximum change.
+Both total-cost searches return the sum and one owner per recorded cue. `CuePlan.totalSlack` adds the early and late changes from `Offset.required` once per offset entry, including duplicates. Multiple occurrences of a cue affect the required bounds without multiplying the cost. Use [`repairAtMinimumSlack?`](#price-early-and-late-responses-separately) with unit prices to minimize the sum among assignments with the smallest maximum change.
 
 `minimumTotalSlackWithin_le` proves that every feasible adjustment within budget costs at least the returned total, even if it uses different owners. A result of `none` indicates invalid input or no feasible assignment. Unrestricted changes still preserve count limits and individual response windows.
 

@@ -813,6 +813,90 @@ Both `Panel.largestActionArea_spec` and `RegionPanel.largestActionArea_spec` pro
 
 For point tests outside the UI, use `Rect.largestPatch` or `Rect.largestRegionPatch`. The latter assumes the test depends only on region membership and reuses the sampled results across scales. Both use `Threshold.greatest?` to search a downward-closed condition. A passing rectangle contains a rectangle at every smaller positive scale.
 
+### Keep a button usable at the same position
+
+A notification covers 32 pixels on the left of a 96 by 48 button. In the next state it moves to the right edge. Each state leaves room for a 48 by 48 square, but the shared strip is only 32 pixels wide.
+
+```lean
+import Gamelib.Interaction.Pointer
+open Gamelib
+
+def view : Rect := ⟨0,0,96,48⟩
+def layout : RegionPanel Nat Bool Unit String := ⟨view,[
+  {id := 0, frame := view, fallback := fun _ => some "confirm"},
+  {id := 1, frame := ⟨0,0,32,48⟩, visible := (· == false)},
+  {id := 2, frame := ⟨64,0,32,48⟩, visible := id}]⟩
+def before : PointerTarget Nat Bool Unit String := ⟨layout,false,0,(),"confirm"⟩
+def after := {before with state := true}
+
+#guard [false,true].all fun s => (layout.actionArea s 0 () "confirm" (48,48)).isSome
+#guard (before.sharedArea [after] view (48,48)).isNone
+#guard before.sharedArea [after] view (32,48) == some ⟨32,0,32,48⟩
+#guard before.largestSharedArea [after] view (1,1) == some (32,⟨32,0,32,32⟩)
+```
+
+Supply one required target and a list of additional targets. Each target can specify a different layout, state, widget, control and action. Use the same coordinate system for every layout. The search rectangle limits where the common area can lie. Pass a smaller rectangle to exclude a screen inset.
+
+The search samples boundaries from every viewport, widget and input region. `sharedArea_spec` proves that every pixel reaches the named widget and sends the expected action for each target, or that no rectangle of the requested size works. Invalid panels fail the check. `largestSharedArea_spec` proves maximality among positive integer multiples of the base size. Both checks cover only the supplied targets. Use [action probes](#find-a-button-that-stops-working) to check what the game does with the action.
+
+### Measure a button across reachable screens
+
+Each press opens another tray over a 96 by 48 button. The first tray covers the left 32 pixels and the second covers the right 32. A third tray would cover the entire button, but the game caps the number of trays at two.
+
+```lean
+import Gamelib.Interaction.Pointer
+open Gamelib
+
+def view : Rect := ⟨0,0,96,48⟩
+def layout : RegionPanel Nat Nat Unit String := ⟨view,[
+  {id := 0, frame := view, fallback := fun _ => some "open"},
+  {id := 1, frame := ⟨0,0,32,48⟩, visible := (· ≥ 1)},
+  {id := 2, frame := ⟨64,0,32,48⟩, visible := (· ≥ 2)},
+  {id := 3, frame := view, visible := (· ≥ 3)}]⟩
+def menu : Gamelib.System Nat String Unit :=
+  ⟨0,fun s a => if a == "open" then some ⟨min 2 (s+1),[]⟩ else none⟩
+def square := layout.largestReachableArea menu [()] 0 () "open" (1,1)
+
+#guard square 1 == .throughLimit (some (48,⟨32,0,48,48⟩))
+#guard square 2 == .exact (some (32,⟨32,0,32,32⟩))
+#guard layout.largestReachableArea menu [()] 0 () "open" (40,40) 2 == .exact none
+```
+
+At depth one, a 48-pixel square works after every sequence of at most one press. At depth two the search closes. A 32-pixel square works for every finite replay, and no larger square works across all those states.
+
+`largestReachableArea_spec` covers the initial screen and every successful pointer replay within the [reported range](Planning.md#list-reachable-states). It covers all viewport coordinates for the listed controls by replacing each input with an equivalent boundary sample. The target control can differ from the controls used to explore. The check measures dispatch through the named widget, including states where the game rejects the dispatched action.
+
+`none` inside a report means no positive multiple fits. `.invalidCertificate` gives no conclusion. Use [explicit targets](#keep-a-button-usable-at-the-same-position) for different layouts or for requirements that apply only to selected screens.
+
+### Reproduce a blocked button at a fixed position
+
+A notification opens after the first press. The button still has a usable 48 by 48 square on the left. A player who keeps pressing the right side now hits the notification. Check the original rectangle to catch this change.
+
+```lean
+import Gamelib.Interaction.PointerArea
+open Gamelib
+
+def button : Rect := ⟨0,0,96,48⟩
+def layout : RegionPanel Nat Bool Unit String := ⟨button,[
+  {id := 0, frame := button, fallback := fun _ => some "confirm"},
+  {id := 1, frame := ⟨64,0,32,48⟩, visible := id}]⟩
+def menu : Gamelib.System Bool String Unit :=
+  ⟨false,fun _ action => if action == "confirm" then some ⟨true,[]⟩ else none⟩
+
+#guard layout.areaIssue false 0 () "confirm" button == none
+#guard layout.areaIssue true 0 () "confirm" button == some (.pixel (64,0) (.blocked 1))
+#guard layout.findAreaIssue 0 () "confirm" button menu [()] 0 == .cutoff
+#guard layout.findAreaIssue 0 () "confirm" button menu [()] 1 ==
+  .found [⟨(),(),(0,0)⟩] true (.pixel (64,0) (.blocked 1))
+#guard layout.findAreaIssue 0 () "confirm" ⟨0,0,48,48⟩ menu [()] 1 == .unreachable
+```
+
+The replay presses at `(0,0)` to open the notification. The separate coordinate `(64,0)` identifies a failing pixel on that screen. The search stops before pressing that pixel. It considers every viewport position for the listed controls, including the empty replay.
+
+`areaIssue` checks for an empty rectangle first, then an invalid panel. On a valid panel, it samples the proposed rectangle in row order, including portions outside the viewport. A pixel issue identifies an outside or uncovered point, an intercepting widget, a disabled widget, an unbound input or a different action. `areaIssue_none_iff` covers every pixel. `areaIssue_first` proves that the reported pixel has the stated diagnosis and that every earlier pixel works, including [unsampled points](Modeling.md#find-the-first-failing-pixel).
+
+`findAreaIssue_sound` proves that a reported replay is shortest and reaches the reported state. `.cutoff` excludes failures through the given input count. `.unreachable` excludes failures at every depth. `.invalidCertificate` gives no conclusion. Use [action probes](#find-a-button-that-stops-working) to check game responses after dispatch.
+
 ## Focus and dialogs
 
 ### Find focus traps on one screen

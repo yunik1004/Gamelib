@@ -189,4 +189,23 @@ theorem draw?_filter (d filtered : Distribution A)
   rw [entries]
   simpa only [Nat.sub_zero] using (locate_filter event d.entries 0 rank).symm
 
+/-- Event inclusion on the table suffices for a probability comparison. -/
+theorem probability_mono (d : Distribution A) {p q : A → Bool}
+    (implies : ∀ x ∈ d.entries, p x.1 → q x.1) : d.probability p ≤ d.probability q := by
+  rw [probability_eq_tickets,probability_eq_tickets]
+  have pos := Rat.natCast_pos.mpr d.positive
+  apply Rat.not_lt.mp
+  rw [Rat.div_lt_iff pos,Rat.div_mul_cancel (Rat.ne_of_gt pos),Rat.natCast_lt_natCast]
+  apply Nat.not_lt.mpr
+  unfold matchingTickets
+  generalize d.entries = xs at implies ⊢
+  induction xs with
+  | nil => exact Nat.le_refl _
+  | cons x xs ih =>
+    simp only [List.map_cons,List.sum_cons]
+    apply Nat.add_le_add _ (ih fun a ha => implies a (by simp [ha]))
+    by_cases h : p x.1
+    · simp [h,implies x (by simp) h]
+    · simp [h]
+
 end Gamelib.Distribution

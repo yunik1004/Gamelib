@@ -4,7 +4,7 @@
 
 Run each example in its own file with `lake env lean Check.lean`.
 
-[Input feedback](#check-feedback-on-accepted-and-rejected-inputs) · [Concurrent sounds](#concurrent-sounds) · [Selection and scheduling](#selection-and-scheduling) · [Routing and reassignment](#routing-and-reassignment)
+[Input feedback](#check-feedback-on-accepted-and-rejected-inputs) · [Clip and mix edits](#merge-clip-and-mix-edits) · [Concurrent sounds](#concurrent-sounds) · [Selection and scheduling](#selection-and-scheduling) · [Routing and reassignment](#routing-and-reassignment)
 
 ## Check feedback on accepted and rejected inputs
 
@@ -76,6 +76,24 @@ def repeated (before : Bool × Bool) (_ : Unit)
 `System.withFeedback` pairs game state with feedback memory. Its callback receives the previous memory, previous game state, input and optional game result. It returns the next memory and any feedback events. Rejections pass `none` and leave the game state unchanged. Each accepted step emits its game events (`.inl`) before the callback's events (`.inr`).
 
 `withFeedback_run` proves that every input sequence runs to completion. Replay `acceptedInputs` on the original game to obtain the same game state and ordered game events. `withFeedback_reachable` proves that the set of reachable game states stays the same. Search also tracks feedback memory, so an unbounded counter can prevent the search from finishing within the limit. A Boolean flag suffices here.
+
+## Merge clip and mix edits
+
+A sound designer replaces the chime while a mixer changes its bus and gain. Each field accepts a one-sided change or two identical edits. Two different replacements for the same clip cause a conflict.
+
+```lean
+import Gamelib.Presentation.Merge
+open Gamelib
+
+abbrev Cue := Audio String String Nat
+def chime : Cue := ⟨"bell","effects",80⟩
+def replacement : Cue := ⟨"glass","effects",80⟩
+def mix : Cue := ⟨"bell","ui",60⟩
+#guard chime.mergeFields? replacement mix == some ⟨"glass","ui",60⟩
+#guard chime.mergeFields? replacement {mix with clip := "harp"} == none
+```
+
+For [mounted audio assets](Assets.md#merge-fields-inside-an-asset), pass `fun _ => Audio.mergeFields?` to `Assembly.mergeChangesWith`. Use mount requirements to check that the chosen clip can play on the resulting bus.
 
 ## Concurrent sounds
 
@@ -230,7 +248,7 @@ def cue := TransitionRule.during [⟨5,10,by decide⟩,⟨20,24,by decide⟩]
 #guard (cue.onCycle bell).earliest? 0 7 == some 1
 ```
 
-`earliestOn?` and `earliestAligned?` accept inclusive tick bounds and return an absolute tick. They align the request with a beat. The actual cut may occur later if the game delays it. Combine the cue with [loading budgets](Assets.md#find-a-cut-that-fits-graphics-audio-and-cue-timing) before applying `tolerate` to require every possible cut to fit.
+`earliestOn?` and `earliestAligned?` accept inclusive tick bounds and return an absolute tick. They align the request with a beat. The actual cut may occur later if the game delays it. Combine the cue with [loading budgets](Transitions.md#find-a-cut-that-fits-graphics-audio-and-cue-timing) before applying `tolerate` to require every possible cut to fit.
 
 `onCycle` converts a tick rule to a rule on zero-based occurrence indices. In the example, bell occurrence 1 lands at tick 5. Apply `tolerate` before `onCycle` to measure delay in ticks, or after it to measure delay in occurrences.
 
@@ -257,7 +275,7 @@ def beats : List Cycle := [⟨1,4,by decide⟩,⟨3,6,by decide⟩]
 
 `withLead` converts a request rule into a rule on possible cuts. Use `requestFor?` to recover the earliest request for a chosen cut. `plan_spec` proves that the result minimizes the cut tick, then the request tick, and that `none` excludes every valid pair.
 
-The scheduler chooses a duration within the lead interval. If the preparation time varies, the game can hold the result for a beat or [check the full delay range](Assets.md#allow-for-a-delayed-scene-change) when the cut must happen immediately upon completion.
+The scheduler chooses a duration within the lead interval. If the preparation time varies, the game can hold the result for a beat or [check the full delay range](Transitions.md#allow-for-a-delayed-scene-change) when the cut must happen immediately upon completion.
 
 ### Hold a prepared scene until the beat
 
@@ -278,7 +296,7 @@ def duration : Interval Nat := ⟨2,4,by decide⟩
 #guard (List.range' 2 3).map (TransitionRule.Plan.mk 4 9).waitAfter == [3,2,1]
 ```
 
-`bufferedPlan?` takes a maximum wait in ticks. It chooses the earliest feasible cut and then the earliest request. `minimumHold?` minimizes the waiting allowance first and uses the same tie order. Both methods require a single plan that works for every preparation duration in the closed interval. Use [storage rules](Assets.md#reserve-memory-while-waiting-for-a-beat) to check memory during the wait.
+`bufferedPlan?` takes a maximum wait in ticks. It chooses the earliest feasible cut and then the earliest request. `minimumHold?` minimizes the waiting allowance first and uses the same tie order. Both methods require a single plan that works for every preparation duration in the closed interval. Use [storage rules](Transitions.md#reserve-memory-while-waiting-for-a-beat) to check memory during the wait. To limit clip starts and graphics memory together, [combine the audio and graphics rules](Transitions.md#schedule-a-cut-under-audio-and-memory-limits).
 
 `buffered_iff` proves that checking the latest completion and the longest wait covers all possible durations. `Buffered.waitAfter` proves the wait reaches the target tick within the allowance. `minimumHold_exact` proves the shortest preparation uses the entire minimum allowance. These guarantees assume the game can trigger the cut at the chosen tick after preparation finishes.
 

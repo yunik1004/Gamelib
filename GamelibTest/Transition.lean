@@ -201,6 +201,27 @@ private def phasePlan (use : TransitionRule.Resources Nat) (limit : Nat) :=
 #guard phasePlan {} 4 == none
 #guard phasePlan {} 5 == some ⟨3,9⟩
 
+#guard phases.requiredLimit true resident variableTime memory.cost ⟨3,9⟩ == 9
+#guard phases.requiredLimit true resident variableTime memory.cost ⟨4,9⟩ == 8
+#guard phases.minimumLimit? true resident cue graphics variableTime [bell,tap] 1 10 4
+  memory.cost == some (8,⟨4,9⟩)
+#guard phases.minimumLimit? true resident cue graphics variableTime [bell,tap] 1 10 1
+  memory.cost == none
+#guard phases.minimumLimit? true [] cue graphics variableTime [bell,tap] 1 10 4
+  (fun _ => 0) == some (0,⟨3,9⟩)
+
+#guard phases.peakReport true resident variableTime memory.cost ⟨3,9⟩ =
+  ⟨2,5,[4,3],9⟩
+#guard phases.peakReport true resident variableTime memory.cost ⟨4,9⟩ =
+  ⟨2,5,[4,2],8⟩
+#guard phases.peakReport true resident variableTime (fun _ => 0) ⟨4,9⟩ =
+  ⟨2,0,[],0⟩
+
+-- Both schedules peak at nine. The long preparation hits nine three ticks earlier.
+private def tied : TransitionRule.Resources Nat := { preparing := [4,4], waiting := [3] }
+#guard tied.peakReport true [⟨true,3,⟨2,3,by decide⟩⟩,⟨true,4,⟨5,6,by decide⟩⟩]
+  ⟨1,3,by decide⟩ memory.cost ⟨0,6⟩ = ⟨3,2,[3,4],9⟩
+
 private def phaseKeys := phases.bookings true ⟨4,9⟩ 3
 #guard (List.range' 3 10).map (Capacity.activeAt true phaseKeys) ==
   [[],[2],[2],[2],[3],[3],[4],[4],[4],[]]
@@ -223,11 +244,24 @@ private def checkPhases (c : Cycle) (duration : Interval Nat) :=
         let totals := lengths.flatMap fun d => (List.range 19).map (usage r t d)
         (TransitionRule.Plan.mk r t,totals.max?.getD 0)
     else []
-  [4,5,7,8,9].all fun limit => [0,3,9].all fun hold =>
-    let expected := pairs.find? fun (p,peak) =>
-      peak ≤ limit && lengths.all fun d => p.cut ≤ p.request+d+hold
-    phases.plan? true resident ⟨limit,memory.cost⟩ cue graphics duration [c] 0 15 hold ==
-      expected.map Prod.fst
+  (pairs.all fun (p,peak) =>
+    let report := phases.peakReport true resident duration memory.cost p
+    let first := (List.range 19).find? fun u =>
+      lengths.any fun d => usage p.request p.cut d u == peak
+    phases.requiredLimit true resident duration memory.cost p == peak &&
+      report.load == peak && first == some report.tick && lengths.contains report.elapsed &&
+      usage p.request p.cut report.elapsed report.tick == peak &&
+      (report.keys.map memory.cost).sum == peak) &&
+  [0,3,9].all fun hold =>
+    let allowed := pairs.filter fun (p,_) => lengths.all fun d => p.cut ≤ p.request+d+hold
+    let minimum := (allowed.map Prod.snd).min?
+    let best := allowed.find? fun (_,peak) => some peak == minimum
+    (phases.minimumLimit? true resident cue graphics duration [c] 0 15 hold memory.cost ==
+      best.map Prod.swap) &&
+    [4,5,7,8,9].all fun limit =>
+      let expected := allowed.find? fun (_,peak) => peak ≤ limit
+      phases.plan? true resident ⟨limit,memory.cost⟩ cue graphics duration [c] 0 15 hold ==
+        expected.map Prod.fst
 
 example : cycles.all (fun c => (List.range 4).all fun n =>
     (List.range 4).all fun d => checkPhases c ⟨n,n+d,by omega⟩) = true := by native_decide

@@ -236,6 +236,86 @@ theorem samplePoints_cover (view : Rect) (regions : List Rect) {pt : Point2}
 def RegionTest (regions : List Rect) (test : Point2 → Bool) : Prop :=
   ∀ p q, (∀ r ∈ regions, r.contains p = r.contains q) → test p = test q
 
+/-- Scan rows from top to bottom and each row from left to right. -/
+def beforePixel (p q : Point2) : Prop :=
+  p.2 < q.2 ∨ (p.2 = q.2 ∧ p.1 < q.1)
+
+private theorem cuts_strict (start : Nat) (edges : Rect → List Nat) (regions : List Rect) :
+    (cuts start edges regions).Pairwise (· < ·) := by
+  let xs := (start :: regions.flatMap edges).eraseDups
+  have sorted := List.pairwise_mergeSort (le := fun x y : Nat => x ≤ y)
+    (by simp; omega) (by simp; omega) xs
+  have nd := (List.mergeSort_perm xs (fun x y => decide (x ≤ y))).symm.nodup
+    (eraseDups_nodup _)
+  exact (sorted.and nd).imp (by simp; omega)
+
+theorem samplePoints_ordered (view : Rect) (regions : List Rect) :
+    (view.samplePoints regions).Pairwise beforePixel := by
+  apply List.Pairwise.filter
+  apply List.pairwise_flatMap.mpr
+  constructor
+  · intro y _
+    rw [List.pairwise_map]
+    exact (cuts_strict ..).imp fun h => Or.inr ⟨rfl,h⟩
+  · apply (cuts_strict ..).imp
+    intro a b lt p hp q hq
+    obtain ⟨_,_,rfl⟩ := List.mem_map.mp hp
+    obtain ⟨_,_,rfl⟩ := List.mem_map.mp hq
+    exact Or.inl lt
+
+/-- Search one point per cell for a failure. Include every boundary that can
+change whether the check fails. The reason itself may vary within a cell. -/
+def firstRegionIssue {E : Type} (view : Rect) (regions : List Rect) (check : Point2 → Option E) :=
+  (view.samplePoints regions).findSome? fun pt => (check pt).map (pt,·)
+
+theorem firstRegionIssue_spec {E : Type} (view : Rect) (regions : List Rect)
+    (check : Point2 → Option E) (stable : RegionTest regions fun pt => (check pt).isNone) :
+    match view.firstRegionIssue regions check with
+    | none => ∀ p, view.contains p → check p = none
+    | some (p,e) => view.contains p ∧ check p = some e ∧
+        ∀ q, view.contains q → beforePixel q p → check q = none := by
+  unfold firstRegionIssue
+  split
+  · rename_i result
+    intro p inside
+    obtain ⟨q,mem,_,_,same⟩ := view.samplePoints_cover regions inside
+    have good := Option.map_eq_none_iff.mp (List.findSome?_eq_none_iff.mp result q mem)
+    exact Option.isNone_iff_eq_none.mp ((stable q p same).symm.trans
+      (Option.isNone_iff_eq_none.mpr good))
+  · rename_i p e result
+    obtain ⟨prior,t,rest,eq,hit,passes⟩ := List.findSome?_eq_some_iff.mp result
+    obtain ⟨why,whyEq,pair⟩ := Option.map_eq_some_iff.mp hit
+    cases pair
+    refine ⟨samplePoints_inside (regions := regions) (by rw [eq]; simp),whyEq,?_⟩
+    intro q inside earlier
+    obtain ⟨r,mem,x,y,same⟩ := view.samplePoints_cover regions inside
+    have order := view.samplePoints_ordered regions
+    rw [eq] at order mem
+    have left : r ∈ prior := by
+      rcases List.mem_append.mp mem with h|h
+      · exact h
+      rcases List.mem_cons.mp h with rfl|h
+      · unfold beforePixel at earlier
+        omega
+      have later := (List.pairwise_cons.mp (List.pairwise_append.mp order).2.1).1 _ h
+      unfold beforePixel at earlier later
+      omega
+    have good := Option.map_eq_none_iff.mp (passes r left)
+    exact Option.isNone_iff_eq_none.mp ((stable r q same).symm.trans
+      (Option.isNone_iff_eq_none.mpr good))
+
+theorem firstRegionIssue_none_iff {E : Type} (view : Rect) (regions : List Rect)
+    (check : Point2 → Option E) (stable : RegionTest regions fun pt => (check pt).isNone) :
+    view.firstRegionIssue regions check = none ↔ ∀ p, view.contains p → check p = none := by
+  have spec := view.firstRegionIssue_spec regions check stable
+  cases h : view.firstRegionIssue regions check with
+  | none => rw [h] at spec; exact iff_of_true rfl spec
+  | some pair =>
+    obtain ⟨p,e⟩ := pair
+    rw [h] at spec
+    exact iff_of_false (by simp) fun passes =>
+      (Option.some_ne_none e) (spec.2.1.symm.trans (passes p spec.1))
+
 private def patchAt (size origin : Point2) : Rect :=
   ⟨origin.1,origin.2,size.1,size.2⟩
 

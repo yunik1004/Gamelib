@@ -1,3 +1,4 @@
+import Gamelib.Interaction.PointerArea
 import Gamelib.Interaction.Pointer
 
 namespace GamelibTest.Pointer
@@ -134,5 +135,92 @@ example : (List.range 3072).all compareRegions = true := by native_decide
 #guard (split.largestActionArea false 0 true 0 (1,4)).isNone
 #guard (split.largestActionArea false 0 true 2 (1,1)).isNone
 #guard large.largestActionArea () 0 () 3 (1,1) == some (999999,⟨1,2,999999,999999⟩)
+
+private def plain : PointerTarget Nat Bool Bool Nat := ⟨split,false,0,false,0⟩
+private def narrow := {plain with control := true}
+private def covered := {plain with state := true}
+#guard plain.sharedArea [covered,narrow] split.viewport (3,3) == some ⟨7,2,3,3⟩
+#guard (plain.sharedArea [covered,narrow] split.viewport (4,3)).isNone
+#guard narrow.largestSharedArea [covered] split.viewport (1,1) == some (3,⟨7,2,3,3⟩)
+#guard plain.sharedArea [] ⟨3,1,3,3⟩ (2,2) == some ⟨4,2,2,2⟩
+#guard (plain.sharedArea [] split.viewport (0,2)).isNone
+#guard (plain.largestSharedArea [{plain with widget := 1}] split.viewport (1,1)).isNone
+#guard (plain.sharedArea [{plain with layout := {split with widgets := split.widgets ++ split.widgets}}]
+  split.viewport (1,1)).isNone
+
+private def huge : PointerTarget Nat Unit Unit Nat := ⟨large,(),0,(),3⟩
+#guard huge.largestSharedArea [huge] large.viewport (1,1) == some (999999,⟨1,2,999999,999999⟩)
+
+-- Each mask gives the pixels intercepted by a different widget with the same action.
+private def small : Rect := ⟨5,8,3,2⟩
+private def masked (mask : Nat) : PointerTarget Nat Unit Unit Nat :=
+  let blocks := ((List.range 6).filter mask.testBit).map fun i =>
+    ({id := i+1,frame := ⟨5+i%3,8+i/3,1,1⟩,fallback := fun _ => some 0} :
+      RegionWidget Nat Unit Unit Nat)
+  ⟨⟨small,{id := 0,frame := small,fallback := fun _ => some 0} :: blocks⟩,(),0,(),0⟩
+
+private def compareShared (a b : Nat) :=
+  let test := fun (pt : Point2) =>
+    let index := pt.1 - 5 + 3 * (pt.2 - 8)
+    !(a.testBit index || b.testBit index)
+  (masked a).sharedArea [masked b] small (2,1) == small.findPatch (2,1) test &&
+    (masked a).largestSharedArea [masked b] small (1,1) == small.largestPatch (1,1) test
+
+example : ((List.range 64).all fun a => (List.range 64).all (compareShared a)) = true :=
+  by native_decide
+
+-- Each accepted input adds another overlay. State 3 is unreachable.
+private def tray : RegionPanel Nat Nat Bool Nat := ⟨⟨0,0,6,2⟩,[
+  {id := 0,frame := ⟨0,0,6,2⟩,fallback := fun k => some (if k then 1 else 0)},
+  {id := 1,frame := ⟨0,0,2,2⟩,visible := (· ≥ 1)},
+  {id := 2,frame := ⟨4,0,2,2⟩,visible := (· ≥ 2)},
+  {id := 3,frame := ⟨0,0,6,2⟩,visible := (· ≥ 3)}]⟩
+private def openTray : Gamelib.System Nat Nat Unit :=
+  ⟨0,fun s a => if a == 1 then some ⟨min 2 (s+1),[]⟩ else none⟩
+private def measure := tray.largestReachableArea openTray [true] 0 false 0 (2,1)
+
+#guard measure 0 == .throughLimit (some (2,⟨0,0,4,2⟩))
+#guard measure 1 == .throughLimit (some (2,⟨2,0,4,2⟩))
+#guard measure 2 == .exact (some (1,⟨2,0,2,1⟩))
+#guard measure 8 == measure 2
+#guard tray.largestReachableArea openTray [false] 0 false 0 (2,1) 0 ==
+  .exact (some (2,⟨0,0,4,2⟩))
+#guard tray.largestReachableArea openTray [] 0 false 0 (2,1) 0 ==
+  .exact (some (2,⟨0,0,4,2⟩))
+#guard tray.largestReachableArea openTray [true] 0 false 0 (3,1) 2 == .exact none
+#guard tray.largestReachableArea openTray [true] 0 false 0 (7,1) 1 == .throughLimit none
+#guard layout.largestReachableArea game [true] 1 true 1 (1,1) 2 == .exact none
+
+private def watch := tray.findAreaIssue 0 false 0 ⟨2,0,4,2⟩ openTray
+#guard watch [true] 1 == .cutoff
+#guard watch [false] 2 == .unreachable
+#guard watch [true] 2 == .found [⟨(),true,(0,0)⟩,⟨(),true,(2,0)⟩] 2 (.pixel (4,0) (.blocked 2))
+#guard tray.findAreaIssue 0 true 1 ⟨2,0,2,2⟩ openTray [true] 2 == .unreachable
+#guard tray.findAreaIssue 0 true 0 tray.viewport openTray [] 0 ==
+  .found [] 0 (.pixel (0,0) .wrongAction)
+#guard split.areaIssue true 1 false 0 ⟨10,3,1,1⟩ == some (.pixel (10,3) .disabled)
+#guard split.areaIssue false 0 true 0 split.viewport == some (.pixel (6,2) .unbound)
+#guard split.areaIssue false 0 false 0 ⟨11,2,2,2⟩ == some (.pixel (12,2) .outside)
+#guard split.areaIssue false 0 false 0 ⟨4,2,0,3⟩ == some .empty
+#guard split.areaIssue false 0 false 0 ⟨4,2,8,0⟩ == some .empty
+#guard ({split with widgets := []}).areaIssue true 0 false 0 split.viewport ==
+  some (.pixel (4,2) .uncovered)
+#guard ({split with widgets := split.widgets ++ split.widgets}).areaIssue true 0 false 0
+  split.viewport == some .invalidPanel
+#guard large.areaIssue () 0 () 3 ⟨1,2,1000000,999999⟩ ==
+  some (.pixel (1000000,1000000) .wrongAction)
+
+-- Check the coordinate and reason against a row-by-row scan, including clipped areas.
+private def scan (mask n : Nat) :=
+  let p := (masked mask).layout
+  let box : Rect := ⟨4+n%5,7+n/5%4,1+n/20%4,1+n/80⟩
+  let points := (List.range box.height).flatMap fun y =>
+    (List.range box.width).map fun x => box.offset (x,y)
+  let expected := points.findSome? fun pt =>
+    (p.panel.diagnose () ⟨0,(),pt,0⟩).map (.pixel pt : AccessIssue Nat → AreaIssue Nat)
+  p.areaIssue () 0 () 0 box == expected
+
+example : ((List.range 64).all fun mask => (List.range 240).all (scan mask)) = true :=
+  by native_decide
 
 end GamelibTest.Pointer

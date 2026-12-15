@@ -4,7 +4,7 @@
 
 Run each example in its own file with `lake env lean Check.lean`.
 
-[Inventory rules and mounts](#inventory-rules-and-mounts) · [Catalog selection](#catalog-selection) · [Nested assets and revisions](#nested-assets-and-revisions)
+[Inventory rules and mounts](#inventory-rules-and-mounts) · [Catalog selection](#catalog-selection) · [Loading and scene transitions](Transitions.md) · [Nested assets and revisions](#nested-assets-and-revisions)
 
 ## Inventory rules and mounts
 
@@ -83,6 +83,436 @@ Each `MountSpec` requires the full path to exist even when the rule list is empt
 `Assembly.audit` checks the assembly structure once. If it finds structural errors, it returns those errors and skips path checks. Otherwise it reports the first missing step on each unresolved path, every failed rule and each unexpected child. Shared assets retain the path of each failed request.
 
 `audit_iff` characterizes an empty report. By `audit_resolves`, all rules for a path hold on the same asset. Supply a custom rule type and a function from a rule and an asset to `Bool` for other payloads. These checks cover declared asset data. They do not inspect rendered pixels or infer properties from the intent string.
+
+### Repair a payload shared by several paths
+
+Two slots show the same light. The first permits blue or ice. The second permits green or ice. Trying blue at the first slot would leave the second one wrong. The only color that works for both is ice.
+
+```lean
+import Gamelib.Presentation.ContentRepair
+import Gamelib.Presentation.Revision
+open Gamelib
+
+inductive Tint where
+  | amber | blue | green | ice
+  deriving DecidableEq
+
+abbrev Look := Visual Unit Unit Tint
+abbrev Requirement := VisualRule Nat Unit Unit Tint
+
+def display (tint : Tint) : Assembly Nat Nat Look :=
+  [⟨⟨0,"panel",⟨(),(),.amber⟩⟩,[⟨1,1⟩,⟨2,1⟩]⟩,
+   ⟨⟨1,"light",⟨(),(),tint⟩⟩,[]⟩]
+
+def limits : List (MountSpec Nat Nat Requirement) :=
+  [⟨0,[1],[.palette [.blue,.ice]],none⟩,
+   ⟨0,[2],[.palette [.green,.ice]],none⟩]
+
+def recolor (_ : Nat) (old : Look) :=
+  [Tint.blue,.green,.ice].map fun c => {old with color := c}
+
+def before := display .amber
+def repaired := before.repairContent VisualRule.accepts recolor limits
+
+#guard repaired.toOption == some (display .ice)
+#guard (repaired.toOption.map fun after => before.contentDiff after) ==
+  some [⟨⟨1,[]⟩,⟨(),(),.ice⟩⟩]
+
+def incompatible : List (MountSpec Nat Nat Requirement) :=
+  [⟨0,[1],[.geometry (),.color .amber],none⟩,
+   ⟨0,[2],[.color .green],none⟩]
+
+#guard (before.contentConflicts VisualRule.accepts recolor limits).toOption == some []
+#guard (before.contentConflicts VisualRule.accepts recolor incompatible).toOption ==
+  some [⟨⟨1,"light",⟨(),(),.amber⟩⟩,
+    [(⟨0,[1]⟩,.color .amber),(⟨0,[2]⟩,.color .green)]⟩]
+
+#guard (before.contentAlternatives VisualRule.accepts recolor incompatible 1).toOption ==
+  some [⟨⟨(),(),.amber⟩,[(⟨0,[2]⟩,.color .green)]⟩,
+        ⟨⟨(),(),.green⟩,[(⟨0,[1]⟩,.color .amber)]⟩]
+
+def exceptions : List (MountWaiver Nat Nat Requirement) :=
+  [⟨1,⟨0,[1]⟩,.color .amber⟩]
+
+#guard before.staleWaivers incompatible exceptions == []
+#guard before.auditWithWaivers VisualRule.accepts incompatible exceptions ==
+  [.atPath 0 [2] (.rejected 1 (.color .green))]
+#guard (before.repairWithWaivers VisualRule.accepts recolor incompatible exceptions).toOption ==
+  some (display .green)
+#guard before.staleWaivers limits exceptions == exceptions
+
+#guard (before.reviewWaivers VisualRule.accepts incompatible exceptions).toOption ==
+  some ⟨[],exceptions,[]⟩
+#guard ((display .green).reviewWaivers VisualRule.accepts incompatible
+  (exceptions ++ exceptions)).toOption == some ⟨exceptions,[],[]⟩
+#guard (before.reviewWaivers VisualRule.accepts limits exceptions).toOption ==
+  some ⟨[],[],exceptions⟩
+```
+
+`repairContent` checks the current payload first. When it fails, the function tries the candidates for that ID in order. It selects the first one that passes every rule on every path to the ID. The panel stays amber, and `contentDiff` reports one edit for the shared light.
+
+The function runs a final audit and returns either the complete assembly or a list of mount issues. If no candidate fits an ID, the audit reports failures against its original payload. A report can therefore omit rules that the original passes but a candidate would fail. Missing mounts and unexpected children require structural edits.
+
+`repairContent_sound` proves the result passes the audit and uses only the original or listed payloads. `repairContent_complete` proves the search preserves any asset that another permitted repair could leave unchanged. By `repairContent_iff`, failure rules out every combination of the supplied choices. These guarantees cover independent payload rules in `MountSpec`. For constraints between different assets, use [catalog selection](#select-compatible-assets-from-a-catalog).
+
+### Explain conflicting rules on a shared asset
+
+In the previous example, the amber light passes the first slot’s color rule. The ordinary audit flags only the second slot. Changing the light to green would break the first rule. `contentConflicts` identifies both paths and drops the unrelated geometry check.
+
+The result is an `Except`. Structural errors, unresolved paths and unexpected children produce `.error` with the corresponding audit issues. Otherwise `.ok` lists one conflict per unrepairable asset in first reference order. Each entry includes the original asset and a list of path and rule pairs. Use `contentRules` to see the full set for an ID.
+
+`contentConflicts_minimal` proves that none of the original or listed payloads can satisfy the reported rules together. Removing any one rule from that group makes the rest of the group satisfiable. Other conflicts can remain in the full specification, and a smaller conflicting group may exist. `contentConflicts_iff` proves that `.ok []` means exactly that `repairContent` succeeds.
+
+### Compare exceptions for one asset
+
+Use `contentAlternatives test options specs id` to compare the original payload and its replacements against every rule for that ID. In the light example, keeping amber requires an exception at slot 2. Switching to green requires one at slot 1. Blue and ice would violate both rules, so neither appears.
+
+Each row contains a proposed `value` and its `rejected` path and rule pairs. The list keeps a candidate when no other choice violates a strict subset of those pairs. Two choices can both matter even when one violates more rules. Equal sets keep the original first, then the earliest replacement. Repeated rules remain visible in the report and count as a single exception at the same path. Rules must support `DecidableEq`.
+
+`contentAlternatives_spec` proves that each row reports its exact failures and every omitted choice has a representative with the same or fewer failures by inclusion. By `contentAlternatives_waive`, a proposed set of exceptions suffices for this ID exactly when it covers every rejection in at least one row. These reports leave the assembly and the requirements unchanged. Invalid structure, unresolved paths, unexpected children and unknown IDs produce errors.
+
+### Apply an exception at one path
+
+In the example above, `exceptions` permits asset 1 at slot 1 of root 0 to skip the amber requirement. Slot 2 still requires green. `auditWithWaivers` reports that violation, and `repairWithWaivers` finds a green replacement. Passing the original specifications to `audit` still checks both colors.
+
+Use `row.proposedWaivers id` with the ID passed to `contentAlternatives` to turn a row’s rejections into proposed exceptions. Each `MountWaiver` matches an asset ID, a root and slot path, and a rule. It covers repeated occurrences of that rule at that path. Changing the payload alone keeps the exception active. Replacing the mounted ID or removing the rule makes it stale. Restoring the original ID and rule reactivates it.
+
+`staleWaivers` lists exceptions whose target or rule no longer matches. It does not check the assembly structure. `mem_auditWithWaivers` proves that only matching rule rejections disappear. Structural issues, missing paths and unexpected children remain visible. `repairWithWaivers_iff` proves the search succeeds exactly when some permitted combination passes that audit.
+
+For a custom selection policy, `filterRules` retains rules by root, path, resolved ID and rule. Recompute its output whenever links change. `filterRules_mapContent` proves that edits limited to payloads preserve the selection.
+
+### Review exceptions after an edit
+
+Run `reviewWaivers` on the assembly you intend to ship. It returns three lists in first occurrence order, with duplicate exceptions removed.
+
+| Field | Meaning |
+|---|---|
+| `active` | The rule fails at the specified path and ID. The exception suppresses a rejection. |
+| `satisfied` | The rule still applies and the asset passes it without the exception. |
+| `stale` | The path, ID or rule no longer matches the declaration. |
+
+The amber exception in the example starts in `satisfied`. Recoloring the light green moves it to `active`. Replacing the exact color rule with a palette moves it to `stale`. If the assembly has structural errors, missing paths or unexpected children, the review returns those issues instead of classifying exceptions.
+
+`reviewWaivers_minimum` proves that keeping only `active` preserves the full ordered audit report. Every list producing the same report must include those exceptions. This applies to the current assembly and specifications. Removing a satisfied exception before a repair can change which replacement the search selects. The review itself makes no edits.
+
+### Review exceptions across game states
+
+A signal starts at level zero. One input raises it to level one. The opening rule requires zero in both states. An exception looks unnecessary at the opening but suppresses a rejection after the input.
+
+```lean
+import Gamelib.Verification.MountWaivers
+open Gamelib
+
+abbrev ExceptionList := List (MountWaiver Nat Nat Nat)
+
+def plan : MountPlan Nat Unit Unit Nat Nat Nat Nat Unit where
+  parts s := [⟨⟨0,"signal",s⟩,[]⟩]
+  accept level a := a.content == level
+  rules _ := [⟨0,[],[0],none⟩]
+  compare _ a b := a.content == b.content
+  changes _ _ _ := [⟨⟨0,[]⟩,⟨0,[]⟩,[()]⟩]
+
+def game : Gamelib.System Nat Unit Unit := ⟨0,fun _ _ => some ⟨1,[]⟩⟩
+def exceptions : ExceptionList := [⟨0,⟨0,[]⟩,0⟩]
+
+#guard plan.reviewWaivers exceptions [0,1] ==
+  .reviewed [(0,⟨[],exceptions,[]⟩),(1,⟨exceptions,[],[]⟩)] exceptions
+#guard plan.activeWaivers exceptions [0,1] == .active exceptions
+#guard plan.activeReachable exceptions game [()] 1 == .exact (.active exceptions)
+#guard plan.reviewReachable exceptions game [()] 0 ==
+  .throughLimit (.reviewed [(0,⟨[],exceptions,[]⟩)] [])
+#guard (plan.withWaivers exceptions).audit 1 == []
+#guard (plan.withWaivers exceptions).findIssue game [()] 1 == .found [()]
+#guard plan.findWaiverUse game ⟨0,⟨0,[]⟩,0⟩ [()] 1 == .found [()]
+#guard plan.findWaiverChange exceptions game [] [()] 0 == .cutoff
+#guard plan.findWaiverChange exceptions game [] [()] 1 == .found [()]
+#guard plan.waiverChanges exceptions [] 1 == exceptions
+```
+
+`MountPlan.reviewWaivers` takes an explicit state list. A successful `.reviewed rows active` contains a review for each state in input order. The shared list keeps each exception needed anywhere in those states once, in exception declaration order. A structural or path error returns `.blocked state issues` at the first affected state. `reviewWaivers_order` proves this ordering, including repeated states.
+
+The survey removes duplicate exceptions once before checking the states. It keeps a review for every listed state, so memory still grows with the number of rows. For a custom traversal, `Assembly.reviewDistinctWaivers` accepts a precomputed list and a proof that it has no duplicates.
+
+Use `activeWaivers` or `activeReachable` when you only need the shared list. Both discard each state’s audit after checking it. They keep checking for structural errors even after every exception has matched. `activeWaivers_eq` and `activeReachable_eq` prove that the exception order and first failure agree with the full survey. Reachability still stores the checked states.
+
+`reviewReachable` uses `System.checkedStates`. An `.exact` result covers every state reachable with the listed actions. A `.throughLimit` result covers only paths up to the given input count. The order of those states is unspecified. An `.invalidCertificate` result gives no recommendation. In the example, the empty list at depth zero misses the exception needed at depth one.
+
+`withWaivers` applies exceptions to each state's own rules. The transition still fails because the comparison requires the signal level to stay constant. `reviewReachable_spec` proves the shared list is the least set preserving all state audits in scope. `SurveySpec.auditStep_eq` extends that guarantee to the full transition report when both endpoints are in scope.
+
+### Replay the first use of an exception
+
+In the signal example, `findWaiverUse` returns the shortest input sequence ending in a state where the original audit rejects the specified rule at that path and asset ID. The query works before the exception has been granted. It searches for an actual rejection. If a structural issue prevents the rule check, use `reviewReachable` to investigate the blocked review.
+
+Use `findWaiverChange old game new actions limit` to compare two exception lists. It detects differences anywhere in the state report, even if both versions fail on the same first rule. Replay a returned path and pass its final state to `waiverChanges old new state` to list the exceptions responsible. Reordering or repeating entries alone cannot change the report.
+
+A result of `.found []` points to the opening state. A `.cutoff` rules out differences through the inclusive limit. An `.unreachable` result rules them out at every depth for the listed actions. With coverage of every enabled action, `findWaiverChange_unreachable` extends this guarantee to all reachable state and transition reports. An `.invalidCertificate` result gives no guarantee.
+
+### Keep mounted assets in one theme
+
+A courier has two outfits. The river outfit pairs a blue scarf with a silver clasp. The autumn outfit pairs an amber scarf with a brass clasp. Checking each part against its own list of allowed values would also admit a blue scarf with a brass clasp.
+
+```lean
+import Gamelib.Presentation.Assembly
+open Gamelib
+
+inductive Theme where
+  | river | autumn
+  deriving DecidableEq
+
+abbrev Look := Visual String String RGB
+abbrev Rule := VisualRule String String String RGB
+def blue : RGB := ⟨0,100,220⟩
+def amber : RGB := ⟨230,160,50⟩
+
+def outfit (color : RGB) (metal : String) : Assembly String String Look :=
+  [⟨⟨"body","",⟨"coat","cloth",blue⟩⟩,[⟨"neck","scarf"⟩]⟩,
+   ⟨⟨"scarf","",⟨"scarf","silk",color⟩⟩,[⟨"pin","clasp"⟩]⟩,
+   ⟨⟨"clasp","",⟨"clasp",metal,amber⟩⟩,[]⟩]
+
+inductive Detail where
+  | coat | scarf | clasp
+  deriving DecidableEq
+
+def spec (theme : Theme) : Detail → MountSpec String String Rule
+  | .coat => ⟨"body",[],[.geometry "coat"],none⟩
+  | .scarf => ⟨"body",["neck"],[.color (if theme == .river then blue else amber)],none⟩
+  | .clasp => ⟨"body",["neck","pin"],
+      [.material (if theme == .river then "silver" else "brass")],some []⟩
+
+def checkOutfit (color : RGB) (metal : String) :=
+  (outfit color metal).matchVariants VisualRule.accepts [.river,.autumn] spec
+    [.coat,.scarf,.clasp]
+
+#guard checkOutfit blue "silver" == .matches [.river]
+#guard checkOutfit amber "brass" == .matches [.autumn]
+#guard checkOutfit blue "brass" == .conflict [.scarf,.clasp]
+
+def price (_ : Theme) : Detail → Nat
+  | .coat => 0
+  | .scarf => 5
+  | .clasp => 2
+
+def rankOutfits := (outfit blue "brass").preferVariants VisualRule.accepts
+  [.river,.autumn] spec
+
+#guard rankOutfits [.coat] [.scarf,.clasp] price ==
+  .matches [⟨.river,[(.clasp,[.atPath "body" ["neck","pin"]
+    (.rejected "clasp" (.material "silver"))])],2⟩]
+#guard rankOutfits [.coat,.clasp] [.scarf] price ==
+  .matches [⟨.autumn,[(.scarf,[.atPath "body" ["neck"]
+    (.rejected "scarf" (.color amber))])],5⟩]
+```
+
+`Assembly.matchVariants` checks the assembly structure first. An invalid assembly returns `.invalid` even when the variant list is empty. With a valid assembly, an empty list of variants returns `.noVariants`. An empty list of requirements admits every supplied variant. Matches retain input order and duplicates.
+
+`matchVariants_spec` proves that every returned variant satisfies all requirements and every qualifying variant appears. When no variant works, the conflict contains only requirements that are necessary for that particular conflict. Every proper sublist admits a variant. Another conflict may involve fewer requirements. In the example the coat drops out because both themes accept it.
+
+Use `preferVariants` to separate required details from preferences. With only the coat required, the river outfit wins because replacing the clasp costs two points and recoloring the scarf costs five. Requiring the existing brass clasp leaves only autumn. The report names the missing amber color and the path to the scarf. It scores the existing assembly and leaves all assets unchanged.
+
+`preferVariants_spec` proves that the result includes every eligible variant tied for the lowest cost, in input order. If required details conflict, the report isolates those details before scoring preferences. A zero price permits a mismatch and keeps it in the report. Put a detail in the required list to forbid a mismatch.
+
+Each preference entry incurs its price once if any of its checks fail. Repeating the entry repeats the charge. `variantReport_cost` proves this accounting rule and `variantReport_issues` shows that the reported failures agree with a full audit of the preferred details.
+
+### Revise a shared asset and check every required path
+
+Both sleeves use the same cuff asset. Recoloring the left cuff also changes the right cuff. The first edit fails because the right sleeve still requires blue. The second succeeds because both sleeves allow amber.
+
+```lean
+import Gamelib.Presentation.Revision
+open Gamelib
+
+abbrev Look := Visual String String RGB
+abbrev Detail := VisualRule String String String RGB
+def blue : RGB := ⟨0,100,220⟩
+def amber : RGB := ⟨230,160,50⟩
+
+def jacket : Assembly String String Look :=
+  [⟨⟨"coat","",⟨"jacket","cloth",blue⟩⟩,[⟨"left","cuff"⟩,⟨"right","cuff"⟩]⟩,
+   ⟨⟨"cuff","trim",⟨"band","silk",blue⟩⟩,[]⟩]
+
+def recolor (right : RGB) :=
+  jacket.reviseAt VisualRule.accepts "coat" ["left"] (fun look => {look with color := amber})
+    ([⟨"coat",["left"],[.color amber],none⟩,
+      ⟨"coat",["right"],[.color right],none⟩] : List (MountSpec String String Detail))
+
+#guard match recolor blue with
+  | .error errors => errors == [.atPath "coat" ["right"] (.rejected "cuff" (.color blue))]
+  | _ => false
+#guard match recolor amber with
+  | .ok updated =>
+    updated.resolve "coat" ["right"] == some ⟨"cuff","trim",⟨"band","silk",amber⟩⟩
+  | _ => false
+#guard jacket.needs "coat" ["left"] (fun look => look.color == blue)
+
+def edits (right : RGB) : List (ContentEdit String String Look) :=
+  [⟨⟨"coat",[]⟩,⟨"jacket","linen",blue⟩⟩,
+   ⟨⟨"coat",["left"]⟩,⟨"band","silk",amber⟩⟩,
+   ⟨⟨"coat",["right"]⟩,⟨"band","silk",right⟩⟩]
+
+def required : List (MountSpec String String Detail) :=
+  [⟨"coat",[],[.material "linen"],none⟩,⟨"coat",["right"],[.color amber],none⟩]
+
+#guard match jacket.reviseMany VisualRule.accepts (edits blue) required with
+  | .error e => e == .conflict "cuff" ⟨"coat",["left"]⟩ ⟨"coat",["right"]⟩
+  | _ => false
+#guard match jacket.reviseMany VisualRule.accepts (edits amber) required with
+  | .ok updated => updated.needs "coat" [] (fun look => look.material == "linen") &&
+      updated.needs "coat" ["left"] (fun look => look.color == amber)
+  | _ => false
+
+def original : List (MountSpec String String Detail) :=
+  [⟨"coat",[],[.material "cloth"],none⟩,⟨"coat",["right"],[.color blue],none⟩]
+
+#guard match jacket.reviseMany VisualRule.accepts (edits amber) required with
+  | .ok updated =>
+    let undo := updated.contentDiff jacket
+    undo == [⟨⟨"coat",[]⟩,⟨"jacket","cloth",blue⟩⟩,⟨⟨"cuff",[]⟩,⟨"band","silk",blue⟩⟩] &&
+      (updated.reviseMany VisualRule.accepts undo original).toOption.any
+        (fun restored => (restored.contentDiff jacket).isEmpty)
+  | _ => false
+```
+
+`reviseAt` returns a new Lean assembly. It leaves the original assembly and external files unchanged. Pass every mount requirement that must hold after the edit. A missing target fails even with an empty requirement list. Structural errors take precedence over missing paths and rule failures. `reviseAt_iff` states the exact conditions for success.
+
+For coordinated changes, `reviseMany` resolves all targets on the original assembly and checks the final combination. Each `ContentEdit` supplies a complete replacement payload. Both sleeve paths must specify the same value for the shared cuff. The example changes the jacket material and cuff color together.
+
+An invalid structure takes priority. Next, the first unresolved path or conflicting replacement in input order stops the batch. A conflict identifies the asset ID, the first path and the path that disagrees. If the final audit fails, `.rejected` carries the mount errors. No error returns a partial assembly. `reviseMany_sound` proves all requested replacements and supplied requirements hold on success. `reviseMany_shared` covers other paths to the same ID.
+
+`reviseMany_iff` characterizes success. The original assembly must be valid, each target must resolve, all edits to the same ID must agree and the final assembly must satisfy the supplied requirements. `Assembly.Applies` specifies the replacement for each ID and keeps untouched content unchanged.
+
+`reviseMany_congr` proves that reordering or repeating edits and requirements preserves the successful result. On failure, the first diagnostic can change with the order. `reviseMany_idempotent` proves that applying the same successful batch to its output returns that output again. This holds for complete replacements. A function passed to `reviseAt` can change the result each time it runs.
+
+Use `before.contentDiff after` to replay the changes and `after.contentDiff before` to undo them. The two sleeve edits share one cuff ID, so restoring the jacket takes only two replacements. Each replacement uses the asset ID as the root and an empty path. Check the restored version against its original requirements.
+
+For a successful `reviseMany` batch, `reviseMany_replay` proves that replay produces the exact edited assembly. `reviseMany_undo` proves that undo restores the original assembly when it passes the supplied restoration checks. Between arbitrary assemblies, `contentDiff` compares only payloads for shared IDs. It ignores added or removed parts, intent, links and ordering. An empty difference alone cannot establish assembly equality.
+
+Use `editContent` when you already know the ID, or `mapContent` to change several assets by ID in one pass. These operations skip validation. An unknown ID has no effect. `resolve_editContent` proves that all paths to the edited ID see the new content and other paths keep their previous results. `issues_mapContent` proves that content changes preserve structural diagnostics.
+
+### Replace parts and rewire mounts
+
+The courier keeps the same coat and badge, replaces a pouch with a lamp and moves the badge to a new slot. The new assembly lists the badge first.
+
+```lean
+import Gamelib.Presentation.Revision
+open Gamelib
+
+def gear (id : String) (children : List (Mount String String)) : Part String String Unit :=
+  ⟨⟨id,"",()⟩,children⟩
+def before : Assembly String String Unit :=
+  [gear "coat" [⟨"belt","pouch"⟩,⟨"chest","badge"⟩],gear "pouch" [],gear "badge" []]
+def mounts : List (Mount String String) := [⟨"belt","lamp"⟩,⟨"collar","badge"⟩]
+def after : Assembly String String Unit :=
+  [gear "badge" [],gear "coat" mounts,gear "lamp" []]
+def hasId (id : String) (asset : Asset String Unit) := asset.id == id
+def checks : List (MountSpec String String String) :=
+  [⟨"coat",["belt"],["lamp"],none⟩,⟨"coat",["collar"],["badge"],none⟩]
+
+def patch := before.partDiff after
+#guard patch == [.keep "badge",.relink "coat" mounts,.put (gear "lamp" [])]
+#guard Assembly.payloadCount patch == 1
+#guard (before.applyPatch hasId patch checks).toOption == some after
+#guard (after.applyPatch hasId (after.partDiff before) []).toOption == some before
+
+def changedBadge : Assembly String String Unit :=
+  [gear "coat" [],⟨⟨"badge","updated",()⟩,[]⟩]
+#guard changedBadge.patchConflicts before patch == [.keep "badge"]
+#guard match changedBadge.applyPatchFrom hasId before patch checks with
+  | .error (.stale [.keep "badge"]) => true
+  | _ => false
+
+def detached : Assembly String String Unit := [gear "badge" [],gear "coat" []]
+#guard (detached.applyPatchFrom hasId before patch checks).toOption == some after
+```
+
+Each entry produces one part in output order. `.keep` copies the source part by ID. `.relink` retains its asset and replaces the entire list of child links. `.put` supplies a complete part for a new ID or a changed asset, including a change of intent. Omitting the pouch removes it. An empty patch requests an empty assembly.
+
+Use `applyPatch` on the original assembly. If the assembly has changed, pass the original as the base to `applyPatchFrom`. It reports all stale entries in patch order before running the usual checks. The changed badge conflicts because `.keep` reads the whole part. Detaching the badge succeeds because `.relink` replaces the coat’s links. The patch discards omitted parts, including any new parts added since the base.
+
+If the patch succeeded on the base, `applyPatchFrom_exact` proves that every successful replay produces exactly the same assembly. Replay wraps ordinary patch errors in `.failed`, including an invalid current assembly or a missing reference. The final audit checks duplicate IDs, occupied slots, missing children, cycles and every supplied mount requirement. Pass the original requirements when applying the reverse patch if restoration must meet them.
+
+`applyPatch_partDiff` proves exact reconstruction when the source is valid and the target passes its audit. `partDiff_minimal` proves that no successful patch producing that target uses fewer `.put` entries. This counts complete parts, regardless of their byte sizes.
+
+### Merge independent assembly changes
+
+Two designers start with the same courier. One dyes the coat blue and adds a belt pouch. The other attaches a badge at the collar. Pass the shared starting point first so the merge can tell an unchanged value from a replacement.
+
+```lean
+import Gamelib.Presentation.Merge
+open Gamelib
+
+abbrev Outfit := Assembly String String String
+def coat (color : String) (links : List (Mount String String)) : Part String String String :=
+  ⟨⟨"coat","outerwear",color⟩,links⟩
+def pouch : Part String String String := ⟨⟨"pouch","storage","tan"⟩,[]⟩
+def badge : Part String String String := ⟨⟨"badge","rank","gold"⟩,[]⟩
+def base : Outfit := [coat "gray" []]
+def left : Outfit := [coat "blue" [⟨"belt","pouch"⟩],pouch]
+def right : Outfit := [coat "gray" [⟨"collar","badge"⟩],badge]
+def colorIs (c : String) (a : Asset String String) := a.content == c
+def checks : List (MountSpec String String String) :=
+  [⟨"coat",[],["blue"],none⟩,⟨"coat",["collar"],["gold"],none⟩]
+
+#guard (base.mergeChanges left right colorIs checks).toOption ==
+  some [coat "blue" [⟨"belt","pouch"⟩,⟨"collar","badge"⟩],pouch,badge]
+#guard match base.mergeChanges left [coat "red" []] colorIs checks with
+  | .error (.conflicts [.content "coat"]) => true
+  | _ => false
+```
+
+Use `mergeChanges` to preserve edits from both sides. Use [patch replay](#replace-parts-and-rewire-mounts) to reproduce a specific target.
+
+The merge checks the base, left and right assemblies for structural errors in that order. It compares intent, content and each slot independently on existing parts. Content counts as one value even when it contains several fields. Equal edits agree. Different edits to the same value conflict. Deleting an edited part or adding different parts under the same ID produces a `.part` conflict. The result lists all conflicts together.
+
+For both part IDs and slots, the merge follows the right order if the left key list is unchanged. Otherwise it keeps the left order and appends right-only keys in right order. Deleted keys disappear. If one entire assembly is unchanged or both edits agree, `mergeChanges_agree` proves exact list equality for a valid base and an edited assembly that passes the audit.
+
+Even independent edits can form a cycle or leave a link to a deleted part. The final audit returns `.rejected` for these errors or failed mount requirements. `mergeChanges_sound` proves that every successful result has valid links and meets all supplied requirements.
+
+### Merge fields inside an asset
+
+One artist changes the coat material while another changes its color. Pass `Visual.mergeFields?` to `mergeChangesWith` to keep both changes. The mount requirements check the combined appearance.
+
+```lean
+import Gamelib.Presentation.Merge
+open Gamelib
+
+abbrev Look := Visual String String String
+def outfit (fabric tint : String) : Assembly String String Look :=
+  [⟨⟨"coat","outerwear",⟨"long",fabric,tint⟩⟩,[]⟩]
+def base := outfit "wool" "gray"
+def left := outfit "linen" "gray"
+def right := outfit "wool" "blue"
+def result := base.mergeChangesWith left right (fun _ => Visual.mergeFields?)
+  VisualRule.accepts [⟨"coat",[],[.material "linen",.color "blue"],none⟩]
+#guard result.toOption == some (outfit "linen" "blue")
+#guard match base.mergeChangesWith right (outfit "wool" "red")
+    (fun _ => Visual.mergeFields?) VisualRule.accepts [] with
+  | .error (.conflicts [.content "coat"]) => true
+  | _ => false
+```
+
+The resolver receives the part ID followed by the base, left and right content. It runs only when both sides changed the content of an existing part differently. Return `some value` to use that value or `none` to report a content conflict. A resolver cannot override a slot conflict or skip the final audit. Choose requirements that capture any restrictions on the combined fields.
+
+For a project record, use `Assembly.mergeField` once per independent value. Group fields that must change together. Here the atlas and frame index form one value because indices depend on the atlas.
+
+```lean
+import Gamelib.Presentation.Merge
+open Gamelib
+
+structure Sprite where
+  frame : String × Nat
+  opacity : Nat
+  deriving DecidableEq
+
+def mergeSprite (b l r : Sprite) : Option Sprite := do
+  return ⟨← Assembly.mergeField b.frame l.frame r.frame,
+    ← Assembly.mergeField b.opacity l.opacity r.opacity⟩
+
+def base : Sprite := ⟨("idle",0),100⟩
+#guard mergeSprite base ⟨("walk",0),100⟩ ⟨("idle",0),80⟩ == some ⟨("walk",0),80⟩
+#guard mergeSprite base ⟨("walk",0),100⟩ ⟨("idle",1),100⟩ == none
+```
+
+`Visual.mergeFields?` compares geometry, material and color. [Audio.mergeFields?](Audio.md#merge-clip-and-mix-edits) compares clip, bus and gain. Each type’s `mergeFields_iff` theorem characterizes success by the three field results.
 
 ### Check a carried item across game states
 
@@ -731,416 +1161,7 @@ def threeKeys : Assignment.Limit Clip := .distinct Prod.snd ⟨3,3,by decide⟩
 
 `sharedKeys` lists the selected keys in order of first use. `forcedKeys` finds keys common to every candidate of at least one nonempty row. With nonempty rows, `mem_forcedKeys_iff` proves that these are exactly the keys used by every independent selection. Extra constraints can force more keys. The search combines forced keys with those already selected to bound the cost of each branch.
 
-#### Minimize peak memory across loading windows
-
-The menu texture stays loaded through tick 4. Both transition variants reuse it during the fade. The first variant loads the next texture at tick 3, while the second waits until tick 5. The two textures cost four and six units.
-
-```lean
-import Gamelib.Verification.Residency
-open Gamelib
-
-inductive Scene where
-  | menu | early | late
-  deriving BEq
-
-def windows : Scene → List (Booking Unit String)
-  | .menu => [⟨(),"menu",⟨0,5,by decide⟩⟩]
-  | .early => [⟨(),"menu",⟨3,5,by decide⟩⟩,⟨(),"next",⟨3,9,by decide⟩⟩]
-  | .late => [⟨(),"menu",⟨3,5,by decide⟩⟩,⟨(),"next",⟨5,9,by decide⟩⟩]
-
-def pool : Capacity String := ⟨7,fun key => if key == "menu" then 4 else 6⟩
-def objective := Assignment.Objective.peakShared () windows pool.cost
-
-#guard objective.score [.menu,.early] == 10
-#guard Assignment.minimizeWith (fun _ _ => true) [[.menu],[.early,.late]] [] objective
-  == some ([.menu,.late],6)
-
-def early := [Scene.menu,.early].flatMap windows
-#guard (pool.sharedOverloadWindows () early).map (fun (p : Window × List String) => (p.1.start,p.1.stop,p.2))
-  == [(3,5,["menu","next"])]
-
-def selected := [Scene.menu,.late].flatMap windows
-#guard (pool.sharedOverloadWindows () selected).isEmpty
-def tick := Capacity.peakTimeBy () selected pool.sharedLoad
-#guard tick == 5
-#guard (Capacity.activeAt () selected tick).eraseDups == ["next"]
-```
-
-The early transition exceeds the limit on ticks 3 and 4. The late transition fits even though two bookings reference the menu texture on those ticks. `sharedOverloadWindows` splits intervals at every booking boundary in the pool and lists each active key once in booking order. `sharedOverloadWindows_iff` proves the report covers exactly the over-budget ticks and gives the distinct keys at each tick.
-
-A booking names the pool, resource key and half-open window. A key costs its full size whenever at least one booking for it is active in that pool. Releasing one reference leaves the resource loaded while another reference remains. Adjacent windows for different keys share no tick.
-
-`Capacity.peakBy` accepts a score on the active list. It checks tick zero and each start and stop, so the time horizon can span large gaps. `peakBy_spec` proves the maximum and earliest peak tick. Use `sharedLoad` to charge shared keys once. For a sum that charges every occurrence, `Capacity.peak` uses a faster sweep.
-
-`Assignment.peakShared_le_iff` proves that the score fits a limit exactly when every tick fits. The search bounds peak memory using selected and forced keys at each boundary. It can still visit every assignment. Include loading delays and any time the engine keeps an unused resource in the booking windows.
-
-#### Minimize cumulative memory under a peak limit
-
-Two loading plans peak at six MiB. Loading at tick 7 instead of tick 5 saves twelve MiB-ticks over the first ten ticks. A third plan uses fewer MiB-ticks but overlaps the menu and exceeds the peak limit.
-
-```lean
-import Gamelib.Verification.Residency
-open Gamelib
-
-inductive Plan where
-  | menu | preload | onDemand | overlap
-  deriving BEq
-
-def schedule : Plan → List (Booking Unit String)
-  | .menu => [⟨(),"menu",⟨0,5,by decide⟩⟩]
-  | .preload => [⟨(),"scene",⟨5,10,by decide⟩⟩]
-  | .onDemand => [⟨(),"scene",⟨7,10,by decide⟩⟩]
-  | .overlap => [⟨(),"scene",⟨4,6,by decide⟩⟩]
-
-def size (key : String) := if key == "menu" then 4 else 6
-def peak := Assignment.Objective.peakShared () schedule size
-def total := Assignment.Objective.totalShared () schedule size 10
-def rows := [[Plan.menu],[.preload,.onDemand,.overlap]]
-
-#guard total.score [.menu,.preload] == 50
-#guard total.score [.menu,.onDemand] == 38
-#guard total.score [.menu,.overlap] == 32
-#guard Assignment.minimizeWithin (fun _ _ => true) rows [] [⟨peak,6⟩] total
-  == some ([.menu,.onDemand],38)
-```
-
-`Assignment.totalShared_eq` equates the score with the sum of distinct resource sizes at each tick in `[0, stop)`. The peak constraint covers the entire schedule, including ticks after the scoring period. Choose a stop time that covers the period you want to compare.
-
-For a custom cost, `Capacity.integralBy` multiplies the score of each active list by the number of ticks until the next boundary or the end of the period. The score for an empty list applies to idle ticks. `integralBy_eq` proves that this calculation matches a tick-by-tick sum.
-
-#### Choose between keeping and reloading an asset
-
-The map opens twice. Keeping its four MiB texture loaded between visits saves a second load and costs eight extra MiB-ticks. With a budget of 24 MiB-ticks the optimizer keeps the texture. At 23 it releases the texture between visits.
-
-```lean
-import Gamelib.Verification.Residency
-open Gamelib
-
-inductive Visit where
-  | first | second | keep | release
-  deriving BEq
-
-def windows : Visit → List (Booking Unit String)
-  | .first => [⟨(),"map",⟨0,2,by decide⟩⟩]
-  | .second => [⟨(),"map",⟨4,6,by decide⟩⟩]
-  | .keep => [⟨(),"map",⟨2,4,by decide⟩⟩]
-  | .release => []
-
-def loads := Assignment.Objective.acquisitions () windows (fun _ => 1)
-def memory := Assignment.Objective.totalShared () windows (fun _ => 4) 6
-def choose (limit : Nat) := Assignment.minimizeWithin (fun _ _ => true)
-  [[Visit.first],[.second],[.release,.keep]] [] [⟨memory,limit⟩] loads
-
-#guard choose 24 == some ([.first,.second,.keep],1)
-#guard choose 23 == some ([.first,.second,.release],2)
-#guard choose 15 == none
-#guard Capacity.acquisitions () ([Visit.first,.second].flatMap windows)
-  == [(0,"map"),(4,"map")]
-```
-
-`Capacity.acquisitions` assumes an empty pool before tick zero. It returns one time and key pair whenever a key becomes active after being absent on the preceding tick. Adjacent and overlapping bookings share a load. The report covers the entire schedule. `mem_acquisitions`, `acquisitions_nodup` and `acquisitions_order` prove which pairs appear, their uniqueness and their time order.
-
-Use `Capacity.acquisitionCost` to sum a price per key across all loads. Give `Assignment.Objective.acquisitions` the same prices to minimize that cost. The search counts each required key once in its lower bound because a later choice can fill an idle interval and remove a reload.
-
-#### Carry assets across a scene transition
-
-The previous scene ends with the map and title textures in memory. The next scene uses the map immediately, closes it for two ticks and reopens it. The title leaves memory at tick zero. The map loads once at tick 4.
-
-```lean
-import Gamelib.Verification.Residency
-open Gamelib
-
-def previous : List (Booking Unit String) :=
-  [⟨(),"map",⟨3,8,by decide⟩⟩,⟨(),"title",⟨0,8,by decide⟩⟩]
-def initial := Capacity.activeAt () previous 7
-
-def visits : List (Booking Unit String) :=
-  [⟨(),"map",⟨0,2,by decide⟩⟩,⟨(),"map",⟨4,6,by decide⟩⟩]
-
-#guard Capacity.acquisitionsFrom () visits initial == [(4,"map")]
-#guard Capacity.releasesFrom () visits initial == [(0,"title"),(2,"map"),(6,"map")]
-#guard Capacity.acquisitionCostFrom () visits initial (fun _ => 10) == 10
-
-def schedule (keep : Bool) :=
-  if keep then ⟨(),"map",⟨2,4,by decide⟩⟩ :: visits else visits
-
-def loads := Assignment.Objective.acquisitionsFrom () schedule initial (fun _ => 1)
-#guard Assignment.minimizeWith (fun _ _ => true) [[false,true]] [] loads == some ([true],0)
-```
-
-Pass the keys active on the tick immediately before the transition for the same pool. Duplicate references count once. An initial key needs a booking from tick zero to stay resident. Include any idle time you intend to cover in that booking. Memory budgets use the new schedule's bookings.
-
-`Capacity.active_iff_changes` proves that removing the released keys and adding the loaded keys at each tick gives exactly the scheduled set. Both reports include each time and key pair once, in time order. `releasesFrom` includes releases at the final stop, so use the last tick before that stop when handing assets to the next scene.
-
-#### Limit loading costs across consecutive ticks
-
-A scene loads six MiB of terrain at tick 2 and needs four MiB of music by tick 2. The budget allows six MiB in any two consecutive ticks. Loading the music at tick 1 separates the loads but still exceeds the budget. Moving it to tick 0 works.
-
-```lean
-import Gamelib.Verification.Residency
-open Gamelib
-
-inductive Asset where
-  | terrain | musicAtZero | musicAtOne | musicAtTwo
-  deriving BEq
-
-def schedule : Asset → List (Booking Unit String)
-  | .terrain => [⟨(),"terrain",⟨2,8,by decide⟩⟩]
-  | .musicAtZero => [⟨(),"music",⟨0,8,by decide⟩⟩]
-  | .musicAtOne => [⟨(),"music",⟨1,8,by decide⟩⟩]
-  | .musicAtTwo => [⟨(),"music",⟨2,8,by decide⟩⟩]
-
-def budget : Capacity String := ⟨6,fun k => if k == "terrain" then 6 else 4⟩
-def plan := [Asset.terrain,.musicAtOne]
-def windows := Capacity.acquisitionWindows () (plan.flatMap schedule) [] 2
-#guard (budget.overloadWindows () windows).map
-  (fun (p : Window × List String) => (p.1.start,p.1.stop,p.2)) == [(2,3,["music","terrain"])]
-
-def rolling := Assignment.Objective.peakAcquisitions () schedule [] 2 budget.cost
-def memory := Assignment.Objective.totalShared () schedule budget.cost 8
-#guard Assignment.minimizeWithin (fun _ _ => true)
-  [[Asset.terrain],[.musicAtTwo,.musicAtOne,.musicAtZero]] [] [⟨rolling,budget.limit⟩] memory
-  == some ([.terrain,.musicAtZero],68)
-```
-
-`Capacity.acquisitionWindows` counts a load at tick `s` toward the budget at ticks in `[s, s + width)`. The report above flags tick 2, when loads from ticks 1 and 2 count together. Use `Capacity.overloadWindows` to charge each reload even if a key appears twice in one window. These windows describe budget accounting. The original bookings determine how long assets occupy memory.
-
-Pass the keys already resident before tick zero in place of `[]`. A width of one checks simultaneous loads. Zero counts no loads. `Assignment.peakAcquisitions_le_iff` proves that the score fits the limit exactly when the sum of acquisition costs fits at every tick.
-
-#### Keep a rolling budget across scene transitions
-
-A title card loads four MiB at tick 1 and leaves memory at tick 2. The game switches scenes just before tick 3. The card still counts against a three-tick loading budget for the first tick of the new scene. Delaying a six MiB terrain load by one tick keeps the peak at six MiB.
-
-```lean
-import Gamelib.Verification.Residency
-open Gamelib
-
-def title : List (Booking Unit String) :=
-  [⟨(),"card",⟨1,2,by decide⟩⟩]
-
-def terrain (delay : Bool) : List (Booking Unit String) :=
-  if delay then [⟨(),"terrain",⟨1,6,by decide⟩⟩]
-  else [⟨(),"terrain",⟨0,6,by decide⟩⟩]
-
-def nextScene := (LoadBudget.start () 3 []).advance title 3
-def pool : Capacity String := ⟨6,fun k => if k == "card" then 4 else 6⟩
-def peak := Assignment.Objective.peakAcquisitionsWithHistory terrain nextScene pool.cost
-
-#guard nextScene.initial.isEmpty
-#guard Capacity.activeAt () (nextScene.windows (terrain false)) 0 == ["card","terrain"]
-#guard peak.score [false] == 10
-#guard Assignment.minimizeWith (fun _ _ => true) [[false,true]] [] peak == some ([true],6)
-```
-
-Call `advance scene cut` before tick `cut` on the current scene's clock. Pass the returned budget to the next scene, whose clock starts at zero. A zero-length scene preserves the budget. Loads scheduled at or after the cut in the outgoing scene never enter the next budget.
-
-`LoadBudget.advance_initial` identifies the keys still resident at the transition. `LoadBudget.active_prior` proves which earlier charges remain at each new tick. `LoadBudget.load_windows` adds those charges to the new loads, including repeat loads of the same key. The objective scores the new scene and the remaining charges. Check earlier peaks in the scene where they occurred.
-
-#### Find the earliest affordable transition
-
-A title screen loads a four MiB card at ticks 0 and 5. The next scene loads five MiB of terrain immediately. The budget allows seven MiB in any four consecutive ticks. A cut at tick 4 works because the first card load has expired. Waiting until tick 6 brings the second card load into the budget, so the next opportunity is tick 9.
-
-```lean
-import Gamelib.Time.Transition
-open Gamelib
-
-def title : List (Booking Unit String) :=
-  [⟨(),"card",⟨0,1,by decide⟩⟩,⟨(),"card",⟨5,6,by decide⟩⟩]
-def level : List (Booking Unit String) :=
-  [⟨(),"terrain",⟨0,10,by decide⟩⟩]
-def pool : Capacity String := ⟨7,fun k => if k == "card" then 4 else 5⟩
-def budget : LoadBudget Unit String := .start () 4
-
-#guard budget.earliestTransition title level pool 1 10 == some 4
-#guard budget.earliestTransition title level pool 5 5 == some 5
-#guard budget.earliestTransition title level pool 6 8 == none
-#guard budget.earliestTransition title level pool 6 10 == some 9
-```
-
-Both search bounds are inclusive. At the cut the new scene replaces the outgoing scene, so a cut at tick 5 skips the second card load. `LoadBudget.FitsAt` checks every outgoing tick before the cut and every incoming tick with the carried charges. `earliestTransition_spec` proves that the answer is the first feasible cut, or that no cut in the range works.
-
-The search splits the range at booking boundaries, load times and overload starts. Within each part, delaying a cut can only reduce the remaining charges. `Threshold.firstBetween?` uses binary search within each part. For a custom test, a break at tick `n` allows it to change from passing to failing at `n + 1`.
-
-#### Find a cut that fits graphics, audio and cue timing
-
-Graphics can switch at tick 4, and audio can switch at tick 6. A second graphics load at tick 5 blocks ticks 6 through 8. The first common cut is tick 9. The cue allows the switch at tick 10.
-
-```lean
-import Gamelib.Verification.Residency
-open Gamelib
-
-def graphics := (LoadBudget.start () 4 ([] : List Nat)).transitionRule
-  [⟨(),0,⟨0,1,by decide⟩⟩,⟨(),0,⟨5,6,by decide⟩⟩]
-  [⟨(),1,⟨0,2,by decide⟩⟩] ⟨7,fun key => if key == 0 then 4 else 5⟩
-
-def audio := (LoadBudget.start () 6 ([] : List String)).transitionRule
-  [⟨(),"menu",⟨0,1,by decide⟩⟩] [⟨(),"level",⟨0,2,by decide⟩⟩] ⟨1,fun _ => 1⟩
-
-def cue := TransitionRule.during [⟨1,8,by decide⟩,⟨10,12,by decide⟩]
-#guard (TransitionRule.all [graphics,audio]).earliest? 1 12 == some 9
-#guard (TransitionRule.all [graphics,audio,cue]).earliest? 1 12 == some 10
-
-inductive CheckId where
-  | graphics | audio | cue
-  deriving BEq
-
-def rule : CheckId → TransitionRule
-  | .graphics => graphics
-  | .audio => audio
-  | .cue => cue
-
-#guard match TransitionRule.resolve rule 1 8 [.cue,.graphics,.audio] with
-  | .error failed => failed == [.graphics,.audio]
-  | .ok _ => false
-```
-
-Each rule uses the same clock. Asset types, prices and rolling widths can differ. `TransitionRule.during` accepts any tick in the listed half-open windows. An empty list of windows accepts no tick. `TransitionRule.all []` accepts every tick.
-
-Use `TransitionRule.resolve` to get the earliest common cut or the items that conflict. In the example, graphics and audio already conflict by tick 8, so the report omits the cue. `resolve_spec` proves that every proper sublist of the conflict admits a cut. Input order can affect which conflict appears. If the lower bound exceeds the upper bound, the range itself is empty and the conflict is `[]`.
-
-#### Allow for a delayed scene change
-
-A scene change can take effect up to two ticks after the request. The cue permits ticks 4 and 5, then ticks 9 through 11. A request at tick 4 can miss the first window if it takes effect at tick 6. Tick 9 is the earliest request that covers every possible delay.
-
-```lean
-import Gamelib.Time.Transition
-open Gamelib
-
-def cue := TransitionRule.during [⟨4,6,by decide⟩,⟨9,12,by decide⟩]
-
-#guard cue.firstFailure? 4 == some 6
-#guard (cue.tolerate 1).earliest? 0 9 == some 4
-#guard (cue.tolerate 2).earliest? 0 9 == some 9
-#guard (cue.tolerate 5).test 4 == false
-#guard (cue.longestWindow? 0 11).map (fun w => (w.start,w.stop)) == some (9,12)
-```
-
-`tolerate d` checks every tick from the request through the request plus `d`, including both endpoints. At tick 4 a five-tick delay ends at tick 9. Both endpoints pass, but the gap between them rules out the request. Apply `tolerate` to `TransitionRule.all` to protect a combination of loading budgets and timing rules.
-
-The bounds passed to `earliest?` constrain the request. To enforce a deadline on the actual cut, include that deadline in the rule before applying `tolerate`. `longestWindow?` instead keeps the entire run inside the inclusive search bounds and returns a half-open window. Equal lengths favor the earliest start. It returns `none` if no tick passes.
-
-`firstFailure_spec` identifies the first failure at or after a given tick, or proves all later ticks pass. `tolerate_iff` and `longestWindow_spec` prove coverage and optimal length. The search checks possible resets and uses binary search for the length, so large tick gaps need no per-tick scan.
-
-#### Minimize the cost of missed transition cues
-
-The player must finish reading before the scene changes. A music beat falls at tick 6 and a camera cut at tick 4. Missing the beat costs three points. Missing the camera cut costs one. The lowest-cost transition is at tick 6.
-
-```lean
-import Gamelib.Verification.Residency
-open Gamelib
-
-inductive Cue where
-  | readingDone | beat | camera
-  deriving BEq
-
-def rule : Cue → TransitionRule
-  | .readingDone => TransitionRule.during [⟨4,9,by decide⟩]
-  | .beat => TransitionRule.during [⟨6,7,by decide⟩]
-  | .camera => TransitionRule.during [⟨4,5,by decide⟩]
-
-def price (cue : Cue) := if cue == .beat then 3 else 1
-
-#guard match TransitionRule.prefer rule 0 8 price [.readingDone] [.beat,.camera] with
-  | .ok choice => choice.tick == 6 && choice.missed == [.camera] && choice.total == 1
-  | .error _ => false
-
-#guard TransitionRule.tradeoffs rule 0 8 price [.readingDone] [.beat,.camera] ==
-  [⟨4,[.beat],3⟩,⟨6,[.camera],1⟩]
-
-def allowance := TransitionRule.withinPenalty [(rule .beat,3),(rule .camera,1)] 3
-#guard (TransitionRule.all [rule .readingDone,allowance]).earliest? 0 8 == some 4
-```
-
-`prefer` enforces every required rule, then minimizes the sum of prices for missed preferences. Equal totals favor the earliest tick. The report preserves preference order, repeated entries and zero-price misses. If the required rules conflict, the error contains a conflicting sublist of those rules. `prefer_spec` proves the cost, tie order and conflict guarantees.
-
-`tradeoffs` lists the first feasible cut and each subsequent cut that lowers the total cost. Waiting from tick 4 to tick 6 saves two points. Tick 5 misses both cues, so it adds no option. The list is empty if no cut satisfies the required rules.
-
-`mem_tradeoffs_iff` proves that a cut appears exactly when it is feasible and every earlier feasible cut costs more. Each search starts after the previous result and requires a strictly lower cost. Large gaps between ticks or prices do not require a scan of every intermediate value.
-
-Use `withinPenalty` when the maximum acceptable cost is fixed. The example allows three points, so the earlier camera cut becomes feasible. Both operations accept loading budgets built with `LoadBudget.transitionRule` alongside timing windows.
-
-#### Reserve memory while waiting for a beat
-
-The game needs a four MiB map texture ready for tick 9. Preparation takes two to four ticks, and the result can wait for up to four ticks. A request at tick 3 could finish at tick 5 while a five MiB preview still occupies memory. A request at tick 4 avoids that overlap and reuses the map already present at ticks 6 and 7.
-
-```lean
-import Gamelib.Time.Preparation
-open Gamelib
-
-def pool : Capacity String := ⟨7,fun key => if key == "map" then 4 else 5⟩
-def scene : List (Booking Unit String) :=
-  [⟨(),"preview",⟨5,6,by decide⟩⟩,⟨(),"map",⟨6,8,by decide⟩⟩]
-def room := pool.roomFor () scene ["map"]
-def request := TransitionRule.during [⟨2,5,by decide⟩]
-def cut := TransitionRule.during [⟨8,12,by decide⟩]
-def duration : Interval Nat := ⟨2,4,by decide⟩
-def beats : List Cycle := [⟨1,4,by decide⟩,⟨3,6,by decide⟩]
-
-#guard request.bufferedPlan? cut duration beats 8 11 4 == some ⟨3,9⟩
-def selected := request.storedPlan? cut room duration beats 8 11 4
-#guard selected == some ⟨4,9⟩
-#guard selected.any fun p =>
-  (pool.sharedOverloadWindows () (scene ++ p.reserve () ["map"] duration.first)).isEmpty
-```
-
-`Capacity.roomFor` counts each key once in the chosen pool. `storedPlan?` checks the storage rule at every waiting tick for every possible preparation time. It chooses the earliest cut and then the earliest request. A result that finishes exactly at the cut needs no waiting space.
-
-`Plan.reserve` books the half-open interval from completion to the cut. Use the shortest possible duration to reserve the longest wait. `Stored.reserve_fits` proves that adding these reservations preserves the shared memory limit when the original scene fits.
-
-#### Budget all three transition phases
-
-The staging buffer needs three MiB until the map is ready. The map stays in memory until the cut. The next scene displays the preview for three ticks. At tick 5 the staging buffer and the preview need eight MiB together. At tick 9 both scenes use the same preview, so it costs five MiB in total.
-
-```lean
-import Gamelib.Time.Preparation
-open Gamelib
-
-def pool (limit : Nat) : Capacity String :=
-  ⟨limit,fun key => if key == "map" then 4 else if key == "staging" then 3 else 5⟩
-def scene : List (Booking Unit String) :=
-  [⟨(),"preview",⟨5,6,by decide⟩⟩,⟨(),"map",⟨6,8,by decide⟩⟩,
-   ⟨(),"preview",⟨9,11,by decide⟩⟩]
-def phases : TransitionRule.Resources String :=
-  { preparing := ["staging"], waiting := ["map"], playing := ["preview"], playTicks := 3 }
-def selectPlan (limit : Nat) :=
-  phases.plan? () scene (pool limit) (.during [⟨2,5,by decide⟩])
-    (.during [⟨8,12,by decide⟩]) ⟨2,4,by decide⟩ [⟨9,12,by decide⟩] 8 11 4
-
-#guard selectPlan 8 == some ⟨4,9⟩
-#guard selectPlan 7 == none
-#guard Capacity.activeAt () (phases.bookings () ⟨4,9⟩ 3) 7 == ["map"]
-```
-
-`Resources.bookings` takes the actual preparation duration. With a request at tick 4 and a duration of three ticks, the map replaces the staging buffer at tick 7. The preview replaces the map at tick 9. Empty phases add no bookings. Include later use in the scene schedule if it continues beyond `playTicks`.
-
-`Resources.plan_spec` proves that the selected plan fits every allowed duration and minimizes the cut tick, then the request tick. A result of `none` rules out every plan under the given constraints. This includes cases where the original scene alone exceeds the limit at any tick.
-
-#### Resume a schedule and find its remaining peak
-
-A texture loads at tick 1 and leaves memory at tick 3. Its charge lasts through tick 4. Resuming at tick 3 preserves that charge, so a second load at tick 4 brings the four-tick total to ten.
-
-```lean
-import Gamelib.Time.Acquisition
-open Gamelib
-
-def scene : List (Booking Unit String) :=
-  [⟨(),"texture",⟨1,3,by decide⟩⟩,⟨(),"music",⟨4,8,by decide⟩⟩]
-def pool : Capacity String := ⟨8,fun key => if key == "texture" then 6 else 4⟩
-def budget : LoadBudget Unit String := .start () 4
-def original := budget.windows scene
-def resumed := (budget.advance scene 3).windows (Booking.suffixAt 3 scene)
-
-#guard pool.peakAfter () original 3 == 10
-#guard pool.peakTimeAfter () original 3 == 4
-#guard pool.peak () resumed == 10
-#guard pool.peakTime () resumed == 1
-#guard pool.peakAfter () original 5 == 4
-#guard pool.peakTimeAfter () original 5 == 5
-```
-
-`Booking.suffixAt cut` discards bookings ending at or before the cut, clips ongoing bookings and shifts the remaining schedule to start at tick zero. Use `peakAfter` and `peakTimeAfter` on the original bookings to keep the original clock. They include the cut itself. If demand stays at zero, the earliest peak is the cut.
-
-`LoadBudget.loadAt_advance_suffixAt` proves equal cost at every corresponding tick for any schedule and cut. `LoadBudget.peak_advance_suffixAt` proves that both calculations give the same maximum and that adding the cut to the resumed peak time recovers the earliest peak on the original clock.
+For assets that enter and leave memory, [compare peak and cumulative memory](Transitions.md#memory-over-time) or [price repeated loads](Transitions.md#loading-costs). To schedule preparation around an audio cue, [check both budgets together](Transitions.md#schedule-a-cut-under-audio-and-memory-limits).
 
 #### Keep several budgets while minimizing delay
 

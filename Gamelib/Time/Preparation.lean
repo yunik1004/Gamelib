@@ -368,6 +368,186 @@ theorem plan_spec :
       List.mem_append] at mem ⊢
     exact .inl mem
 
+variable (cost : K → Nat)
+
+/-- Worst shared load across all completion times of a ready plan. -/
+def requiredLimit (p : Plan) : Nat :=
+  let peak := fun d => Capacity.peakBy owner (scene ++ use.bookings owner p d)
+    (Capacity.mk 0 cost).sharedLoad
+  max (peak duration.first) (peak duration.last)
+
+omit [DecidableEq K] in
+private theorem active_endpoint (p : Plan) (ready : p.request + duration.last ≤ p.cut)
+    (d : Nat) (inside : duration.contains d) (t : Nat) :
+    let active := fun n => Capacity.activeAt owner (scene ++ use.bookings owner p n) t
+    active d = active duration.first ∨ active d = active duration.last := by
+  let bs := fun n => scene ++ use.bookings owner p n
+  have ord := duration.ordered
+  unfold Interval.contains at inside
+  have same (a b : Nat) (ha : p.request+a ≤ p.cut) (hb : p.request+b ≤ p.cut)
+      (side : t < p.request+a ↔ t < p.request+b) :
+      Capacity.activeAt owner (bs a) t = Capacity.activeAt owner (bs b) t := by
+    have app (n : Nat) : Capacity.activeAt owner (bs n) t =
+        Capacity.activeAt owner scene t ++ Capacity.activeAt owner (use.bookings owner p n) t := by
+      simp [bs,Capacity.activeAt]
+    rw [app,app,use.activeAt_bookings owner p a t ha,use.activeAt_bookings owner p b t hb]
+    simp only [side,show p.request+a ≤ t ↔ p.request+b ≤ t by omega]
+  by_cases before : t < p.request+d
+  · exact .inr (same d duration.last (by omega) ready (by omega))
+  · exact .inl (same d duration.first (by omega) (by omega) (by omega))
+
+theorem fits_iff_requiredLimit (p : Plan) :
+    use.Fits owner scene pool request cut duration cycles lo hi hold p ↔
+      request.Buffered cut duration cycles lo hi hold p ∧
+      use.requiredLimit owner scene duration pool.cost p ≤ pool.limit := by
+  let bs := fun d => scene ++ use.bookings owner p d
+  change (_ ∧ _) ↔ (_ ∧ max (Capacity.peakBy owner (bs duration.first) pool.sharedLoad)
+    (Capacity.peakBy owner (bs duration.last) pool.sharedLoad) ≤ pool.limit)
+  rw [Nat.max_le,pool.sharedPeak_le_iff,pool.sharedPeak_le_iff]
+  have ord := duration.ordered
+  constructor
+  · exact fun ⟨ok,fits⟩ => ⟨ok,fits _ ⟨Nat.le_refl _,ord⟩,fits _ ⟨ord,Nat.le_refl _⟩⟩
+  rintro ⟨ok,short,long⟩
+  refine ⟨ok,?_⟩
+  intro d inside t
+  have ready := ((request.buffered_iff cut duration cycles lo hi hold p).mp ok).2.2.2.2.2.1
+  rcases use.active_endpoint owner scene duration p ready d inside t with h|h <;> dsimp only at h
+  · rw [h]
+    exact short t
+  · rw [h]
+    exact long t
+
+/-- A realized peak with distinct keys in booking order. -/
+structure Peak (K : Type) where
+  elapsed : Nat
+  tick : Nat
+  keys : List K
+  load : Nat
+  deriving Repr, DecidableEq
+
+private def Peak.choose (a b : Peak K) :=
+  if a.load > b.load ∨ (a.load = b.load ∧ a.tick ≤ b.tick) then a else b
+
+omit [DecidableEq K] in
+private theorem Peak.choose_spec (a b : Peak K) :
+    (a.choose b = a ∨ a.choose b = b) ∧
+    (a.choose b).load = max a.load b.load ∧
+    (a.load = (a.choose b).load → (a.choose b).tick ≤ a.tick) ∧
+    (b.load = (a.choose b).load → (a.choose b).tick ≤ b.tick) := by
+  unfold choose
+  split <;> constructor
+  · exact .inl rfl
+  · omega
+  · exact .inr rfl
+  · omega
+
+private def peakFor (p : Plan) (d : Nat) : Peak K :=
+  let bs := scene ++ use.bookings owner p d
+  let t := Capacity.peakTimeBy owner bs (Capacity.mk 0 cost).sharedLoad
+  let keys := (Capacity.activeAt owner bs t).eraseDups
+  ⟨d,t,keys,(keys.map cost).sum⟩
+
+/-- Earliest tick attaining the worst load. Prefer the shortest duration
+when both endpoint schedules attain that load at the same tick. -/
+def peakReport (p : Plan) : Peak K :=
+  (use.peakFor owner scene cost p duration.first).choose
+    (use.peakFor owner scene cost p duration.last)
+
+theorem peakReport_spec (p : Plan) (ready : p.request + duration.last ≤ p.cut) :
+    let report := use.peakReport owner scene duration cost p
+    let active := fun d t => Capacity.activeAt owner (scene ++ use.bookings owner p d) t
+    duration.contains report.elapsed ∧
+    report.keys = (active report.elapsed report.tick).eraseDups ∧ report.keys.Nodup ∧
+    report.load = (report.keys.map cost).sum ∧
+    report.load = use.requiredLimit owner scene duration cost p ∧
+    ∀ d, duration.contains d → ∀ t,
+      let load := (Capacity.mk 0 cost).sharedLoad (active d t)
+      load ≤ report.load ∧ (load = report.load → report.tick ≤ t) := by
+  let atDuration := use.peakFor owner scene cost p
+  let report := use.peakReport owner scene duration cost p
+  obtain ⟨which,high,left,right⟩ :=
+    Peak.choose_spec (atDuration duration.first) (atDuration duration.last)
+  have ord := duration.ordered
+  refine ⟨?_,?_,?_,?_,high,?_⟩
+  · rcases which with h|h <;> unfold peakReport <;> rw [h]
+    · exact ⟨Nat.le_refl _,ord⟩
+    · exact ⟨ord,Nat.le_refl _⟩
+  · rcases which with h|h <;> unfold peakReport <;> rw [h] <;> rfl
+  · rcases which with h|h <;> unfold peakReport <;> rw [h] <;> exact eraseDups_nodup _
+  · rcases which with h|h <;> unfold peakReport <;> rw [h] <;> rfl
+  · intro d inside t
+    have bound (e : Nat) (le : (atDuration e).load ≤ report.load)
+        (first : (atDuration e).load = report.load → report.tick ≤ (atDuration e).tick) :
+        let load := (Capacity.mk 0 cost).sharedLoad
+          (Capacity.activeAt owner (scene ++ use.bookings owner p e) t)
+        load ≤ report.load ∧ (load = report.load → report.tick ≤ t) := by
+      obtain ⟨upper,earliest⟩ := Capacity.peakBy_spec owner (scene ++ use.bookings owner p e)
+        (Capacity.mk 0 cost).sharedLoad t
+      refine ⟨Nat.le_trans upper le,fun eq => ?_⟩
+      have same := Nat.le_antisymm le (eq ▸ upper)
+      exact Nat.le_trans (first same) (earliest (eq.trans same.symm))
+    dsimp only
+    rcases use.active_endpoint owner scene duration p ready d inside t with h|h <;> dsimp only at h
+    · rw [h]
+      exact bound _ (high.symm ▸ Nat.le_max_left _ _) left
+    · rw [h]
+      exact bound _ (high.symm ▸ Nat.le_max_right _ _) right
+
+/-- Minimize the shared limit, breaking ties by cut and then request time.
+The first timing solution supplies a finite upper bound for binary search. -/
+def minimumLimit? : Option (Nat × Plan) := do
+  let seed ← request.bufferedPlan? cut duration cycles lo hi hold
+  Threshold.findWith? (fun n =>
+    use.plan? owner scene ⟨n,cost⟩ request cut duration cycles lo hi hold)
+    (use.requiredLimit owner scene duration cost seed)
+
+theorem minimumLimit_spec :
+    match use.minimumLimit? owner scene request cut duration cycles lo hi hold cost with
+    | none => ∀ p, ¬ request.Buffered cut duration cycles lo hi hold p
+    | some (n,p) => request.Buffered cut duration cycles lo hi hold p ∧
+        use.requiredLimit owner scene duration cost p = n ∧
+        ∀ q, request.Buffered cut duration cycles lo hi hold q →
+          n ≤ use.requiredLimit owner scene duration cost q ∧
+          (n = use.requiredLimit owner scene duration cost q →
+            p.cut ≤ q.cut ∧ (p.cut = q.cut → p.request ≤ q.request)) := by
+  let valid := request.Buffered cut duration cycles lo hi hold
+  let need := use.requiredLimit owner scene duration cost
+  let run := fun n => use.plan? owner scene ⟨n,cost⟩ request cut duration cycles lo hi hold
+  let P := fun n => ∃ p, valid p ∧ need p ≤ n
+  have fits (n p) : use.Fits owner scene ⟨n,cost⟩ request cut duration cycles lo hi hold p ↔
+      valid p ∧ need p ≤ n :=
+        use.fits_iff_requiredLimit owner scene ⟨n,cost⟩ request cut duration cycles lo hi hold p
+  have check (n) : (run n).isSome ↔ P n := by
+    have h := use.plan_spec owner scene ⟨n,cost⟩ request cut duration cycles lo hi hold
+    change (match run n with | none => _ | some _ => _) at h
+    cases eq : run n <;> rw [eq] at h
+    · exact iff_of_false (by simp) (fun ⟨p,ok⟩ => h p ((fits n p).mpr ok))
+    · exact iff_of_true rfl ⟨_,(fits n _).mp h.1⟩
+  have timing := request.bufferedPlan_spec cut duration cycles lo hi hold
+  unfold minimumLimit?
+  cases eq : request.bufferedPlan? cut duration cycles lo hi hold <;> rw [eq] at timing
+  · exact timing
+  rename_i seed
+  simp only [bind,Option.bind]
+  have spec := Threshold.findWith_spec P run check (by
+    rintro a b ⟨p,v,le⟩ h
+    exact ⟨p,v,Nat.le_trans le h⟩) (need seed)
+  cases hit : Threshold.findWith? run (need seed) with
+  | none =>
+    rw [hit] at spec
+    exact (spec _ (Nat.le_refl _) ⟨seed,timing.1,Nat.le_refl _⟩).elim
+  | some pair =>
+    obtain ⟨n,p⟩ := pair
+    rw [hit] at spec
+    obtain ⟨found,_,_,least⟩ := spec
+    have result := use.plan_spec owner scene ⟨n,cost⟩ request cut duration cycles lo hi hold
+    unfold run at found
+    rw [found] at result
+    obtain ⟨ok,le⟩ := (fits n p).mp result.1
+    refine ⟨ok,Nat.le_antisymm le (least _ ⟨p,ok,Nat.le_refl _⟩),?_⟩
+    intro q v
+    exact ⟨least _ ⟨q,v,Nat.le_refl _⟩,fun e => result.2 q ((fits n q).mpr ⟨v,Nat.le_of_eq e.symm⟩)⟩
+
 end Resources
 end TransitionRule
 end Gamelib

@@ -67,4 +67,20 @@ example : (List.range 512).all compareLargest = true := by native_decide
 #guard (Rect.mk 2 3 11 6).largestPatch (4,2) (fun _ => true) == some (2,⟨2,3,8,4⟩)
 #guard (Rect.mk 2 3 11 6).largestPatch (2,1) (fun _ => true) == some (5,⟨2,3,10,5⟩)
 
+-- The first failing row takes priority over the leftmost column.
+private def compareFirst (mask : Nat) :=
+  let view : Rect := ⟨7,11,3,3⟩
+  let cells := (List.range 9).map fun i => view.offset (i%3,i/3)
+  let marked := fun (pt : Point2) => mask.testBit ((pt.2-11)*3 + (pt.1-7))
+  let blocks := (cells.filter marked).reverse.map fun p => Rect.mk p.1 p.2 1 1
+  let check := fun (p : Point2) => if marked p then some (100*p.2+p.1) else none
+  view.firstRegionIssue blocks check == cells.findSome? fun p => (check p).map (p,·)
+
+example : (List.range 512).all compareFirst = true := by native_decide
+
+private def banner : Rect := ⟨900000,42,300000,50⟩
+#guard outer.firstRegionIssue [banner,banner] (fun p =>
+  if banner.contains p then some (p.1+p.2) else none) == some ((900000,42),900042)
+#guard (Rect.mk 4 5 0 6).firstRegionIssue [] (fun _ => some ()) == none
+
 end GamelibTest.Clearance
