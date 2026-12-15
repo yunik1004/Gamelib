@@ -36,6 +36,15 @@ private def verify := shuttle.checkCost price [3,2,1] (· == 3)
 #guard !verify dist .unreachable
 #guard !shuttle.checkCost price [3] (· == 3) dist (.found 6 [1,2,3])
 
+-- An action offered elsewhere is still illegal at the current state.
+private def departures (s : Nat) := if s == 0 then [3,2,1] else [3]
+#guard shuttle.cheapestBy price departures (· == 3) 3 == .found 20 [3]
+#guard !shuttle.checkCostBy price departures (· == 3) dist (.found 6 [1,2,3])
+#guard shuttle.pricedFromBy price departures 0 0 [1,2,3] == none
+#guard shuttle.pricedFromBy price departures 1 5 [3] == some (3,25)
+#guard shuttle.cheapestBy price (fun s => [s+1]) (· == 3) 2 == .cutoff 4
+#guard shuttle.cheapestBy price (fun _ => []) (· == 0) 0 == .found 0 []
+
 -- Each of the six directed edges is absent, free, costs one or costs two.
 private def edge (code s t : Nat) : Option Nat :=
   if s == t then none else
@@ -45,6 +54,14 @@ private def edge (code s t : Nat) : Option Nat :=
 
 private def graph (code : Nat) : Gamelib.System Nat Nat Nat :=
   ⟨0,fun s t => (edge code s t).map fun d => ⟨t,[d]⟩⟩
+
+-- The unrestricted model gives missing edges a free ride. Only the local
+-- choice function excludes them, even when a zero-cost edge would win.
+private def unrestricted (code : Nat) : Gamelib.System Nat Nat Nat :=
+  ⟨0,fun s t => some ⟨t,[(edge code s t).getD 0]⟩⟩
+
+private def outgoing (code s : Nat) :=
+  [0,1,2].filter fun t => (edge code s t).isSome
 
 -- A simple path in a three-state graph has at most two edges.
 private def reference (code t : Nat) :=
@@ -56,7 +73,10 @@ private def reference (code t : Nat) :=
 
 private def compareSearch (code t : Nat) :=
   let expected := reference code t
-  match (graph code).cheapest price [0,1,2] (· == t) 3 with
+  let fixed := (graph code).cheapest price [0,1,2] (· == t) 3
+  let dynamic := (unrestricted code).cheapestBy price (outgoing code) (· == t) 3
+  if dynamic != fixed then false else
+  match fixed with
   | .unreachable => expected.isNone
   | .found d path => expected == some d && (graph code).pricedFrom price 0 0 path == some (t,d)
   | _ => false
@@ -101,7 +121,11 @@ private def compareDeadline (code deadline : Nat) :=
     let b ← edge code 1 2
     if (2-a)+(2-b) ≤ deadline then some (a+b) else none : Option Nat)
   let expected := (direct.toList ++ via.toList).min?
-  match (graph code).cheapestWithin price elapsed deadline [0,1,2] (· == 2) 15 with
+  let fixed := (graph code).cheapestWithin price elapsed deadline [0,1,2] (· == 2) 15
+  let dynamic := (unrestricted code).cheapestWithinBy price elapsed deadline
+    (outgoing code) (· == 2) 15
+  if dynamic != fixed then false else
+  match fixed with
   | .unreachable => expected.isNone
   | .found d path =>
     expected == some d && (graph code).pricedFrom price 0 0 path == some (2,d) &&
@@ -131,7 +155,10 @@ private def ticks (_ _ : Bool) (_ : Change Bool Unit) := 1
 #guard waiting.tradeoffs energy ticks [] (!·) 0 == .complete [⟨0,0,[]⟩]
 
 private def compareFrontier (code : Nat) :=
-  match (graph code).tradeoffs price elapsed [0,1,2] (· == 2) 6 with
+  let fixed := (graph code).tradeoffs price elapsed [0,1,2] (· == 2) 6
+  let dynamic := (unrestricted code).tradeoffsBy price elapsed (outgoing code) (· == 2) 6
+  if fixed != dynamic then false else
+  match dynamic with
   | .complete ps =>
     let direct := (edge code 0 2).map fun d => (d,2-d)
     let via : Option (Nat × Nat) := do
@@ -149,6 +176,47 @@ private def compareFrontier (code : Nat) :=
   | _ => false
 
 #guard (List.range 4096).all compareFrontier
+
+-- Expansion counts must ignore stale queue entries even when a single
+-- state offers many more actions than the rest of the graph.
+private def replace : Gamelib.System Nat Nat Nat :=
+  ⟨0,fun s a => some ⟨s+1,[a]⟩⟩
+private def offers (s : Nat) :=
+  if s == 0 then (List.range 64).reverse else [1]
+#guard replace.tradeoffsBy price price offers (· == 2) 1 == .cutoff
+#guard replace.tradeoffsBy price price offers (· == 2) 2 == .complete [⟨1,1,[0,1]⟩]
+#guard replace.tradeoffsBy price price (fun s => if s == 0 then [1] else []) (· == 2) 2 ==
+  .complete []
+#guard replace.tradeoffsBy price price offers (· == 0) 0 == .complete [⟨0,0,[]⟩]
+#guard shuttle.tradeoffsBy price price departures (· == 3) 3 == .complete [⟨20,20,[3]⟩]
+#guard services.tradeoffsBy fare time (fun s => if s == 0 then [0,1,2] else [3])
+  (· == 2) 3 == options 3
+
+-- Four arrivals at a shared hub exercise equal costs, predecessor coverage,
+-- and removal of multiple queued labels when a later arrival improves both costs.
+private def hub : Gamelib.System Nat Nat Empty := ⟨0,fun s _ => some ⟨s+1,[]⟩⟩
+
+private def compareHub (code : Nat) :=
+  let digit := fun i => code / (9^i) % 9
+  let rows := (List.range 4).map fun i => Tradeoff.mk (digit i / 3) (digit i % 3) [i,0]
+  let kept := rows.filter fun x => !rows.any fun y =>
+    y.price ≤ x.price && y.usage ≤ x.usage &&
+    (y.price < x.price || y.usage < x.usage || y.path < x.path)
+  let result := hub.tradeoffsBy
+    (fun s i _ => if s == 0 then digit i / 3 else 0)
+    (fun s i _ => if s == 0 then digit i % 3 else 0)
+    (fun s => if s == 0 then [0,1,2,3] else [0]) (· == 2) (kept.length+1)
+  result == .complete kept
+
+#guard (List.range 6561).all compareHub
+
+private def wideHub (n : Nat) :=
+  let choices := List.range n
+  let result := hub.tradeoffsBy (fun s i _ => if s == 0 then n-i else 0)
+    (fun _ i _ => i) (fun s => if s == 0 then choices else [0]) (· == 2) (n+1)
+  result == .complete (choices.map fun i => ⟨n-i,i,[i,0]⟩)
+
+#guard wideHub 1024
 
 -- Different goals can tie or dominate one another. Keep one replay per cost pair.
 #guard shuttle.tradeoffs price price [3,2,1] (· > 0) 1 == .complete [⟨2,2,[1]⟩]

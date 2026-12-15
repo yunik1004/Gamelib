@@ -24,6 +24,21 @@ private def counter (limit : Nat) : Gamelib.System Nat Bool Nat :=
   ⟨0,fun s advance => if !advance then some ⟨s,[0]⟩
     else if s < limit then some ⟨s+1,[s+1]⟩ else none⟩
 
+-- All directed graphs on three states. The same edges can be enforced in
+-- the local choice list or in the transition function of a fixed search.
+private def localSearch (n : Nat) :=
+  let states := [0,1,2]
+  let available := fun s : Nat => states.filter fun t => (n/4).testBit (3*s+t)
+  let walk : Gamelib.System Nat Nat Empty := ⟨0,fun _ t => some ⟨t,[]⟩⟩
+  let gated : Gamelib.System Nat Nat Empty :=
+    ⟨0,fun s t => if t ∈ available s then some ⟨t,[]⟩ else none⟩
+  walk.findRouteBy available (n%4) (· == 2) == gated.findRoute states (n%4) (· == 2)
+
+#guard (List.range 2048).all localSearch
+#guard (counter 3).findRouteBy (fun s => if s == 1 then [] else [true]) 5 (· == 2) == .unreachable
+#guard (counter 3).findRouteBy (fun _ => []) 0 (· == 0) == .found []
+#guard (counter 3).findRouteBy (fun _ => [true,true]) 5 (· == 4) == .unreachable
+
 private def pairSystem := (counter 2).sync (counter 3)
 private def safe : Check Nat := ⟨"capacity",(· < 2)⟩
 private def checks : List (Check (Nat × Nat)) := [safe.on Prod.snd]

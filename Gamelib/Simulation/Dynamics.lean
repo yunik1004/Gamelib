@@ -216,6 +216,23 @@ theorem run_reachable {s : S} (h : m.Reachable s) {actions : List A}
         exact ih (c := tail) (.next h hs) ht
 
 section Signals
+/-- A projection that commutes with each transition preserves rejected
+recordings, the projected final state and the order of selected signals. -/
+theorem runFrom_project {T B : Type} (target : System T B E)
+    (state : S → T) (input : A → B) (keep : E → Bool)
+    (step : ∀ s a, target.step (state s) (input a) =
+      (m.step s a).map fun c => ⟨state c.state,c.signals.filter keep⟩)
+    (s : S) (xs : List A) :
+    target.runFrom (state s) (xs.map input) =
+      (m.runFrom s xs).map fun c => ⟨state c.state,c.signals.filter keep⟩ := by
+  induction xs generalizing s with
+  | nil => rfl
+  | cons a xs ih =>
+    rw [List.map_cons,runFrom,runFrom,step]
+    cases m.step s a with
+    | none => rfl
+    | some c => cases tail : m.runFrom c.state xs <;> simp [ih,tail]
+
 variable {F G : Type} (emit : E → List F)
 
 /-- Drop, rename or expand signals in order. Retain the original state,
