@@ -278,6 +278,39 @@ theorem within_iff (path : List A) (price : Nat) :
       (Nat.zero_le _)).mp run
     exact ⟨⟨allowed,s,paid,yes⟩,usage,⟨allowed,s,used,yes⟩,le⟩
 
+/-- Charging one unit per accepted input counts every step, including pauses. -/
+theorem priced_one_iff (path : List A) (n : Nat) :
+    m.Priced (fun _ _ _ => 1) actions goal path n ↔
+      m.Reaches actions goal path ∧ n = path.length := by
+  have count (s t : S) (paid amount : Nat) (xs : List A)
+      (run : m.pricedFrom (fun _ _ _ => 1) s paid xs = some (t,amount)) :
+      amount = paid + xs.length := by
+    induction xs generalizing s paid with
+    | nil => simp [pricedFrom] at run ⊢; omega
+    | cons a rest ih =>
+      cases h : m.step s a <;> simp [pricedFrom,h] at run
+      have := ih _ _ run
+      simp; omega
+  rw [m.reaches_iff_priced (fun _ _ _ => 1)]
+  have unique (k : Nat) (h : m.Priced (fun _ _ _ => 1) actions goal path k) :
+      k = path.length := by
+    obtain ⟨_,t,run,_⟩ := h
+    simpa using count _ t _ _ _ run
+  constructor
+  · exact fun hit => ⟨⟨n,hit⟩,unique n hit⟩
+  · rintro ⟨⟨k,hit⟩,rfl⟩
+    rwa [← unique k hit]
+
+theorem within_steps_iff (path : List A) (price : Nat) :
+    m.Within cost (fun _ _ _ => 1) budget actions goal path price ↔
+      m.Priced cost actions goal path price ∧ path.length ≤ budget := by
+  simp only [Within,priced_one_iff]
+  constructor
+  · rintro ⟨hit,_,⟨_,rfl⟩,le⟩
+    exact ⟨hit,le⟩
+  · rintro ⟨hit,le⟩
+    exact ⟨hit,_,⟨(m.reaches_iff_priced cost ..).mpr ⟨_,hit⟩,rfl⟩,le⟩
+
 variable [DecidableEq S] [Hashable S] [DecidableEq A]
 
 /-- Minimize one cost while imposing an inclusive upper bound on another. -/

@@ -30,6 +30,23 @@ private def played := both.retain [] program
 #guard ({sound with outputs := sound.outputs ++ [Cue.mk 3 () "click"]}).check waiting program ==
   some (.orphan 1 3)
 
+private def pair : Tick := ⟨[(0,()),(1,())],[]⟩
+private def mixed : Tick :=
+  ⟨[(0,()),(2,()),(2,()),(0,())],[⟨9,(),"click"⟩,⟨2,(),"click"⟩,⟨8,(),"click"⟩]⟩
+private def problems : List (CueTickIssue Nat String) :=
+  [.duplicate 0,.duplicate 0,.duplicate 2,.orphan 0 9,.orphan 2 8,.response 1 [.count 0 0]]
+
+#guard mixed.issues (pair.retain [] program) program == problems
+#guard program.firstIssues [] [pair,mixed,sound] true 6 == problems.map (.tick 7)
+#guard program.firstIssues [] [pair,quiet] ==
+  [.tick 1 (.response 0 [.count 0 0]),.tick 1 (.response 1 [.count 0 0])]
+#guard program.firstIssues [] [pair] == []
+#guard program.firstIssues [] [pair] true == [.unfinished 0,.unfinished 1]
+#guard program.firstIssues (pair.retain [] program) [] true == [.unfinished 0,.unfinished 1]
+#guard program.firstIssues [] [press,sound] true == []
+#guard pair.issues [] program true ==
+  [.response 0 [.unfinished 0 1],.response 1 [.unfinished 0 1]]
+
 private def loopGame : System Bool Bool Unit := ⟨false,fun s _ => some ⟨!s,[]⟩⟩
 private def read (pending play : Bool) (_ : Change Bool Unit) :=
   if pending then (if play then sound else quiet) else press
@@ -189,9 +206,112 @@ private def missing : CueTickIssue Nat String := .response 0 [.count 0 0]
 #guard program.failureTime race raceFrames openLoop [2] == none
 #guard program.failureTime race raceFrames id [2] == some (1,.unfinished 0)
 
+#guard program.findStall race raceFrames openLoop [0] 10 == .unreachable
+#guard program.findStall race raceFrames openLoop [2,3] 10 == .unreachable
+#guard program.findStall race raceFrames openLoop [0,2,3] 1 == .cutoff
+#guard program.findStall race raceFrames openLoop [0,2,3] 2 == .found [2] [0]
+#guard program.findStall race raceFrames id [0,2,3] 10 == .unreachable
+
+#guard program.longestStall race raceFrames openLoop [0,2,3] 1 == .unbounded [2] [0]
+#guard program.longestStall race raceFrames openLoop [0,2] 1 == .unbounded [2] [0]
+#guard program.longestStall race raceFrames openLoop [0] 0 == .longest [] []
+#guard program.longestStall race raceFrames openLoop [0,2] 0 == .cutoff
+#guard program.longestStall race raceFrames id [0,2] 1 == .longest [] []
+
+#guard program.findStallOver race raceFrames openLoop [0,2] 3 4 == .cutoff
+#guard program.findStallOver race raceFrames openLoop [0,2] 3 5 == .found [2,0,0,0,0]
+#guard program.findStallOver race raceFrames openLoop [0] 0 5 == .unreachable
+#guard program.findStallOver race raceFrames id [0,2] 0 5 == .unreachable
+#guard program.findStallOver race raceFrames openLoop [0,2] 0 2 == .found [2,0]
+
+private def bounded := program.earliestIssueWithin race raceFrames openLoop raceActions
+#guard bounded 0 10 == .unreachable
+#guard bounded 1 10 == .found 5 [1]
+#guard bounded 2 10 == .found 2 [2,3]
+#guard bounded 2 0 == .cutoff 0
+#guard program.earliestIssueWithin race raceFrames openLoop [0,2,3] 1 10 == .unreachable
+
 private def endPaused (s : Bool) (a : Nat) (out : Change Bool Unit) :=
   if s then [] else raceFrames s a out
+#guard program.longestStall race endPaused openLoop [2,3] 4 == .longest [2] [3]
 #guard program.failureTime race endPaused (!·) [2,3] == some (1,.unfinished 0)
+
+#guard program.earliestIssueWithin race endPaused (!·) [2,3] 1 10 == .unreachable
+#guard program.earliestIssueWithin race endPaused (!·) [2,3] 2 10 == .found 1 [2,3]
+
+#guard program.issueTradeoffs race raceFrames openLoop raceActions 0 == .cutoff
+#guard program.issueTradeoffs race raceFrames openLoop [0,2] 10 == .complete []
+#guard program.issueTradeoffs race endPaused (!·) [2,3] 10 == .complete [⟨1,2,[2,3]⟩]
+
+private def unfinished : CueBatchIssue Nat String → Bool
+  | .unfinished _ => true
+  | _ => false
+
+#guard program.earliestIssue race raceFrames id raceActions 10 unfinished == .found 1 [2]
+#guard program.earliestIssue race raceFrames id raceActions 10 (fun e => !unfinished e) ==
+  .found 5 [1]
+#guard program.earliestIssueWithin race raceFrames id [2,3] 2 10 (fun e => !unfinished e) ==
+  .unreachable
+#guard program.issueTradeoffs race raceFrames id raceActions 10 (fun e => !unfinished e) ==
+  .complete [⟨5,1,[1]⟩]
+
+-- Both inputs fail at the same cost. The first tick of input 1 already
+-- fails, so its second tick cannot supply a matching first diagnostic.
+private def tied (_ : Bool) (a : Nat) (_ : Change Bool Unit) : List Tick :=
+  if a == 1 then [sound,⟨[(1,()),(1,())],[]⟩] else [⟨[(1,()),(1,())],[]⟩]
+
+private def duplicateOne : CueBatchIssue Nat String → Bool
+  | .tick _ (.duplicate 1) => true
+  | _ => false
+
+#guard program.earliestIssue race tied openLoop [1] 10 duplicateOne == .unreachable
+#guard program.earliestIssue race tied openLoop [1,2] 10 duplicateOne == .found 1 [2]
+#guard program.earliestIssueWithin race tied openLoop [1,2] 1 10 duplicateOne == .found 1 [2]
+#guard program.issueTradeoffs race tied openLoop [1,2] 10 duplicateOne == .complete [⟨1,1,[2]⟩]
+#guard program.issueTradeoffs race tied openLoop [1,2] 10 (fun _ => false) == .complete []
+
+private def paired (_ : Bool) (a : Nat) (_ : Change Bool Unit) :=
+  if a == 2 then [pair] else [quiet,sound]
+
+private def second : CueBatchIssue Nat String → Bool
+  | .tick _ (.response 1 _) | .unfinished 1 => true
+  | _ => false
+
+#guard program.earliestIssue race paired openLoop [2,3] 10 second == .unreachable
+#guard program.earliestIssue race paired openLoop [2,3] 10 second true == .found 2 [2,3]
+#guard program.earliestIssueWithin race paired openLoop [2,3] 1 10 second true == .unreachable
+#guard program.earliestIssueWithin race paired openLoop [2,3] 2 10 second true == .found 2 [2,3]
+#guard program.issueTradeoffs race paired openLoop [2,3] 10 second true ==
+  .complete [⟨2,2,[2,3]⟩]
+#guard program.failureTime race paired openLoop [2,3] second true ==
+  some (2,.tick 0 (.response 1 [.count 0 0]))
+#guard program.failureTime race paired openLoop [2,3] second == none
+#guard program.failureTime race paired openLoop [2,3,2] second true == none
+#guard program.failureTime race paired id [2] second true == some (1,.unfinished 1)
+#guard program.earliestIssue race paired id [2,3] 10 second true == .found 1 [2]
+#guard program.earliestIssue race tied openLoop [1] 10 duplicateOne true == .unreachable
+
+-- Compare the single pass with the full report, including closing boundaries.
+#guard Id.run do
+  for code in [:64] do
+    let ticks := (List.range 3).map fun i =>
+      match code / 4^i % 4 with
+      | 0 => quiet
+      | 1 => pair
+      | 2 => sound
+      | _ => mixed
+    for finish in [false,true] do
+      let issues := program.firstIssues [] ticks finish
+      for simultaneous in [false,true] do
+        let candidates := if simultaneous then issues else issues.take 1
+        let expected := (candidates.find? second).map fun e => (e.elapsed ticks.length,e)
+        let actual := program.failureTime race (fun _ _ _ => ticks) (fun _ => finish)
+          [1] second simultaneous
+        if actual != expected then return false
+  return true
+
+#guard program.failureTime race (fun _ _ _ => List.replicate 10000 quiet ++ [pair,quiet])
+  openLoop [1] second true == some (10002,.tick 10001 (.response 1 [.count 0 0]))
 
 -- Compare both failing routes while varying the ticks after the first missed cue.
 #guard Id.run do
@@ -204,6 +324,23 @@ private def endPaused (s : Bool) (a : Nat) (out : Change Bool Unit) :=
           | 2 => List.replicate shortDelay quiet ++ [press]
           | 3 => quiet :: List.replicate extra sound
           | _ => []
+        let .complete plans := program.issueTradeoffs race read openLoop raceActions 10
+          | return false
+        let direct : Tradeoff Nat := ⟨longDelay + 2,1,[1]⟩
+        let split : Tradeoff Nat := ⟨shortDelay + 2,2,[2,3]⟩
+        let faster := shortDelay < longDelay
+        if plans.length != (if faster then 2 else 1) then return false
+        if (Tradeoff.bestWithin plans 0).isSome then return false
+        if Tradeoff.bestWithin plans 1 != some direct then return false
+        if Tradeoff.bestWithin plans 2 != some (if faster then split else direct) then return false
+        if program.earliestIssueWithin race read openLoop raceActions 1 10 !=
+            .found (longDelay + 2) [1] then return false
+        match program.earliestIssueWithin race read openLoop raceActions 2 10 with
+        | .found elapsed path =>
+          if elapsed != min longDelay shortDelay + 2 || path.length > 2 then return false
+          if (program.failureTime race read openLoop path).map Prod.fst != some elapsed then
+            return false
+        | _ => return false
         match program.earliestIssue race read openLoop raceActions 10 with
         | .found elapsed path =>
           if elapsed != min longDelay shortDelay + 2 then return false

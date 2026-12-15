@@ -148,6 +148,167 @@ theorem firstOpacity_spec (shade : Rat) (choices : List Rat) (a : Rat) :
         ∀ x ∈ before, ∀ out, c.overlay shade x = some out → ¬out.passes := by
   simp [firstOpacity,List.find?_eq_some_iff_append,Option.any_eq_true,Option.any_eq_false]
 
+/-- Check translucent ink composited in linear light over the scene. -/
+def inkPasses (opacity : Rat) : Bool :=
+  c.valid && 0 ≤ opacity && opacity ≤ 1 &&
+    c.minimum ≤ ratio (blend c.ink opacity c.worst) c.worst
+
+private theorem blend_nonneg {ink a b : Rat} (i : 0 ≤ ink) (x : 0 ≤ a)
+    (y : a ≤ 1) (z : 0 ≤ b) : 0 ≤ blend ink a b := by
+  have := Rat.mul_nonneg x i
+  have := Rat.mul_nonneg (show 0 ≤ 1 - a by grind) z
+  unfold blend
+  grind
+
+private theorem light_iff {ink a b r : Rat} (i : b ≤ ink) (h : 0 ≤ b)
+    (x : 0 ≤ a) (y : a ≤ 1) :
+    r ≤ ratio (blend ink a b) b ↔ (r - 1) * (b + 1/20) ≤ a * (ink - b) := by
+  rw [ratio_ge_iff (blend_nonneg (by grind) x y h) h]
+  have := Rat.mul_nonneg x (show 0 ≤ ink - b by grind)
+  unfold blend
+  split <;> grind
+
+private theorem dark_iff {ink a b r : Rat} (i : ink ≤ b) (h : 0 ≤ ink)
+    (x : 0 ≤ a) (y : a ≤ 1) :
+    r ≤ ratio (blend ink a b) b ↔ (r - 1) * (b + 1/20) ≤ a * (r * (b - ink)) := by
+  rw [ratio_ge_iff (blend_nonneg h x y (by grind)) (by grind)]
+  have := Rat.mul_nonneg x (show 0 ≤ b - ink by grind)
+  unfold blend
+  split <;> grind
+
+theorem inkPasses_iff (a : Rat) : c.inkPasses a ↔ c.valid ∧ 0 ≤ a ∧ a ≤ 1 ∧
+    ∀ b, c.low ≤ b → b ≤ c.high → c.minimum ≤ ratio (blend c.ink a b) b := by
+  simp only [inkPasses,Bool.and_eq_true,decide_eq_true_eq]
+  constructor
+  · rintro ⟨⟨⟨ok,x⟩,y⟩,pass⟩
+    refine ⟨ok,x,y,?_⟩
+    intro b lo hi
+    obtain ⟨left,right⟩ := c.worst_mem ok
+    simp [valid] at ok
+    by_cases lighter : b ≤ c.ink
+    · have hw : b ≤ c.worst ∧ c.worst ≤ c.ink := by unfold worst; grind
+      rw [light_iff hw.2 (by grind) x y] at pass
+      rw [light_iff lighter (by grind) x y]
+      have := Rat.mul_nonneg (show 0 ≤ c.minimum - 1 by grind) (show 0 ≤ c.worst - b by grind)
+      have := Rat.mul_nonneg x (show 0 ≤ c.worst - b by grind)
+      grind
+    · have hw : c.ink ≤ c.worst ∧ c.worst ≤ b := by unfold worst; grind
+      rw [dark_iff hw.1 (by grind) x y] at pass
+      rw [dark_iff (by grind) (by grind) x y]
+      have slope : 0 ≤ a * c.minimum - (c.minimum - 1) := by
+        have := Rat.mul_nonneg (Rat.mul_nonneg x (show 0 ≤ c.minimum by grind))
+          (show 0 ≤ c.ink by grind)
+        have := Rat.mul_nonneg x (show 0 ≤ c.minimum by grind)
+        apply Classical.byContradiction
+        intro neg
+        have := Rat.mul_nonneg (show 0 ≤ c.minimum - 1 - a * c.minimum by grind)
+          (show 0 ≤ c.worst by grind)
+        grind
+      have := Rat.mul_nonneg slope (show 0 ≤ b - c.worst by grind)
+      grind
+  · rintro ⟨ok,x,y,pass⟩
+    exact ⟨⟨⟨ok,x⟩,y⟩,pass _ (c.worst_mem ok).1 (c.worst_mem ok).2⟩
+
+private def inkThreshold : Rat :=
+  let gap := if c.worst ≤ c.ink then c.ink - c.worst else c.minimum * (c.worst - c.ink)
+  (c.minimum - 1) * (c.worst + 1/20) / gap
+
+/-- Least passing foreground opacity in [0,1]. Invalid contrast inputs
+and thresholds that even opaque ink cannot reach give none. -/
+def minimumInkOpacity : Option Rat :=
+  if !c.valid then none
+  else if c.minimum == 1 then some 0
+  else if c.ink == c.worst then none
+  else if c.inkThreshold ≤ 1 then some c.inkThreshold else none
+
+private theorem threshold_bound {n d a : Rat} (pos : 0 < d) :
+    n / d ≤ a ↔ n ≤ a * d := by
+  have := Rat.lt_div_iff (a := a) (b := n) pos
+  grind
+
+private theorem threshold_spec (ok : c.valid) (ne : c.ink ≠ c.worst) :
+    0 ≤ c.inkThreshold ∧ ∀ a, 0 ≤ a → a ≤ 1 →
+      (c.inkPasses a ↔ c.inkThreshold ≤ a) := by
+  obtain ⟨lo,_⟩ := c.worst_mem ok
+  have valid := ok
+  simp [Contrast.valid] at valid
+  have pos := Rat.mul_nonneg (show 0 ≤ c.minimum - 1 by grind)
+    (show 0 ≤ c.worst + 1/20 by grind)
+  unfold inkThreshold
+  dsimp only
+  split
+  · rename_i light
+    have gap : 0 < c.ink - c.worst := by grind
+    refine ⟨(div_bound gap).mpr (by grind),?_⟩
+    intro a x y
+    simp only [inkPasses,ok,x,y,decide_true,Bool.true_and,decide_eq_true_eq]
+    rw [light_iff light (by grind) x y,threshold_bound gap]
+  · have gap := Rat.mul_pos (show 0 < c.minimum by grind) (show 0 < c.worst - c.ink by grind)
+    refine ⟨(div_bound gap).mpr (by grind),?_⟩
+    intro a x y
+    simp only [inkPasses,ok,x,y,decide_true,Bool.true_and,decide_eq_true_eq]
+    rw [dark_iff (by grind) (by grind) x y,threshold_bound gap]
+
+theorem minimumInkOpacity_spec (a : Rat) :
+    c.inkPasses a ↔ ∃ least, c.minimumInkOpacity = some least ∧ least ≤ a ∧ a ≤ 1 := by
+  by_cases ok : c.valid
+  · obtain ⟨lo,_⟩ := c.worst_mem ok
+    have valid := ok
+    simp [Contrast.valid] at valid
+    by_cases one : c.minimum = 1
+    · simp [minimumInkOpacity,ok,one,inkPasses]
+      intro x y
+      rw [ratio_ge_iff (blend_nonneg (by grind) x y (by grind)) (by grind)]
+      grind
+    by_cases eq : c.ink = c.worst
+    · simp [minimumInkOpacity,ok,one,eq,inkPasses]
+      intro x y
+      have wrong := light_iff (ink := c.worst) (b := c.worst) (r := c.minimum)
+        (by grind) (by grind) x y
+      have := Rat.mul_nonneg (show 0 ≤ c.minimum - 1 by grind) (show 0 ≤ c.worst by grind)
+      grind
+    obtain ⟨positive,spec⟩ := c.threshold_spec ok eq
+    simp [minimumInkOpacity,ok,one,eq]
+    have bounds : c.inkPasses a → 0 ≤ a ∧ a ≤ 1 := by simp [inkPasses]; grind
+    grind
+  · simp [minimumInkOpacity,ok,inkPasses]
+
+theorem minimumInkOpacity_optimal {least : Rat} (hit : c.minimumInkOpacity = some least) :
+    c.inkPasses least ∧ ∀ a, c.inkPasses a → least ≤ a := by
+  have top : least ≤ 1 := by
+    unfold minimumInkOpacity at hit
+    split at hit <;> grind
+  exact ⟨(c.minimumInkOpacity_spec _).mpr ⟨least,hit,by grind,top⟩,
+    fun a pass => by obtain ⟨v,eq,le,_⟩ := (c.minimumInkOpacity_spec a).mp pass; grind⟩
+
+/-- Check every foreground opacity between two endpoints, in either order. -/
+def fadePasses (start finish : Rat) :=
+  c.inkPasses (min start finish) && max start finish ≤ 1
+
+theorem fadePasses_iff (start finish : Rat) :
+    c.fadePasses start finish ↔
+      ∀ a, min start finish ≤ a → a ≤ max start finish → c.inkPasses a := by
+  simp only [fadePasses,Bool.and_eq_true,decide_eq_true_eq,minimumInkOpacity_spec]
+  constructor
+  · rintro ⟨⟨least,hit,lo,_⟩,hi⟩ a left right
+    exact ⟨least,hit,by grind,by grind⟩
+  · intro all
+    have le : min start finish ≤ max start finish := by grind
+    obtain ⟨_,_,_,hi⟩ := all _ le (by grind)
+    exact ⟨all _ (by grind) le,hi⟩
+
+theorem inkPasses_opaque : c.inkPasses 1 = c.passes := by
+  simp [inkPasses,passes,blend,show (0 : Rat) ≤ 1 by decide,show (1 : Rat) - 1 = 0 by grind, Rat.add_zero]
+
+theorem minimumInkOpacity_none : c.minimumInkOpacity = none ↔ c.passes = false := by
+  rw [← inkPasses_opaque,Bool.eq_false_iff,Ne,minimumInkOpacity_spec]
+  cases h : c.minimumInkOpacity with
+  | none => simp
+  | some least =>
+    have pass := (c.minimumInkOpacity_optimal h).1
+    have top := ((c.inkPasses_iff _).mp pass).2.2.1
+    simp [top]
+
 end Contrast
 inductive ContrastIssue (Id : Type) where
   | missing (widget : Id)

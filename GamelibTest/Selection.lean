@@ -1,3 +1,5 @@
+import Gamelib.Verification.Assignment.Optimization
+import Gamelib.Verification.Assignment.Impact
 import Gamelib.Presentation.Selection
 
 namespace SelectionTest
@@ -165,6 +167,59 @@ private def verifyRequests (mask : Nat) (slots : List Nat) : Bool :=
   | _ => false
 
 #guard (List.range 64).all fun n => verifyRequests n [0,1] && verifyRequests n [1,0]
+
+private def pricePair : Assignment.Objective (Nat × Asset Nat Piece) := .additive (fun b => b.2.id)
+
+private def verifyImpact (mask budget : Nat) (slots : List Nat) : Bool :=
+  let requests := (List.range 6).filter mask.testBit
+  let costs := fun rs => allSlots.flatMap fun a => allSlots.filterMap fun b =>
+    if a+b ≤ budget && (rs : List Nat).all (accepts a b) then some (a+b) else none
+  let prices := plain.requestCost req root slots [] [⟨pricePair,budget⟩] pricePair requests
+  let reference := Assignment.compareCosts (fun rs =>
+    let p := (plain.forRoot root).constrain req rs
+    Assignment.minimizeWithin p.compatible (slots.map p.choices) [] [⟨pricePair,budget⟩] pricePair)
+    requests
+  prices == some reference &&
+  match prices with
+  | some (.priced initial bs total core) =>
+    let idAt := fun s => (bs.find? (·.1 == s)).map (·.2.id) |>.getD 3
+    initial == 0 && (costs requests).min? == some total && (costs core).min? == some total &&
+      (core.isEmpty == (total == 0)) && bs.map Prod.fst == slots &&
+      idAt 0 + idAt 1 == total && requests.all (accepts (idAt 0) (idAt 1)) &&
+      core.all fun r => requests.contains r && (costs (core.erase r)).any (· < total)
+  | some (.conflict core) =>
+    (costs requests).isEmpty && (costs core).isEmpty &&
+      core.all fun r => requests.contains r && !(costs (core.erase r)).isEmpty
+  | _ => false
+
+example : ((List.range 64).all fun mask => (List.range 5).all fun cap =>
+    verifyImpact mask cap [0,1] && verifyImpact mask cap [1,0]) = true := by native_decide
+
+#guard (plain.requestCost req root [0,1] [] [] pricePair [6]).isNone
+#guard (plain.requestCost req root [0,0] [] [] pricePair []).isNone
+#guard plain.requestCost req root [0,1] [] [] pricePair [] (fun _ => false) matches some .impossible
+#guard plain.requestCost req root [0,1] [] [] pricePair [4,4] matches some (.priced 0 _ 2 [4])
+
+private def pin (p : Nat × Nat) := Assignment.Restriction.pin id p.1 p.2
+private def pinned := Assignment.requestCost (fun _ _ => true) pin [] [] (.additive id) [[1,2],[1,3]]
+
+#guard pinned [] == some (.priced 2 [1,1] 2 [])
+#guard pinned [(0,2),(1,3),(0,2)] == some (.priced 2 [2,3] 5 [(1,3),(0,2)])
+#guard pinned [(0,1),(0,2)] == some (.conflict [(0,1),(0,2)])
+#guard pinned [(2,1)] == none
+
+-- A conflict check must stop at the first feasible solution even if the
+-- original objective is positive on every assignment in that branch.
+#guard Assignment.requestCost (fun _ _ => true) pin [] [] (.ofScore fun xs => xs.count 1)
+    (List.replicate 40 [0,1]) [(0,1),(0,0)] == some (.conflict [(0,1),(0,0)])
+
+-- Both pins together force the suffix. Dropping either leaves 2^38 choices
+-- with a positive score below the original total.
+private def cheaperSuffix (a b : Nat) := !(a == 1 && b == 2 || a == 3 && b == 4)
+#guard Assignment.requestCost cheaperSuffix pin [] []
+    (.ofScore fun xs => xs.count 1 + xs.count 3)
+    ([[0,1],[0,3]] ++ List.replicate 38 [0,2,4]) [(0,1),(1,3)] ==
+  some (.priced 0 ([1,3] ++ List.replicate 38 0) 2 [(0,1),(1,3)])
 
 private def weight (r : Nat) : Nat := (r+1) % 5
 
@@ -381,13 +436,103 @@ private def verifyBalance (mask n : Nat) :=
   let inside := valid.filter fun ids => load ids ≤ 7+n && ids.sum ≤ 5-n
   let optimum := (inside.mergeSort (fun a b => mixed a ≤ mixed b)).head?.map fun ids =>
     (ids,mixed ids)
-  chosen.map read == expected && actual.map read == target && capped.map read == optimum
+  let tied := inside.filter fun ids => some (mixed ids) == optimum.map Prod.snd
+  let ids := fun bs : List (Nat × Asset Nat Piece) => bs.map fun b => b.2.id
+  let classified := match p.classifyMinimum root allSlots
+      [⟨fun b => b.2.id == 1,⟨0,1,by decide⟩⟩] limits price
+      (fun parts => (parts.resolve root.id [1]).any (·.id != 2)) with
+    | none => false
+    | some .impossible => inside.isEmpty
+    | some (.unique xs) => tied == [ids xs]
+    | some (.multiple xs ys) =>
+      tied.head? == some (ids xs) && tied.contains (ids ys) && ids xs != ids ys
+  let support := p.optimalIds root allSlots
+    [⟨fun b => b.2.id == 1,⟨0,1,by decide⟩⟩] limits price
+    (fun parts => (parts.resolve root.id [1]).any (·.id != 2))
+  let expectedSupport := optimum.map fun (_,total) =>
+    (total, allSlots.map fun slot =>
+      (slot, allSlots.filter fun i => tied.any fun xs => xs[slot]! == i))
+  let byId := allSlots.all fun slot =>
+    let costs := allSlots.filterMap fun i =>
+      let matching := inside.filter fun ids => ids[slot]! == i
+      (matching.map mixed).min?.map fun total => (i,total)
+    let tied := allSlots.filter fun i =>
+      inside.any fun ids => ids[slot]! == i && some (mixed ids) == optimum.map Prod.snd
+    let found := p.minimumById root allSlots slot
+      [⟨fun b => b.2.id == 1,⟨0,1,by decide⟩⟩] limits price
+      (fun parts => (parts.resolve root.id [1]).any (·.id != 2))
+    let assemblies := p.assembliesById root allSlots slot
+      [⟨fun b => b.2.id == 1,⟨0,1,by decide⟩⟩] limits price
+      (fun parts => (parts.resolve root.id [1]).any (·.id != 2))
+    let first := costs.filterMap fun (i,n) =>
+      (inside.find? fun ids => ids[slot]! == i && mixed ids == n).map fun ids => (i,ids,n)
+    found == some costs && found.map Assignment.cheapestKeys == some tied &&
+      assemblies.map (List.map fun (i,parts,n) => (i,read (parts,n))) == some first
+  chosen.map read == expected && actual.map read == target && capped.map read == optimum &&
+    classified && support == expectedSupport && byId
 
 #guard (Assignment.minimizeWith (fun _ _ : Nat => true) (List.replicate 64 [2,3]) []
   (.additive id)).map Prod.snd == some 128
 
 example : ((List.range 512).all fun mask => (List.range 4).all (verifyBalance mask)) = true := by
   native_decide
+
+-- There are two feasible keys but only one reaches the minimum.
+private def classify (key : Nat → Nat) (rows : List (List Nat)) :=
+  Assignment.classifyMinimumBy (fun _ _ => true) key rows [] [] (.additive (· / 10))
+
+#guard classify id [] == .unique []
+#guard classify id [[10],[]] == .impossible
+#guard classify id [[20,10,10],[21]] == .unique [10,21]
+#guard classify id [[20,10,11],[21]] == .multiple [10,21] [11,21]
+#guard classify (· / 10) [[20,10,11],[21]] == .unique [10,21]
+#guard classify id [[10,11],[21,22]] == .multiple [10,21] [11,21]
+#guard classify id (List.replicate 30 [10,20]) == .unique (List.replicate 30 10)
+#guard classify (· / 10) (List.replicate 30 [10,11]) == .unique (List.replicate 30 10)
+
+#guard Assignment.optimalSupport (fun _ _ : Nat => true) id [] [] [] (.ofScore fun _ => 7) ==
+  some (7,[])
+#guard Assignment.optimalSupport (fun _ _ : Nat => true) id [[]] [] [] (.additive id) == none
+#guard Assignment.optimalSupport (fun _ _ : Nat => true) (· % 3)
+  [[5,1,2,4],[0,9]] [] [] (.additive fun x => x / 3) == some (0,[[2,1],[0]])
+#guard Assignment.optimalSupport (fun _ _ : Nat => true) id
+  (List.replicate 40 [2,1,1]) [] [] (.additive id) == some (40,List.replicate 40 [1])
+
+private def prices := shared.minimumById root
+private def free : Assignment.Objective (Nat × Asset Nat Piece) := .ofScore fun _ => 0
+
+#guard shared.optimalIds root [1,0] [] [] free
+  (fun parts => (parts.resolve root.id [0]).any (·.id == 1)) ==
+    some (0,[(1,[0,1,2]),(0,[1])])
+#guard shared.optimalIds root [0,0] [] [] free == none
+#guard shared.optimalIds root [1] [] [] free (fun _ => false) == none
+#guard ({shared with catalog := catalog ++ catalog}).optimalIds root [0] [] [] free == none
+#guard (shared.classifyMinimum root [0,0] [] [] free).isNone
+#guard (({shared with catalog := catalog ++ catalog}).classifyMinimum root [0] [] [] free).isNone
+#guard shared.classifyMinimum root [] [] [] free matches some (.unique [])
+#guard shared.classifyMinimum root [0] [] [] free (fun _ => false) matches some .impossible
+#guard prices [0,1] 0 [] [] free == some [(0,0),(1,0),(2,0)]
+#guard prices [0,1] 2 [] [] free == none
+#guard prices [0,0] 0 [] [] free == none
+#guard shared.minimumById root [0,1] 0 [] [] free (fun _ => false) == some []
+#guard ({shared with catalog := catalog ++ catalog}).minimumById root [0] 0 [] [] free == none
+
+#guard (shared.assembliesById root [0,1] 2 [] [] free).isNone
+#guard (shared.assembliesById root [0,0] 0 [] [] free).isNone
+#guard (shared.assembliesById root [0,1] 0 [] [] free (fun _ => false)).any List.isEmpty
+#guard Assignment.solutionsByKey (fun _ _ => true)
+  (fun n : Nat => n % 3) [[5,3,2,1,0,4],[1]] 0 [] [] (.additive id) ==
+    [(2,[2,1],3),(0,[0,1],1),(1,[1,1],2)]
+#guard Assignment.solutionsByKey (fun _ _ => true)
+  (fun n : Nat => n % 2) [[3,1,2,0],[9,7]] 0 [] [] (.ofScore List.length) ==
+    [(1,[3,9],2),(0,[2,9],2)]
+
+private def grouped (i : Nat) := Assignment.minimumByKey (fun _ _ => true)
+  (fun n : Nat => n % 3) [[5,3,2,1,0,4],[1]] i [] [] (.additive id)
+#guard grouped 0 == [(2,3),(0,1),(1,2)]
+#guard grouped 2 == []
+#guard Assignment.cheapestKeys (grouped 0) == [0]
+#guard Assignment.cheapestKeys [(3,4),(2,1),(1,1)] == [2,1]
 
 private def uses (i : Nat) := if i < 2 then [0,0] else [0,1,i]
 
@@ -400,6 +545,25 @@ private def uses (i : Nat) := if i < 2 then [0,0] else [0,1,i]
   (.shared uses id)).isNone
 #guard Assignment.minimizeWith (fun _ _ : Nat => true) [] []
   (.shared uses id) == some ([],0)
+
+-- Assign each of the eight possible selections a cost from 1 to 3.
+-- Compare the first minimum in candidate order, including ties across branches.
+private def firstMinimum (code : Nat) : Bool :=
+  let choices := [[0,0,0],[0,0,1],[0,1,0],[0,1,1],[1,0,0],[1,0,1],[1,1,0],[1,1,1]]
+  let price := fun xs : List Nat => code / 3^(xs.foldl (fun n x => 2*n+x) 0) % 3 + 1
+  let objective : Assignment.Objective Nat :=
+    ⟨price,fun _ _ => 1,by intros; unfold price; omega⟩
+  let expected := do
+    let n ← (choices.map price).min?
+    let xs ← choices.find? fun xs => price xs == n
+    return (xs,n)
+  Assignment.minimizeWithin (fun _ _ => true) (List.replicate 3 [0,1]) [] [] objective == expected
+
+example : ((List.range (3^8)).all firstMinimum) = true := by native_decide
+
+-- A rejected low score cannot replace a feasible assignment.
+#guard Assignment.minimizeWithin (fun _ _ : Nat => true) [[5,0,3,1],[0,1]] [] []
+  (.additive id) (fun xs => xs.sum ≥ 3) == some ([3,0],3)
 
 private def exactKeys (n : Nat) := Assignment.Limit.distinct uses ⟨n,n,Nat.le_refl n⟩
 

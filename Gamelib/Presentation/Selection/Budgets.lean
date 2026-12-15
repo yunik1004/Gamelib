@@ -1,3 +1,4 @@
+import Gamelib.Verification.Assignment.Optimization
 import Gamelib.Presentation.Selection.Basic
 import Gamelib.Verification.Assignment.Limits
 
@@ -55,6 +56,209 @@ theorem minimizeWithin_spec (required : List (Assignment.CountRule (S × Asset I
       by simp [Assembly.resolve,Assembly.findPart,joined],ok,
       ⟨bs,⟨fit,counts,bounds,ok⟩,rfl,eq,plan.joined_resolves good.1 good.2 fit⟩,
       fun other f => best other ⟨(p.fits_iff ..).mpr f.1,f.2⟩⟩
+
+/-- Classify minimum-cost bindings by asset ID in slot order. Duplicate
+catalog IDs or repeated slots give none. -/
+def classifyMinimum (required : List (Assignment.CountRule (S × Asset I D)))
+    (limits : List (Assignment.Limit (S × Asset I D)))
+    (objective : Assignment.Objective (S × Asset I D))
+    (accept : Assembly I S D → Bool := fun _ => true) :
+    Option (Assignment.Multiplicity (S × Asset I D)) :=
+  if (plan.catalog.map Asset.id).Nodup ∧ slots.Nodup then
+    let p := plan.forRoot root
+    some (Assignment.classifyMinimumBy p.compatible (fun b => b.2.id) (slots.map p.choices)
+      required limits objective (fun bs => accept (plan.joined root bs)))
+  else none
+
+theorem classifyMinimum_spec (required : List (Assignment.CountRule (S × Asset I D)))
+    (limits : List (Assignment.Limit (S × Asset I D)))
+    (objective : Assignment.Objective (S × Asset I D)) (accept : Assembly I S D → Bool) :
+    let valid := (plan.catalog.map Asset.id).Nodup ∧ slots.Nodup
+    let fits := fun bs => (plan.forRoot root).Fits slots bs ∧
+      (∀ r ∈ required, r.accepts bs) ∧ (∀ b ∈ limits, b.measure.score bs ≤ b.maximum) ∧
+      accept (plan.joined root bs)
+    let optimal := fun bs => fits bs ∧ ∀ ys, fits ys → objective.score bs ≤ objective.score ys
+    match plan.classifyMinimum root slots required limits objective accept with
+    | none => ¬ valid
+    | some result => valid ∧ Assignment.Multiplicity.Spec (fun b => b.2.id) optimal result := by
+  unfold classifyMinimum
+  dsimp only
+  by_cases ok : (plan.catalog.map Asset.id).Nodup ∧ slots.Nodup
+  · rw [ite_eq_left ok]
+    refine ⟨ok,?_⟩
+    let p := plan.forRoot root
+    simpa only [fits_iff,p] using Assignment.classifyMinimumBy_sound p.compatible
+      (fun b => b.2.id) (slots.map p.choices) required limits objective
+      (fun bs => accept (plan.joined root bs))
+  · rw [ite_eq_right ok]; exact ok
+
+/-- Minimum total and all optimal IDs per direct slot, in slot order.
+Duplicate IDs, repeated slots and infeasible constraints give none. -/
+def optimalIds (required : List (Assignment.CountRule (S × Asset I D)))
+    (limits : List (Assignment.Limit (S × Asset I D)))
+    (objective : Assignment.Objective (S × Asset I D))
+    (accept : Assembly I S D → Bool := fun _ => true) : Option (Nat × List (S × List I)) :=
+  if (plan.catalog.map Asset.id).Nodup ∧ slots.Nodup then
+    let p := plan.forRoot root
+    (Assignment.optimalSupport p.compatible (fun b => b.2.id) (slots.map p.choices)
+      required limits objective (fun bs => accept (plan.joined root bs))).map
+        fun (n,ids) => (n,slots.zip ids)
+  else none
+
+theorem optimalIds_spec (required : List (Assignment.CountRule (S × Asset I D)))
+    (limits : List (Assignment.Limit (S × Asset I D)))
+    (objective : Assignment.Objective (S × Asset I D)) (accept : Assembly I S D → Bool) :
+    let valid := (plan.catalog.map Asset.id).Nodup ∧ slots.Nodup
+    let fits := fun bs => (plan.forRoot root).Fits slots bs ∧
+      (∀ r ∈ required, r.accepts bs) ∧ (∀ b ∈ limits, b.measure.score bs ≤ b.maximum) ∧
+      accept (plan.joined root bs)
+    match plan.optimalIds root slots required limits objective accept with
+    | none => valid → ∀ bs, ¬ fits bs
+    | some (n,choices) => valid ∧ (∃ bs, fits bs ∧ objective.score bs = n) ∧
+      (∀ bs, fits bs → n ≤ objective.score bs) ∧ choices.map Prod.fst = slots ∧
+      ∀ entry ∈ choices, ∀ i, i ∈ entry.2 ↔
+        ∃ bs, fits bs ∧ objective.score bs = n ∧ ∃ a, (entry.1,a) ∈ bs ∧ a.id = i := by
+  intro valid fits
+  unfold optimalIds
+  by_cases ok : valid
+  case neg => rw [ite_eq_right ok]; exact fun h => (ok h).elim
+  rw [ite_eq_left ok]
+  let p := plan.forRoot root
+  have spec := Assignment.optimalSupport_spec p.compatible (fun b => b.2.id)
+    (slots.map p.choices) required limits objective (fun bs => accept (plan.joined root bs))
+  dsimp only
+  cases h : Assignment.optimalSupport p.compatible (fun b => b.2.id)
+      (slots.map p.choices) required limits objective (fun bs => accept (plan.joined root bs)) with
+  | none =>
+    rw [h] at spec
+    exact fun _ bs f => spec bs ⟨(p.fits_iff ..).mpr f.1,f.2⟩
+  | some pair =>
+    obtain ⟨n,ids⟩ := pair
+    rw [h] at spec
+    simp only [fits_iff,List.length_map] at spec
+    obtain ⟨attained,best,len,keys⟩ := spec
+    refine ⟨ok,attained,best,List.map_fst_zip (Nat.le_of_eq len.symm),?_⟩
+    intro entry mem i
+    obtain ⟨j,hj,rfl⟩ := List.mem_iff_getElem.mp mem
+    have hi : j < ids.length := by simpa [len] using hj
+    have hs : j < slots.length := by omega
+    rw [List.getElem_zip,keys j hi i]
+    simp only [List.getElem?_map,Option.map_eq_some_iff]
+    constructor
+    · rintro ⟨bs,f,cost,⟨s,a⟩,hit,eq⟩
+      have same : slots[j]? = some s := by rw [← f.1.1,List.getElem?_map,hit]; rfl
+      rw [List.getElem?_eq_getElem hs] at same
+      exact ⟨bs,f,cost,a,by rw [Option.some.inj same]; exact List.mem_iff_getElem?.mpr ⟨j,hit⟩,eq⟩
+    · rintro ⟨bs,f,cost,a,mem,eq⟩
+      obtain ⟨k,hit⟩ := List.mem_iff_getElem?.mp mem
+      have same : slots[k]? = some slots[j] := by
+        have h := congrArg (fun zs => zs[k]?) f.1.1.symm
+        simpa [hit] using h
+      have idx := ok.2.idxOf_getElem j hs
+      obtain ⟨hk,e⟩ := List.getElem?_eq_some_iff.mp same
+      rw [← e,ok.2.idxOf_getElem k hk] at idx
+      exact ⟨bs,f,cost,_,idx ▸ hit,eq⟩
+
+/-- Minimum complete assembly cost by asset ID at a direct slot. An invalid
+catalog or slot request gives none. No feasible assembly gives some []. -/
+def minimumById (slot : S) (required : List (Assignment.CountRule (S × Asset I D)))
+    (limits : List (Assignment.Limit (S × Asset I D)))
+    (objective : Assignment.Objective (S × Asset I D))
+    (accept : Assembly I S D → Bool := fun _ => true) : Option (List (I × Nat)) :=
+  if (plan.catalog.map Asset.id).Nodup ∧ slots.Nodup ∧ slot ∈ slots then
+    let p := plan.forRoot root
+    some (Assignment.minimumByKey p.compatible (fun b => b.2.id) (slots.map p.choices)
+      (slots.idxOf slot) required limits objective (fun bs => accept (plan.joined root bs)))
+  else none
+
+theorem minimumById_spec (slot : S) (required : List (Assignment.CountRule (S × Asset I D)))
+    (limits : List (Assignment.Limit (S × Asset I D)))
+    (objective : Assignment.Objective (S × Asset I D)) (accept : Assembly I S D → Bool) :
+    let valid := (plan.catalog.map Asset.id).Nodup ∧ slots.Nodup ∧ slot ∈ slots
+    let fits := fun i bs => (plan.forRoot root).Fits slots bs ∧
+      (∀ r ∈ required, r.accepts bs) ∧ (∀ b ∈ limits, b.measure.score bs ≤ b.maximum) ∧
+      accept (plan.joined root bs) ∧ (bs.map fun b => b.2.id)[slots.idxOf slot]? = some i
+    match plan.minimumById root slots slot required limits objective accept with
+    | none => ¬ valid
+    | some costs => valid ∧ ∀ i n, (i,n) ∈ costs ↔
+        (∃ bs, fits i bs ∧ n = objective.score bs) ∧
+        ∀ bs, fits i bs → n ≤ objective.score bs := by
+  unfold minimumById
+  dsimp only
+  by_cases ok : (plan.catalog.map Asset.id).Nodup ∧ slots.Nodup ∧ slot ∈ slots
+  · rw [ite_eq_left ok]
+    refine ⟨ok,fun i n => ?_⟩
+    let p := plan.forRoot root
+    simpa only [fits_iff,p] using Assignment.mem_minimumByKey p.compatible (fun b => b.2.id)
+      (slots.map p.choices) (slots.idxOf slot) required limits objective
+      (fun bs => accept (plan.joined root bs)) i n
+  · rw [ite_eq_right ok]; exact ok
+
+section Alternatives
+variable (slot : S) (required : List (Assignment.CountRule (S × Asset I D)))
+    (limits : List (Assignment.Limit (S × Asset I D)))
+    (objective : Assignment.Objective (S × Asset I D)) (accept : Assembly I S D → Bool)
+
+/-- Keep one minimum-cost assembly for each feasible asset at the requested slot. -/
+def assembliesById (accept : Assembly I S D → Bool := fun _ => true) :
+    Option (List (I × Assembly I S D × Nat)) :=
+  if (plan.catalog.map Asset.id).Nodup ∧ slots.Nodup ∧ slot ∈ slots then
+    let p := plan.forRoot root
+    some ((Assignment.solutionsByKey p.compatible (fun b => b.2.id) (slots.map p.choices)
+      (slots.idxOf slot) required limits objective (fun bs => accept (plan.joined root bs))).map
+        fun (i,bs,n) => (i,plan.joined root bs,n))
+  else none
+
+theorem assembliesById_costs :
+    (plan.assembliesById root slots slot required limits objective accept).map
+      (List.map fun r => (r.1,r.2.2)) =
+      plan.minimumById root slots slot required limits objective accept := by
+  unfold assembliesById minimumById
+  split
+  · simp only [Option.map_some,List.map_map,← Assignment.solutionsByKey_costs]
+    rfl
+  · rfl
+
+theorem assembliesById_sound {results : List (I × Assembly I S D × Nat)}
+    (hit : plan.assembliesById root slots slot required limits objective accept = some results)
+    {i : I} {parts : Assembly I S D} {n : Nat} (mem : (i,parts,n) ∈ results) :
+    let fits := fun bs => (plan.forRoot root).Fits slots bs ∧
+      (∀ r ∈ required, r.accepts bs) ∧ (∀ b ∈ limits, b.measure.score bs ≤ b.maximum) ∧
+      accept (plan.joined root bs) ∧ (bs.map fun b => b.2.id)[slots.idxOf slot]? = some i
+    parts.issues = [] ∧ parts.resolve root.id [] = some root ∧
+      (parts.resolve root.id [slot]).map Asset.id = some i ∧ accept parts ∧
+      (∃ bs, fits bs ∧ parts = plan.joined root bs ∧ n = objective.score bs ∧
+        ∀ b ∈ bs, parts.resolve root.id [b.1] = some b.2) ∧
+      ∀ other, fits other → n ≤ objective.score other := by
+  unfold assembliesById at hit
+  split at hit
+  · rename_i valid
+    cases hit
+    obtain ⟨⟨_,bs,_⟩,chosen,eq⟩ := List.mem_map.mp mem
+    cases eq
+    let p := plan.forRoot root
+    have proof := Assignment.solutionsByKey_sound p.compatible (fun b => b.2.id)
+      (slots.map p.choices) (slots.idxOf slot) required limits objective
+      (fun bs => accept (plan.joined root bs)) chosen
+    obtain ⟨good,counts,bounds,ok,atId,score,best⟩ := proof
+    have fit := (p.fits_iff ..).mp good
+    have resolves := plan.joined_resolves valid.1 valid.2.1 fit
+    refine ⟨plan.joined_valid valid.1 valid.2.1 fit,by simp [Assembly.resolve,Assembly.findPart,joined],
+      ?_,ok,⟨bs,⟨fit,counts,bounds,ok,atId⟩,rfl,score,resolves⟩,
+      fun ys h => best ys ((p.fits_iff ..).mpr h.1) h.2.1 h.2.2.1 h.2.2.2.1 h.2.2.2.2⟩
+    rw [List.getElem?_map] at atId
+    obtain ⟨b,hb,eq⟩ := Option.map_eq_some_iff.mp atId
+    have lt := List.idxOf_lt_length_iff.mpr valid.2.2
+    have pos : slots[slots.idxOf slot]? = some slot := by
+      rw [List.getElem?_eq_getElem lt,List.getElem_idxOf lt]
+    rw [← fit.1,List.getElem?_map,fit.1,hb] at pos
+    have same : b.1 = slot := Option.some.inj pos
+    have found := resolves b (List.mem_iff_getElem?.mpr ⟨_,hb⟩)
+    rw [same] at found
+    rw [found,Option.map_some,eq]
+  · contradiction
+
+end Alternatives
 
 /-- Minimize a combined cost on direct attachments. -/
 def minimizeWith (required : List (Assignment.CountRule (S × Asset I D)))

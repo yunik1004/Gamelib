@@ -389,6 +389,61 @@ The four inputs are foreground luminance, darkest scene, brightest scene and min
 
 `Contrast.overlay_passes` covers a uniform panel composited in linear light over the declared scene range. Check the range against rendered frames, especially with post-processing, translucent text or a different blending space.
 
+### Check text opacity during a fade
+
+A white caption fades over a black panel. At panel opacity `9/10`, a scene ranging from black to white produces background luminances from `0` to `1/10`. The caption can fade to `7/12` opacity and still meet a contrast ratio of `9/2` throughout the scene.
+
+```lean
+import Gamelib.Interaction.Contrast
+open Gamelib
+
+def scene : Contrast := ⟨1,0,1,9/2⟩
+def caption := scene.overlay 0 (9/10)
+
+#guard (caption.bind Contrast.minimumInkOpacity) == some (7/12)
+#guard caption.any (fun c => c.fadePasses 1 (7/12))
+#guard caption.any (fun c => !c.inkPasses (7/12 - 1/1000))
+#guard scene.minimumInkOpacity == none
+```
+
+`minimumInkOpacity` computes the exact lowest passing foreground opacity. It returns `none` for invalid inputs or when even opaque text fails. `firstOpacity` instead selects a panel opacity from a supplied list. Keep the two opacity values separate.
+
+`inkPasses_iff` covers every rational background luminance in the declared range. `fadePasses_iff` covers every rational foreground opacity between the endpoints in either direction. Both endpoints must lie in `[0,1]`. These checks assume uniform linear-light blending. For an animation that overshoots its keyframes, supply the actual opacity extrema.
+
+### Find the first unreadable tick on a panel
+
+A caption appears at tick 100 and disappears at tick 140. Its opacity rises and falls over 12 ticks on each side. The reading requirement can exclude the faint ends of the animation. Extending the requirement by one tick exposes a failure during the fade out.
+
+```lean
+import Gamelib.Interaction.TextFade
+import Gamelib.Verification.Search
+open Gamelib
+
+def caption : TextFade where
+  contrast := ⟨1,0,1/10,9/2⟩
+  display := Window.mk 100 140
+  required := Window.mk 107 134
+  fade := ⟨12,12⟩
+
+#guard (caption.readableWindow.map fun w => (w.start,w.stop)) == some (107,134)
+#guard caption.firstMiss == none
+
+def hud : Panel String Bool Unit Unit where
+  viewport := ⟨0,0,800,600⟩
+  widgets := [{id := "caption",frame := ⟨100,480,600,80⟩,handle := fun _ _ => none}]
+
+def style (extended : Bool) (_ : String) : Option TextFade :=
+  some (if extended then {caption with required := Window.mk 107 135} else caption)
+
+#guard hud.fadeIssues style true == [.low "caption" 134 (1/2) (7/12)]
+def game : System Bool Bool Unit := ⟨false,fun _ a => some ⟨a,[]⟩⟩
+#guard (game.violation [false,true] 1 [hud.readableFades style]).map (·.actions) == some [true]
+```
+
+Both windows exclude their stop tick. At tick 134 the caption has opacity `1/2` and needs `7/12`. `TextFade.readableWindow` uses the linear ramps of `Fade.gain` to compute the exact interval without iterating over the display duration. Overlapping ramps use the lower opacity. `readableWindow_iff` and `firstMiss_iff` relate the results to checks at each tick.
+
+`Panel.fadeIssues` reports one issue per failing visible widget in declaration order, including disabled widgets. Missing styles and invalid contrast inputs take priority. For a valid style, `.outside` identifies a required tick outside the display, `.unattainable` means even opaque text fails, and `.low` gives the actual and minimum opacity. `Panel.readableFades_iff` covers every required tick for the widgets visible in the supplied context. The context fixes the schedule and background range for the whole check.
+
 ## Feedback and playback
 
 ### Check a complete feedback recording
@@ -568,11 +623,20 @@ def watched := clicks.watchBatches game frames (fun _ => false)
 #guard ReplayAudit.firstSignal.diagnose watched [.play,.pause,.play] == none
 #guard ReplayAudit.firstSignal.diagnose watched [.play,.pause,.late] ==
   some (.tick 0 (.response 0 [.count 0 0]))
+
+def pair : Tick := {triggers := [(0,()),(1,())]}
+#guard clicks.firstIssues [] [pair,quiet,sound] ==
+  [.tick 1 (.response 0 [.count 0 0]),.tick 1 (.response 1 [.count 0 0])]
+#guard clicks.firstIssues [] [pair] true == [.unfinished 0,.unfinished 1]
 ```
 
 Use `[]` for a pause and `[quiet]` for one tick without triggers or outputs. The monitor emits only the first problem and then stops accepting inputs. `ReplayAudit.firstSignal.inspect` gives the input index. The index in `.tick` counts from zero inside that input. Search limits and shortest paths count inputs, regardless of batch size.
 
 For direct checks, pass pending windows and a list of ticks to `CueProgram.runTicks`. Closing a batch with outstanding windows returns `.unfinished id`, even if the batch is empty. To split a recording, leave earlier batches open and pass the number of ticks already processed as the next offset. `runTicks_append` proves that this preserves the result and the original failure index. `runTicks_failure` identifies the successful prefix and the exact failing tick.
+
+Use `CueProgram.firstIssues` to inspect every diagnostic at the first failing tick. The two presses above both miss their deadline on tick 1. The later sound is never checked. If all ticks pass but the batch closes with pending requests, the result lists every unfinished ID in window order. `firstIssues_head` proves that the first entry agrees with `runTicks`.
+
+For one tick, `CueTick.issues` reports duplicate IDs first, once for each occurrence with a later copy. Orphan outputs follow in output order, then failed responses in window order. An output for a duplicated ID has no unique owner, so the check skips response rules for that ID. Other IDs still receive their checks. `issues_head` proves agreement with `CueTick.check`.
 
 ### Find the earliest failure in game time
 
@@ -610,16 +674,79 @@ def frames (_ : Bool) (a : Input) (_ : Change Bool Unit) : List Tick :=
 
 def keys : List Input := [.long,.start,.finish,.pause]
 def running (_ : Bool) := false
+#guard clicks.findStall game frames running keys 2 == .found [.start] [.pause]
+#guard clicks.findStall game frames running [.pause] 2 == .unreachable
+#guard clicks.longestStall game frames running [.start,.pause,.finish] 1 == .unbounded [.start] [.pause]
+#guard clicks.longestStall game frames running [.start,.finish] 2 == .longest [] []
+#guard clicks.findStallOver game frames running keys 3 4 == .cutoff
+#guard clicks.findStallOver game frames running keys 3 5 ==
+  .found [.start,.pause,.pause,.pause,.pause]
+
 def watched := clicks.watchBatches game frames running
 #guard ReplayAudit.firstSignal.findIssue watched keys 2 == .found [.long]
 #guard clicks.earliestIssue game frames running keys 10 == .found 2 [.start,.finish]
+#guard clicks.earliestIssueWithin game frames running keys 0 10 == .unreachable
+#guard clicks.earliestIssueWithin game frames running keys 1 10 == .found 5 [.long]
+#guard clicks.earliestIssueWithin game frames running keys 2 10 == .found 2 [.start,.finish]
 #guard clicks.failureTime game frames running [.start,.pause,.finish] ==
   some (2,.tick 0 (.response 0 [.count 0 0]))
+
+#guard match clicks.issueTradeoffs game frames running keys 10 with
+  | .complete plans =>
+    plans.length == 2 &&
+    Tradeoff.bestWithin plans 1 == some ⟨5,1,[.long]⟩ &&
+    Tradeoff.bestWithin plans 2 == some ⟨2,2,[.start,.finish]⟩
+  | _ => false
+
+def unfinished : CueBatchIssue Nat String → Bool
+  | .unfinished _ => true
+  | _ => false
+
+#guard clicks.earliestIssue game frames id keys 10 unfinished == .found 1 [.start]
+#guard clicks.earliestIssue game frames id keys 10 (fun e => !unfinished e) ==
+  .found 5 [.long]
+
+def paired (s : Bool) (a : Input) (out : Change Bool Unit) : List Tick :=
+  if a == .start then [{triggers := [(0,()),(1,())]}] else frames s a out
+
+def missingSecond : CueBatchIssue Nat String → Bool
+  | .tick _ (.response 1 _) => true
+  | _ => false
+
+#guard clicks.earliestIssue game paired running keys 10 missingSecond == .unreachable
+#guard clicks.earliestIssue game paired running keys 10 missingSecond (simultaneous := true) ==
+  .found 2 [.start,.finish]
+#guard clicks.failureTime game paired running [.start,.finish] missingSecond
+  (simultaneous := true) == some (2,.tick 0 (.response 1 [.count 0 0]))
 ```
+
+A deadline measured in game ticks cannot expire while the clock is stopped. `findStall` finds a [repeatable input loop](Planning.md#find-a-repeatable-input-sequence) that keeps at least one response window open without advancing a tick. The example needs one press before a pause can hold a window open. Pausing from the initial state alone is harmless. A pending window may already contain a response and still need observation until its deadline.
+
+`findStall_sound` minimizes the combined number of setup and loop inputs. `stall_step_iff` proves that each loop input leaves the windows unchanged and the recording open. A witness shows that the player can delay observation indefinitely. Other inputs may still advance the clock.
+
+Use `longestStall` to measure the maximum number of consecutive tickless inputs with windows pending. It uses the [longest run check](Planning.md#find-a-repeatable-input-sequence). Only the setup can advance the clock. The example finds a repeatable pause at depth one even though the failure after Finish lies beyond that depth. Removing Pause makes the maximum zero. `longestStall_sound` covers all reachable setups for the supplied inputs when the result is finite. The limit bounds state discovery depth. A cutoff gives no maximum.
+
+For a fixed [cap on consecutive inputs](Planning.md#check-a-limit-on-consecutive-inputs), use `findStallOver`. The example permits three consecutive pauses while waiting for feedback. Start opens the response window, so the earliest violation takes five inputs. `findStallOver_sound` proves that a cutoff at four inputs rules out violations through length four.
 
 `failureTime` returns the elapsed ticks and diagnostic when the first failure occurs on the final input. It returns `none` for a clean path, a prior rejection or unused trailing inputs. A failure at local tick zero costs one tick. An unfinished recording costs the full closing batch, which can take zero ticks. Use `ReplayReport.trim` on longer recordings before pricing them.
 
 `earliestIssue` uses [cost search](Planning.md#find-the-cheapest-action-sequence). The limit counts state expansions. A cutoff gives a lower bound in ticks. `earliestIssue_sound` proves minimal elapsed time among failing paths using the listed actions. It makes no promise about the number of inputs among equally fast paths.
+
+Use `earliestIssueWithin` when a player has a fixed number of inputs left. The first number caps accepted inputs, including pauses and the input that fails. The second caps search expansions. The search tracks inputs spent alongside the game state and pending cues. With one input left, only the long animation can fail. With two, the shorter route wins. `earliestIssueWithin_sound` restricts the minimum, the cutoff bound and the unreachable result to paths within that input budget. An invalid certificate gives no guarantee.
+
+To compare several input budgets, run `issueTradeoffs` once. Each [frontier](Planning.md#compare-time-and-energy-across-deadlines) entry stores elapsed ticks in `price`, input count in `usage` and a replay in `path`. Pass the path to `failureTime` to recover its diagnostic. A pause can change which failures are reachable even when it costs zero ticks.
+
+For a complete result, `issueTradeoffs_sound` proves that every entry reproduces a failure and every failing path has an entry at least as fast and as short. `Tradeoff.bestWithin` picks the earliest failure within a budget and breaks time ties in favor of fewer inputs. The proofs are `issueTradeoffs_bestWithin` and `issueTradeoffs_shortest`. Multiple paths with identical costs share one representative, even if they produce different diagnostics.
+
+The limit counts expanded non-goal labels. A complete empty list rules out failures for the supplied inputs. A cutoff or invalid certificate gives no frontier.
+
+All three searches and `failureTime` take an optional predicate `accept`. It defaults to accepting every diagnostic. Pass it before comparing costs to keep a specific first failure even when another diagnostic is cheaper or ties it. In the checks for unfinished responses, `id` closes the recording when the state becomes true. The start input leaves a pending response at closure. Excluding unfinished recordings leaves the missed click during the long animation.
+
+By default, only the first diagnostic reaches `accept`. Set `simultaneous := true` to test all diagnostics at the first failing tick or all unfinished IDs at closure. In the paired example both clicks fail together. The default search sees only ID 0. The second search finds ID 1. Pass the same options to `failureTime` to retrieve the first matching diagnostic in report order.
+
+The timed searches and `failureTime` count elapsed ticks while scanning the batch. They stop at the first failure. If the first diagnostic fails the predicate and simultaneous matching is enabled, the scan uses the active windows at that tick to collect the other diagnostics. It never replays the successful prefix to select a match.
+
+Neither mode searches later ticks after a failure. The minimum, coverage and unreachable guarantees apply to paths that match the selected mode. `failureTime_selected` proves that the reported diagnostic passes the predicate and the elapsed time agrees with the unfiltered result.
 
 ### Assign each cue to one trigger
 
@@ -688,8 +815,7 @@ def recording (chime : Nat) : Timeline Nat (Cue Unit String String) :=
 #guard confirmation.synchronize 110 (recording 101) offsets == .impossible
 #guard confirmation.explainSync 110 (recording 101) offsets == .conflict [0]
 #guard confirmation.minimumSlack 110 (recording 101) offsets == some 1
-#guard confirmation.synchronize 110 (recording 101) (offsets.map (CuePlan.Offset.widen 1)) ==
-  .assigned [1,0,2]
+#guard confirmation.assignAtMinimumSlack 110 (recording 101) offsets == some (1,[1,0,2])
 #guard confirmation.explainSync 110 ((recording 102).drop 1) offsets == .shortage [1]
 #guard confirmation.synchronize 110 (recording 102) offsets == .assigned [1,0,2]
 
@@ -698,9 +824,17 @@ def budgets : List CuePlan.OffsetBudget :=
    {offset := burstOffset, late := 2}]
 
 #guard confirmation.minimumSlackWithin 110 (recording 101) budgets == some 1
-#guard confirmation.synchronize 110 (recording 101) (budgets.map (CuePlan.OffsetBudget.apply 1)) ==
-  .assigned [1,0,2]
+#guard confirmation.assignAtMinimumSlackWithin 110 (recording 101) budgets == some (1,[1,0,2])
 #guard confirmation.minimumSlackWithin 110 (recording 100) budgets == none
+
+def adjustments : Option (List CuePlan.OffsetBudget) := do
+  let (_,owners) ← confirmation.assignAtMinimumSlackWithin 110 (recording 101) budgets
+  return budgets.map fun b => b.offset.required (recording 101) owners
+
+#guard adjustments.map (fun bs => bs.map fun b => (b.early,b.late)) == some [(1,0),(0,0)]
+#guard adjustments.any fun bs =>
+  confirmation.synchronize 110 (recording 101) (bs.map CuePlan.OffsetBudget.full) ==
+    .assigned [1,0,2]
 ```
 
 Each offset names two distinct zero-based rule indices. The inclusive interval bounds the target time minus the source time. Tick 101 passes the chime's own window but precedes the checkmark by three ticks. Moving it to 102 meets the lower bound.
@@ -721,13 +855,74 @@ Use `explainSync` to investigate an impossible assignment. In the example, `.con
 
 Use `minimumSlack` to measure how far a recording falls outside the timing specification. It returns the least number of ticks to subtract from every lower offset bound and add to every upper bound. In this example one tick widens the chime interval from [−2, 2] to [−3, 3] and the burst interval from [0, 3] to [−1, 4]. This permits the burst to precede the checkmark. Review the widened intervals before adopting them.
 
-`some 0` means the original offsets work. `none` means recording or offset validation failed, or no assignment meets the original counts and individual response windows. `minimumSlack_spec` proves that an assignment exists exactly at or above the returned allowance. The search uses `Threshold.find?` to test a logarithmic number of allowances. Each test can require a new assignment search.
+`some 0` means the original offsets work. `none` means recording or offset validation failed, or no assignment meets the original counts and individual response windows. `minimumSlack_spec` proves that an assignment exists exactly at or above the returned allowance. The search uses `Threshold.findWith?` to test a logarithmic number of allowances. Each test can require a new assignment search.
+
+Use `assignAtMinimumSlack` to keep the assignment that established the minimum. In `some (1,[1,0,2])`, the first number is the allowance in ticks. The list gives the rule index for each cue in recording order. Rule 1 owns the chime, rule 0 owns the checkmark and rule 2 owns the burst. `assignAtMinimumSlack_spec` proves that running `synchronize` with the widened offsets would return these same owners.
 
 Use `minimumSlackWithin` to protect the order of the effects. Each `OffsetBudget` sets separate limits on how much earlier or later the target may start. Omitted limits default to zero. Here the burst can start up to two ticks later than originally allowed, and its earliest start stays at the checkmark.
 
-At allowance 1, `OffsetBudget.apply` gives the chime [−3, 3] and the burst [0, 4]. A chime at tick 100 would require two extra ticks of lead, exceeding its budget. `minimumSlackWithin_spec` characterizes every feasible allowance. `minimumSlackWithin_le` proves that no permitted adjustment has a smaller maximum endpoint change. Several endpoints may change even if moving just one would suffice.
+At allowance 1, `OffsetBudget.apply` gives the chime [−3, 3] and the burst [0, 4]. A chime at tick 100 would require two extra ticks of lead, exceeding its budget. `minimumSlackWithin_spec` characterizes every feasible allowance. `minimumSlackWithin_le` proves that no permitted adjustment has a smaller maximum endpoint change. Several endpoints may change even if moving just one would suffice. Use `assignAtMinimumSlackWithin` to keep the owners under these limits. Its specification uses `OffsetBudget.apply` at the returned allowance.
+
+To change only the endpoints this assignment needs, call `Offset.required` with the recording and its owners in the same order. The example moves the chime's lower bound from −2 to −3. Its upper bound stays at 2 and the burst keeps both bounds. Apply `OffsetBudget.full` to these calculated changes to obtain the revised offsets.
+
+When a rule owns several cues, the earliest target and latest source determine the lower bound. The latest target and earliest source determine the upper bound. If either rule has no cues, both changes are zero. Use valid offsets and one owner per cue. The calculation assumes the assignment has already passed the count and response checks.
+
+`accepts_extensions_iff` proves that each change is necessary and that all changes together suffice for these owners. `assignAtMinimumSlackWithin_required` proves that the changes also respect the supplied budgets and the minimum common allowance. A different assignment could require fewer changes or a smaller sum of changes.
 
 For other pair constraints use `Matching.solvePairs`. Its predicate takes two `(owner, itemIndex)` pairs in input order. `none` means no owner list passes `acceptsPairs`, which also requires valid bin indices.
+
+### Minimize the sum of timing changes
+
+Three identical sounds play at ticks 100, 101 and 102. Each rule must own one sound. The offsets form a cycle, so at least one bound has to change.
+
+```lean
+import Gamelib.Presentation.Attribution
+open Gamelib
+
+def sound : CueRule Unit String String :=
+  ⟨⟨100,()⟩,"audio",["ping"],⟨0,5,by decide⟩,⟨1,1,by decide⟩⟩
+
+def plan : CuePlan Unit String String :=
+  ⟨⟨[("ping",["audio"])]⟩,[sound,sound,sound]⟩
+
+def trace : Timeline Nat (Cue Unit String String) :=
+  [100,101,102].map fun t => ⟨t,(),"audio","ping"⟩
+
+def cycle : List CuePlan.Offset :=
+  [⟨0,1,⟨1,2,by decide⟩⟩,⟨1,2,⟨1,2,by decide⟩⟩,⟨2,0,⟨1,2,by decide⟩⟩]
+
+#guard plan.minimumTotalSlack 105 trace cycle == some (3,[0,1,2])
+#guard plan.minimumSlack 105 trace cycle == some 2
+
+def limits : List CuePlan.OffsetBudget := cycle.map fun o => ⟨o,2,2⟩
+#guard (plan.minimumTotalSlackWithin 105 trace limits).map Prod.fst == some 4
+```
+
+With owners `[0,1,2]`, the last offset needs a lower bound of −2 instead of 1. Moving that endpoint by three ticks minimizes the sum. Capping each change at two ticks rules out this assignment. Owners `[0,2,1]` need two changes of two ticks each.
+
+Both total-cost searches return the sum and one owner per recorded cue. `CuePlan.totalSlack` adds the early and late changes from `Offset.required` once per offset entry, including duplicates. Multiple occurrences of a cue affect the required bounds without multiplying the cost. Use `minimumTotalSlackWithin` with both limits set to the result of `minimumSlack` to minimize the sum among assignments with the smallest maximum change.
+
+`minimumTotalSlackWithin_le` proves that every feasible adjustment within budget costs at least the returned total, even if it uses different owners. A result of `none` indicates invalid input or no feasible assignment. Unrestricted changes still preserve count limits and individual response windows.
+
+The two total-cost searches use the timing changes already forced by the assigned cues as a lower bound. `CuePlan.totalSlack_mono` proves that assigning more cues cannot reduce this sum. Once the bound reaches the best complete cost, the search skips the remaining choices for that prefix. For example, if the first two cues already require one tick of slack and a complete assignment costs one tick, changing the owners of later cues cannot improve it.
+
+For a custom cost, use `Matching.minimizePairs link cost`. It returns `some (owners,cost)` for the first least-cost assignment in candidate order. The search filters incompatible choices and prunes branches with impossible counts. It may still visit exponentially many assignments. Use `solvePairs` when any feasible assignment will do.
+
+If you have a lower bound on the cost of completing a prefix, pass it to `Matching.minimizePairsWith`. The proof must cover every suffix. Both functions receive owners in recording order. Here each item assigned to bin 1 costs one point.
+
+```lean
+import Gamelib.Verification.Matching
+open Gamelib
+
+def bins : Matching :=
+  ⟨[[1,0],[1,0],[1,0]],[⟨0,2,by decide⟩,⟨0,3,by decide⟩]⟩
+
+def cost (xs : List Nat) := xs.count 1
+
+#guard bins.minimizePairsWith (fun _ _ => true) cost cost (by
+  intro pre rest
+  simp [cost,List.count_append]) == some ([1,0,0],1)
+```
 
 ### Check a playback log
 

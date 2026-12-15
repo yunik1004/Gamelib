@@ -526,6 +526,81 @@ def rows (margin : Nat) :=
 
 `timeRows_audit` proves that the generated rows pass `auditGain` with the same margins, thresholds and content selection. Each row gets its own timing decision. Extending one row can crowd the next, so check the combined panel with `Panel.check` using the same reading metric.
 
+### Budget reading time during caption fades
+
+A caption can fit the panel for its entire slot and still fade too quickly to read. Count only ticks that meet the foreground contrast threshold. Reserve the panel lines for the entire slot, including the faint ends of the animation.
+
+```lean
+import Gamelib.Presentation.CaptionFade
+import Gamelib.Presentation.CaptionSchedule
+open Gamelib
+
+def panel : Caption.Panel String Char where
+  limit := 1
+  tokens := String.toList
+  measure := List.length
+  ticks := String.length
+
+def ink : Contrast := ⟨1,0,1/10,9/2⟩
+def ramp : Fade := ⟨12,12⟩
+def row : Caption String := ⟨0,"Vamos",Window.mk 100 117⟩
+
+#guard panel.check [row] 5
+#guard row.readableTicks ink ramp == 4
+#guard !panel.checkFades (fun _ => ink) (fun _ => ramp) [row] 5
+
+def shared (extra : Nat) := do
+  let timed ← panel.withTextFade ink ramp
+  let en := timed.onContent (fun _ : Unit => "Go")
+  let es := timed.onContent (fun _ : Unit => "Vamos")
+  Caption.Panel.retimeTogether 0 extra [en,es] 5 [⟨0,(),Window.mk 100 110⟩]
+
+#guard (shared 7).isNone
+#guard (shared 8).any fun rows =>
+  rows.map (fun r => (r.slot.start,r.slot.stop)) == [(100,118)]
+```
+
+The example assigns one reading tick per code point. Replace `ticks` with the reading budget for each locale. With [linear-light contrast](Systems.md#check-text-opacity-during-a-fade), the text needs opacity `7/12`. The rise costs seven ticks and the fall costs six. The 17-tick slot leaves four readable ticks. The shared schedule needs 18 ticks to fit “Vamos” and “Go”.
+
+For an existing schedule, `Caption.Panel.fadeIssues` reports the original row and either `.short` with actual and required reading ticks or `.noContrast` for invalid contrast inputs or an unreachable threshold. `checkFades` also checks wrapping and simultaneous line demand. Both accept per-row contrast and fade functions and use the actual ramps, even when the slot clips them.
+
+For planning, `withTextFade` applies one contrast and fade to a panel. It returns `none` if fully opaque text fails. Otherwise `withTextFade_iff` proves that the adjusted panel fits exactly when the original passes `checkFades` and neither ramp is clipped. Ramps may overlap. Apply the adjustment before [synchronizing locales](#synchronize-caption-times-across-languages). A failed search under this policy leaves schedules with clipped ramps undecided.
+
+### Schedule captions with clipped fades
+
+When a caption is shorter than its rise or fall, `Fade.gain` caps that ramp at the display duration. Extending a slot can reduce its peak opacity. With two eight-tick ramps, a two-tick slot peaks at `1/2`, a three-tick slot at `1/3`, and a four-tick slot at `1/2`. The caption below needs one tick at opacity `2/5` or higher.
+
+```lean
+import Gamelib.Presentation.CaptionFade
+open Gamelib
+
+def track : Caption.FadePanel String Char where
+  panel := {limit := 1, tokens := String.toList, measure := List.length, ticks := String.length}
+  contrast _ := ⟨1,0,0,9⟩
+  fade _ := ⟨8,8⟩
+
+def cue : Caption String := ⟨0,"A",Window.mk 1 4⟩
+def schedule (linger : Nat) :=
+  Caption.FadePanel.retimeTogether [track] 0 linger 1 [cue]
+
+#guard (schedule 0).isNone
+#guard (schedule 1).any fun rows =>
+  rows.map (fun r => (r.slot.start,r.slot.stop)) == [(1,5)]
+
+#guard (Caption.FadePanel.minimumTogether [track] 0 1 [cue] 80).map Prod.fst == some 1
+#guard (Caption.FadePanel.minimumTogether [track] 0 1 [cue] 0).isNone
+```
+
+The original slot must remain covered. The search cannot shrink it to two ticks, so it extends the stop to tick five. Each track supplies its own panel, contrast and ramps. The style functions receive the candidate row, including the proposed start and stop. Use `FadePanel.onContent` to apply both layout and style to text from a lookup. For missing messages or substitutions, use [`Caption.synchronizeFades`](#check-substitutions-and-synchronize-translated-tracks).
+
+`Caption.FadePanel.retimeTogether_spec` proves that every returned schedule meets the lead and linger limits and passes `checkFades` for every track. A result of `none` rules out a shared schedule under those constraints. The search first tests a complete schedule with the shortest extensions needed for the raw reading times, using linger before lead. If that fails, it reserves lines for fixed rows and the intervals that every valid schedule must include. When a mandatory interval already meets the reading budget and passes the row rule, the search fixes that interval. Extending it could only occupy more lines.
+
+For the remaining rows, the search tries shorter extensions first and backtracks on conflicts. It can visit exponentially many combinations and makes no claim about total extension across all rows. Keep the timing allowances small when many alternatives remain.
+
+Use `Caption.FadePanel.minimumTogether` to find the narrowest panel and a shared schedule. The last argument limits the width, including both zero and the limit. A schedule that fits still works at a greater width, so the search can use binary search even when extending a slot hurts readability. `minimumTogether_spec` proves minimality on success and rules out every width in range on failure.
+
+For other timing rules, `Caption.Panel.retimeWhere` accepts a predicate on each proposed row after the width argument. The predicate may depend on the booking index or timestamps. The panel checks still cover the entire schedule. To minimize width under the same rule, call `Caption.Panel.minimumWhere lead linger panels allow rows screen`.
+
 ### Adjust caption times to fit a shared panel
 
 The first caption must cover ticks 3 through 5 and needs seven ticks of reading time. Adding three ticks at the end would overlap the next caption at tick 8. On a single-line panel, the solver starts the first caption at tick 1 and ends it at tick 8.
@@ -553,7 +628,7 @@ Pass the maximum lead, maximum linger, panel width and mandatory intervals to `P
 
 Each output keeps the booking, content and input order. The search first tries all captions together at their latest possible starts, using linger before lead. If that fails, each panel checks whether the text can wrap, whether enough reading time exists and whether the intervals that every valid schedule must cover exceed its line limit.
 
-If those checks pass, the search reserves lines for scheduled captions and for the intervals that the remaining captions must cover to meet their reading times. The current cue must end by the first boundary at or after its mandatory end where any panel lacks space for it. For example, if another cue fills the panel starting at tick 12, a cue whose mandatory interval ends at tick 10 can linger for at most two ticks. This works even if the input lists the later cue first.
+If those checks pass, the search reserves lines for scheduled captions and for the intervals that the remaining captions must cover to meet their reading times. Each panel computes the intervals where the current cue would exceed its line limit. For example, suppose a cue must cover ticks 8 and 9. If other captions fill the panel through tick 6 and again from tick 12, the cue can start at tick 7 at the earliest and must stop by tick 12. That leaves one tick of lead and two ticks of linger. This works even if the input lists the later cue first.
 
 The search then tries alternative starts and drops partial schedules that already exceed a panel limit. It considers only the shortest windows that meet each reading time and cover the mandatory interval. Every longer valid window contains such a window. The search generates one start at a time and stops at the first complete schedule. A wider timing range can increase the number of attempts. The number of combinations can still grow exponentially with the number of captions.
 
@@ -687,6 +762,8 @@ Pass the lead and linger limits, panels, width and cues to `retimeTogether`. To 
 
 `minimumTogether_spec` proves that the returned width is minimal and the schedule works on every panel. A result of `none` rules out a shared schedule within the supplied limits.
 
+Both the plain and fade-aware searches use `Threshold.findWith?`. It keeps the schedule at the smallest passing width seen so far. Each width costs at most one scheduling attempt, even when the screen limit is zero. For other searches, supply a function `Nat → Option α` whose success persists at larger inputs. The result at a larger input may differ.
+
 Use the longest reading time across all panels when reasoning about a shared schedule. Suppose a cue must cover ticks 12 through 14, with two ticks of lead and one of linger. If one language needs six ticks to read it, the cue occupies ticks 10 through 15 on every panel. Even a language that needs only three ticks must reserve its lines for all six. On a one-line panel, the preceding cue must end by tick 10.
 
 Use `sharedRetime` when the timestamps may vary by language.
@@ -719,6 +796,21 @@ def cues : List (Caption Nat) := [⟨8,0,⟨0,3,by decide⟩⟩]
   | .sized 4 [("en",[a]),("fr",[b])] =>
     a.content == "Ada" && b.content == "!Ada" && a.slot.stop == 4 && b.slot.stop == 4
   | _ => false
+
+def style (l : String) : Caption.FadePanel String Char where
+  panel := panel l
+  contrast _ := ⟨1,0,0,9⟩
+  fade r := if r.content == "!Ada" then ⟨8,0⟩ else ⟨0,0⟩
+
+def faded := Caption.synchronizeFades messages.prepare
+  (fun _ r _ => if r.slot.stop == 3 then some "Ada" else none)
+  style ["en","fr"] cues 0
+
+#guard match faded 3 10 with | .infeasible => true | _ => false
+#guard match faded 4 10 with
+  | .sized 4 [("en",[a]),("fr",[b])] =>
+    a.slot.stop == 7 && b.slot.stop == 7 && b.content == "!Ada"
+  | _ => false
 ```
 
 The last three arguments give the maximum lead, maximum linger and inclusive screen width. Substitutions use the original cue times. The search reuses the resulting strings as it tries new times.
@@ -727,5 +819,7 @@ The last three arguments give the maximum lead, maximum linger and inclusive scr
 * For each failed substitution, `.errors` gives the locale, original cue and first text error. The list follows locale order and then cue order, including repeats. Fix these errors before checking layout.
 * With complete translations, `.infeasible` rules out a common schedule within the limits.
 * A `.sized` result gives the minimum width and one track per requested locale in order. `synchronize_spec` proves that the tracks share one schedule, preserve the translated content and fit their respective panels.
+
+In `Caption.synchronizeFades`, each style sees the translated string and proposed times. The French fade above needs opacity of at least `2/5`. In a six-tick slot, only ticks 3 through 5 qualify. Extending the slot to seven ticks gives “!Ada” its fourth readable tick. The substitution still sees the original stop at tick 3. `synchronizeFades_spec` gives the same guarantees as `synchronize_spec` and proves that each returned track passes `checkFades`.
 
 See [voice stealing](Audio.md#simulate-voice-stealing-on-an-audio-bus) to inspect rejected and interrupted sounds.

@@ -1,3 +1,5 @@
+import Gamelib.Verification.Assignment.Optimization
+import Gamelib.Verification.Assignment.Impact
 import Gamelib.Presentation.Selection.Basic
 import Gamelib.Presentation.Selection.Counts
 import Gamelib.Verification.Repair
@@ -331,6 +333,63 @@ theorem repair_spec (slots : List S) (required prefs : List R) :
   · rw [ite_eq_right good]
     rw [List.all_eq_true] at good
     exact fun h => good h.1
+
+section Impact
+variable (root : Asset I D) (slots : List S)
+    (required : List (Assignment.CountRule (S × Asset I D)))
+    (limits : List (Assignment.Limit (S × Asset I D)))
+    (objective : Assignment.Objective (S × Asset I D))
+    (requests : List R) (accept : Assembly I S D → Bool)
+
+/-- Compare the minimum assembly cost before and after applying slot and
+pair requirements. Invalid identifiers or requests give none. -/
+def requestCost (accept : Assembly I S D → Bool := fun _ => true) :
+    Option (Assignment.CostImpact (S × Asset I D) R) :=
+  if (plan.catalog.map Asset.id).Nodup ∧ slots.Nodup ∧
+      requests.all (fun r => (rule r).valid slots) then
+    some (Assignment.compareWithin (fun caps price rs =>
+      let p := (plan.forRoot root).constrain rule rs
+      Assignment.minimizeWithin p.compatible (slots.map p.choices) required caps price
+        (fun bs => accept (plan.joined root bs))) limits objective requests)
+  else none
+
+theorem requestCost_spec :
+    let valid := (plan.catalog.map Asset.id).Nodup ∧ slots.Nodup ∧ ∀ r ∈ requests, (rule r).valid slots
+    let fits := fun rs bs => (plan.forRoot root).Fits slots bs ∧
+      (∀ r ∈ rs, (rule r).met bs) ∧ (∀ r ∈ required, r.accepts bs) ∧
+      (∀ b ∈ limits, b.measure.score bs ≤ b.maximum) ∧ accept (plan.joined root bs)
+    match plan.requestCost rule root slots required limits objective requests accept with
+    | none => ¬ valid
+    | some result => valid ∧ Assignment.CostImpact.Spec fits objective.score requests result := by
+  intro valid fits
+  unfold requestCost
+  simp only [List.all_eq_true]
+  by_cases ready : valid
+  case neg => rw [ite_eq_right ready]; exact ready
+  rw [ite_eq_left ready]
+  let constrained := fun (caps : List (Assignment.Limit (S × Asset I D))) (rs : List R) bs =>
+    (plan.forRoot root).Fits slots bs ∧ (∀ r ∈ rs, (rule r).met bs) ∧
+    (∀ r ∈ required, r.accepts bs) ∧ (∀ b ∈ caps, b.measure.score bs ≤ b.maximum) ∧
+    accept (plan.joined root bs)
+  refine ⟨ready,Assignment.compareWithin_spec _ limits objective constrained ?_ ?_ ?_ _⟩
+  · intro limits objective rs
+    dsimp only [constrained]
+    let p := (plan.forRoot root).constrain rule rs
+    have spec := Assignment.minimizeWithin_spec p.compatible (slots.map p.choices) required limits
+      objective (fun bs => accept (plan.joined root bs))
+    cases h : Assignment.minimizeWithin p.compatible (slots.map p.choices) required limits
+        objective (fun bs => accept (plan.joined root bs)) with
+    | none =>
+      rw [h] at spec
+      simpa only [p,fits_iff,fits_constrain,and_assoc] using spec
+    | some pair =>
+      obtain ⟨xs,n⟩ := pair
+      rw [h] at spec
+      simpa only [p,fits_iff,fits_constrain,and_assoc] using spec
+  · intros; simp only [constrained,List.forall_mem_cons]; grind
+  · exact fun sub h => ⟨h.1,fun r mem => h.2.1 r (sub.subset mem),h.2.2⟩
+
+end Impact
 
 end AssetPlan
 end Gamelib

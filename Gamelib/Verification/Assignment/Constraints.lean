@@ -4,7 +4,7 @@ namespace Gamelib.Assignment
 
 variable {A : Type} (compatible : A → A → Bool)
 
-private theorem picks_modify (p : A → Bool) (rows : List (List A)) (xs : List A)
+theorem picks_modify (p : A → Bool) (rows : List (List A)) (xs : List A)
     (i : Nat) (lt : i < rows.length) :
     Picks (rows.modify i (List.filter p)) xs ↔
       Picks rows xs ∧ ∃ x, xs[i]? = some x ∧ p x := by
@@ -80,22 +80,62 @@ inductive Multiplicity (A : Type) where
   | multiple (first second : List A)
   deriving Repr, DecidableEq
 
-/-- Compare solutions by key at each occurrence. Return two witnesses when
-the choice of keys is ambiguous. -/
-def classifyBy (rows : List (List A)) : Multiplicity A :=
-  match solve compatible rows with
-  | none => .impossible
-  | some xs =>
-    match xs.zipIdx.findSome? (fun (x,i) => solveAt compatible rows i (fun y => key y != key x)) with
-    | none => .unique xs
-    | some ys => .multiple xs ys
-
 def Multiplicity.Spec (valid : List A → Prop) : Multiplicity A → Prop
   | .impossible => ∀ xs, ¬ valid xs
   | .unique xs => valid xs ∧
       ∀ ys, valid ys → ys.map key = xs.map key
   | .multiple xs ys => valid xs ∧ valid ys ∧
       ys.map key ≠ xs.map key
+
+/-- Test whether an existing solution can change its key at any row. The
+callback must search the full problem with the extra predicate at that row. -/
+def Multiplicity.fromFirst (xs : List A)
+    (search : Nat → (A → Bool) → Option (List A)) : Multiplicity A :=
+  match xs.zipIdx.findSome? (fun (x,i) => search i (fun y => key y != key x)) with
+  | none => .unique xs
+  | some ys => .multiple xs ys
+
+theorem Multiplicity.fromFirst_spec (valid : List A → Prop) (xs : List A)
+    (search : Nat → (A → Bool) → Option (List A))
+    (first : valid xs) (len : ∀ ys, valid ys → ys.length = xs.length)
+    (correct : ∀ i, i < xs.length → ∀ p, match search i p with
+      | none => ∀ ys, valid ys → ∀ y, ys[i]? = some y → ¬ p y
+      | some ys => valid ys ∧ ∃ y, ys[i]? = some y ∧ p y) :
+    Multiplicity.Spec key valid (Multiplicity.fromFirst key xs search) := by
+  unfold Multiplicity.fromFirst
+  split
+  · rename_i absent
+    refine ⟨first,?_⟩
+    intro ys ok
+    apply List.ext_getElem
+    · simp [len ys ok]
+    intro i hi hj
+    simp only [List.length_map] at hi hj
+    simp only [List.getElem_map]
+    have miss := List.findSome?_eq_none_iff.mp absent (xs[i],i)
+      (List.mem_zipIdx_iff_getElem?.mpr (List.getElem?_eq_getElem hj))
+    have no := correct i hj (fun y => key y != key xs[i])
+    rw [show search i (fun y => key y != key xs[i]) = none from miss] at no
+    simpa using no ys ok ys[i] (List.getElem?_eq_getElem hi)
+  · rename_i found
+    obtain ⟨⟨x,i⟩,mem,hit⟩ := List.exists_of_findSome?_eq_some found
+    have atX : xs[i]? = some x := List.mem_zipIdx_iff_getElem?.mp mem
+    have spec := correct i (List.getElem?_eq_some_iff.mp atX).choose (fun y => key y != key x)
+    dsimp only at hit
+    rw [hit] at spec
+    obtain ⟨ok,y,atY,ne⟩ := spec
+    refine ⟨first,ok,?_⟩
+    intro same
+    have := congrArg (fun zs => zs[i]?) same
+    simp [atX,atY] at this
+    simp [this] at ne
+
+/-- Compare solutions by key at each occurrence. Return two witnesses when
+the choice of keys is ambiguous. -/
+def classifyBy (rows : List (List A)) : Multiplicity A :=
+  match solve compatible rows with
+  | none => .impossible
+  | some xs => Multiplicity.fromFirst key xs (solveAt compatible rows)
 
 theorem classifyBy_sound (rows : List (List A)) :
     Multiplicity.Spec key (Valid compatible rows) (classifyBy compatible key rows) := by
@@ -104,33 +144,16 @@ theorem classifyBy_sound (rows : List (List A)) :
   | none => exact (solve_none_iff compatible rows).mp eq
   | some xs =>
     have valid := solve_valid compatible eq
-    dsimp only
-    split
-    · rename_i none
-      refine ⟨valid,?_⟩
-      intro ys ok
-      apply List.ext_getElem
-      · simp [valid.1.length_eq,ok.1.length_eq]
-      intro i hi hj
-      simp only [List.length_map] at hi hj
-      simp only [List.getElem_map]
-      have miss := List.findSome?_eq_none_iff.mp none (xs[i],i)
-        (List.mem_zipIdx_iff_getElem?.mpr (List.getElem?_eq_getElem hj))
-      apply Classical.byContradiction
-      intro diff
-      have hit := (solveAt_iff compatible rows i (fun y => key y != key xs[i])).mpr
-        ⟨ys,ok,ys[i],List.getElem?_eq_getElem hi,by simp [diff]⟩
-      rw [miss] at hit
+    apply Multiplicity.fromFirst_spec key _ _ _ valid
+      (fun _ h => h.1.length_eq.trans valid.1.length_eq.symm)
+    intro i _ p
+    cases h : solveAt compatible rows i p with
+    | some => exact solveAt_valid compatible h
+    | none =>
+      intro ys ok y hy pass
+      have hit := (solveAt_iff compatible rows i p).mpr ⟨ys,ok,y,hy,pass⟩
+      rw [h] at hit
       contradiction
-    · rename_i found
-      obtain ⟨⟨x,i⟩,mem,hit⟩ := List.exists_of_findSome?_eq_some found
-      obtain ⟨ok,y,atY,ne⟩ := solveAt_valid compatible hit
-      have atX : xs[i]? = some x := List.mem_zipIdx_iff_getElem?.mp mem
-      refine ⟨valid,ok,?_⟩
-      intro same
-      have := congrArg (fun zs => zs[i]?) same
-      simp [atX,atY] at this
-      simp [this] at ne
 
 /-- A named request can constrain one row without changing the original domains. -/
 structure Restriction (A : Type) where

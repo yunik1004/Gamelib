@@ -1,3 +1,4 @@
+import Gamelib.Presentation.CaptionFade
 import Gamelib.Presentation.CaptionSync
 import Gamelib.Presentation.CaptionLocale
 import Gamelib.Presentation.CaptionPanel
@@ -79,6 +80,35 @@ private def timed := Caption.synchronize labels.prepare
 #guard match timed 1 2 with
   | .sized 2 [("en",[a]),("fr",[b])] =>
     a.slot.stop == 4 && b.slot.stop == 4 && a.content == "Ada" && b.content == "!Ada"
+  | _ => false
+
+private def style (l : String) : Caption.FadePanel String Char where
+  panel := slow l
+  contrast r := if r.slot.stop > 7 then ⟨1,0,1,9⟩ else ⟨1,0,0,9⟩
+  fade r := if r.content == "!Ada" then ⟨8,0⟩ else ⟨0,0⟩
+
+private def faded := Caption.synchronizeFades labels.prepare
+  (fun _ r _ => if r.slot.stop == 3 then some "Ada" else none) style
+
+#guard match faded [] rows 0 0 0 with | .empty => true | _ => false
+#guard match faded ["fr"] [] 0 0 0 with | .sized 0 [("fr",[])] => true | _ => false
+#guard match faded ["es","fr","es"] rows 0 0 0 with
+  | .errors issues => issues.map (fun (l,r,e) => (l,r.booking,e)) ==
+      [("es",3,.missing),("es",9,.unbound true),("fr",9,.unbound true),
+       ("es",3,.missing),("es",9,.unbound true)]
+  | _ => false
+
+private def bilingual := faded ["fr","en","fr"] (rows.take 1) 0
+#guard match bilingual 3 20 with | .infeasible => true | _ => false
+#guard match bilingual 4 1 with | .infeasible => true | _ => false
+#guard match bilingual 4 2 with
+  | .sized 2 tracks => tracks.map (fun (l,rs) => (l,rs.map fun r => (r.content,r.slot.stop))) ==
+      [("fr",[("!Ada",7)]),("en",[("Ada",7)]),("fr",[("!Ada",7)])]
+  | _ => false
+
+-- The French text needs seven ticks. The scene loses contrast at the next tick.
+#guard match faded ["fr"] [⟨8,0,Window.mk 1 3⟩] 0 10 20 with
+  | .infeasible => true
   | _ => false
 
 end GamelibTest.CaptionLocale

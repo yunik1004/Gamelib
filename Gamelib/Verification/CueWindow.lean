@@ -1,3 +1,5 @@
+import Gamelib.Verification.LoopRoute
+import Gamelib.Verification.Tradeoffs
 import Gamelib.Verification.CostRoute
 import Gamelib.Verification.ReplayAudit
 import Gamelib.Verification.Cues
@@ -96,6 +98,87 @@ private def validate (active : List (CueWindow E K C I)) (closed : Bool) :
 on the last tick to report unfinished response windows. -/
 def check (closed : Bool := false) :=
   tick.validate program (tick.windows previous) closed
+
+private def duplicates : List E → List E
+  | [] => []
+  | i :: rest => if i ∈ rest then i :: duplicates rest else duplicates rest
+
+private theorem duplicates_head (ids : List E) : (duplicates ids).head? = duplicate ids := by
+  induction ids with
+  | nil => rfl
+  | cons i rest ih => by_cases h : i ∈ rest <;> simp [duplicates,duplicate,h,ih]
+
+private theorem mem_duplicates (id : E) (ids : List E) :
+    id ∈ duplicates ids ↔ 1 < ids.count id := by
+  induction ids with
+  | nil => simp [duplicates]
+  | cons i rest ih =>
+    by_cases eq : i = id
+    · subst i
+      by_cases h : id ∈ rest
+      · simp [duplicates,h,List.count_pos_iff.mpr h]
+      · simp [duplicates,h,ih,List.count_eq_zero_of_not_mem h]
+    · by_cases h : i ∈ rest <;> simp [duplicates,h,ih,eq,Ne.symm eq]
+
+private def activeIssues (active : List (CueWindow E K C I)) (closed : Bool) :
+    List (CueTickIssue E I) :=
+  let ids := active.map CueWindow.id
+  let repeated := duplicates ids
+  let orphans := tick.outputs.zipIdx.filter fun (c,_) => !ids.contains c.cause
+  let unique := active.filter fun w => !repeated.contains w.id
+  repeated.map CueTickIssue.duplicate ++
+    orphans.map (fun (c,i) => .orphan i c.cause) ++
+    unique.filterMap (checkWindow program closed)
+
+/-- Report each repeated ID with a later occurrence, then orphan outputs
+in source order and failed responses in window order. Skip responses whose
+IDs are ambiguous because their outputs cannot be attributed uniquely. -/
+def issues (closed : Bool := false) : List (CueTickIssue E I) :=
+  tick.activeIssues program (tick.windows previous) closed
+
+theorem issues_head (closed : Bool) :
+    (tick.issues previous program closed).head? = tick.check previous program closed := by
+  let ids := (tick.windows previous).map CueWindow.id
+  unfold issues activeIssues check validate
+  dsimp only
+  rw [List.head?_append,List.head?_append,List.head?_map,duplicates_head,
+    List.head?_map,List.head?_filter,List.head?_filterMap]
+  cases h : duplicate ids with
+  | some i => rfl
+  | none =>
+    have empty := List.head?_eq_none_iff.mp ((duplicates_head ids).trans h)
+    dsimp [ids] at empty
+    rw [empty]
+    cases tick.outputs.zipIdx.find? (fun (c,_) => !ids.contains c.cause) <;> simp
+    rw [List.filter_eq_self.mpr (by simp)]
+
+theorem issues_empty_iff (closed : Bool) :
+    tick.issues previous program closed = [] ↔ tick.check previous program closed = none := by
+  rw [← List.head?_eq_none_iff,issues_head]
+
+theorem duplicate_mem_issues (closed : Bool) (id : E) :
+    .duplicate id ∈ tick.issues previous program closed ↔
+      1 < ((tick.windows previous).map CueWindow.id).count id := by
+  simp [issues,activeIssues,List.mem_filterMap,checkWindow,mem_duplicates]
+
+theorem orphan_mem_issues (closed : Bool) (index : Nat) (id : E) :
+    .orphan index id ∈ tick.issues previous program closed ↔
+      (∃ c, tick.outputs[index]? = some c ∧ c.cause = id) ∧
+        id ∉ (tick.windows previous).map CueWindow.id := by
+  have indexed (a : Cue E C I) (i : Nat) : (a,i) ∈ tick.outputs.zipIdx ↔
+      tick.outputs[i]? = some a := by
+    simp [List.mem_iff_getElem?]
+    grind
+  simp [issues,activeIssues,List.mem_filterMap,checkWindow,indexed]
+  grind
+
+theorem response_mem_issues (closed : Bool) (id : E) (errors : List (CueIssue I)) :
+    .response id errors ∈ tick.issues previous program closed ↔
+      ((tick.windows previous).map CueWindow.id).count id ≤ 1 ∧ errors ≠ [] ∧
+      ∃ w ∈ tick.windows previous, w.id = id ∧
+        (w.plan program).recordingIssues ⟨w.age,w.trace,closed⟩ = errors := by
+  simp [issues,activeIssues,List.mem_filterMap,checkWindow,mem_duplicates]
+  grind
 
 theorem check_iff (closed : Bool) :
     tick.check previous program closed = none ↔
@@ -289,6 +372,34 @@ def runTicks (previous : List (CueWindow E K C I)) (ticks : List (CueTick E K C 
     | some problem => .error (.tick offset problem)
     | none => runTicks (active.filter (·.pending program)) rest closed (offset+1)
 
+/-- Collect diagnostics at the first failing tick, or all outstanding IDs
+when the batch closes cleanly with pending windows. -/
+def firstIssues (previous : List (CueWindow E K C I)) (ticks : List (CueTick E K C I))
+    (closed : Bool := false) (offset : Nat := 0) : List (CueBatchIssue E I) :=
+  match ticks with
+  | [] => if closed then previous.map (fun w => .unfinished w.id) else []
+  | tick :: rest =>
+    let active := tick.windows previous
+    match tick.validate program active false with
+    | some _ => (tick.activeIssues program active false).map (.tick offset)
+    | none => firstIssues (active.filter (·.pending program)) rest closed (offset+1)
+
+theorem firstIssues_head (previous : List (CueWindow E K C I)) (ticks : List (CueTick E K C I))
+    (closed : Bool) (offset : Nat) :
+    (program.firstIssues previous ticks closed offset).head? =
+      match program.runTicks previous ticks closed offset with
+      | .error issue => some issue
+      | .ok _ => none := by
+  induction ticks generalizing previous offset with
+  | nil => cases closed <;> cases previous <;> rfl
+  | cons tick rest ih =>
+    rw [firstIssues,runTicks]
+    cases h : tick.validate program (tick.windows previous) false with
+    | none => exact ih _ _
+    | some problem =>
+      change ((tick.issues previous program).map (CueBatchIssue.tick offset)).head? = _
+      simp [List.head?_map,CueTick.issues_head,CueTick.check,h]
+
 theorem runTicks_cons (previous : List (CueWindow E K C I)) (tick : CueTick E K C I)
     (rest : List (CueTick E K C I)) (closed : Bool) (offset : Nat) :
     program.runTicks previous (tick :: rest) closed offset =
@@ -414,21 +525,100 @@ theorem elapsed_le {previous : List (CueWindow E K C I)} {ticks : List (CueTick 
     obtain ⟨prior,tick,rest,_,rfl,rfl,_,_⟩ := program.runTicks_failure bad
     simp [CueBatchIssue.elapsed]
 
-private def failureFrom (s : S) (previous : List (CueWindow E K C I)) (paid : Nat) :
+private def selectIssue (previous : List (CueWindow E K C I)) (ticks : List (CueTick E K C I))
+    (finish : Bool) (first : CueBatchIssue E I) (accept : CueBatchIssue E I → Bool)
+    (simultaneous : Bool) (offset : Nat := 0) :=
+  if accept first then some first
+  else if simultaneous then (program.firstIssues previous ticks finish offset).find? accept
+  else none
+
+-- Carry the elapsed time through the scan. Only the failing tick needs
+-- a full report when the first diagnostic does not match.
+private def scanTicks (accept : CueBatchIssue E I → Bool) (simultaneous : Bool)
+    (previous : List (CueWindow E K C I)) (ticks : List (CueTick E K C I))
+    (finish : Bool) (offset : Nat) :
+    Except (Nat × Option (CueBatchIssue E I)) (Nat × List (CueWindow E K C I)) :=
+  match ticks with
+  | [] =>
+    match finish,previous with
+    | true,w :: _ =>
+      let first := CueBatchIssue.unfinished w.id
+      let selected := if accept first then some first else if simultaneous then
+        (previous.map (fun v => CueBatchIssue.unfinished v.id)).find? accept else none
+      .error (offset,selected)
+    | _,_ => .ok (offset,previous)
+  | tick :: rest =>
+    let active := tick.windows previous
+    match tick.validate program active false with
+    | none => scanTicks accept simultaneous (active.filter (·.pending program)) rest finish (offset+1)
+    | some problem =>
+      let first := CueBatchIssue.tick offset problem
+      let selected := if accept first then some first else if simultaneous then
+        ((tick.activeIssues program active false).map (.tick offset)).find? accept else none
+      .error (offset+1,selected)
+
+private theorem scanTicks_eq (accept : CueBatchIssue E I → Bool) (simultaneous : Bool)
+    (previous : List (CueWindow E K C I)) (ticks : List (CueTick E K C I))
+    (finish : Bool) (offset : Nat) :
+    program.scanTicks accept simultaneous previous ticks finish offset =
+      match program.runTicks previous ticks finish offset with
+      | .ok next => .ok (offset + ticks.length,next)
+      | .error first => .error (first.elapsed (offset + ticks.length),
+          program.selectIssue previous ticks finish first accept simultaneous offset) := by
+  induction ticks generalizing previous offset with
+  | nil => cases finish <;> cases previous <;> rfl
+  | cons tick rest ih =>
+    rw [scanTicks,runTicks]
+    cases h : tick.validate program (tick.windows previous) false with
+    | none =>
+      rw [ih]
+      simp [selectIssue,firstIssues,h,Nat.add_assoc,Nat.add_comm 1]
+    | some problem => simp [selectIssue,firstIssues,h,CueBatchIssue.elapsed]
+
+private def failureFrom (accept : CueBatchIssue E I → Bool) (simultaneous : Bool)
+    (s : S) (previous : List (CueWindow E K C I)) (paid : Nat) :
     List A → Option (Nat × CueBatchIssue E I)
   | [] => none
   | a :: rest => do
     let out ← game.step s a
     let ticks := read s a out
-    match program.runTicks previous ticks (closed out.state) with
-    | .ok next => failureFrom out.state next (paid + ticks.length) rest
-    | .error issue =>
-      if rest.isEmpty then some (paid + issue.elapsed ticks.length,issue) else none
+    match program.scanTicks accept simultaneous previous ticks (closed out.state) 0 with
+    | .ok (elapsed,next) => failureFrom accept simultaneous out.state next (paid + elapsed) rest
+    | .error (elapsed,selected) =>
+      if rest.isEmpty then selected.map fun issue => (paid + elapsed,issue) else none
 
 /-- Return elapsed ticks and the diagnostic exactly when the final input
-causes the first failure. A rejected input ends the recording. -/
-def failureTime (path : List A) :=
-  program.failureFrom game read closed game.initial [] 0 path
+causes the first failure. A rejected input ends the recording. With
+simultaneous enabled, select the first matching diagnostic at that tick
+or closing boundary. A later tick cannot supply a match. -/
+def failureTime (path : List A) (accept : CueBatchIssue E I → Bool := fun _ => true)
+    (simultaneous : Bool := false) :=
+  program.failureFrom game read closed accept simultaneous game.initial [] 0 path
+
+/-- Selecting another diagnostic preserves the elapsed time of the first failure. -/
+theorem failureTime_selected (path : List A) (accept : CueBatchIssue E I → Bool)
+    (simultaneous : Bool) {amount : Nat} {issue : CueBatchIssue E I}
+    (hit : program.failureTime game read closed path accept simultaneous = some (amount,issue)) :
+    accept issue ∧ ∃ first, program.failureTime game read closed path = some (amount,first) := by
+  have aux (s : S) (prev : List (CueWindow E K C I)) (paid : Nat) (xs : List A)
+      (found : program.failureFrom game read closed accept simultaneous s prev paid xs =
+        some (amount,issue)) :
+      accept issue ∧ ∃ first, program.failureFrom game read closed (fun _ => true) false
+        s prev paid xs = some (amount,first) := by
+    induction xs generalizing s prev paid with
+    | nil => contradiction
+    | cons a rest ih =>
+      cases step : game.step s a with
+      | none => simp [failureFrom,step] at found
+      | some c =>
+        cases outcome : program.runTicks prev (read s a c) (closed c.state) with
+        | ok next =>
+          simp [failureFrom,scanTicks_eq,step,outcome] at found ⊢
+          exact ih _ _ _ found
+        | error first =>
+          cases rest <;> simp [failureFrom,scanTicks_eq,step,outcome,selectIssue] at found ⊢
+          grind
+  exact aux game.initial [] 0 path hit
 
 /-- A batch diagnostic occurs exactly when a prefix ends on that failure. -/
 theorem diagnose_failureTime (path : List A) (issue : CueBatchIssue E I) :
@@ -439,15 +629,15 @@ theorem diagnose_failureTime (path : List A) (issue : CueBatchIssue E I) :
   have aux (s : S) (prev : List (CueWindow E K C I)) (paid : Nat) (xs : List A) :
       m.firstInputIssue ReplayAudit.firstSignal.issue (s,some prev) xs = some issue ↔
         ∃ prior amount, prior <+: xs ∧
-          program.failureFrom game read closed s prev paid prior = some (amount,issue) := by
+          program.failureFrom game read closed (fun _ => true) false s prev paid prior = some (amount,issue) := by
     induction xs generalizing s prev paid with
     | nil => simp [System.firstInputIssue,failureFrom]
     | cons a rest ih =>
       have reduce :
           (∃ prior amount, prior <+: a :: rest ∧
-            program.failureFrom game read closed s prev paid prior = some (amount,issue)) ↔
+            program.failureFrom game read closed (fun _ => true) false s prev paid prior = some (amount,issue)) ↔
           ∃ tail amount, tail <+: rest ∧
-            program.failureFrom game read closed s prev paid (a :: tail) = some (amount,issue) := by
+            program.failureFrom game read closed (fun _ => true) false s prev paid (a :: tail) = some (amount,issue) := by
         constructor
         · rintro ⟨prior,amount,pre,hit⟩
           rcases List.prefix_cons_iff.mp pre with rfl | ⟨tail,rfl,h⟩
@@ -461,32 +651,33 @@ theorem diagnose_failureTime (path : List A) (issue : CueBatchIssue E I) :
       | some c =>
         cases outcome : program.runTicks prev (read s a c) (closed c.state) with
         | ok next =>
-          simpa [m,watchBatches,step,outcome,ReplayAudit.issue,ReplayAudit.firstSignal,failureFrom]
+          simpa [m,watchBatches,step,outcome,ReplayAudit.issue,ReplayAudit.firstSignal,failureFrom,scanTicks_eq]
             using ih c.state next (paid + (read s a c).length)
         | error err =>
-          simp [m,watchBatches,step,outcome,ReplayAudit.issue,ReplayAudit.firstSignal,failureFrom]
+          simp [m,watchBatches,step,outcome,ReplayAudit.issue,ReplayAudit.firstSignal,failureFrom,scanTicks_eq,selectIssue]
           grind
   exact aux game.initial [] 0 path
 
 -- Carry each transition's duration in its output so pricing never needs to
--- repeat the game step. Collapse all failures to a single terminal goal.
-private def timedMonitor : System (Option (S × List (CueWindow E K C I))) A Nat where
+-- repeat the game step. Only selected first failures reach the terminal goal.
+private def timedMonitor (accept : CueBatchIssue E I → Bool) (simultaneous : Bool) : System (Option (S × List (CueWindow E K C I))) A Nat where
   initial := some (game.initial,[])
   step current a := do
     let (s,previous) ← current
     let out ← game.step s a
     let ticks := read s a out
-    match program.runTicks previous ticks (closed out.state) with
-    | .ok next => return ⟨some (out.state,next),[ticks.length]⟩
-    | .error issue => return ⟨none,[issue.elapsed ticks.length]⟩
+    match program.scanTicks accept simultaneous previous ticks (closed out.state) 0 with
+    | .ok (elapsed,next) => return ⟨some (out.state,next),[elapsed]⟩
+    | .error (elapsed,selected) => selected.map fun _ => ⟨none,[elapsed]⟩
 
 private def duration {X : Type} (_ : X) (_ : A) (out : Change X Nat) :=
   out.signals.headD 0
 
-private theorem timed_iff (s : S) (previous : List (CueWindow E K C I)) (paid : Nat)
+private theorem timed_iff (accept : CueBatchIssue E I → Bool) (simultaneous : Bool)
+    (s : S) (previous : List (CueWindow E K C I)) (paid : Nat)
     (path : List A) (amount : Nat) :
-    (program.timedMonitor game read closed).pricedFrom duration (some (s,previous)) paid path =
-      some (none,amount) ↔ ∃ issue, program.failureFrom game read closed s previous paid path =
+    (program.timedMonitor game read closed accept simultaneous).pricedFrom duration (some (s,previous)) paid path =
+      some (none,amount) ↔ ∃ issue, program.failureFrom game read closed accept simultaneous s previous paid path =
         some (amount,issue) := by
   induction path generalizing s previous paid with
   | nil => simp [System.pricedFrom,failureFrom]
@@ -496,37 +687,116 @@ private theorem timed_iff (s : S) (previous : List (CueWindow E K C I)) (paid : 
     | some out =>
       cases result : program.runTicks previous (read s a out) (closed out.state) with
       | ok next =>
-        simpa [System.pricedFrom,timedMonitor,failureFrom,step,result,duration] using
+        simpa [System.pricedFrom,timedMonitor,failureFrom,scanTicks_eq,step,result,duration] using
           ih out.state next (paid + (read s a out).length)
       | error issue =>
-        cases rest <;> simp [System.pricedFrom,timedMonitor,failureFrom,step,result,duration]
+        cases rest <;> cases pick : program.selectIssue previous (read s a out) (closed out.state) issue accept simultaneous <;>
+          simp [System.pricedFrom,timedMonitor,failureFrom,scanTicks_eq,step,result,duration,pick] <;> grind
 
-def FailsAt (actions path : List A) (amount : Nat) : Prop :=
+/-- The last input causes the first failure and the selected diagnostic
+passes accept. The search never continues past a failed tick. -/
+def FailsAt (actions path : List A) (amount : Nat)
+    (accept : CueBatchIssue E I → Bool := fun _ => true) (simultaneous : Bool := false) : Prop :=
   (∀ a ∈ path, a ∈ actions) ∧
-    ∃ issue, program.failureTime game read closed path = some (amount,issue)
+    ∃ issue, program.failureTime game read closed path accept simultaneous =
+      some (amount,issue)
 
-private theorem priced_failure (actions path : List A) (amount : Nat) :
-    (program.timedMonitor game read closed).Priced duration actions Option.isNone path amount ↔
-      program.FailsAt game read closed actions path amount := by
-  simp [System.Priced,FailsAt,failureTime,← timed_iff,
-    show (program.timedMonitor game read closed).initial = some (game.initial,[]) from rfl]
+theorem failsAt_iff (actions path : List A) (amount : Nat)
+    (accept : CueBatchIssue E I → Bool) :
+    program.FailsAt game read closed actions path amount accept ↔
+      (∀ a ∈ path, a ∈ actions) ∧ ∃ issue, accept issue ∧
+        program.failureTime game read closed path = some (amount,issue) := by
+  have aux (s : S) (prev : List (CueWindow E K C I)) (paid : Nat) (xs : List A) :
+      program.failureFrom game read closed accept false s prev paid xs =
+        (program.failureFrom game read closed (fun _ => true) false s prev paid xs).filter
+          (fun pair => accept pair.2) := by
+    induction xs generalizing s prev paid with
+    | nil => rfl
+    | cons a rest ih =>
+      cases step : game.step s a with
+      | none => simp [failureFrom,step]
+      | some c =>
+        cases outcome : program.runTicks prev (read s a c) (closed c.state) with
+        | ok next => simp [failureFrom,scanTicks_eq,step,outcome,ih]
+        | error issue =>
+          cases rest <;> cases h : accept issue <;> simp [failureFrom,scanTicks_eq,step,outcome,selectIssue,h,Option.filter]
+  simp [FailsAt,failureTime,aux,Option.filter_eq_some_iff,and_comm]
+
+private theorem priced_failure (accept : CueBatchIssue E I → Bool) (simultaneous : Bool)
+    (actions path : List A) (amount : Nat) :
+    (program.timedMonitor game read closed accept simultaneous).Priced duration actions Option.isNone path amount ↔
+      program.FailsAt game read closed actions path amount accept simultaneous := by
+  simp [System.Priced,FailsAt,failureTime,timed_iff,
+    show (program.timedMonitor game read closed accept simultaneous).initial = some (game.initial,[]) from rfl]
+
+/-- Restrict the repeating part of a batch replay to open, tickless
+transitions with at least one outstanding response window. -/
+def stallStep (game : System S A F) (read : S → A → Change S F → List (CueTick E K C I))
+    (closed : S → Bool) (current : S × Option (List (CueWindow E K C I))) (a : A)
+    (_ : Change (S × Option (List (CueWindow E K C I))) (CueBatchIssue E I)) : Bool :=
+  current.2.any (fun ws => !ws.isEmpty) &&
+    (game.step current.1 a).any (fun c => !closed c.state && (read current.1 a c).isEmpty)
+
+theorem stall_step_iff (s : S) (windows : List (CueWindow E K C I)) (a : A) (out) :
+    ((program.watchBatches game read closed).loopSteps (stallStep game read closed)).step
+      (s,some windows) a = some out ↔
+    windows ≠ [] ∧ ∃ c, game.step s a = some c ∧ closed c.state = false ∧
+      read s a c = [] ∧ out = ⟨(c.state,some windows),[]⟩ := by
+  cases h : game.step s a with
+  | none => simp [System.loopSteps,watchBatches,h]
+  | some c =>
+    cases finish : closed c.state <;> cases ticks : read s a c <;>
+      simp [System.loopSteps,watchBatches,stallStep,h,finish,ticks,Option.filter,runTicks] <;> grind
 
 variable [DecidableEq S] [Hashable S] [DecidableEq A] [DecidableEq K]
   [Hashable E] [Hashable K] [Hashable C] [Hashable I]
 
-/-- Minimize elapsed ticks, including the failing tick. The limit caps
-state expansions and does not bound the number of ticks or inputs. -/
-def earliestIssue (actions : List A) (limit : Nat) :=
-  (program.timedMonitor game read closed).cheapest duration actions Option.isNone limit
+/-- Find a repeatable pause while feedback deadlines are pending. -/
+def findStall (actions : List A) (limit : Nat) :=
+  (program.watchBatches game read closed).findLoop (stallStep game read closed) actions limit
 
-theorem earliestIssue_sound (actions : List A) (limit : Nat) :
-    match program.earliestIssue game read closed actions limit with
-    | .found d path => program.FailsAt game read closed actions path d ∧
-      ∀ other n, program.FailsAt game read closed actions other n → d ≤ n
-    | .unreachable => ∀ path n, ¬program.FailsAt game read closed actions path n
-    | .cutoff lower => ∀ path n, program.FailsAt game read closed actions path n → lower ≤ n
+theorem findStall_sound (actions : List A) (limit : Nat) :
+    LoopResult.Spec ((program.watchBatches game read closed).Loops
+      (stallStep game read closed) actions) limit (program.findStall game read closed actions limit) :=
+  System.findLoop_sound ..
+
+/-- Find the shortest replay exceeding a cap on consecutive tickless
+inputs while feedback windows remain open. -/
+def findStallOver (actions : List A) (cap limit : Nat) :=
+  (program.watchBatches game read closed).findRunOver (stallStep game read closed) actions cap limit
+
+theorem findStallOver_sound (actions : List A) (cap limit : Nat) :
+    RouteResult.Spec ((program.watchBatches game read closed).ExceedsRun
+      (stallStep game read closed) actions cap) limit
+      (program.findStallOver game read closed actions cap limit) :=
+  System.findRunOver_sound ..
+
+/-- Maximize consecutive open, tickless inputs with pending windows.
+A repeatable pause gives an unbounded result. -/
+def longestStall (actions : List A) (limit : Nat) :=
+  (program.watchBatches game read closed).longestRun (stallStep game read closed) actions limit
+
+theorem longestStall_sound (actions : List A) (limit : Nat) :
+    (program.watchBatches game read closed).RunSpec (stallStep game read closed) actions
+      (program.longestStall game read closed actions limit) :=
+  System.longestRun_sound ..
+
+/-- Minimize elapsed ticks, including the failing tick. The limit caps
+state expansions and does not bound the number of ticks or inputs.
+Set simultaneous to search all diagnostics at the first failure. -/
+def earliestIssue (actions : List A) (limit : Nat)
+    (accept : CueBatchIssue E I → Bool := fun _ => true) (simultaneous : Bool := false) :=
+  (program.timedMonitor game read closed accept simultaneous).cheapest duration actions Option.isNone limit
+
+theorem earliestIssue_sound (actions : List A) (limit : Nat)
+    (accept : CueBatchIssue E I → Bool := fun _ => true) (simultaneous : Bool := false) :
+    match program.earliestIssue game read closed actions limit accept simultaneous with
+    | .found d path => program.FailsAt game read closed actions path d accept simultaneous ∧
+      ∀ other n, program.FailsAt game read closed actions other n accept simultaneous → d ≤ n
+    | .unreachable => ∀ path n, ¬program.FailsAt game read closed actions path n accept simultaneous
+    | .cutoff lower => ∀ path n, program.FailsAt game read closed actions path n accept simultaneous → lower ≤ n
     | .invalidCertificate => True := by
-  let m := program.timedMonitor game read closed
+  let m := program.timedMonitor game read closed accept simultaneous
   have spec := m.cheapest_sound duration actions Option.isNone limit
   unfold earliestIssue
   cases h : m.cheapest duration actions Option.isNone limit <;> rw [h] at spec
@@ -537,6 +807,91 @@ theorem earliestIssue_sound (actions : List A) (limit : Nat) :
       ⟨n,(program.priced_failure ..).mpr hit⟩)
   · exact fun _ _ hit => spec _ _ ((program.priced_failure ..).mpr hit)
   · trivial
+
+/-- Minimize time to failure using at most maxInputs accepted inputs.
+A pause consumes one input even if it advances no ticks. -/
+def earliestIssueWithin (actions : List A) (maxInputs limit : Nat)
+    (accept : CueBatchIssue E I → Bool := fun _ => true) (simultaneous : Bool := false) :=
+  (program.timedMonitor game read closed accept simultaneous).cheapestWithin duration (fun _ _ _ => 1)
+    maxInputs actions Option.isNone limit
+
+theorem earliestIssueWithin_sound (actions : List A) (maxInputs limit : Nat)
+    (accept : CueBatchIssue E I → Bool := fun _ => true) (simultaneous : Bool := false) :
+    match program.earliestIssueWithin game read closed actions maxInputs limit accept simultaneous with
+    | .found d path => (program.FailsAt game read closed actions path d accept simultaneous ∧ path.length ≤ maxInputs) ∧
+      ∀ other n, program.FailsAt game read closed actions other n accept simultaneous ∧ other.length ≤ maxInputs → d ≤ n
+    | .unreachable => ∀ path n, ¬(program.FailsAt game read closed actions path n accept simultaneous ∧
+        path.length ≤ maxInputs)
+    | .cutoff lower => ∀ path n, program.FailsAt game read closed actions path n accept simultaneous ∧
+        path.length ≤ maxInputs → lower ≤ n
+    | .invalidCertificate => True := by
+  let m := program.timedMonitor game read closed accept simultaneous
+  have spec := m.cheapestWithin_sound duration (fun _ _ _ => 1) maxInputs actions Option.isNone limit
+  unfold earliestIssueWithin
+  cases h : m.cheapestWithin duration (fun _ _ _ => 1) maxInputs actions Option.isNone limit <;>
+    rw [h] at spec <;> simp only [System.within_steps_iff,m,priced_failure] at spec ⊢ <;> exact spec
+
+/-- Return one failing replay per nondominated pair of ticks and input count.
+Use price for elapsed ticks and usage for the number of accepted inputs. -/
+def issueTradeoffs (actions : List A) (limit : Nat)
+    (accept : CueBatchIssue E I → Bool := fun _ => true) (simultaneous : Bool := false) :=
+  (program.timedMonitor game read closed accept simultaneous).tradeoffs duration (fun _ _ _ => 1)
+    actions Option.isNone limit
+
+variable {actions : List A} {limit : Nat} {plans : List (Tradeoff A)}
+  {accept : CueBatchIssue E I → Bool} {simultaneous : Bool}
+
+theorem issueTradeoffs_sound
+    (hit : program.issueTradeoffs game read closed actions limit accept simultaneous = .complete plans) :
+    (∀ p ∈ plans, program.FailsAt game read closed actions p.path p.price accept simultaneous ∧
+      p.usage = p.path.length) ∧
+    (∀ path n, program.FailsAt game read closed actions path n accept simultaneous →
+      ∃ p ∈ plans, p.price ≤ n ∧ p.usage ≤ path.length) ∧
+    plans.Pairwise (fun x y => ¬x.dominates y ∧ ¬y.dominates x) := by
+  let m := program.timedMonitor game read closed accept simultaneous
+  have spec := m.tradeoffs_sound duration (fun _ _ _ => 1) actions Option.isNone hit
+  refine ⟨?_,?_,spec.2.2⟩
+  · intro p mem
+    obtain ⟨paid,spent⟩ := spec.1 p mem
+    exact ⟨(program.priced_failure ..).mp paid,((m.priced_one_iff ..).mp spent).2⟩
+  · intro path n fail
+    have paid := (program.priced_failure ..).mpr fail
+    exact spec.2.1 path n path.length paid ((m.priced_one_iff ..).mpr
+      ⟨(m.reaches_iff_priced duration ..).mpr ⟨_,paid⟩,rfl⟩)
+
+/-- Every frontier replay uses the fewest inputs among selected failures that
+happen no later. This also breaks ties in elapsed time for bestWithin. -/
+theorem issueTradeoffs_shortest
+    (hit : program.issueTradeoffs game read closed actions limit accept simultaneous = .complete plans)
+    {p : Tradeoff A} (mem : p ∈ plans) {path : List A} {n : Nat}
+    (fail : program.FailsAt game read closed actions path n accept simultaneous) (early : n ≤ p.price) :
+    p.path.length ≤ path.length := by
+  obtain ⟨valid,cover,pairs⟩ := program.issueTradeoffs_sound game read closed hit
+  obtain ⟨q,mq,fast,short⟩ := cover path n fail
+  have len := (valid p mem).2
+  by_cases le : p.path.length ≤ path.length
+  · exact le
+  have eq := Pareto.eq_of_pairwise Tradeoff.dominates pairs mq mem
+    (by simp [Tradeoff.dominates,Tradeoff.covers]; omega)
+  subst q
+  omega
+
+/-- A complete frontier answers every input budget without another search. -/
+theorem issueTradeoffs_bestWithin
+    (hit : program.issueTradeoffs game read closed actions limit accept simultaneous = .complete plans)
+    (maxInputs : Nat) :
+    match Tradeoff.bestWithin plans maxInputs with
+    | none => ∀ path n, ¬(program.FailsAt game read closed actions path n accept simultaneous ∧
+        path.length ≤ maxInputs)
+    | some p => p ∈ plans ∧
+      (program.FailsAt game read closed actions p.path p.price accept simultaneous ∧ p.path.length ≤ maxInputs) ∧
+      ∀ other n, program.FailsAt game read closed actions other n accept simultaneous ∧ other.length ≤ maxInputs →
+        p.price ≤ n := by
+  let m := program.timedMonitor game read closed accept simultaneous
+  have spec := m.tradeoffs_sound duration (fun _ _ _ => 1) actions Option.isNone hit
+  have best := System.FrontierSpec.bestWithin _ _ _ _ _ spec maxInputs
+  cases h : Tradeoff.bestWithin plans maxInputs <;> rw [h] at best <;>
+    simp only [System.within_steps_iff,m,priced_failure] at best ⊢ <;> exact best
 
 end CueProgram
 end Gamelib

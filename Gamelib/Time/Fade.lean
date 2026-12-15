@@ -198,6 +198,24 @@ theorem gainTicks_zero (f : Fade) (w : Window) (played : Nat)
     (f.gain_bounds w _).1] at eq
   grind
 
+/-- Minimum slot length preserving both ramp durations and giving at
+least need ticks at or above level, for levels up to one. The ramps may overlap. -/
+def fullSpan (f : Fade) (level : Rat) (need : Nat) :=
+  let riseLoss := (level * f.rise).ceil.toNat
+  let fallLoss := f.fall - (((1-level) * f.fall).floor.toNat + 1)
+  max (max f.rise f.fall) (if need = 0 then 0 else riseLoss + need + fallLoss)
+
+theorem fullSpan_iff (f : Fade) (w : Window) (level : Rat) (need : Nat) (hi : level ≤ 1) :
+    let len := w.stop - w.start
+    f.fullSpan level need ≤ len ↔
+      f.rise ≤ len ∧ f.fall ≤ len ∧ need ≤ f.gainTicks w level len := by
+  dsimp only [fullSpan,gainTicks,cutoff,riseTicks]
+  rw [ite_eq_left hi]
+  by_cases fits : f.rise ≤ w.stop - w.start ∧ f.fall ≤ w.stop - w.start
+  · rw [Nat.min_eq_left fits.1,Nat.min_eq_left fits.2]
+    split <;> omega
+  · omega
+
 end Fade
 
 /-- Sample only surviving voices. A silent tick still occupies the voice. -/

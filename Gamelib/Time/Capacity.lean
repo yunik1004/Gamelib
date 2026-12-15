@@ -458,6 +458,18 @@ theorem overloadWindows_iff (t : Nat) (tasks : List T) :
     exact ⟨⟨over,bound,fun _ hn lt => List.min_le_of_mem
       (List.mem_filter.mpr ⟨hn,decide_eq_true lt⟩)⟩,same.symm⟩
 
+/-- Test overload at a tick without materializing the active task lists. -/
+theorem overloadSpans_iff (t : Nat) :
+    (∃ w ∈ c.overloadSpans owner bookings, w.active t) ↔
+      c.limit < c.loadAt owner bookings t := by
+  constructor
+  · rintro ⟨w,mem,on⟩
+    exact ((c.overloadWindows_iff owner bookings t _).mp
+      ⟨w,(c.mem_window owner bookings).mpr ⟨mem,rfl⟩,on⟩).1
+  · intro high
+    obtain ⟨w,mem,on⟩ := (c.overloadWindows_iff owner bookings t _).mpr ⟨high,rfl⟩
+    exact ⟨w,((c.mem_window owner bookings).mp mem).1,on⟩
+
 private theorem window_edges {w : Window} {ts : List T}
     (h : (w,ts) ∈ c.overloadWindows owner bookings) :
     w.start ∈ boundaries owner bookings ∧ w.stop ∈ boundaries owner bookings ∧

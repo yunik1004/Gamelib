@@ -351,6 +351,7 @@ Two clothing slots accept several asset IDs. In this example each ID's first dig
 
 ```lean
 import Gamelib.Verification.Assignment.Constraints
+import Gamelib.Verification.Assignment.Optimization
 open Gamelib
 
 def family (asset : Nat) := asset / 10
@@ -361,11 +362,52 @@ def slots := [[11,12,21],[22]]
 #guard Assignment.solveAt compatible slots 0 (· == 21) == none
 #guard Assignment.classifyBy compatible id slots == .multiple [11,22] [12,22]
 #guard Assignment.classifyBy compatible family slots == .unique [11,22]
+
+def price (asset : Nat) := if asset == 12 then 3 else 1
+#guard Assignment.classifyMinimumBy compatible id slots [] [] (.additive price) ==
+  .unique [11,22]
+#guard Assignment.classifyMinimumBy compatible id slots [] [] (.additive family) ==
+  .multiple [11,22] [12,22]
+
+#guard Assignment.optimalSupport compatible id slots [] [] (.additive family) ==
+  some (3,[[11,12],[22]])
 ```
 
 `classifyBy` compares the list of keys in row order. With `id`, every distinct file ID counts. With `family`, the two helmets count as the same choice. `classifyBy_sound` proves that a unique result fixes every key across all valid assignments. An empty problem has one solution, the empty list.
 
 `support` checks each distinct key in the requested row and returns those that work in at least one complete assignment. It returns an empty list for a missing row. For a single condition, use `solveAt` to search once.
+
+Use `classifyMinimumBy` to compare only the least expensive assignments. With `price`, file 11 costs less than file 12, so the minimum fixes both IDs. Charging by family gives two optimal assignments with different file IDs. The search first finds a minimum, then tries to change one key at a time under that cost cap. Other rows can change too. It stops at the first alternative and may run one extra search per row.
+
+`classifyMinimumBy_sound` proves that both witnesses have minimum cost and different key sequences, or that every minimum has the same keys as the unique result. `classifyMinimumBy_impossible_iff` rules out every feasible assignment when the result is `.impossible`.
+
+Use `optimalSupport` to identify every fixed row, even when several assignments tie. Here the first row can use file 11 or 12 and the second must use file 22. The search computes the minimum once. For each row it keeps the first solution’s key and checks the remaining distinct keys under that cost cap. `optimalSupport_spec` proves that each listed key occurs in a minimum-cost solution and no such key is missing. A feasible empty assignment returns its score and an empty list. Infeasible inputs give `none`.
+
+### Explain the cost of combined requests
+
+Two rows offer variants priced in ticks. Pinning both rows to their slower variants raises the total from two ticks to five. A third request repeats the first one.
+
+```lean
+import Gamelib.Verification.Assignment.Impact
+open Gamelib
+
+def pin (p : Nat × Nat) := Assignment.Restriction.pin id p.1 p.2
+def check := Assignment.requestCost (fun _ _ => true) pin [] [] (.additive id)
+  [[1,2],[1,3]]
+
+#guard check [(0,2),(1,3),(0,2)] == some (.priced 2 [2,3] 5 [(1,3),(0,2)])
+#guard check [(0,1),(0,2)] == some (.conflict [(0,1),(0,2)])
+#guard check [(2,1)] == none
+```
+
+- `.priced baseline choices total core` gives the minimum before the requests, one selection satisfying them and the new minimum. The core alone forces the full new minimum. Every proper sublist admits a cheaper selection. An unchanged price gives an empty core.
+- `.conflict core` means the original problem has a solution but the requests prevent one. Removing any request from the core makes that smaller set feasible.
+- `.impossible` means the original problem already has no solution.
+- `none` indicates an invalid row index.
+
+Counts, hard limits and the final predicate stay fixed. The solver computes the minimum before and after applying the requests. An empty request list reuses the original result. To isolate a cause, the solver can run one extra search per request. For a conflict, each search stops at the first feasible selection. For a price increase to `n`, it stops at the first selection costing at most `n - 1`. The core is minimal under deletion. A shorter explanation may exist elsewhere in the input.
+
+For a custom optimizer that accepts a list of limits and an objective, use `Assignment.compareWithin`. It uses the same feasibility checks as `requestCost`. If the optimizer only returns a minimum for each request list, use `Assignment.compareCosts`. The theorem `compareWithin_eq` proves that both produce the same selections, prices and cores when the optimizer finds exact minima and the cost cap admits exactly the selections within its bound.
 
 ### Isolate conflicting design requests
 

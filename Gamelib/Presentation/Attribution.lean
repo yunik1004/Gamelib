@@ -368,41 +368,84 @@ private theorem ceiling_suffices {trace : Timeline Nat (Cue E C I)} (offsets : L
     first | rfl | (apply decide_eq_true; omega)
 
 private def findSlack (through : Nat) (trace : Timeline Nat (Cue E C I))
-    (offsets : List Offset) (expand : Nat → List Offset) (limit : Nat) : Option Nat :=
+    (offsets : List Offset) (expand : Nat → List Offset) (limit : Nat) : Option (Nat × List Nat) :=
   if (plan.assignmentIssues through trace).isEmpty && offsets.all (Offset.valid plan.rules.length) then
     let m := plan.matching trace
-    Threshold.find? (fun n => (m.solvePairs (offsetCheck trace (expand n))).isSome) limit
+    Threshold.findWith? (fun n => m.solvePairs (offsetCheck trace (expand n))) limit
   else none
 
 private theorem findSlack_spec (through : Nat) (trace : Timeline Nat (Cue E C I))
     (offsets : List Offset) (expand : Nat → List Offset) (limit : Nat)
+    (preserve : ∀ n, (∀ o ∈ offsets, o.valid plan.rules.length) →
+      ∀ o ∈ expand n, o.valid plan.rules.length)
     (mono : ∀ {n k}, plan.CanSync trace (expand n) → n ≤ k → plan.CanSync trace (expand k)) :
     let valid := plan.assignmentIssues through trace = [] ∧ ∀ o ∈ offsets, o.valid plan.rules.length
     match plan.findSlack through trace offsets expand limit with
     | none => ¬ (valid ∧ plan.CanSync trace (expand limit))
-    | some n => valid ∧ ∀ k, plan.CanSync trace (expand k) ↔ n ≤ k := by
+    | some (n,owners) => valid ∧ plan.synchronize through trace (expand n) = .assigned owners ∧
+        ∀ k, plan.CanSync trace (expand k) ↔ n ≤ k := by
   unfold findSlack
   by_cases ok : ((plan.assignmentIssues through trace).isEmpty &&
       offsets.all (Offset.valid plan.rules.length)) = true
   · rw [ite_eq_left ok]
     simp only [Bool.and_eq_true,List.isEmpty_iff,List.all_eq_true] at ok
-    let test := fun n => ((plan.matching trace).solvePairs (offsetCheck trace (expand n))).isSome
-    have check (n : Nat) : test n ↔ plan.CanSync trace (expand n) :=
+    let run := fun n => (plan.matching trace).solvePairs (offsetCheck trace (expand n))
+    have check (n : Nat) : (run n).isSome ↔ plan.CanSync trace (expand n) :=
       (plan.matching trace).solvePairs_iff _
-    have spec := Threshold.find_spec test _ check mono limit
+    have spec := Threshold.findWith_spec _ run check mono limit
     dsimp only
-    cases h : Threshold.find? test limit <;> rw [h] at spec
-    · exact fun v => spec _ (Nat.le_refl _) v.2
-    · exact ⟨ok,fun k => ⟨spec.2.2 k,fun le => mono spec.1 le⟩⟩
+    cases h : Threshold.findWith? run limit with
+    | none =>
+      rw [h] at spec
+      exact fun v => spec _ (Nat.le_refl _) v.2
+    | some pair =>
+      obtain ⟨n,owners⟩ := pair
+      rw [h] at spec
+      refine ⟨ok,?_,fun k => ⟨spec.2.2.2 k,fun le => mono spec.2.1 le⟩⟩
+      have valid : (expand n).zipIdx.find? (fun (o,_) => !o.valid plan.rules.length) = none := by
+        apply List.find?_eq_none.mpr
+        rintro ⟨o,i⟩ mem
+        have good := preserve n ok.2 o (List.mem_iff_getElem?.mpr
+          ⟨i,List.mem_zipIdx_iff_getElem?.mp mem⟩)
+        simp [good]
+      have hit : (plan.matching trace).solvePairs (offsetCheck trace (expand n)) = some owners :=
+        spec.1
+      simp [synchronize,ok.1,valid,hit]
   · rw [ite_eq_right ok]
     simp only [Bool.and_eq_true,List.isEmpty_iff,List.all_eq_true] at ok
     exact fun v => ok v.1
+
+/-- Return the least uniform allowance and the rule index for each recorded cue. -/
+def assignAtMinimumSlack (through : Nat) (trace : Timeline Nat (Cue E C I)) (offsets : List Offset) :
+    Option (Nat × List Nat) :=
+  plan.findSlack through trace offsets (fun n => offsets.map (Offset.widen n)) (ceiling trace offsets)
+
+theorem assignAtMinimumSlack_spec (through : Nat) (trace : Timeline Nat (Cue E C I))
+    (offsets : List Offset) :
+    let valid := plan.assignmentIssues through trace = [] ∧ ∀ o ∈ offsets, o.valid plan.rules.length
+    match plan.assignAtMinimumSlack through trace offsets with
+    | none => ¬ (valid ∧ plan.CanSync trace [])
+    | some (n,owners) => valid ∧
+        plan.synchronize through trace (offsets.map (Offset.widen n)) = .assigned owners ∧
+        ∀ k, plan.CanSync trace (offsets.map (Offset.widen k)) ↔ n ≤ k := by
+  have spec := plan.findSlack_spec through trace offsets (fun n => offsets.map (Offset.widen n))
+    (ceiling trace offsets) (fun _ valid => by simp only [List.forall_mem_map] at valid ⊢; exact valid)
+    (fun ok le => plan.canSync_widen ok le)
+  unfold assignAtMinimumSlack
+  cases h : plan.findSlack through trace offsets _ _ with
+  | none =>
+    rw [h] at spec
+    exact fun v => spec ⟨v.1,plan.ceiling_suffices offsets v.2⟩
+  | some pair =>
+    obtain ⟨_,_⟩ := pair
+    rw [h] at spec
+    exact spec
 
 /-- The least uniform allowance on relative timings. Absolute response windows,
 recording checks and owner counts stay fixed. -/
 def minimumSlack (through : Nat) (trace : Timeline Nat (Cue E C I)) (offsets : List Offset) :
     Option Nat :=
-  plan.findSlack through trace offsets (fun n => offsets.map (Offset.widen n)) (ceiling trace offsets)
+  (plan.assignAtMinimumSlack through trace offsets).map Prod.fst
 
 theorem minimumSlack_spec (through : Nat) (trace : Timeline Nat (Cue E C I))
     (offsets : List Offset) :
@@ -410,12 +453,14 @@ theorem minimumSlack_spec (through : Nat) (trace : Timeline Nat (Cue E C I))
     match plan.minimumSlack through trace offsets with
     | none => ¬ (valid ∧ plan.CanSync trace [])
     | some n => valid ∧ ∀ k, plan.CanSync trace (offsets.map (Offset.widen k)) ↔ n ≤ k := by
-  have spec := plan.findSlack_spec through trace offsets (fun n => offsets.map (Offset.widen n))
-    (ceiling trace offsets) (fun ok le => plan.canSync_widen ok le)
+  have spec := plan.assignAtMinimumSlack_spec through trace offsets
   unfold minimumSlack
-  cases h : plan.findSlack through trace offsets _ _ <;> rw [h] at spec
-  · exact fun v => spec ⟨v.1,plan.ceiling_suffices offsets v.2⟩
-  · exact spec
+  cases h : plan.assignAtMinimumSlack through trace offsets with
+  | none => rw [h] at spec; exact spec
+  | some pair =>
+    obtain ⟨_,_⟩ := pair
+    rw [h] at spec
+    exact ⟨spec.1,spec.2.2⟩
 
 /-- A separate limit on each endpoint. An omitted limit fixes that endpoint. -/
 structure OffsetBudget where
@@ -439,10 +484,32 @@ private theorem apply_maxBudget (bs : List OffsetBudget) :
   simp only [OffsetBudget.apply,OffsetBudget.full,Nat.min_eq_right (show b.early ≤ maxBudget bs by omega),
     Nat.min_eq_right (show b.late ≤ maxBudget bs by omega)]
 
-/-- Minimize the largest endpoint change while respecting every early and late limit. -/
-def minimumSlackWithin (through : Nat) (trace : Timeline Nat (Cue E C I)) (bs : List OffsetBudget) :=
+/-- Return the least feasible allowance and owners under separate endpoint limits. -/
+def assignAtMinimumSlackWithin (through : Nat) (trace : Timeline Nat (Cue E C I))
+    (bs : List OffsetBudget) : Option (Nat × List Nat) :=
   plan.findSlack through trace (bs.map OffsetBudget.offset) (fun n => bs.map (OffsetBudget.apply n))
     (maxBudget bs)
+
+theorem assignAtMinimumSlackWithin_spec (through : Nat) (trace : Timeline Nat (Cue E C I))
+    (bs : List OffsetBudget) :
+    let valid := plan.assignmentIssues through trace = [] ∧ ∀ b ∈ bs, b.offset.valid plan.rules.length
+    match plan.assignAtMinimumSlackWithin through trace bs with
+    | none => ¬ (valid ∧ plan.CanSync trace (bs.map OffsetBudget.full))
+    | some (n,owners) => valid ∧
+        plan.synchronize through trace (bs.map (OffsetBudget.apply n)) = .assigned owners ∧
+        ∀ k, plan.CanSync trace (bs.map (OffsetBudget.apply k)) ↔ n ≤ k := by
+  have spec := plan.findSlack_spec through trace (bs.map OffsetBudget.offset)
+    (fun n => bs.map (OffsetBudget.apply n)) (maxBudget bs)
+    (fun _ valid => by simp only [List.forall_mem_map] at valid ⊢; exact valid) (by
+      intro n k ok le
+      exact plan.canSync_extend (items := bs) OffsetBudget.offset
+        (fun b => min n b.early) (fun b => min n b.late)
+        (fun b => min k b.early) (fun b => min k b.late) ok (by intros; constructor <;> omega))
+  simpa [assignAtMinimumSlackWithin,apply_maxBudget] using spec
+
+/-- Minimize the largest endpoint change while respecting every early and late limit. -/
+def minimumSlackWithin (through : Nat) (trace : Timeline Nat (Cue E C I)) (bs : List OffsetBudget) :=
+  (plan.assignAtMinimumSlackWithin through trace bs).map Prod.fst
 
 theorem minimumSlackWithin_spec (through : Nat) (trace : Timeline Nat (Cue E C I))
     (bs : List OffsetBudget) :
@@ -450,13 +517,14 @@ theorem minimumSlackWithin_spec (through : Nat) (trace : Timeline Nat (Cue E C I
     match plan.minimumSlackWithin through trace bs with
     | none => ¬ (valid ∧ plan.CanSync trace (bs.map OffsetBudget.full))
     | some n => valid ∧ ∀ k, plan.CanSync trace (bs.map (OffsetBudget.apply k)) ↔ n ≤ k := by
-  have spec := plan.findSlack_spec through trace (bs.map OffsetBudget.offset)
-    (fun n => bs.map (OffsetBudget.apply n)) (maxBudget bs) (by
-      intro n k ok le
-      exact plan.canSync_extend (items := bs) OffsetBudget.offset
-        (fun b => min n b.early) (fun b => min n b.late)
-        (fun b => min k b.early) (fun b => min k b.late) ok (by intros; constructor <;> omega))
-  simpa [minimumSlackWithin,apply_maxBudget] using spec
+  have spec := plan.assignAtMinimumSlackWithin_spec through trace bs
+  unfold minimumSlackWithin
+  cases h : plan.assignAtMinimumSlackWithin through trace bs with
+  | none => rw [h] at spec; exact spec
+  | some pair =>
+    obtain ⟨_,_⟩ := pair
+    rw [h] at spec
+    exact ⟨spec.1,spec.2.2⟩
 
 /-- No other legal choice of endpoint changes can have a smaller maximum. -/
 theorem minimumSlackWithin_le {through : Nat} {trace : Timeline Nat (Cue E C I)}
@@ -472,5 +540,300 @@ theorem minimumSlackWithin_le {through : Nat} {trace : Timeline Nat (Cue E C I)}
       intro b m
       have := limits b m
       constructor <;> omega)
+
+namespace Offset
+omit [DecidableEq E] [DecidableEq C] [DecidableEq I]
+
+private def deficit (xs ys : List Nat) (lower : Int) : Nat :=
+  match xs.max?, ys.min? with
+  | some x, some y => (lower + x - y).toNat
+  | _, _ => 0
+
+private theorem deficit_le (xs ys : List Nat) (lower : Int) (n : Nat) :
+    deficit xs ys lower ≤ n ↔ ∀ x ∈ xs, ∀ y ∈ ys, lower - n ≤ (y : Int) - x := by
+  unfold deficit
+  cases a : xs.max? with
+  | none => simp [List.max?_eq_none_iff.mp a]
+  | some x =>
+    cases b : ys.min? with
+    | none => simp [List.min?_eq_none_iff.mp b]
+    | some y =>
+      obtain ⟨hx,mx⟩ := List.max?_eq_some_iff.mp a
+      obtain ⟨hy,my⟩ := List.min?_eq_some_iff.mp b
+      dsimp only
+      constructor
+      · intro h i hi j hj
+        have := mx i hi
+        have := my j hj
+        omega
+      · intro h
+        have := h x hx y hy
+        omega
+
+private def times (trace : Timeline Nat (Cue E C I)) (owners : List Nat) (rule : Nat) :=
+  (owners.zip trace).filterMap fun (a,c) => if a == rule then some c.atTime else none
+
+private theorem mem_times (trace : Timeline Nat (Cue E C I)) (owners : List Nat) (rule t : Nat)
+    (len : owners.length = trace.length) :
+    t ∈ times trace owners rule ↔
+      ∃ i, ∃ hi : i < owners.length, owners[i] = rule ∧ (trace[i]'(by omega)).atTime = t := by
+  rw [times,List.mem_filterMap]
+  simp only [List.mem_iff_getElem,List.length_zip]
+  constructor
+  · rintro ⟨_,⟨i,hi,rfl⟩,h⟩
+    exact ⟨i,by omega,by simpa [List.getElem_zip] using h⟩
+  · rintro ⟨i,hi,e,rfl⟩
+    exact ⟨_,⟨i,by omega,rfl⟩,by simp [List.getElem_zip,e]⟩
+
+/-- The smallest changes to this offset for the given cue owners. An absent
+source or target imposes no timing constraint. Use an owner per recorded cue. -/
+def required (o : Offset) (trace : Timeline Nat (Cue E C I)) (owners : List Nat) : OffsetBudget :=
+  let xs := times trace owners o.source
+  let ys := times trace owners o.target
+  ⟨o,deficit xs ys o.lag.first,deficit ys xs (-o.lag.last)⟩
+
+private theorem times_subset (trace : Timeline Nat (Cue E C I)) (pre rest : List Nat)
+    (rule : Nat) : times trace pre rule ⊆ times trace (pre ++ rest) rule := by
+  have sub : pre.zip trace <+: (pre ++ rest).zip trace := by
+    induction pre generalizing trace with
+    | nil => simp
+    | cons x xs ih =>
+      cases trace with
+      | nil => simp
+      | cons c cs => simpa using ih cs
+  exact (sub.filterMap _).subset
+
+private theorem deficit_mono {xs ys xs' ys' : List Nat} (hx : xs ⊆ xs') (hy : ys ⊆ ys')
+    (lower : Int) : deficit xs ys lower ≤ deficit xs' ys' lower := by
+  have all := (deficit_le xs' ys' lower _).mp (Nat.le_refl _)
+  exact (deficit_le ..).mpr fun x a y b => all x (hx a) y (hy b)
+
+/-- Additional owners can introduce new constraints but cannot remove a pair
+of source and target times already present in the prefix. -/
+theorem required_mono (o : Offset) (trace : Timeline Nat (Cue E C I)) (pre rest : List Nat) :
+    (o.required trace pre).early ≤ (o.required trace (pre ++ rest)).early ∧
+    (o.required trace pre).late ≤ (o.required trace (pre ++ rest)).late :=
+  ⟨deficit_mono (times_subset trace pre rest _) (times_subset trace pre rest _) _,
+   deficit_mono (times_subset trace pre rest _) (times_subset trace pre rest _) _⟩
+
+theorem required_le_iff (o : Offset) (trace : Timeline Nat (Cue E C I)) (owners : List Nat)
+    (len : owners.length = trace.length) (e l : Nat) :
+    (o.required trace owners).early ≤ e ∧ (o.required trace owners).late ≤ l ↔
+      ∀ i j (hi : i < owners.length) (hj : j < owners.length),
+        owners[i] = o.source → owners[j] = o.target →
+        (o.extend e l).lag.contains
+          ((trace[j]'(by omega)).atTime - (trace[i]'(by omega)).atTime : Int) := by
+  simp only [required,deficit_le,mem_times trace owners _ _ len,Offset.extend,Interval.contains]
+  constructor
+  · rintro ⟨a,b⟩ i j hi hj s t
+    have left := a _ ⟨i,hi,s,rfl⟩ _ ⟨j,hj,t,rfl⟩
+    have right := b _ ⟨j,hj,t,rfl⟩ _ ⟨i,hi,s,rfl⟩
+    omega
+  · intro h
+    constructor
+    · rintro _ ⟨i,hi,s,rfl⟩ _ ⟨j,hj,t,rfl⟩
+      exact (h i j hi hj s t).1
+    · rintro _ ⟨j,hj,t,rfl⟩ _ ⟨i,hi,s,rfl⟩
+      have := (h i j hi hj s t).2
+      omega
+
+end Offset
+
+/-- For fixed owners, meeting every calculated endpoint change is necessary and
+sufficient for the assignment to pass the relative timing checks. -/
+theorem accepts_extensions_iff {A : Type} (trace : Timeline Nat (Cue E C I))
+    (owners : List Nat) (accepted : (plan.matching trace).accepts owners)
+    (items : List A) (base : A → Offset) (early late : A → Nat)
+    (valid : ∀ a ∈ items, (base a).source ≠ (base a).target) :
+    (plan.matching trace).acceptsPairs (offsetCheck trace
+      (items.map fun a => (base a).extend (early a) (late a))) owners ↔
+      ∀ a ∈ items, ((base a).required trace owners).early ≤ early a ∧
+        ((base a).required trace owners).late ≤ late a := by
+  have len : owners.length = trace.length := by
+    simpa [matching] using Matching.eligible_length
+      (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp accepted).1).2
+  simp only [Matching.acceptsPairs,accepted,Bool.true_and,decide_eq_true_eq,
+    List.pairwise_iff_getElem,List.length_zipIdx,List.getElem_zipIdx,Nat.zero_add,
+    Offset.required_le_iff _ trace owners len]
+  constructor
+  · intro pairs a ha i j hi hj s t
+    have different := valid a ha
+    have ti : i < trace.length := by omega
+    have tj : j < trace.length := by omega
+    rcases Nat.lt_trichotomy i j with lt | eq | gt
+    · have h := pairs i j hi hj lt
+      simp [offsetCheck,ti,tj] at h
+      apply of_decide_eq_true
+      simpa [Offset.allows,Offset.extend,s,t] using h a ha
+    · subst j; exact (different (s.symm.trans t)).elim
+    · have h := pairs j i hj hi gt
+      simp [offsetCheck,ti,tj] at h
+      apply of_decide_eq_true
+      simpa [Offset.allows,Offset.extend,s,t,different] using h a ha
+  · intro works i j hi hj _
+    have ti : i < trace.length := by omega
+    have tj : j < trace.length := by omega
+    simp [offsetCheck,ti,tj]
+    intro a ha
+    unfold Offset.allows
+    split
+    · rename_i h
+      simp [Offset.extend] at h
+      exact decide_eq_true (works a ha i j hi hj h.1 h.2)
+    split
+    · rename_i h
+      simp [Offset.extend] at h
+      exact decide_eq_true (works a ha j i hj hi h.1 h.2)
+    · rfl
+
+/-- The selected owners still work after trimming each endpoint to its own
+required change. Each change respects its budget and the optimal allowance. -/
+theorem assignAtMinimumSlackWithin_required {through : Nat} {trace : Timeline Nat (Cue E C I)}
+    {bs : List OffsetBudget} {n : Nat} {owners : List Nat}
+    (hit : plan.assignAtMinimumSlackWithin through trace bs = some (n,owners)) :
+    (plan.matching trace).acceptsPairs (offsetCheck trace
+      (bs.map fun b => (b.offset.required trace owners).full)) owners ∧
+    ∀ b ∈ bs, (b.offset.required trace owners).early ≤ min n b.early ∧
+      (b.offset.required trace owners).late ≤ min n b.late := by
+  have spec := plan.assignAtMinimumSlackWithin_spec through trace bs
+  rw [hit] at spec
+  have sync := plan.synchronize_spec through trace (bs.map (OffsetBudget.apply n))
+  rw [spec.2.1,SyncSpec] at sync
+  have ok := sync.2.2
+  have valid : ∀ b ∈ bs, b.offset.source ≠ b.offset.target := by
+    intro b hb
+    have h := spec.1.2 b hb
+    simp [Offset.valid] at h
+    exact h.2
+  have iff := plan.accepts_extensions_iff trace owners (Bool.and_eq_true_iff.mp ok).1
+    bs OffsetBudget.offset
+  refine ⟨?_,(iff (fun b => min n b.early) (fun b => min n b.late) valid).mp ok⟩
+  exact (iff (fun b => (b.offset.required trace owners).early)
+    (fun b => (b.offset.required trace owners).late) valid).mpr
+      (fun _ _ => ⟨Nat.le_refl _,Nat.le_refl _⟩)
+
+/-- Sum the necessary early and late changes once per offset entry. -/
+def totalSlack (trace : Timeline Nat (Cue E C I)) (offsets : List Offset) (owners : List Nat) :=
+  (offsets.map fun o =>
+    let b := o.required trace owners
+    b.early + b.late).sum
+
+private theorem sum_mono {A : Type} (items : List A) (f g : A → Nat)
+    (le : ∀ a ∈ items, f a ≤ g a) : (items.map f).sum ≤ (items.map g).sum := by
+  induction items with
+  | nil => exact Nat.le_refl _
+  | cons a rest ih =>
+    simp only [List.map_cons,List.sum_cons]
+    exact Nat.add_le_add (le a (by simp)) (ih fun b hb => le b (by simp [hb]))
+
+omit [DecidableEq E] [DecidableEq C] [DecidableEq I] in
+theorem totalSlack_mono (trace : Timeline Nat (Cue E C I)) (offsets : List Offset)
+    (pre rest : List Nat) :
+    totalSlack trace offsets pre ≤ totalSlack trace offsets (pre ++ rest) := by
+  unfold totalSlack
+  apply sum_mono
+  intro o _
+  have h := o.required_mono trace pre rest
+  exact Nat.add_le_add h.1 h.2
+
+private def leastTotal (through : Nat) (trace : Timeline Nat (Cue E C I))
+    (offsets allowed : List Offset) : Option (Nat × List Nat) :=
+  if (plan.assignmentIssues through trace).isEmpty && offsets.all (Offset.valid plan.rules.length) then
+    ((plan.matching trace).minimizePairsWith (offsetCheck trace allowed)
+      (totalSlack trace offsets) (totalSlack trace offsets) (totalSlack_mono trace offsets)).map Prod.swap
+  else none
+
+private theorem leastTotal_spec (through : Nat) (trace : Timeline Nat (Cue E C I))
+    (offsets allowed : List Offset) :
+    let valid := plan.assignmentIssues through trace = [] ∧ ∀ o ∈ offsets, o.valid plan.rules.length
+    let fits := (plan.matching trace).acceptsPairs (offsetCheck trace allowed)
+    match plan.leastTotal through trace offsets allowed with
+    | none => ¬ (valid ∧ plan.CanSync trace allowed)
+    | some (n,xs) => valid ∧ fits xs ∧ n = totalSlack trace offsets xs ∧
+        ∀ ys, fits ys → n ≤ totalSlack trace offsets ys := by
+  unfold leastTotal
+  simp only [Bool.and_eq_true,List.isEmpty_iff,List.all_eq_true]
+  by_cases valid : plan.assignmentIssues through trace = [] ∧
+      ∀ o ∈ offsets, o.valid plan.rules.length
+  · rw [ite_eq_left valid]
+    have spec := (plan.matching trace).minimizePairsWith_spec (offsetCheck trace allowed)
+      (totalSlack trace offsets) (totalSlack trace offsets) (totalSlack_mono trace offsets)
+    cases h : (plan.matching trace).minimizePairsWith (offsetCheck trace allowed)
+        (totalSlack trace offsets) (totalSlack trace offsets) (totalSlack_mono trace offsets) with
+    | none =>
+      rw [h] at spec
+      exact fun ⟨_,xs,ok⟩ => spec xs ok
+    | some pair =>
+      obtain ⟨xs,n⟩ := pair
+      rw [h] at spec
+      exact ⟨valid,spec⟩
+  · rw [ite_eq_right valid]
+    exact fun v => valid v.1
+
+/-- Minimize the total change across all offsets and assignments without endpoint caps. -/
+def minimumTotalSlack (through : Nat) (trace : Timeline Nat (Cue E C I)) (offsets : List Offset) :=
+  plan.leastTotal through trace offsets []
+
+theorem minimumTotalSlack_spec (through : Nat) (trace : Timeline Nat (Cue E C I))
+    (offsets : List Offset) :
+    let valid := plan.assignmentIssues through trace = [] ∧ ∀ o ∈ offsets, o.valid plan.rules.length
+    match plan.minimumTotalSlack through trace offsets with
+    | none => ¬ (valid ∧ plan.CanSync trace [])
+    | some (n,xs) => valid ∧ (plan.matching trace).accepts xs ∧
+        n = totalSlack trace offsets xs ∧
+        ∀ ys, (plan.matching trace).accepts ys → n ≤ totalSlack trace offsets ys := by
+  have spec := plan.leastTotal_spec through trace offsets []
+  unfold minimumTotalSlack
+  cases h : plan.leastTotal through trace offsets [] with
+  | none => rw [h] at spec; exact spec
+  | some pair =>
+    obtain ⟨xs,n⟩ := pair
+    rw [h] at spec
+    refine ⟨spec.1,(Bool.and_eq_true_iff.mp spec.2.1).1,spec.2.2.1,?_⟩
+    intro ys ok
+    apply spec.2.2.2
+    exact (plan.accepts_extensions_iff trace ys ok ([] : List Offset) id
+      (fun _ => 0) (fun _ => 0) (by simp)).mpr (by simp)
+
+/-- Minimize the sum of endpoint changes within the individual early and late limits. -/
+def minimumTotalSlackWithin (through : Nat) (trace : Timeline Nat (Cue E C I))
+    (bs : List OffsetBudget) :=
+  plan.leastTotal through trace (bs.map OffsetBudget.offset) (bs.map OffsetBudget.full)
+
+theorem minimumTotalSlackWithin_spec (through : Nat) (trace : Timeline Nat (Cue E C I))
+    (bs : List OffsetBudget) :
+    let valid := plan.assignmentIssues through trace = [] ∧ ∀ b ∈ bs, b.offset.valid plan.rules.length
+    let fits := (plan.matching trace).acceptsPairs (offsetCheck trace (bs.map OffsetBudget.full))
+    let cost := totalSlack trace (bs.map OffsetBudget.offset)
+    match plan.minimumTotalSlackWithin through trace bs with
+    | none => ¬ (valid ∧ plan.CanSync trace (bs.map OffsetBudget.full))
+    | some (n,xs) => valid ∧ fits xs ∧ n = cost xs ∧ ∀ ys, fits ys → n ≤ cost ys := by
+  simpa only [minimumTotalSlackWithin,List.forall_mem_map] using
+    plan.leastTotal_spec through trace (bs.map OffsetBudget.offset) (bs.map OffsetBudget.full)
+
+/-- Even if another assignment uses different extensions, its total cannot be smaller. -/
+theorem minimumTotalSlackWithin_le {through : Nat} {trace : Timeline Nat (Cue E C I)}
+    {bs : List OffsetBudget} {n : Nat} {owners : List Nat}
+    (hit : plan.minimumTotalSlackWithin through trace bs = some (n,owners))
+    (early late : OffsetBudget → Nat)
+    (limits : ∀ b ∈ bs, early b ≤ b.early ∧ late b ≤ b.late)
+    (works : plan.CanSync trace (bs.map fun b => b.offset.extend (early b) (late b))) :
+    n ≤ (bs.map fun b => early b + late b).sum := by
+  have spec := plan.minimumTotalSlackWithin_spec through trace bs
+  rw [hit] at spec
+  obtain ⟨ys,ok⟩ := works
+  have valid : ∀ b ∈ bs, b.offset.source ≠ b.offset.target := by
+    intro b hb
+    have h := spec.1.2 b hb
+    simp [Offset.valid] at h
+    exact h.2
+  have iff := plan.accepts_extensions_iff trace ys (Bool.and_eq_true_iff.mp ok).1 bs
+    OffsetBudget.offset
+  have need := (iff early late valid).mp ok
+  have full := (iff OffsetBudget.early OffsetBudget.late valid).mpr fun b hb =>
+    ⟨Nat.le_trans (need b hb).1 (limits b hb).1,Nat.le_trans (need b hb).2 (limits b hb).2⟩
+  apply Nat.le_trans (spec.2.2.2 ys full)
+  simp only [totalSlack,List.map_map,Function.comp_def]
+  exact sum_mono _ _ _ fun b hb => Nat.add_le_add (need b hb).1 (need b hb).2
 
 end Gamelib.CuePlan

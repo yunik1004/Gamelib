@@ -838,7 +838,76 @@ def charge : Budget → Charge
 
 Each `Assignment.Limit` pairs a measure with an inclusive maximum. Only the final objective determines which feasible assignment wins. Each variant here uses its own texture. For several slots, give different textures distinct keys even when they have the same size.
 
-The solver checks each limit's lower bound before exploring a branch and its exact score at the end. `Assignment.minimizeWithin_spec` proves feasibility and minimum cost, or that no assignment fits. `AssetPlan.minimizeWithin` applies these checks to direct attachments. A duplicate catalog ID or slot also yields `none` there. Pass an empty list of limits to recover `minimizeWith`.
+The solver checks each limit's lower bound before exploring a branch and its exact score at the end. It keeps the best feasible selection and its cost together. When that cost reaches the lower bound for a partial selection, the solver skips all remaining alternatives for the next slot. The first minimum in candidate order wins ties.
+
+`Assignment.minimizeWithin_spec` proves feasibility and minimum cost, or that no assignment fits. `AssetPlan.minimizeWithin` applies these checks to direct attachments. A duplicate catalog ID or slot also yields `none` there. Pass an empty list of limits to recover `minimizeWith`.
+
+#### Compare the cost of slot alternatives
+
+Two sleeves must use the same fabric. Each catalog entry gives a per-sleeve cost. The budget covers both sleeves.
+
+```lean
+import Gamelib.Presentation.Selection.Budgets
+import Gamelib.Presentation.Selection.Preferences
+open Gamelib
+
+def coat : Asset String Nat := ⟨"coat","",0⟩
+def sleeves : AssetPlan String String Nat where
+  catalog := [⟨"linen","",2⟩,⟨"cotton","",2⟩,⟨"wool","",3⟩,⟨"silk","",5⟩]
+  eligible _ _ := true
+  relates _ _ a b := a.id == b.id
+
+def cost : Assignment.Objective (String × Asset String Nat) :=
+  .additive (fun b => b.2.content)
+
+def options (budget : Nat) :=
+  sleeves.minimumById coat ["left","right"] "left" [] [⟨cost,budget⟩] cost
+
+#guard options 6 == some [("linen",4),("cotton",4),("wool",6)]
+#guard (options 6).map Assignment.cheapestKeys == some ["linen","cotton"]
+#guard options 3 == some []
+
+def assemblies :=
+  sleeves.assembliesById coat ["left","right"] "left" [] [⟨cost,6⟩] cost
+
+#guard assemblies.any fun results =>
+  (results.map fun (id,parts,total) =>
+    (id,(parts.resolve coat.id ["right"]).map Asset.id,total)) ==
+    [("linen",some "linen",4),("cotton",some "cotton",4),("wool",some "wool",6)]
+
+#guard sleeves.optimalIds coat ["left","right"] [] [⟨cost,6⟩] cost ==
+  some (4,[("left",["linen","cotton"]),("right",["linen","cotton"])])
+
+#guard match sleeves.classifyMinimum coat ["left","right"] [] [⟨cost,6⟩] cost with
+  | some (.multiple xs ys) =>
+    xs.map (fun b => b.2.id) == ["linen","linen"] &&
+    ys.map (fun b => b.2.id) == ["cotton","cotton"]
+  | _ => false
+
+def choose (r : String × String) : AssetPlan.Requirement String String Nat :=
+  .atSlot r.1 (fun a => a.id == r.2)
+
+def checkRequests := sleeves.requestCost choose coat ["left","right"] [] [⟨cost,6⟩] cost
+
+#guard checkRequests [("left","cotton")] matches some (.priced 4 _ 4 [])
+#guard checkRequests [("left","wool")] matches some (.priced 4 _ 6 [("left","wool")])
+#guard checkRequests [("left","linen"),("right","cotton")] matches
+  some (.conflict [("left","linen"),("right","cotton")])
+```
+
+Each number is the minimum cost of the whole assembly with that ID in the requested slot. Switching the left sleeve to wool forces the right sleeve to change too. Silk would cost ten and exceeds the budget. A missing slot, duplicate slot or duplicate catalog ID gives `none`. A valid request with no feasible assembly gives `some []`.
+
+`Assignment.cheapestKeys` keeps all ties in list order. A single cheapest ID means every minimum-cost assembly uses that ID in this slot. Choices from separate slots may require different assemblies, so check compatibility before combining them.
+
+Use `AssetPlan.optimalIds` to get the minimum cost and every slot's alternatives together. It returns slots in request order and IDs in catalog order. A slot with one ID is fixed across all minimum-cost assemblies. Both sleeves above allow linen and cotton, but a linen left sleeve still requires a linen right sleeve. Duplicate IDs, repeated slots and infeasible constraints all give `none`.
+
+Use `AssetPlan.requestCost` to check several requests together. Cotton keeps the total at four. Wool raises it to six. The two different fabrics conflict because the sleeves must match. The same check accepts directed `Requirement.between` rules. Duplicate catalog IDs, repeated slots and invalid slot references give `none`. See [request costs](Modeling.md#explain-the-cost-of-combined-requests) for the meaning of each result.
+
+Use `AssetPlan.classifyMinimum` to check whether the entire list of asset IDs is fixed at minimum cost. The example returns two lists of slot bindings, one for linen and one for cotton. Wool meets the budget but costs more. A unique minimum gives `some (.unique bindings)`. Infeasible constraints give `some .impossible`, while duplicate catalog IDs or repeated slots give `none`.
+
+Use `AssetPlan.assembliesById` when you need the other slots too. Each entry holds the requested ID, one complete assembly and its cost. The search keeps the first minimum for each ID in candidate order. `assembliesById_sound` proves that the requested slot resolves to that ID and every other binding resolves to its selected asset. `assembliesById_costs` proves that dropping the assemblies gives exactly the list from `minimumById`.
+
+For other assignments, `Assignment.minimumByKey` groups candidates at a zero-based row by a key you supply. It runs one constrained search per distinct key, keeping the original count rules, limits and final predicate. `mem_minimumByKey` and `AssetPlan.minimumById_spec` prove that each reported cost is attainable and minimal for its key. Use `Assignment.solutionsByKey` to keep the full selection for each key.
 
 #### Isolate conflicting budgets
 

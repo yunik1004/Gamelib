@@ -58,6 +58,90 @@ Here `native_decide` trusts Lean's compiled evaluation for the concrete search r
 
 Stateless `Behavior` trees restart at the root each tick. A sequence stops on failure or a running action. A selector stops on success or a running action. Utility scores skip disabled choices and favor the first maximum. Check `shadowed` and `invalidActions` over the states you want to cover.
 
+## Find a repeatable input sequence
+
+A menu can open once and switch between two tabs indefinitely. The opening action may emit a sound. Only the repeated part must stay silent.
+
+```lean
+import Gamelib.Verification.LoopRoute
+open Gamelib
+
+inductive Key where
+  | enter | next | back
+  deriving DecidableEq
+
+def menu : System Nat Key Unit where
+  initial := 0
+  step s a := match s,a with
+    | 0,.enter => some ⟨1,[()]⟩
+    | 1,.next => some ⟨2,[]⟩
+    | 2,.back => some ⟨1,[]⟩
+    | _,_ => none
+
+def silent (_ : Nat) (_ : Key) (out : Change Nat Unit) := out.signals.isEmpty
+def keys : List Key := [.enter,.next,.back]
+
+#guard menu.findLoop silent keys 2 == .cutoff
+#guard menu.findLoop silent keys 3 == .found [.enter] [.next,.back]
+#guard menu.findLoop silent [.enter,.next] 3 == .unreachable
+#guard menu.longestRun silent [.enter,.next] 2 == .longest [.enter] [.next]
+#guard menu.longestRun silent keys 1 == .cutoff
+#guard match menu.longestRun silent keys 2 with
+  | .unbounded _ _ => true
+  | _ => false
+```
+
+`System.findLoop` minimizes the combined input count of the setup and one nonempty loop. The predicate sees the source state, input and resulting change of each loop step. Setup inputs can use any accepted transition from the supplied list. The search tracks both the current state and the state where repetition started, so the number of state pairs can grow quadratically.
+
+`System.findLoop_sound` proves that a found loop returns to the exact state after setup. `System.Loops.repeatable` extends this to any finite number of repetitions. A cutoff rules out a witness within the combined length limit. An unreachable result rules out every such finite witness for the listed inputs. A system with infinitely many states may run forever without repeating a state. An invalid certificate gives no guarantee.
+
+Use `System.longestRun` to measure how many qualifying inputs can occur in a row after any setup. With Back disabled, only Next can follow Enter silently. With Back enabled, the player can alternate tabs indefinitely.
+
+- `.longest setup run` gives a replay attaining the maximum. An empty run means that no qualifying step is reachable.
+- `.unbounded setup loop` gives a repeatable witness. A loop inside the discovered states is enough, even when another branch continues beyond the depth limit. The loop need not be the shortest. `System.Loops.arbitrarilyLong` proves that the same setup permits runs of any requested minimum length.
+- `.cutoff` means the search did not finish discovering states and returned no loop witness. The limit bounds discovery depth only. A qualifying run may be longer than this limit. Neither cutoff nor an invalid certificate gives a bound.
+
+`System.longestRun_sound` checks the replay and proves the maximum across every reachable setup using the supplied inputs. For a finite maximum, the checker verifies that the state table covers every transition and that the remaining count decreases on every qualifying step.
+
+### Detect a loop before state discovery finishes
+
+A counter can increase forever. At one, the player can reset it to zero. Discovery at depth one sees both zero and one. The return to zero proves that the player can repeat the two inputs, even though incrementing again would reach an unexplored state.
+
+```lean
+import Gamelib.Verification.LoopRoute
+open Gamelib
+
+inductive Key where
+  | increment | reset
+  deriving DecidableEq
+
+def counter : System Nat Key Unit where
+  initial := 0
+  step n key := match key with
+    | .increment => some ⟨n+1,[]⟩
+    | .reset => if n == 1 then some ⟨0,[]⟩ else none
+
+def keys : List Key := [.increment,.reset]
+def anyStep (_ : Nat) (_ : Key) (_ : Change Nat Unit) := true
+
+#guard counter.longestRun anyStep keys 0 == .cutoff
+#guard match counter.longestRun anyStep keys 1 with
+  | .unbounded _ loop => loop.length == 2
+  | _ => false
+#guard counter.longestRun anyStep [.increment] 5 == .cutoff
+#guard counter.findRunOver anyStep [.increment] 3 3 == .cutoff
+#guard counter.findRunOver anyStep [.increment] 3 4 ==
+  .found [.increment,.increment,.increment,.increment]
+```
+
+With only Increment, arbitrarily long runs are possible but no state repeats. The search needs either a repeatable witness or a closed state table to give a definitive answer.
+
+### Check a limit on consecutive inputs
+
+Use `System.findRunOver` when the design sets an inclusive cap. The counter example permits three consecutive increments. The fourth violates the rule even though the game never repeats a state. The search tracks the current count alongside the game state. An accepted step that fails the predicate resets the count to zero. A rejected step ends that path.
+
+The last argument limits the entire replay, including setup. `findRunOver_found` proves that a shortest witness ends with the violating input. Its last `cap + 1` steps qualify and no shorter replay violates the rule. `findRunOver_unreachable` proves the cap for all reachable setups using the supplied actions. `findRunOver_cutoff` proves it only through the specified replay length. An invalid certificate gives no guarantee.
+
 ## Find the cheapest action sequence
 
 A shuttle can skip stops. A direct trip to stop 3 takes one action and costs 20. Visiting each stop costs 2 per leg. The system emits the fare on each accepted move.
@@ -126,6 +210,8 @@ def route (deadline : Nat) :=
 ```
 
 `System.cheapestWithin` minimizes the first measure and caps the second. Both accept natural numbers, including zero. The deadline is inclusive. The final argument limits how many pairs of world state and usage the search expands. At the hub, four ticks and eight ticks spent represent different states.
+
+To cap the number of inputs, pass `fun _ _ _ => 1` as the second measure. `System.priced_one_iff` identifies the charge for a successful path with its length. `System.within_steps_iff` reduces the budget condition to an inclusive length bound.
 
 `System.cheapestWithin_sound` states the guarantees in terms of the original replays. A cutoff bounds the cost of feasible paths from below. An unreachable result rules out every path meeting the deadline with the supplied actions. An invalid certificate gives no guarantee.
 

@@ -152,53 +152,74 @@ private theorem forced_spec {rows out : List (Caption C)}
       cases hy : y.slot.active t <;> cases hz : (forced lead linger panels r).slot.active t <;>
         simp [demand,hy,hz,feq,eq] at load imp ⊢ <;> omega
 
--- Fixed rows and pending rows with forced reading intervals already consume lines.
--- After the cue's mandatory end, the first boundary without room caps its linger.
-private def deadlines (r : Caption C) (others : List (Caption C)) :=
+-- Reserve the new row's lines, then find intervals in which the remaining
+-- space cannot hold the fixed rows and the mandatory parts of later rows.
+private def blocked (r : Caption C) (others : List (Caption C)) :=
   let lines := ((p.render width r).getD []).length
-  (p.capacity.profile () (p.schedule others width)).filterMap fun (t,n) =>
-    if r.slot.stop ≤ t ∧ p.limit < n + lines then some (t - r.slot.stop) else none
+  {p.capacity with limit := p.limit - lines}.overloadSpans () (p.schedule others width)
 
-private def lingerLimit (fixed : List (Caption C)) (r : Caption C) (rest : List (Caption C)) :=
-  if linger = 0 ∨ extra panels r = 0 then linger else
+private def margins (slot : Window) (blocked : List Window) : Nat × Nat :=
+  blocked.foldl (fun pair w =>
+    (min pair.1 (if w.stop ≤ slot.start then slot.start - w.stop else lead),
+     min pair.2 (if slot.stop ≤ w.start then w.start - slot.stop else linger))) (lead,linger)
+
+private theorem margins_spec (slot : Window) (ws : List Window) :
+    let bounds := margins lead linger slot ws
+    bounds.1 ≤ lead ∧ bounds.2 ≤ linger ∧
+      ∀ y, Within slot lead linger y → (∀ w ∈ ws, ¬y.overlap w) →
+        Within slot bounds.1 bounds.2 y := by
+  rw [← List.reverse_reverse ws]
+  generalize ws.reverse = rev
+  induction rev with
+  | nil => exact ⟨Nat.le_refl _,Nat.le_refl _,fun _ h _ => h⟩
+  | cons w ws ih =>
+    rw [List.reverse_cons]
+    have step := ih
+    simp only [margins,List.foldl_append,List.foldl_cons,List.foldl_nil] at step ⊢
+    obtain ⟨lo,hi,valid⟩ := step
+    refine ⟨Nat.le_trans (Nat.min_le_left ..) lo,Nat.le_trans (Nat.min_le_left ..) hi,?_⟩
+    intro y inside clear
+    have prev := valid y inside (fun a ha => clear a (by simp [ha]))
+    have last := clear w (by simp)
+    have := w.ordered
+    have := slot.ordered
+    simp [Window.overlap] at last
+    unfold Within at *
+    grind
+
+private def room (custom : Bool) (fixed : List (Caption C)) (r : Caption C)
+    (rest : List (Caption C)) :=
+  if (lead == 0 && linger == 0) || (!custom && extra panels r == 0) then (lead,linger)
+  else
     let others := fixed ++ rest.map (forced lead linger panels)
-    (panels.flatMap fun q => q.deadlines width r others).foldr min linger
+    margins lead linger r.slot (panels.flatMap fun q => q.blocked width r others)
 
-private theorem min_bounds (xs : List Nat) (n : Nat) :
-    xs.foldr min n ≤ n ∧ ∀ a, a ≤ n → (∀ b ∈ xs, a ≤ b) → a ≤ xs.foldr min n := by
-  induction xs with
-  | nil => simp
-  | cons x xs ih =>
-    simp only [List.foldr_cons,List.forall_mem_cons]
-    exact ⟨Nat.le_trans (Nat.min_le_right ..) ih.1,fun a h m =>
-      Nat.le_min.mpr ⟨m.1,ih.2 a h m.2⟩⟩
-
-private theorem lingerLimit_le (fixed : List (Caption C)) (r : Caption C)
-    (rest : List (Caption C)) : lingerLimit lead linger panels width fixed r rest ≤ linger := by
-  unfold lingerLimit
+private theorem room_le (custom : Bool) (fixed : List (Caption C)) (r : Caption C)
+    (rest : List (Caption C)) :
+    let bounds := room lead linger panels width custom fixed r rest
+    bounds.1 ≤ lead ∧ bounds.2 ≤ linger := by
+  unfold room
   split
-  · exact Nat.le_refl _
-  · exact (min_bounds ..).1
+  · exact ⟨Nat.le_refl _,Nat.le_refl _⟩
+  · exact ⟨(margins_spec ..).1,(margins_spec ..).2.1⟩
 
-private theorem bounded {fixed rest ys : List (Caption C)} {r y : Caption C}
+private theorem bounded (custom : Bool) {fixed rest ys : List (Caption C)} {r y : Caption C}
     (same : y.content = r.content) (inside : Within r.slot lead linger y.slot)
     (tail : Retimed lead linger rest ys) (ok : checkAll panels width (fixed ++ y :: ys)) :
-    Within r.slot lead (lingerLimit lead linger panels width fixed r rest) y.slot := by
-  unfold Within at *
-  refine ⟨inside.1,inside.2.1,inside.2.2.1,?_⟩
-  suffices y.slot.stop - r.slot.stop ≤ lingerLimit lead linger panels width fixed r rest by omega
-  unfold lingerLimit
+    let bounds := room lead linger panels width custom fixed r rest
+    Within r.slot bounds.1 bounds.2 y.slot := by
+  unfold room
   split
-  · omega
-  apply (min_bounds ..).2 _ (by omega)
-  intro b m
+  · exact inside
+  apply (margins_spec ..).2.2 y.slot inside
+  intro w m overlap
   obtain ⟨q,hq,hb⟩ := List.mem_flatMap.mp m
-  obtain ⟨⟨t,n⟩,mem,hit⟩ := List.mem_filterMap.mp hb
-  dsimp only at hit
-  split at hit <;> try contradiction
-  rename_i crowded
-  obtain ⟨after,over⟩ := crowded
-  have load := ((q.capacity.mem_profile () (q.schedule (fixed ++ rest.map (forced lead linger panels)) width) t n).mp mem).2
+  obtain ⟨t,active,on⟩ := (Window.shared ..).mp overlap
+  let others := fixed ++ rest.map (forced lead linger panels)
+  let lines := ((q.render width r).getD []).length
+  let residual := {q.capacity with limit := q.limit - lines}
+  have load := (residual.overloadSpans_iff () (q.schedule others width) t).mp ⟨w,hb,on⟩
+  change q.limit - lines < q.capacity.loadAt () (q.schedule others width) t at load
   rw [Capacity.loadAt,load_eq] at load
   have fits := ((q.check_render_iff _ _).mp (List.all_eq_true.mp ok q hq)).2 t
   have time : ∀ a ∈ ys, reading panels a.content ≤ a.slot.stop - a.slot.start := by
@@ -209,13 +230,7 @@ private theorem bounded {fixed rest ys : List (Caption C)} {r y : Caption C}
   have le := (q.forced_spec lead linger panels width tail time
     (fun a ma => wrap a (by simp [ma]))).2.2 t
   have eq : q.render width y = q.render width r := by simp [render,same]
-  have stop : y.slot.stop ≤ t := by
-    apply Nat.le_of_not_gt; intro lt
-    have := r.slot.ordered
-    have active : y.slot.active t := by simp [Window.active]; omega
-    simp [demand,List.filter_append,active,eq] at fits load le
-    omega
-  simp only [Option.some.injEq] at hit
+  simp [others,lines,demand,List.filter_append,active,eq] at fits load le
   omega
 
 -- Stop at the first successful start time without materializing the range.
@@ -245,11 +260,13 @@ private theorem tryChoices_eq {A : Type} (r : Caption C) (f : Caption C → Opti
 
 private def search (fixed : List (Caption C)) : List (Caption C) → Option (List (Caption C))
   | [] => if checkAll panels width fixed then some [] else none
-  | r :: rest => tryChoices lead (lingerLimit lead linger panels width fixed r rest) panels r fun z =>
-    let next := fixed ++ [z]
-    if checkAll panels width next then
-      (search next rest).map (z :: ·)
-    else none
+  | r :: rest =>
+    let bounds := room lead linger panels width false fixed r rest
+    tryChoices bounds.1 bounds.2 panels r fun z =>
+      let next := fixed ++ [z]
+      if checkAll panels width next then
+        (search next rest).map (z :: ·)
+      else none
 
 private theorem search_spec (fixed rows : List (Caption C)) :
     match search lead linger panels width fixed rows with
@@ -277,9 +294,9 @@ private theorem search_spec (fixed rows : List (Caption C)) :
           intro q m
           exact ((q.check_render_iff _ _).mp (List.all_eq_true.mp ok q m)).1.1 y (by simp)
         rw [same] at long
-        have withinLimit := bounded lead linger panels width same inside tail ok
-        obtain ⟨z,mem,left,right⟩ := shorten lead _ panels withinLimit long
-        obtain ⟨_,content,_,duration⟩ := choice_valid lead _ panels mem
+        have withinLimit := bounded lead linger panels width false same inside tail ok
+        obtain ⟨z,mem,left,right⟩ := shorten _ _ panels withinLimit long
+        obtain ⟨_,content,_,duration⟩ := choice_valid _ _ panels mem
         have good : checkAll panels width (fixed ++ z :: ys) := by
           apply List.all_eq_true.mpr
           intro q m
@@ -302,8 +319,8 @@ private theorem search_spec (fixed rows : List (Caption C)) :
       obtain ⟨ys,found,rfl⟩ := Option.map_eq_some_iff.mp choice
       have spec := ih (fixed ++ [z])
       rw [found] at spec
-      obtain ⟨a,b,c,_⟩ := choice_valid lead _ panels mem
-      have cap := lingerLimit_le lead linger panels width fixed r rest
+      obtain ⟨a,b,c,_⟩ := choice_valid _ _ panels mem
+      have cap := room_le lead linger panels width false fixed r rest
       have valid : Within r.slot lead linger z.slot := by unfold Within at *; omega
       exact ⟨⟨a,b,valid,spec.1⟩,by simpa using spec.2⟩
 
@@ -385,32 +402,256 @@ theorem retimeTogether_iff (rows : List (Caption C)) :
 
 /-- Return the least common width and one synchronized track at that width. -/
 def minimumTogether (rows : List (Caption C)) (screen : Nat) :=
-  let run := fun w => retimeTogether lead linger panels w rows
-  (Threshold.find? (fun w => (run w).isSome) screen).bind fun w => (run w).map (Prod.mk w)
+  Threshold.findWith? (fun w => retimeTogether lead linger panels w rows) screen
 
 theorem minimumTogether_spec (rows : List (Caption C)) (screen : Nat) :
     match minimumTogether lead linger panels rows screen with
     | none => ∀ w, w ≤ screen → ¬ CanSynchronize lead linger panels rows w
     | some (w,out) => Retimed lead linger rows out ∧ (∀ q ∈ panels, q.Fits out w) ∧
         w ≤ screen ∧ ∀ k, CanSynchronize lead linger panels rows k → w ≤ k := by
-  let test := fun w => (retimeTogether lead linger panels w rows).isSome
-  have mono : ∀ {a b}, CanSynchronize lead linger panels rows a → a ≤ b →
-      CanSynchronize lead linger panels rows b := by
-    rintro a b ⟨out,r,ok⟩ le
-    exact ⟨out,r,fun q m => (ok q m).mono le⟩
-  have spec := Threshold.find_spec test _ (fun w =>
-    retimeTogether_iff lead linger panels w rows) mono screen
+  have spec := Threshold.findWith_valid (fun w => retimeTogether lead linger panels w rows) screen
+    (fun w ys => Retimed lead linger rows ys ∧ ∀ q ∈ panels, q.Fits ys w)
+    (by
+      intro w
+      have ok := retimeTogether_spec lead linger panels w rows
+      cases h : retimeTogether lead linger panels w rows <;> rw [h] at ok
+      · exact fun ys v => ok ys v.1 v.2
+      · exact ok)
+    (fun ⟨r,fit⟩ le => ⟨r,fun q m => (fit q m).mono le⟩)
   unfold minimumTogether
+  split at spec <;> rename_i h <;> rw [h] <;> simpa only [CanSynchronize,and_assoc] using spec
+
+-- A custom rule may reject a longer display even when a shorter one
+-- works. Search every permissible duration, shortest first.
+private def trySlots {A : Type} (r : Caption C) (f : Caption C → Option A) :=
+  let first := extra panels r
+  let early := min lead r.slot.start
+  scan (fun n =>
+    let lo := n - linger
+    scan (fun e => f (extendBy r n e)) lo (min n early + 1 - lo))
+    first (early + linger + 1 - first)
+
+private def Admissible (r y : Caption C) :=
+  y.booking = r.booking ∧ y.content = r.content ∧ Within r.slot lead linger y.slot ∧
+    reading panels r.content ≤ y.slot.stop - y.slot.start
+
+private theorem trySlots_spec {A : Type} (r : Caption C) (f : Caption C → Option A) :
+    match trySlots lead linger panels r f with
+    | none => ∀ y, Admissible lead linger panels r y → f y = none
+    | some a => ∃ y, Admissible lead linger panels r y ∧ f y = some a := by
+  simp only [trySlots,scan_eq]
+  split
+  · rename_i miss
+    rintro ⟨b,c,⟨s,t,ord⟩⟩ ⟨hb,hc,inside,long⟩
+    dsimp only [Within] at hb hc inside long
+    subst b c
+    let e := r.slot.start - s
+    let n := e + (t - r.slot.stop)
+    have first : n ∈ List.range' (extra panels r)
+        (min lead r.slot.start + linger + 1 - extra panels r) := by
+      apply List.mem_range'.mpr
+      refine ⟨n - extra panels r,?_,?_⟩ <;> dsimp [n,e,extra] <;> omega
+    have second : e ∈ List.range' (n - linger)
+        (min n (min lead r.slot.start) + 1 - (n - linger)) := by
+      apply List.mem_range'.mpr
+      refine ⟨e - (n - linger),?_,?_⟩ <;> dsimp [n,e] <;> omega
+    have h := List.findSome?_eq_none_iff.mp (List.findSome?_eq_none_iff.mp miss n first) e second
+    have eq : extendBy r n e = ⟨r.booking,r.content,⟨s,t,ord⟩⟩ := by
+      simp [extendBy,n,e]
+      omega
+    rwa [eq] at h
+  · rename_i hit
+    obtain ⟨n,mn,inner⟩ := List.exists_of_findSome?_eq_some hit
+    obtain ⟨e,me,yes⟩ := List.exists_of_findSome?_eq_some inner
+    obtain ⟨i,hi,eq⟩ := List.mem_range'.mp mn
+    obtain ⟨j,hj,eq'⟩ := List.mem_range'.mp me
+    refine ⟨_,?_,yes⟩
+    simp only [Admissible,extendBy,Within,extra] at *
+    have := r.slot.ordered
+    exact ⟨trivial,trivial,by omega,by omega⟩
+
+variable (allow : Caption C → Bool)
+
+-- Every feasible replacement contains this interval. If the interval
+-- itself passes, expanding it cannot free lines for another caption.
+private def pinned (r : Caption C) : Option (Caption C) :=
+  let z := forced lead linger panels r
+  if r.slot.start ≤ z.slot.start + lead && z.slot.stop ≤ r.slot.stop + linger &&
+      reading panels r.content ≤ z.slot.stop - z.slot.start && allow z then some z
+  else none
+
+private theorem pinned_spec {r z : Caption C}
+    (hit : pinned lead linger panels allow r = some z) :
+    Admissible lead linger panels r z ∧ allow z ∧
+    ∀ y, Admissible lead linger panels r y →
+      y.slot.start ≤ z.slot.start ∧ z.slot.stop ≤ y.slot.stop := by
+  unfold pinned at hit
+  dsimp only at hit
+  split at hit <;> try contradiction
+  rename_i ok
+  cases Option.some.inj hit
+  simp only [Bool.and_eq_true,decide_eq_true_eq] at ok
+  refine ⟨⟨rfl,rfl,?_,ok.1.2⟩,ok.2,?_⟩
+  · simp only [Within,forced] at ok ⊢
+    omega
+  · rintro y ⟨_,_,inside,long⟩
+    have := y.slot.ordered
+    simp only [Within,forced] at inside ⊢
+    omega
+
+private def searchWhere (fixed : List (Caption C)) : List (Caption C) → Option (List (Caption C))
+  | [] => if checkAll panels width fixed then some [] else none
+  | r :: rest =>
+    match pinned lead linger panels allow r with
+    | some z => (searchWhere (fixed ++ [z]) rest).map (z :: ·)
+    | none =>
+      let bounds := room lead linger panels width true fixed r rest
+      trySlots bounds.1 bounds.2 panels r fun z =>
+        let next := fixed ++ [z]
+        if allow z && checkAll panels width next then
+          (searchWhere next rest).map (z :: ·)
+        else none
+
+private theorem searchWhere_spec (fixed rows : List (Caption C)) :
+    match searchWhere lead linger panels width allow fixed rows with
+    | none => ∀ ys, Retimed lead linger rows ys → ys.all allow →
+        ¬checkAll panels width (fixed ++ ys)
+    | some ys => Retimed lead linger rows ys ∧ ys.all allow ∧ checkAll panels width (fixed ++ ys) := by
+  induction rows generalizing fixed with
+  | nil =>
+    rw [searchWhere]
+    by_cases ok : checkAll panels width fixed
+    · rw [ite_eq_left ok]; simp [Retimed,ok]
+    · rw [ite_eq_right ok]
+      intro ys
+      cases ys <;> simp [Retimed,ok]
+  | cons r rest ih =>
+    rw [searchWhere]
+    cases pin : pinned lead linger panels allow r with
+    | some z =>
+      dsimp only
+      obtain ⟨⟨booking,same,inside,long⟩,yes,subset⟩ := pinned_spec lead linger panels allow pin
+      have spec := ih (fixed ++ [z])
+      cases h : searchWhere lead linger panels width allow (fixed ++ [z]) rest <;> rw [h] at spec
+      · intro ys valid accepted ok
+        cases ys with
+        | nil => contradiction
+        | cons y ys =>
+          obtain ⟨b,c,win,tail⟩ := valid
+          have dur : reading panels r.content ≤ y.slot.stop - y.slot.start := by
+            rw [← c,reading_le]
+            intro q m
+            exact ((q.check_render_iff _ _).mp (List.all_eq_true.mp ok q m)).1.1 y (by simp)
+          obtain ⟨left,right⟩ := subset y ⟨b,c,win,dur⟩
+          apply spec ys tail (Bool.and_eq_true_iff.mp accepted).2
+          rw [List.append_assoc,List.singleton_append]
+          apply List.all_eq_true.mpr
+          intro q m
+          rw [← same] at long
+          exact q.check_shorten width (same.trans c.symm) ((reading_le ..).mp long q m)
+            left right (List.all_eq_true.mp ok q m)
+      · exact ⟨⟨booking,same,inside,spec.1⟩,Bool.and_eq_true_iff.mpr ⟨yes,spec.2.1⟩,
+          by simpa using spec.2.2⟩
+    | none =>
+      let bounds := room lead linger panels width true fixed r rest
+      generalize h : trySlots _ _ _ _ _ = result
+      cases result with
+      | none =>
+        intro ys ret accepted ok
+        cases ys with
+        | nil => contradiction
+        | cons y ys =>
+          obtain ⟨booking,same,inside,tail⟩ := ret
+          obtain ⟨yes,remaining⟩ := Bool.and_eq_true_iff.mp accepted
+          have long : reading panels r.content ≤ y.slot.stop - y.slot.start := by
+            rw [← same,reading_le]
+            intro q m
+            exact ((q.check_render_iff _ _).mp (List.all_eq_true.mp ok q m)).1.1 y (by simp)
+          have withinLimit := bounded lead linger panels width true same inside tail ok
+          have prefixOk : checkAll panels width (fixed ++ [y]) := by
+            apply List.all_eq_true.mpr
+            intro q m
+            apply q.check_prefix width _ ys
+            simpa using List.all_eq_true.mp ok q m
+          have miss := trySlots_spec bounds.1 bounds.2 panels r
+            (fun z => if allow z && checkAll panels width (fixed ++ [z]) then
+              (searchWhere lead linger panels width allow (fixed ++ [z]) rest).map (z :: ·) else none)
+          rw [h] at miss
+          have bad := miss y ⟨booking,same,withinLimit,long⟩
+          simp [yes,prefixOk] at bad
+          have spec := ih (fixed ++ [y])
+          rw [bad] at spec
+          exact spec ys tail remaining (by simpa using ok)
+      | some result =>
+        have hit := trySlots_spec bounds.1 bounds.2 panels r
+          (fun z => if allow z && checkAll panels width (fixed ++ [z]) then
+            (searchWhere lead linger panels width allow (fixed ++ [z]) rest).map (z :: ·) else none)
+        rw [h] at hit
+        obtain ⟨z,⟨booking,same,inside,_⟩,choice⟩ := hit
+        split at choice <;> try contradiction
+        rename_i good
+        obtain ⟨ys,found,rfl⟩ := Option.map_eq_some_iff.mp choice
+        have spec := ih (fixed ++ [z])
+        rw [found] at spec
+        have cap := room_le lead linger panels width true fixed r rest
+        change bounds.1 ≤ lead ∧ bounds.2 ≤ linger at cap
+        have valid : Within r.slot lead linger z.slot := by unfold Within at *; omega
+        exact ⟨⟨booking,same,valid,spec.1⟩,Bool.and_eq_true_iff.mpr
+          ⟨(Bool.and_eq_true_iff.mp good).1,spec.2.1⟩,by simpa using spec.2.2⟩
+
+/-- Search shared schedules under an additional per-occurrence rule.
+The rule may depend on the proposed timestamps and need not be monotone. -/
+def retimeWhere (rows : List (Caption C)) :=
+  let first := rows.map (preferred lead linger panels)
+  if first.all allow && checkAll panels width first then some first
+  else if necessary lead linger panels width rows then
+    searchWhere lead linger panels width allow [] rows
+  else none
+
+theorem retimeWhere_spec (rows : List (Caption C)) :
+    match retimeWhere lead linger panels width allow rows with
+    | none => ∀ ys, Retimed lead linger rows ys → ys.all allow → ¬ ∀ q ∈ panels, q.Fits ys width
+    | some ys => Retimed lead linger rows ys ∧ ys.all allow ∧ ∀ q ∈ panels, q.Fits ys width := by
+  unfold retimeWhere
   dsimp only
-  cases h : Threshold.find? test screen <;> rw [h] at spec
-  · exact spec
-  · rename_i w
-    obtain ⟨out,hit⟩ := Option.isSome_iff_exists.mp
-      ((retimeTogether_iff lead linger panels w rows).mpr spec.1)
-    have valid := retimeTogether_spec lead linger panels w rows
-    rw [hit] at valid
-    simp only [Option.bind_some,hit,Option.map_some]
-    exact ⟨valid.1,valid.2,spec.2⟩
+  let first := rows.map (preferred lead linger panels)
+  by_cases ready : (first.all allow && checkAll panels width first) = true
+  · rw [ite_eq_left ready]
+    obtain ⟨allowed,fit⟩ := Bool.and_eq_true_iff.mp ready
+    exact ⟨preferred_retimed ..,allowed,
+      fun q m => (q.check_iff _ _).mp (List.all_eq_true.mp fit q m)⟩
+  rw [ite_eq_right ready]
+  by_cases ok : necessary lead linger panels width rows
+  · rw [ite_eq_left ok]
+    simpa only [List.nil_append,checkAll,List.all_eq_true,check_iff] using
+      searchWhere_spec lead linger panels width allow [] rows
+  · rw [ite_eq_right ok]
+    exact fun _ ret _ fits => ok (necessary_of_fits lead linger panels width ret fits)
+
+/-- Find the narrowest shared panel under a width-independent timing rule. -/
+def minimumWhere (rows : List (Caption C)) (screen : Nat) :=
+  Threshold.findWith? (fun w => retimeWhere lead linger panels w allow rows) screen
+
+def CanRetimeWhere (rows : List (Caption C)) (w : Nat) :=
+  ∃ ys, Retimed lead linger rows ys ∧ ys.all allow ∧ ∀ q ∈ panels, q.Fits ys w
+
+theorem minimumWhere_spec (rows : List (Caption C)) (screen : Nat) :
+    match minimumWhere lead linger panels allow rows screen with
+    | none => ∀ w, w ≤ screen → ¬ CanRetimeWhere lead linger panels allow rows w
+    | some (w,out) => Retimed lead linger rows out ∧ out.all allow ∧
+        (∀ q ∈ panels, q.Fits out w) ∧ w ≤ screen ∧
+        ∀ k, CanRetimeWhere lead linger panels allow rows k → w ≤ k := by
+  have spec := Threshold.findWith_valid (fun w => retimeWhere lead linger panels w allow rows) screen
+    (fun w ys => Retimed lead linger rows ys ∧ ys.all allow ∧ ∀ q ∈ panels, q.Fits ys w)
+    (by
+      intro w
+      have ok := retimeWhere_spec lead linger panels w allow rows
+      cases h : retimeWhere lead linger panels w allow rows <;> rw [h] at ok
+      · exact fun ys v => ok ys v.1 v.2.1 v.2.2
+      · exact ok)
+    (fun ⟨r,a,fit⟩ le => ⟨r,a,fun q m => (fit q m).mono le⟩)
+  unfold minimumWhere
+  split at spec <;> rename_i h <;> rw [h] <;> simpa only [CanRetimeWhere,and_assoc] using spec
 
 end Joint
 

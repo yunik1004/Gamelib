@@ -286,7 +286,7 @@ Use one owner per resource pool. Each task costs one unit unless you supply a co
 
 Use `profile` for a timeline of (tick, load) pairs. The sweep sorts starts and stops, then records one sample after all changes at each boundary. `mem_profile` and `profile_order` prove that each boundary appears once, in increasing order, with the same load as `loadAt`.
 
-Use `overloads` for start ticks or `overloadSpans` for half-open windows. Each window includes its start and excludes its stop. A boundary splits a window even when one task replaces another at the same cost.
+Use `overloads` for start ticks or `overloadSpans` for half-open windows. Each window includes its start and excludes its stop. `overloadSpans_iff` proves that the windows cover exactly the ticks where demand exceeds capacity. A boundary splits a window even when one task replaces another at the same cost.
 
 Request `overloadWindows` when you also need the active tasks in booking order, including duplicates. This report can grow quadratically if many tasks stay active across many boundaries. Use `overloadSpans` to avoid building those lists.
 

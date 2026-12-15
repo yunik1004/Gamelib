@@ -77,6 +77,15 @@ private def rewardsByRound : Gamelib.Growth Nat := ⟨[1,4],10,3⟩
   Threshold.find? test limit == (List.range (limit+1)).find? test &&
     (target > limit || Threshold.least test limit == target)
 
+-- The payload changes at every step, including successful upper bounds.
+#guard (List.range 65).all fun limit => (List.range 66).all fun target =>
+  let run := fun n => if target ≤ n then some (n*n+1) else none
+  let expected := (List.range (limit+1)).findSome? fun n => (run n).map (Prod.mk n)
+  Threshold.findWith? run limit == expected
+
+#guard Threshold.findWith? (fun n => if 10^30 ≤ n then some (n+1) else none) (10^60) ==
+  some (10^30,10^30+1)
+
 private def dominates (a b : Nat × Nat × String) : Bool :=
   a.1 ≤ b.1 && a.2.1 ≤ b.2.1
 

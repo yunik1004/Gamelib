@@ -28,6 +28,7 @@ import Gamelib.Interaction.Stick
 import Gamelib.Interaction.StickTuning
 import Gamelib.Interaction.DoubleTap
 import Gamelib.Interaction.Contrast
+import Gamelib.Interaction.TextFade
 import Gamelib.Interaction.Focus
 import Gamelib.Interaction.Interface
 import Gamelib.Interaction.Keymap
@@ -62,6 +63,7 @@ import Gamelib.Physics.TickMotion
 import Gamelib.Physics.Trajectory
 import Gamelib.Presentation.Assembly
 import Gamelib.Presentation.Attribution
+import Gamelib.Presentation.CaptionFade
 import Gamelib.Presentation.CaptionGain
 import Gamelib.Presentation.CaptionLocale
 import Gamelib.Presentation.CaptionPanel
@@ -139,6 +141,7 @@ import Gamelib.Verification.Assignment.Basic
 import Gamelib.Verification.Assignment.Constraints
 import Gamelib.Verification.Assignment.Limits
 import Gamelib.Verification.Assignment.Optimization
+import Gamelib.Verification.Assignment.Impact
 import Gamelib.Verification.Assignment.Path
 import Gamelib.Verification.Assignment.Shared
 import Gamelib.Verification.Balance
@@ -155,6 +158,7 @@ import Gamelib.Verification.Flow
 import Gamelib.Verification.Generation
 import Gamelib.Verification.Inspection
 import Gamelib.Verification.Ledger
+import Gamelib.Verification.LoopRoute
 import Gamelib.Verification.LinearTime
 import Gamelib.Verification.Markov
 import Gamelib.Verification.Matching
