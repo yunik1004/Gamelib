@@ -30,6 +30,27 @@ private def up (t k : Nat) : Timed Nat (Hold.Input Nat) := ⟨t,.key ⟨k,false�
 #guard ((settings 0).between 0 1000000000 1000000004).map Timed.atTime ==
   [1000000001,1000000003]
 
+private def isolated (k : Nat) (xs : Timeline Nat (Hold.Input Nat)) :=
+  read (xs.map (Hold.isolateInput k))
+
+#guard isolated 0 [down 0 0,down 1 1,down 1 2,up 8 0] ==
+  some ([],[(3,0,.hold),(5,0,.again),(7,0,.again)])
+#guard isolated 1 [down 0 0,down 1 1,down 1 2,up 8 0] ==
+  some ([(1,1)],[(3,1,.hold)])
+#guard isolated 0 [down 0 0,down 3 1,⟨6,.cancel⟩] == some ([],[(3,0,.hold)])
+#guard isolated 0 [down 3 1,up 2 1] == none
+
+-- Check two keys and one absent key from every four-event recording.
+private def checkIsolation (code : Nat) :=
+  let events := fun t => [down t 0,up t 0,down t 1,up t 1,⟨t,.tick⟩,⟨t,.cancel⟩]
+  let raw := [0,1,3,7].zipIdx.map fun (t,i) => (events t).getD (code / 6^i % 6) ⟨t,.tick⟩
+  [0,1,2].all fun k =>
+    let expected := (read raw).map fun (held,signals) =>
+      (held.filter (fun p => p.1 == k),signals.filter (fun e => e.2.1 == k))
+    isolated k raw == expected
+
+example : (List.range (6^4)).all checkIsolation = true := by native_decide
+
 private def compare (delay period start duration : Nat) :=
   let config := fun (_ : Nat) => Hold.mk (delay+1) (some ⟨period+1,by omega⟩) (by omega)
   let ticks : Timeline Nat (Hold.Input Nat) :=

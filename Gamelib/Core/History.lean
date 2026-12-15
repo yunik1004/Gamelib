@@ -57,3 +57,76 @@ theorem boundaryRepresentative (cuts : List Nat) (x : Nat) (nonempty : ∃ n ∈
   exact List.le_max_of_mem hp
 
 end Gamelib
+
+namespace Gamelib
+
+/-- The first unequal events. A missing side means that trace ended. -/
+structure TraceDiff (E : Type) where
+  index : Nat
+  expected : Option E
+  actual : Option E
+  deriving Repr, DecidableEq
+
+namespace TraceDiff
+variable {E : Type} [DecidableEq E]
+
+private def scan (i : Nat) : List E → List E → Option (TraceDiff E)
+  | [], [] => none
+  | [], y :: _ => some ⟨i,none,some y⟩
+  | x :: _, [] => some ⟨i,some x,none⟩
+  | x :: xs, y :: ys =>
+    if x = y then scan (i+1) xs ys else some ⟨i,some x,some y⟩
+
+/-- Compare two traces from index zero, stopping at the first difference. -/
+def find (expected actual : List E) := scan 0 expected actual
+
+private theorem scan_spec (i : Nat) (xs ys : List E) :
+    match scan i xs ys with
+    | none => xs = ys
+    | some d => ∃ n, d.index = i+n ∧ xs.take n = ys.take n ∧
+        xs[n]? = d.expected ∧ ys[n]? = d.actual ∧ d.expected ≠ d.actual := by
+  induction xs generalizing i ys with
+  | nil =>
+    cases ys with
+    | nil => rfl
+    | cons => exact ⟨0,rfl,rfl,rfl,rfl,by simp⟩
+  | cons x xs ih =>
+    cases ys with
+    | nil => exact ⟨0,rfl,rfl,rfl,rfl,by simp⟩
+    | cons y ys =>
+      rw [scan]
+      by_cases same : x = y
+      · rw [ite_eq_left same]
+        subst y
+        have spec := ih (i+1) ys
+        cases eq : scan (i+1) xs ys <;> rw [eq] at spec
+        · exact congrArg (List.cons x) spec
+        · obtain ⟨n,pos,before,left,right,ne⟩ := spec
+          exact ⟨n+1,by omega,by simp [before],left,right,ne⟩
+      · rw [ite_eq_right same]
+        exact ⟨0,rfl,rfl,rfl,rfl,by simp [same]⟩
+
+theorem find_spec (xs ys : List E) :
+    match find xs ys with
+    | none => xs = ys
+    | some d => xs.take d.index = ys.take d.index ∧
+        xs[d.index]? = d.expected ∧ ys[d.index]? = d.actual ∧ d.expected ≠ d.actual := by
+  have spec := scan_spec 0 xs ys
+  unfold find
+  cases eq : scan 0 xs ys <;> rw [eq] at spec
+  · exact spec
+  · obtain ⟨n,pos,rest⟩ := spec
+    simp only [Nat.zero_add] at pos
+    subst n
+    exact rest
+
+theorem find_none_iff (xs ys : List E) : find xs ys = none ↔ xs = ys := by
+  have spec := find_spec xs ys
+  cases eq : find xs ys <;> rw [eq] at spec
+  · simp [spec]
+  · simp only [reduceCtorEq,false_iff]
+    rintro rfl
+    exact spec.2.2.2 (spec.2.1.symm.trans spec.2.2.1)
+
+end TraceDiff
+end Gamelib

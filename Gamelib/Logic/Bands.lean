@@ -144,14 +144,18 @@ private def setting (k : K) :=
   (range.closest? (target k)).getD (target k)
 
 private def cache (keys : List K) :=
-  let table := keys.map fun k => (k,setting limits target k)
-  fun k => (table.lookup k).getD (target k)
+  keys.map fun k => (k,setting limits target k)
+
+private def readCache (entries : List (K × Nat)) (k : K) :=
+  match entries.lookup k with
+  | some n => n
+  | none => target k
 
 private theorem cache_eq (k : K) :
-    cache limits target (limits.map Prod.fst).eraseDups k = setting limits target k := by
-  have lookup (ks : List K) : cache limits target ks k =
+    readCache target (cache limits target (limits.map Prod.fst).eraseDups) k = setting limits target k := by
+  have lookup (ks : List K) : readCache target (cache limits target ks) k =
       if k ∈ ks then setting limits target k else target k := by
-    unfold cache
+    unfold readCache cache
     induction ks with
     | nil => simp
     | cons x xs ih =>
@@ -175,7 +179,9 @@ def fit : Except (K × Band O × Band O) (K → Nat) :=
   let keys := (limits.map Prod.fst).eraseDups
   match keys.findSome? (fun k => (conflict (atKey limits k)).map (k,·)) with
   | some bad => .error bad
-  | none => .ok (cache limits target keys)
+  | none =>
+    -- Bind the table before constructing the function so lookups share it.
+    .ok (readCache target (cache limits target keys))
 
 theorem fit_spec :
     match fit limits target with
@@ -197,7 +203,7 @@ theorem fit_spec :
     exact ⟨(mem_atKey ..).mp spec.1,(mem_atKey ..).mp spec.2.1,spec.2.2⟩
   | none =>
     have best (k : K) :
-        let v := cache limits target keys k
+        let v := readCache target (cache limits target keys) k
         (∀ r, (k,r) ∈ limits → r.accepts v) ∧
           ∀ n, (∀ r, (k,r) ∈ limits → r.accepts n) → n ≠ v →
             (v - target k) + (target k - v) < (n - target k) + (target k - n) := by
