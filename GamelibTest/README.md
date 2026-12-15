@@ -49,7 +49,7 @@ lake build GamelibTest.Navigation
 | Doorway clearance, long moves and four footprints across 512 wall layouts | [Passage](Passage.lean) |
 | Door timing, pressure plates and all 512 three-turn layouts of a three-cell corridor | [PhasePlan](PhasePlan.lean) |
 | Mid-turn crossings, safe detours and 6,561 pairs of linear translations | [Traffic](Traffic.lean) |
-| Shared resource peaks, release boundaries, separate pools and optimal assignments across 512 candidate masks at four peak limits with an additional cost cap | [Residency](Residency.lean) |
+| Shared resource peaks, overload intervals with distinct keys, release boundaries, separate pools and optimal assignments across 512 candidate masks at four peak limits with an additional cost cap | [Residency](Residency.lean) |
 | Load profiles on 256 calendars, peak ties, split window reports and weighted admission | [Capacity](Capacity.lean) |
 | Matched crossfades, interrupted playback, adjacent windows, 800 ramp combinations, 2,688 threshold cases and minimum voice counts | [Fade](Fade.lean) |
 | Playback through scene transitions, invalid start indices and 800 combinations of local windows, offsets and exit rules | [Segments](Segments.lean) |

@@ -22,6 +22,18 @@ private def distant : List (Booking Bool Nat) :=
 #guard Capacity.peakTimeBy true distant pool.sharedLoad == 10^30
 #guard Capacity.peakBy true distant pool.sharedLoad == 6
 
+private def report (limit : Nat) (bs : List (Booking Bool Nat)) :=
+  (({pool with limit} : Capacity Nat).sharedOverloadWindows true bs).map fun (p : Window × List Nat) =>
+    (p.1.start,p.1.stop,p.2)
+
+-- Two references to key 3 cost four units together during [2,4).
+#guard report 7 spans == []
+#guard report 6 spans == [(4,6,[3,2]),(10,12,[3,2])]
+#guard report 3 spans == [(1,2,[3]),(2,4,[3]),(4,6,[3,2]),
+  (9,10,[3]),(10,12,[3,2]),(12,14,[3])]
+#guard report 5 distant == [(10^30,10^30+1,[5])]
+#guard report 0 [] == []
+
 private def schedule (a : Nat × Nat) : List (Booking Bool Nat) :=
   [⟨true,a.2,⟨a.1,a.1+2,by omega⟩⟩,⟨true,3,⟨a.2,a.2+1,by omega⟩⟩,
    ⟨false,100,⟨0,10,by decide⟩⟩]

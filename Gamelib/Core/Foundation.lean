@@ -107,4 +107,18 @@ theorem eraseDups_nodup_of_lawful {K : Type} [BEq K] [LawfulBEq K] (keys : List 
 theorem eraseDups_nodup {K : Type} [DecidableEq K] (keys : List K) : keys.eraseDups.Nodup :=
   eraseDups_nodup_of_lawful keys
 
+theorem sum_le_of_nodup_subset {K : Type} [DecidableEq K] (price : K → Nat) {xs ys : List K} (nd : xs.Nodup)
+    (sub : xs ⊆ ys) : (xs.map price).sum ≤ (ys.map price).sum := by
+  induction xs generalizing ys with
+  | nil => simp
+  | cons k xs ih =>
+    obtain ⟨fresh,rest⟩ := List.nodup_cons.mp nd
+    have perm := List.perm_cons_erase (sub (List.mem_cons_self ..))
+    rw [(perm.map price).sum_nat,List.map_cons,List.map_cons,List.sum_cons,List.sum_cons]
+    apply Nat.add_le_add_left
+    apply ih rest
+    intro key mem
+    have ne : key ≠ k := by rintro rfl; contradiction
+    exact (List.mem_erase_of_ne ne).mpr (sub (List.mem_cons_of_mem _ mem))
+
 end Gamelib

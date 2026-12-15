@@ -160,7 +160,7 @@ For nested assets, `import Gamelib.Presentation.Hierarchy.Paths` loads path oper
 | Inspect complete selections for each alternative | [`AssetPlan.assembliesById`, `AssetPlan.classifyMinimum`, `Assignment.solutionsByKey`](Assets.md#compare-the-cost-of-slot-alternatives) |
 | Compare the cost of slot alternatives | [`AssetPlan.minimumById`, `AssetPlan.optimalIds`, `Assignment.minimumByKey`, `Assignment.cheapestKeys`](Assets.md#compare-the-cost-of-slot-alternatives) |
 | Keep several budgets while minimizing delay | [`Assignment.Limit`, `Assignment.minimizeWithin`, `AssetPlan.minimizeWithin`](Assets.md#keep-several-budgets-while-minimizing-delay) |
-| Minimize peak memory across loading windows | [`Assignment.Objective.peakShared`, `Capacity.peakBy`, `Capacity.peakTimeBy`](Assets.md#minimize-peak-memory-across-loading-windows) |
+| Minimize peak memory across loading windows | [`Assignment.Objective.peakShared`, `Capacity.peakBy`, `Capacity.peakTimeBy`, `Capacity.sharedOverloadWindows`](Assets.md#minimize-peak-memory-across-loading-windows) |
 | Limit or price distinct resources | [`Assignment.Limit.distinct`, `Assignment.Objective.shared`, `Assignment.sharedKeys`, `Assignment.forcedKeys`](Assets.md#charge-once-for-shared-resources) |
 | Combine mounting costs and quotas | [`AssetPlan.minimizeWith`, `Assignment.minimizeWith`, `Assignment.Objective`](Assets.md#combine-mounting-costs-and-quotas) |
 | Price each missing or extra unit | [`AssetPlan.balanceCounts`, `Assignment.CountCost`, `Assignment.balanceCounts`](Assets.md#select-assets-under-a-shared-quota) |

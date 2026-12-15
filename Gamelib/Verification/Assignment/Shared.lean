@@ -83,20 +83,6 @@ theorem mem_forcedKeys_iff (k : K) (rows : List (List A))
     obtain ⟨x,mem,unused⟩ := choice
     exact ⟨x::xs,⟨mem,picks⟩,by simpa [sharedKeys,unused] using miss⟩
 
-private theorem sum_subset (price : K → Nat) {xs ys : List K} (nd : xs.Nodup)
-    (sub : xs ⊆ ys) : (xs.map price).sum ≤ (ys.map price).sum := by
-  induction xs generalizing ys with
-  | nil => simp
-  | cons k xs ih =>
-    obtain ⟨fresh,rest⟩ := List.nodup_cons.mp nd
-    have perm := List.perm_cons_erase (sub (List.mem_cons_self ..))
-    rw [(perm.map price).sum_nat,List.map_cons,List.map_cons,List.sum_cons,List.sum_cons]
-    apply Nat.add_le_add_left
-    apply ih rest
-    intro key mem
-    have ne : key ≠ k := by rintro rfl; contradiction
-    exact (List.mem_erase_of_ne ne).mpr (sub (List.mem_cons_of_mem _ mem))
-
 private theorem required_subset (rev : List A) {rows : List (List A)} {xs : List A}
     (picks : Picks rows xs) :
     (rev.flatMap uses ++ forcedKeys uses rows).eraseDups ⊆ sharedKeys uses (rev.reverse ++ xs) := by
@@ -117,7 +103,7 @@ def Objective.shared (price : K → Nat) : Objective A where
     (((rev.flatMap uses) ++ forcedKeys uses rows).eraseDups.map price).sum
   lower := by
     intro rev rows xs picks
-    apply sum_subset price (eraseDups_nodup _)
+    apply sum_le_of_nodup_subset price (eraseDups_nodup _)
     exact required_subset uses rev picks
 
 private theorem picks_subset {rows : List (List A)} {xs : List A} (picks : Picks rows xs) :

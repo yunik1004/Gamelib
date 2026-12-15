@@ -755,11 +755,18 @@ def objective := Assignment.Objective.peakShared () windows pool.cost
 #guard Assignment.minimizeWith (fun _ _ => true) [[.menu],[.early,.late]] [] objective
   == some ([.menu,.late],6)
 
+def early := [Scene.menu,.early].flatMap windows
+#guard (pool.sharedOverloadWindows () early).map (fun (p : Window × List String) => (p.1.start,p.1.stop,p.2))
+  == [(3,5,["menu","next"])]
+
 def selected := [Scene.menu,.late].flatMap windows
+#guard (pool.sharedOverloadWindows () selected).isEmpty
 def tick := Capacity.peakTimeBy () selected pool.sharedLoad
 #guard tick == 5
 #guard (Capacity.activeAt () selected tick).eraseDups == ["next"]
 ```
+
+The early transition exceeds the limit on ticks 3 and 4. The late transition fits even though two bookings reference the menu texture on those ticks. `sharedOverloadWindows` splits intervals at every booking boundary in the pool and lists each active key once in booking order. `sharedOverloadWindows_iff` proves the report covers exactly the over-budget ticks and gives the distinct keys at each tick.
 
 A booking names the pool, resource key and half-open window. A key costs its full size whenever at least one booking for it is active in that pool. Releasing one reference leaves the resource loaded while another reference remains. Adjacent windows for different keys share no tick.
 
