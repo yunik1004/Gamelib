@@ -10,10 +10,11 @@ structure Fade where
 
 namespace Fade
 
-private def progress (duration elapsed : Nat) : Rat :=
+/-- Fraction of a linear ramp completed after a given number of ticks. -/
+def progress (duration elapsed : Nat) : Rat :=
   if duration ≤ elapsed then 1 else (elapsed : Rat) / duration
 
-private theorem progress_bounds (duration elapsed : Nat) :
+theorem progress_bounds (duration elapsed : Nat) :
     0 ≤ progress duration elapsed ∧ progress duration elapsed ≤ 1 := by
   unfold progress
   split
@@ -35,6 +36,27 @@ def gain (f : Fade) (w : Window) (tick : Nat) : Rat :=
     min (progress (min f.rise duration) (tick - w.start))
       (if out = 0 then 1 else 1 - progress out (tick - (w.stop - out)))
   else 0
+
+theorem gain_rising (f : Fade) (w : Window) (tick : Nat) (on : w.active tick)
+    (down : tick + f.fall ≤ w.stop) :
+    f.gain w tick = progress (min f.rise (w.stop-w.start)) (tick-w.start) := by
+  rw [gain,ite_eq_left on]
+  have off : tick - (w.stop - min f.fall (w.stop-w.start)) = 0 := by omega
+  have upper := (progress_bounds (min f.rise (w.stop-w.start)) (tick-w.start)).2
+  simp only [off]
+  split
+  · simp [Rat.min_def,upper]
+  · rename_i h
+    have nz : ¬ min f.fall (w.stop-w.start) ≤ 0 := by omega
+    have zero : progress (min f.fall (w.stop-w.start)) 0 = 0 := by
+      simp [progress,nz,Rat.div_def,Rat.zero_mul]
+    rw [zero]
+    rw [show (1 : Rat) - 0 = 1 by decide +kernel,Rat.min_def,ite_eq_left upper]
+
+theorem gain_full (f : Fade) (w : Window) (tick : Nat) (on : w.active tick)
+    (up : w.start + f.rise ≤ tick) (down : tick + f.fall ≤ w.stop) :
+    f.gain w tick = 1 := by
+  rw [gain_rising _ _ _ on down,progress,ite_eq_left (by omega)]
 
 theorem gain_bounds (f : Fade) (w : Window) (tick : Nat) :
     0 ≤ f.gain w tick ∧ f.gain w tick ≤ 1 := by
@@ -166,6 +188,87 @@ theorem gainTicks_iff (f : Fade) (w : Window) (level : Rat) (played tick : Nat) 
     omega
   · rw [fall_iff level hi _ _ (by omega)]
     simp only [on,true_and]
+    omega
+
+private def afterRise (level : Rat) (d : Nat) :=
+  if d = 0 then 0 else (level*d).floor.toNat+1
+
+private theorem afterRise_iff {level : Rat} (lo : 0 ≤ level) (hi : level < 1) (d n : Nat) :
+    level < progress d n ↔ afterRise level d ≤ n := by
+  by_cases zero : d = 0
+  · simp [zero,progress,afterRise,hi]
+  have pos := Rat.natCast_pos.mpr (show 0 < d by omega)
+  have nonneg : 0 ≤ (level*d).floor := by
+    rw [Rat.le_floor_iff]
+    simpa using Rat.mul_nonneg lo (Rat.le_of_lt pos)
+  rw [afterRise,ite_eq_right zero,Nat.succ_le_iff,Int.toNat_lt nonneg,Rat.floor_lt_iff,
+    Rat.intCast_natCast,progress]
+  split
+  · rename_i le
+    have bound := Rat.mul_lt_mul_of_pos_right hi pos
+    rw [Rat.one_mul] at bound
+    have := Rat.natCast_le_natCast.mpr le
+    grind
+  · exact Rat.lt_div_iff pos
+
+private theorem beforeFall_iff {level : Rat} (d n : Nat) (lt : n < d) :
+    level < 1 - progress d n ↔ n < ((1-level) * d).ceil.toNat := by
+  have pos := Rat.natCast_pos.mpr (show 0 < d by omega)
+  rw [Int.lt_toNat,Rat.lt_ceil_iff,Rat.intCast_natCast,progress,ite_eq_right (by omega),
+    ← Rat.div_lt_iff pos]
+  grind
+
+/-- The part of the scheduled window strictly above a gain cap. -/
+def above (f : Fade) (w : Window) (cap : Rat) : Option Window :=
+  if cap < 0 then some w else if cap < 1 then
+    let len := w.stop-w.start
+    let d := min f.fall len
+    let start := w.start + afterRise cap (min f.rise len)
+    let stop := min w.stop (w.stop-d + ((1-cap)*d).ceil.toNat)
+    if h : start < stop then some ⟨start,stop,h⟩ else none
+  else none
+
+theorem above_iff (f : Fade) (w : Window) (cap : Rat) (tick : Nat) :
+    (∃ v, f.above w cap = some v ∧ v.active tick) ↔ w.active tick ∧ cap < f.gain w tick := by
+  obtain ⟨lo,hi⟩ := f.gain_bounds w tick
+  unfold above
+  split
+  · have : cap < f.gain w tick := by grind
+    simp [this]
+  rename_i nonneg
+  split
+  case isFalse =>
+    have : ¬cap < f.gain w tick := by grind
+    simp [this]
+  rename_i small
+  dsimp only
+  have bounds : (∀ a b : Nat,
+      (∃ v, (if h : a < b then some (Window.mk a b h) else none) = some v ∧ v.active tick) ↔
+        a ≤ tick ∧ tick < b) := by
+    intro a b
+    split <;> simp [Window.active] <;> omega
+  rw [bounds]
+  by_cases on : w.active tick
+  case neg =>
+    simp [on]
+    simp [Window.active] at on
+    omega
+  rw [gain,ite_eq_left on]
+  dsimp only
+  simp only [on,true_and]
+  simp [Window.active] at on
+  have both (a b : Rat) : cap < min a b ↔ cap < a ∧ cap < b := by
+    rw [Rat.min_def]
+    grind
+  rw [both,afterRise_iff (Rat.not_lt.mp nonneg) small]
+  split
+  · simp only [small,and_true]
+    omega
+  · rw [beforeFall_iff _ _ (by omega)]
+    have pos : 0 < ((1-cap)*min f.fall (w.stop-w.start)).ceil.toNat := by
+      rw [Int.lt_toNat,Rat.lt_ceil_iff]
+      simpa using Rat.mul_pos (show 0 < 1-cap by grind)
+        (Rat.natCast_pos.mpr (show 0 < min f.fall (w.stop-w.start) by omega))
     omega
 
 /-- Translate a gain requirement into a playback minimum. An impossible

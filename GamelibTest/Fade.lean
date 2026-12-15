@@ -57,6 +57,9 @@ private def levelCheck (n rise fall : Nat) (level : Rat) : Bool :=
   let w : Window := ⟨2,n+3,by omega⟩
   let f : Fade := ⟨rise,fall⟩
   let actual := (List.range (n+1)).map fun i => decide (level ≤ f.gain w (2+i))
+  let over := f.above w level
+  ((List.range (n+5)).all fun t =>
+    over.any (·.active t) == (w.active t && decide (level < f.gain w t))) &&
   (List.range (n+2)).all fun played =>
     let count := ((actual.take played).filter id).length
     f.gainTicks w level played == count &&
