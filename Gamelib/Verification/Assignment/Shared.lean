@@ -106,7 +106,7 @@ def Objective.shared (price : K → Nat) : Objective A where
     apply sum_le_of_nodup_subset price (eraseDups_nodup _)
     exact required_subset uses rev picks
 
-private theorem picks_subset {rows : List (List A)} {xs : List A} (picks : Picks rows xs) :
+theorem Picks.subset_flatten {rows : List (List A)} {xs : List A} (picks : Picks rows xs) :
     xs ⊆ rows.flatten := by
   induction rows generalizing xs with
   | nil => cases xs <;> simp_all [Picks]
@@ -196,7 +196,7 @@ def Limit.distinct (count : Interval Nat) : Limit A where
           rw [mem_sharedKeys]
           refine ⟨x,?_,hk⟩
           simp only [List.mem_append,List.mem_reverse] at hx ⊢
-          exact hx.imp_right (fun h => picks_subset picks h)
+          exact hx.imp_right (fun h => picks.subset_flatten h)
       · exact Nat.le_refl _ }
 
 theorem Limit.distinct_iff (count : Interval Nat) (xs : List A) :

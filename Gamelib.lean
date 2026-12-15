@@ -111,6 +111,7 @@ import Gamelib.Space.Space3
 import Gamelib.Space.Traffic
 import Gamelib.Tactic
 import Gamelib.Tactic.Attr
+import Gamelib.Time.Acquisition
 import Gamelib.Time.Allocation
 import Gamelib.Time.Capacity
 import Gamelib.Time.Channels
@@ -119,6 +120,7 @@ import Gamelib.Time.Fade
 import Gamelib.Time.Coverage
 import Gamelib.Time.ParallelRecharge
 import Gamelib.Time.Playback
+import Gamelib.Time.Preparation
 import Gamelib.Time.Recharge
 import Gamelib.Time.RechargePeriod
 import Gamelib.Time.RechargeRegions
@@ -130,6 +132,7 @@ import Gamelib.Time.Pulse
 import Gamelib.Time.Tracks
 import Gamelib.Time.TrackBookings
 import Gamelib.Time.TrackPeak
+import Gamelib.Time.Transition
 import Gamelib.Time.Schedule
 import Gamelib.Time.Segments
 import Gamelib.Time.Spacetime

@@ -211,6 +211,77 @@ Two cycles can meet when the difference between their first ticks is divisible b
 
 `Mix.firstDemand` handles the first active clip and thresholds above the upper bound directly. If all clips last one tick, reaching the upper bound requires a simultaneous start. That query also avoids phase enumeration. For other thresholds, the search compares the cost of checking partial overlaps with the number of starts in a common period.
 
+### Align a scene change with musical beats
+
+A bell and a tap start together at ticks 9, 21 and 33. A scene change can start at tick 9, but the cue closes at tick 10. With one tick of possible delay, tick 21 is the first shared beat that leaves enough time.
+
+```lean
+import Gamelib.Time.Transition
+open Gamelib
+
+def bell : Cycle := ⟨1,4,by decide⟩
+def tap : Cycle := ⟨3,6,by decide⟩
+def cue := TransitionRule.during [⟨5,10,by decide⟩,⟨20,24,by decide⟩]
+
+#guard cue.earliestOn? bell 1 30 == some 5
+#guard cue.earliestAligned? [bell,tap] 1 30 == some 9
+#guard (cue.tolerate 1).earliestAligned? [bell,tap] 1 30 == some 21
+#guard (cue.tolerate 1).earliestAligned? [bell,tap] 1 20 == none
+#guard (cue.onCycle bell).earliest? 0 7 == some 1
+```
+
+`earliestOn?` and `earliestAligned?` accept inclusive tick bounds and return an absolute tick. They align the request with a beat. The actual cut may occur later if the game delays it. Combine the cue with [loading budgets](Assets.md#find-a-cut-that-fits-graphics-audio-and-cue-timing) before applying `tolerate` to require every possible cut to fit.
+
+`onCycle` converts a tick rule to a rule on zero-based occurrence indices. In the example, bell occurrence 1 lands at tick 5. Apply `tolerate` before `onCycle` to measure delay in ticks, or after it to measure delay in occurrences.
+
+`earliestAligned_spec` proves that the chosen tick is the first passing occurrence of every cycle in the range. Incompatible cycles give `none`. An empty list permits every tick. The search uses `Cycle.common` and maps changes in the rule to occurrence indices without enumerating every beat.
+
+### Start preparation before a beat
+
+A scene can start preparing during ticks 2 through 4. The music tracks meet at tick 9, when the screen can change. With exactly five ticks of preparation, issue the request at tick 4. If the transition can take five to seven ticks, the request can start at tick 2.
+
+```lean
+import Gamelib.Time.Transition
+open Gamelib
+
+def request := TransitionRule.during [⟨2,5,by decide⟩]
+def cut := TransitionRule.during [⟨8,12,by decide⟩]
+def beats : List Cycle := [⟨1,4,by decide⟩,⟨3,6,by decide⟩]
+
+#guard request.plan? cut ⟨5,5,by decide⟩ beats 8 11 == some ⟨4,9⟩
+#guard request.plan? cut ⟨5,7,by decide⟩ beats 8 11 == some ⟨2,9⟩
+#guard request.plan? cut ⟨1,4,by decide⟩ beats 8 11 == none
+```
+
+`plan?` returns the request tick followed by the actual cut tick. Its inclusive search bounds and all cycles constrain the cut. The request can precede the lower bound. Use a request rule to specify when preparation may start. The lead interval includes both endpoints. An empty cycle list removes beat alignment.
+
+`withLead` converts a request rule into a rule on possible cuts. Use `requestFor?` to recover the earliest request for a chosen cut. `plan_spec` proves that the result minimizes the cut tick, then the request tick, and that `none` excludes every valid pair.
+
+The scheduler chooses a duration within the lead interval. If the preparation time varies, the game can hold the result for a beat or [check the full delay range](Assets.md#allow-for-a-delayed-scene-change) when the cut must happen immediately upon completion.
+
+### Hold a prepared scene until the beat
+
+Preparation takes two to four ticks. The game can start it at ticks 2, 3 or 4. To hit the shared beat at tick 9, start at tick 4 and allow up to three ticks of waiting. The fastest preparation finishes at tick 6 and waits three ticks. The slowest finishes at tick 8 and waits one.
+
+```lean
+import Gamelib.Time.Transition
+open Gamelib
+
+def request := TransitionRule.during [⟨2,5,by decide⟩]
+def cut := TransitionRule.during [⟨8,12,by decide⟩]
+def beats : List Cycle := [⟨1,4,by decide⟩,⟨3,6,by decide⟩]
+def duration : Interval Nat := ⟨2,4,by decide⟩
+
+#guard request.bufferedPlan? cut duration beats 8 11 2 == none
+#guard request.bufferedPlan? cut duration beats 8 11 4 == some ⟨3,9⟩
+#guard request.minimumHold? cut duration beats 8 11 == some (3,⟨4,9⟩)
+#guard (List.range' 2 3).map (TransitionRule.Plan.mk 4 9).waitAfter == [3,2,1]
+```
+
+`bufferedPlan?` takes a maximum wait in ticks. It chooses the earliest feasible cut and then the earliest request. `minimumHold?` minimizes the waiting allowance first and uses the same tie order. Both methods require a single plan that works for every preparation duration in the closed interval. Use [storage rules](Assets.md#reserve-memory-while-waiting-for-a-beat) to check memory during the wait.
+
+`buffered_iff` proves that checking the latest completion and the longest wait covers all possible durations. `Buffered.waitAfter` proves the wait reaches the target tick within the allowance. `minimumHold_exact` proves the shortest preparation uses the entire minimum allowance. These guarantees assume the game can trigger the cut at the chosen tick after preparation finishes.
+
 ### Find the first overlap of recurring windows
 
 A light stays on for two ticks every four ticks, starting at tick 0. A chime lasts two ticks every six ticks, starting at tick 1. Their start times never coincide. Both are active at tick 1.

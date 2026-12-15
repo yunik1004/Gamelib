@@ -161,6 +161,16 @@ For nested assets, `import Gamelib.Presentation.Hierarchy.Paths` loads path oper
 | Compare the cost of slot alternatives | [`AssetPlan.minimumById`, `AssetPlan.optimalIds`, `Assignment.minimumByKey`, `Assignment.cheapestKeys`](Assets.md#compare-the-cost-of-slot-alternatives) |
 | Keep several budgets while minimizing delay | [`Assignment.Limit`, `Assignment.minimizeWithin`, `AssetPlan.minimizeWithin`](Assets.md#keep-several-budgets-while-minimizing-delay) |
 | Minimize peak memory across loading windows | [`Assignment.Objective.peakShared`, `Capacity.peakBy`, `Capacity.peakTimeBy`, `Capacity.sharedOverloadWindows`](Assets.md#minimize-peak-memory-across-loading-windows) |
+| Minimize cumulative memory under a peak limit | [`Assignment.Objective.totalShared`, `Capacity.integralBy`](Assets.md#minimize-cumulative-memory-under-a-peak-limit) |
+| Choose between keeping and reloading an asset | [`Assignment.Objective.acquisitions`, `Capacity.acquisitionCost`](Assets.md#choose-between-keeping-and-reloading-an-asset) |
+| Carry assets across a scene transition | [`Capacity.acquisitionsFrom`, `Capacity.releasesFrom`, `Assignment.Objective.acquisitionsFrom`](Assets.md#carry-assets-across-a-scene-transition) |
+| Limit loading costs across consecutive ticks | [`Capacity.acquisitionWindows`, `Assignment.Objective.peakAcquisitions`](Assets.md#limit-loading-costs-across-consecutive-ticks) |
+| Keep a rolling budget across scene transitions | [`LoadBudget.advance`, `Assignment.Objective.peakAcquisitionsWithHistory`](Assets.md#keep-a-rolling-budget-across-scene-transitions) |
+| Find the earliest affordable transition | [`LoadBudget.earliestTransition`, `Threshold.firstBetween?`](Assets.md#find-the-earliest-affordable-transition) |
+| Find a cut that fits graphics, audio and cue timing | [`LoadBudget.transitionRule`, `TransitionRule.all`, `TransitionRule.resolve`](Assets.md#find-a-cut-that-fits-graphics-audio-and-cue-timing) |
+| Allow for a delayed scene change | [`TransitionRule.firstFailure?`, `TransitionRule.tolerate`, `TransitionRule.longestWindow?`](Assets.md#allow-for-a-delayed-scene-change) |
+| Minimize the cost of missed transition cues | [`TransitionRule.prefer`, `TransitionRule.tradeoffs`, `TransitionRule.withinPenalty`](Assets.md#minimize-the-cost-of-missed-transition-cues) |
+| Resume a schedule and find its remaining peak | [`Booking.suffixAt`, `Capacity.peakAfter`, `Capacity.peakTimeAfter`](Assets.md#resume-a-schedule-and-find-its-remaining-peak) |
 | Limit or price distinct resources | [`Assignment.Limit.distinct`, `Assignment.Objective.shared`, `Assignment.sharedKeys`, `Assignment.forcedKeys`](Assets.md#charge-once-for-shared-resources) |
 | Combine mounting costs and quotas | [`AssetPlan.minimizeWith`, `Assignment.minimizeWith`, `Assignment.Objective`](Assets.md#combine-mounting-costs-and-quotas) |
 | Price each missing or extra unit | [`AssetPlan.balanceCounts`, `Assignment.CountCost`, `Assignment.balanceCounts`](Assets.md#select-assets-under-a-shared-quota) |
@@ -254,6 +264,11 @@ For nested assets, `import Gamelib.Presentation.Hierarchy.Paths` loads path oper
 | Size a bus for indefinite playback | [`Cadence.Timing.peakDemand`, `Timing.firstDemand`, `Timing.peakDemand_le_iff`](Audio.md#size-a-bus-for-indefinite-playback) |
 | Combine tracks with different periods | [`Cadence.Mix.onBus`, `Mix.startCount`, `Mix.firstDemand`](Audio.md#combine-tracks-with-different-periods) |
 | Find the first simultaneous start | [`Cycle.intersect`, `Cycle.common`, `Cadence.Mix.alignedStarts`](Audio.md#find-the-first-simultaneous-start) |
+| Align a scene change with musical beats | [`TransitionRule.earliestOn?`, `TransitionRule.earliestAligned?`, `TransitionRule.onCycle`](Audio.md#align-a-scene-change-with-musical-beats) |
+| Start preparation before a beat | [`TransitionRule.plan?`, `TransitionRule.requestFor?`, `TransitionRule.withLead`](Audio.md#start-preparation-before-a-beat) |
+| Hold a prepared scene until the beat | [`TransitionRule.bufferedPlan?`, `TransitionRule.minimumHold?`, `TransitionRule.Plan.waitAfter`](Audio.md#hold-a-prepared-scene-until-the-beat) |
+| Reserve memory while waiting for a beat | [`Capacity.roomFor`, `TransitionRule.storedPlan?`, `TransitionRule.Plan.reserve`](Assets.md#reserve-memory-while-waiting-for-a-beat) |
+| Budget all three transition phases | [`TransitionRule.Resources.plan?`, `Resources.bookings`](Assets.md#budget-all-three-transition-phases) |
 | Find the first overlap of recurring windows | [`Cycle.Pulse.firstCommon`, `Cycle.peakPulse`, `Cadence.Mix.peakPulses`](Audio.md#find-the-first-overlap-of-recurring-windows) |
 | Size a bus when only some tracks can peak together | [`Cadence.Mix.overlapCount`, `Cycle.Pulse.overlaps`](Audio.md#size-a-bus-when-only-some-tracks-can-peak-together) |
 | Size an audio bus and identify overlapping clips | [`Capacity.peak`, `Capacity.overloadWindows`](Audio.md#limit-overlapping-sounds-and-effects) |
@@ -321,10 +336,13 @@ For nested assets, `import Gamelib.Presentation.Hierarchy.Paths` loads path oper
 | Space | [Passage](../Gamelib/Space/Passage.lean) | Shortest routes for rectangular footprints with clearance checks along each move |
 | Space | [PhasePlan](../Gamelib/Space/PhasePlan.lean) | Grid routes with waiting, periodic layouts and player-triggered changes |
 | Space | [Traffic](../Gamelib/Space/Traffic.lean) | Linear obstacle motion, collision times and shortest safe routes |
+| Time | [Transition](../Gamelib/Time/Transition.lean) | Scene cuts across rolling budgets, cue windows, recurring beats and bounded delays |
+| Time | [Acquisition](../Gamelib/Time/Acquisition.lean) | Loads, releases, initial resources and rolling load budgets |
 | Time | [Capacity](../Gamelib/Time/Capacity.lean) | Load profiles, peak demand, overload windows and priority admission per resource pool |
 | Time | [Allocation](../Gamelib/Time/Allocation.lean) | Optimal task selection and reusable cost and value tradeoffs |
 | Time | [ParallelRecharge](../Gamelib/Time/ParallelRecharge.lean) | Independent recharge timers, earliest reuse and peak outstanding uses |
 | Time | [Playback](../Gamelib/Time/Playback.lean) | Maximum-value schedules for fixed windows on one resource |
+| Time | [Preparation](../Gamelib/Time/Preparation.lean) | Shared memory limits during preparation, waiting and playback |
 | Time | [Recharge](../Gamelib/Time/Recharge.lean) | Serial recharge, exact wait times, rejected requests and minimum capacity |
 | Time | [RechargePeriod](../Gamelib/Time/RechargePeriod.lean) | Exact range of feasible serial and parallel periods for a fixed capacity |
 | Time | [RechargeRegions](../Gamelib/Time/RechargeRegions.lean) | Joint feasibility and least-cost changes to period and capacity |
@@ -436,7 +454,7 @@ For nested assets, `import Gamelib.Presentation.Hierarchy.Paths` loads path oper
 | Verification | [Witness](../Gamelib/Verification/Witness.lean) | Shortest paths, closed traps and infinite goal avoidance |
 | Verification | [Generation](../Gamelib/Verification/Generation.lean) | Playable starting states, rejected outcomes and conditional diversity |
 | Verification | [Matching](../Gamelib/Verification/Matching.lean) | Count bounds, pair constraints, minimum-cost assignments and proofs of infeasibility |
-| Verification | [Residency](../Gamelib/Verification/Residency.lean) | Peak shared resource costs for time-dependent assignments |
+| Verification | [Residency](../Gamelib/Verification/Residency.lean) | Peak memory, cumulative usage, loading costs, transition conflicts and weighted preferences |
 | Verification | [Repair](../Gamelib/Verification/Repair.lean) | Required requests, weighted preferences and a proof of minimum cost |
 | Verification | [Assignment](../Gamelib/Verification/Assignment.lean) | All assignment submodules |
 | Verification | [Assignment.Basic](../Gamelib/Verification/Assignment/Basic.lean) | Pairwise compatibility, row selection and conflict isolation |

@@ -397,7 +397,7 @@ private theorem mem_window {w : Window} {ts : List T} :
       w ∈ c.overloadSpans owner bookings ∧ activeAt owner bookings w.start = ts := by
   simp [overloadWindows,gather_eq,attach]; grind
 
-private theorem stable_tasks {t u : Nat}
+theorem activeAt_stable {t u : Nat}
     (stable : ∀ n ∈ boundaries owner bookings, n ≤ t ↔ n ≤ u) :
     activeAt owner bookings t = activeAt owner bookings u := by
   unfold activeAt
@@ -413,6 +413,96 @@ private theorem stable_tasks {t u : Nat}
       exact ⟨b,⟨hb,e⟩,Or.inr rfl⟩)
     simp [Window.active,e,lo,show t < b.slot.stop ↔ u < b.slot.stop by omega]
   · simp [beq_eq_false_iff_ne.mpr e]
+
+private def accumulate (score : Nat → Nat) (stop : Nat) (start : Nat) : List Nat → Nat
+  | [] => (stop - start) * score start
+  | n :: ns =>
+    if stop ≤ n then (stop - start) * score start
+    else (n - start) * score start + accumulate score stop n ns
+
+private theorem constant_sum (score : Nat → Nat) (start stop : Nat) (le : start ≤ stop)
+    (same : ∀ t, start ≤ t → t < stop → score t = score start) :
+    ((List.range start).map score).sum + (stop - start) * score start =
+      ((List.range stop).map score).sum := by
+  induction stop with
+  | zero => simp [show start = 0 by omega]
+  | succ n ih =>
+    by_cases h : start = n+1
+    · simp [h]
+    rw [List.range_succ,List.map_append,List.sum_append,
+      show n+1-start = (n-start)+1 by omega,Nat.succ_mul,← Nat.add_assoc,
+      ih (by omega) (fun t lo hi => same t lo (by omega))]
+    simp [same n (by omega) (by omega)]
+
+private theorem accumulate_eq (score : Nat → Nat) (stop start : Nat) (ns : List Nat)
+    (le : start ≤ stop) (sorted : ns.Pairwise (· ≤ ·)) (first : ∀ n ∈ ns, start ≤ n)
+    (stable : ∀ u t, start ≤ u → u ≤ t → t < stop →
+      (∀ n ∈ ns, n ≤ t → n ≤ u) → score t = score u) :
+    ((List.range start).map score).sum + accumulate score stop start ns =
+      ((List.range stop).map score).sum := by
+  induction ns generalizing start with
+  | nil =>
+    exact constant_sum score start stop le fun t lo hi => stable _ _ (Nat.le_refl _) lo hi (by simp)
+  | cons n ns ih =>
+    obtain ⟨after,tail⟩ := List.pairwise_cons.mp sorted
+    have lo := first n (by simp)
+    have eq : ∀ t, start ≤ t → t < stop → t < n → score t = score start := by
+      intro t h ht hn
+      apply stable _ _ (Nat.le_refl _) h ht
+      intro k mem hk
+      rcases List.mem_cons.mp mem with rfl | rest
+      · omega
+      · have := after k rest; omega
+    rw [accumulate]
+    split
+    · exact constant_sum score start stop le fun t h ht => eq t h ht (by omega)
+    · rw [← Nat.add_assoc,constant_sum score start n lo (fun t h ht => eq t h (by omega) ht)]
+      apply ih n (by omega) tail after
+      intro u t hu ht bound cuts
+      apply stable u t (by omega) ht bound
+      intro k mem hk
+      rcases List.mem_cons.mp mem with rfl | rest
+      · exact hu
+      · exact cuts k rest hk
+
+/-- Sum a tick score on [0,stop), sampling at zero and at the supplied changes. -/
+def sumAtCuts (cuts : List Nat) (stop : Nat) (score : Nat → Nat) :=
+  accumulate score stop 0 (cuts.mergeSort (· ≤ ·))
+
+theorem sumAtCuts_mono (cuts : List Nat) (stop : Nat) {f g : Nat → Nat}
+    (le : ∀ t, f t ≤ g t) : sumAtCuts cuts stop f ≤ sumAtCuts cuts stop g := by
+  suffices ∀ ns start, accumulate f stop start ns ≤ accumulate g stop start ns from this _ _
+  intro ns
+  induction ns with
+  | nil => exact fun start => Nat.mul_le_mul_left _ (le start)
+  | cons n ns ih =>
+    intro start
+    rw [accumulate,accumulate]
+    split
+    · exact Nat.mul_le_mul_left _ (le start)
+    · exact Nat.add_le_add (Nat.mul_le_mul_left _ (le start)) (ih n)
+
+theorem sumAtCuts_eq (cuts : List Nat) (stop : Nat) (score : List T → Nat)
+    (covers : boundaries owner bookings ⊆ cuts) :
+    sumAtCuts cuts stop (fun t => score (activeAt owner bookings t)) =
+      ((List.range stop).map fun t => score (activeAt owner bookings t)).sum := by
+  have sorted : (cuts.mergeSort (· ≤ ·)).Pairwise (· ≤ ·) :=
+    (List.pairwise_mergeSort (le := fun x y : Nat => x ≤ y)
+      (by simp; intros; omega) (by simp; intros; omega) cuts).imp (by simp)
+  rw [sumAtCuts,← Nat.zero_add (accumulate ..)]
+  apply accumulate_eq _ _ 0 _ (Nat.zero_le _) sorted (fun _ _ => Nat.zero_le _)
+  intro u t _ le _ same
+  exact congrArg score (activeAt_stable owner bookings fun n mem =>
+    ⟨same n (List.mem_mergeSort.mpr (covers mem)),fun h => Nat.le_trans h le⟩)
+
+/-- Total demand over [0,stop), including the score of empty intervals. -/
+def integralBy (stop : Nat) (score : List T → Nat) :=
+  sumAtCuts (boundaries owner bookings) stop (fun t => score (activeAt owner bookings t))
+
+theorem integralBy_eq (stop : Nat) (score : List T → Nat) :
+    integralBy owner bookings stop score =
+      ((List.range stop).map fun t => score (activeAt owner bookings t)).sum :=
+  sumAtCuts_eq owner bookings _ stop score (fun _ h => h)
 
 private theorem active_bounds {t : Nat} (h : activeAt owner bookings t ≠ []) :
     (∃ n ∈ boundaries owner bookings, n ≤ t) ∧
@@ -430,7 +520,7 @@ theorem overloadWindows_iff (t : Nat) (tasks : List T) :
     obtain ⟨span,rfl⟩ := (c.mem_window owner bookings).mp mem
     obtain ⟨over,_,next⟩ := (c.mem_overloadSpans owner bookings w).mp span
     simp [Window.active] at active
-    have same := stable_tasks owner bookings (t := t) (u := w.start) (by
+    have same := activeAt_stable owner bookings (t := t) (u := w.start) (by
       intro n cut
       have := next n cut
       omega)
@@ -442,7 +532,7 @@ theorem overloadWindows_iff (t : Nat) (tasks : List T) :
       simp [loadAt,empty,load] at high
     obtain ⟨hit,stop,cut,gt⟩ := active_bounds owner bookings nonempty
     obtain ⟨start,mem,le,stable⟩ := boundaryRepresentative _ _ hit
-    have same := stable_tasks owner bookings stable
+    have same := activeAt_stable owner bookings stable
     have over : start ∈ c.overloads owner bookings :=
       (c.mem_overloads owner bookings).mpr ⟨mem,by simpa [loadAt,same] using high⟩
     let later := (boundaries owner bookings).filter (start < ·)
@@ -554,7 +644,7 @@ theorem peakBy_spec (score : List T → Nat) (t : Nat) :
       peakTimeBy owner bookings score ≤ t) := by
   obtain ⟨u,mem,le,stable⟩ := boundaryRepresentative (0 :: boundaries owner bookings) t
     ⟨0,by simp,Nat.zero_le _⟩
-  rw [stable_tasks owner bookings (fun n hn => stable n (List.mem_cons_of_mem _ hn))]
+  rw [activeAt_stable owner bookings (fun n hn => stable n (List.mem_cons_of_mem _ hn))]
   have h := best_spec (fun v => score (activeAt owner bookings v)) 0 _ u mem
   exact ⟨h.1,fun same => Nat.le_trans (h.2 same) le⟩
 
@@ -606,7 +696,7 @@ theorem peak_spec (t : Nat) :
     ⟨0,by simp,Nat.zero_le _⟩
   have eq : c.loadAt owner bookings t = c.loadAt owner bookings u := by
     unfold loadAt
-    rw [stable_tasks owner bookings (fun n hn => stable n (List.mem_cons_of_mem _ hn))]
+    rw [activeAt_stable owner bookings (fun n hn => stable n (List.mem_cons_of_mem _ hn))]
   rw [eq]
   simp only [List.mem_cons] at mem
   have present : u ∈ 0 :: times (c.sortedEvents owner bookings) := by
@@ -620,6 +710,61 @@ theorem peak_le_iff : c.peak owner bookings ≤ c.limit ↔ c.overloads owner bo
   rw [overloads_iff]
   exact ⟨fun ok t => Nat.le_trans (c.peak_spec owner bookings t).1 ok,
     fun ok => ok (c.peakTime owner bookings)⟩
+
+end Capacity
+
+variable {I K : Type}
+
+private def remaining (cut : Nat) (b : Booking I K) : Option (Booking I K) :=
+  if h : cut < b.slot.stop then
+    some ⟨b.owner,b.task,⟨b.slot.start-cut,b.slot.stop-cut,by have := b.slot.ordered; omega⟩⟩
+  else none
+
+/-- Resume bookings at tick zero of a new clock. Keep the part at and after
+`cut`, including future bookings. -/
+def Booking.suffixAt (cut : Nat) (bs : List (Booking I K)) :=
+  bs.filterMap (remaining cut)
+
+namespace Capacity
+variable [DecidableEq I] (owner : I) (bs : List (Booking I K))
+
+theorem activeAt_suffixAt (cut t : Nat) :
+    activeAt owner (Booking.suffixAt cut bs) t = activeAt owner bs (cut+t) := by
+  induction bs with
+  | nil => rfl
+  | cons b bs ih =>
+    simp [Booking.suffixAt,activeAt,Window.active] at ih ⊢
+    rw [List.filterMap_cons,remaining]
+    by_cases h : cut < b.slot.stop
+    · rw [dite_eq_left h]
+      simp [List.filter_cons,show b.slot.start-cut ≤ t ↔ b.slot.start ≤ cut+t by omega,
+        show t < b.slot.stop-cut ↔ cut+t < b.slot.stop by omega] <;> split <;> simp [ih]
+    · rw [dite_eq_right h]
+      simp [show ¬ cut+t < b.slot.stop by omega,ih]
+
+variable (pool : Capacity K)
+
+/-- Earliest tick of maximum demand at or after the cut, on the original clock. -/
+def peakTimeAfter (cut : Nat) :=
+  cut + pool.peakTime owner (Booking.suffixAt cut bs)
+
+/-- Maximum demand from the cut onward, including bookings already active. -/
+def peakAfter (cut : Nat) :=
+  pool.peak owner (Booking.suffixAt cut bs)
+
+theorem peakAfter_at (cut : Nat) :
+    cut ≤ pool.peakTimeAfter owner bs cut ∧
+    pool.loadAt owner bs (pool.peakTimeAfter owner bs cut) = pool.peakAfter owner bs cut := by
+  refine ⟨Nat.le_add_right ..,?_⟩
+  rw [peakAfter,peak,loadAt,loadAt,activeAt_suffixAt]
+  rfl
+
+theorem peakAfter_spec (cut t : Nat) (le : cut ≤ t) :
+    pool.loadAt owner bs t ≤ pool.peakAfter owner bs cut ∧
+    (pool.loadAt owner bs t = pool.peakAfter owner bs cut → pool.peakTimeAfter owner bs cut ≤ t) := by
+  have h := pool.peak_spec owner (Booking.suffixAt cut bs) (t-cut)
+  rw [loadAt,activeAt_suffixAt,show cut + (t-cut) = t by omega] at h
+  exact ⟨h.1,fun eq => Nat.le_trans (Nat.add_le_add_left (h.2 eq) cut) (by omega)⟩
 
 end Capacity
 end Gamelib

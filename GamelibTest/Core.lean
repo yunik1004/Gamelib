@@ -86,6 +86,11 @@ private def rewardsByRound : Gamelib.Growth Nat := ⟨[1,4],10,3⟩
 #guard Threshold.findWith? (fun n => if 10^30 ≤ n then some (n+1) else none) (10^60) ==
   some (10^30,10^30+1)
 
+private def intermittent (n : Nat) := decide (3 ≤ n ∧ n ≤ 5 ∨ 9 ≤ n ∧ n ≤ 11 ∨ 18 ≤ n)
+#guard (List.range 22).all fun lo => (List.range 22).all fun hi =>
+  Threshold.firstBetween? intermittent lo hi [11,5,11] ==
+    (List.range (hi+1)).find? (fun k => lo ≤ k && intermittent k)
+
 private def dominates (a b : Nat × Nat × String) : Bool :=
   a.1 ≤ b.1 && a.2.1 ≤ b.2.1
 
