@@ -271,4 +271,141 @@ theorem preparePlacements_run (a : Assembly I S D) (id : I) (paths : List (List 
 
 end Batch
 end Assembly
+
+/-- Two points in separate model spaces. Both paths start at the same root.
+The maximum gap uses the length unit of the joint positions. -/
+structure MountContact (S : Type) where
+  left : List S
+  leftPoint : Vector3
+  right : List S
+  rightPoint : Vector3
+  maxGap : Rat
+  deriving DecidableEq, Repr
+
+inductive ContactIssue (I S : Type) where
+  | negativeLimit (limit : Rat)
+  | left (issue : PlacementIssue I S)
+  | right (issue : PlacementIssue I S)
+  | separated (gapSq : Rat)
+  deriving DecidableEq, Repr
+
+namespace Assembly
+variable {I S D T : Type} [DecidableEq I] [DecidableEq S]
+  (a : Assembly I S D) (root : I) (c : MountContact S)
+
+private def compareContact (c : MountContact S) (l r : Result I S D) :
+    Option (ContactIssue I S) :=
+  if c.maxGap < 0 then some (.negativeLimit c.maxGap) else
+  match l, r with
+  | .error e, _ => some (.left e)
+  | _, .error e => some (.right e)
+  | .ok (_,p), .ok (_,q) =>
+    let gapSq := (p.point c.leftPoint - q.point c.rightPoint).normSq
+    if gapSq ≤ c.maxGap * c.maxGap then none else some (.separated gapSq)
+
+/-- A nonnegative limit, two resolved placements and an inclusive distance bound. -/
+def MeetsContact (frames : I → S → I → Option Joint3) (world : Rigid3) : Prop :=
+  0 ≤ c.maxGap ∧ ∃ x p y q,
+    a.placeAt frames root world c.left = .ok (x,p) ∧
+    a.placeAt frames root world c.right = .ok (y,q) ∧
+    (p.point c.leftPoint - q.point c.rightPoint).normSq ≤ c.maxGap * c.maxGap
+
+private theorem descend_rebase (frames : Joints I S) (move : Rigid3)
+    {id : I} {p q : Rigid3} (eq : ∀ v, q.point v = move.point (p.point v))
+    {path : List S} {x : Asset I D} {r : Rigid3}
+    (hit : a.descend frames id p path = .ok (x,r)) :
+    ∃ t, a.descend frames id q path = .ok (x,t) ∧
+      ∀ v, t.point v = move.point (r.point v) := by
+  induction path generalizing id p q with
+  | nil =>
+    rw [descend] at hit ⊢
+    split at hit <;> try contradiction
+    cases hit
+    exact ⟨q,rfl,eq⟩
+  | cons slot rest ih =>
+    rw [descend] at hit ⊢
+    split at hit <;> try contradiction
+    split at hit <;> try contradiction
+    apply ih _ hit
+    intro v
+    simp only [Rigid3.attach,Rigid3.compose_point,eq]
+
+/-- Changing the root pose applies the same rigid motion to every resolved
+point, including points below a nontrivial pivot. -/
+theorem placeAt_rebase {frames : I → S → I → Option Joint3} {world : Rigid3}
+    {path : List S} {x : Asset I D} {p : Rigid3}
+    (hit : a.placeAt frames root world path = .ok (x,p)) (target : Rigid3) :
+    ∃ q, a.placeAt frames root target path = .ok (x,q) ∧
+      ∀ v, q.point v = (target.compose world.inverse).point (p.point v) := by
+  unfold placeAt at hit ⊢
+  split at hit <;> try contradiction
+  rename_i valid
+  split at hit <;> try contradiction
+  rename_i known
+  simp only [valid,known,ite_true]
+  apply descend_rebase a frames _ _ hit
+  intro v
+  rw [Rigid3.compose_point,Rigid3.inverse_point]
+
+theorem MeetsContact.rebase {a : Assembly I S D} {root : I} {c : MountContact S}
+    {frames : I → S → I → Option Joint3} {world : Rigid3}
+    (ok : a.MeetsContact root c frames world) (target : Rigid3) :
+    a.MeetsContact root c frames target := by
+  obtain ⟨nonneg,x,p,y,q,l,r,bound⟩ := ok
+  obtain ⟨p',left,hp⟩ := a.placeAt_rebase root l target
+  obtain ⟨q',right,hq⟩ := a.placeAt_rebase root r target
+  exact ⟨nonneg,x,p',y,q',left,right,by rw [hp,hq,Rigid3.distance]; exact bound⟩
+
+/-- Check one pair in root space. A separation reports squared distance. -/
+def contactIssue (frames : I → S → I → Option Joint3) :=
+  compareContact c (a.placeAt frames root {} c.left) (a.placeAt frames root {} c.right)
+
+theorem contactIssue_iff (frames : I → S → I → Option Joint3) (world : Rigid3) :
+    a.contactIssue root c frames = none ↔ a.MeetsContact root c frames world := by
+  have same : a.MeetsContact root c frames world ↔ a.MeetsContact root c frames {} :=
+    ⟨fun h => h.rebase {},fun h => h.rebase world⟩
+  rw [same]
+  unfold MeetsContact contactIssue compareContact
+  cases a.placeAt frames root {} c.left <;>
+    cases a.placeAt frames root {} c.right <;> simp <;> grind
+
+variable [Hashable S]
+
+/-- Prepare both paths once and scan the samples in list order. A negative
+limit takes priority over a left error, then a right error, then separation.
+An empty list has no failing sample. -/
+def firstContactIssue (frames : T → I → S → I → Option Joint3) (samples : List T) :
+    Option (T × ContactIssue I S) :=
+  let plan := a.preparePlacements root [c.left,c.right]
+  samples.findSome? fun t =>
+    match plan.run (frames t) {} with
+    | [l,r] => (compareContact c l r).map (t,·)
+    | _ => none
+
+theorem firstContactIssue_eq (frames : T → I → S → I → Option Joint3) (samples : List T) :
+    a.firstContactIssue root c frames samples =
+      samples.findSome? fun t => (a.contactIssue root c (frames t)).map (t,·) := by
+  simp [firstContactIssue,preparePlacements_run,contactIssue]
+
+theorem firstContactIssue_iff (frames : T → I → S → I → Option Joint3) (samples : List T) :
+    a.firstContactIssue root c frames samples = none ↔
+      ∀ t ∈ samples, ∀ world, a.MeetsContact root c (frames t) world := by
+  simp only [firstContactIssue_eq,List.findSome?_eq_none_iff,Option.map_eq_none_iff,
+    ← contactIssue_iff]
+  exact ⟨fun h t ht _ => h t ht,fun h t ht => h t ht {}⟩
+
+theorem firstContactIssue_first {frames : T → I → S → I → Option Joint3} {samples : List T}
+    {t : T} {issue : ContactIssue I S}
+    (hit : a.firstContactIssue root c frames samples = some (t,issue)) :
+    ∃ before after, samples = before ++ t :: after ∧
+      a.contactIssue root c (frames t) = some issue ∧
+      ∀ u ∈ before, ∀ world, a.MeetsContact root c (frames u) world := by
+  rw [firstContactIssue_eq] at hit
+  obtain ⟨before,u,after,order,bad,passed⟩ := List.findSome?_eq_some_iff.mp hit
+  simp only [Option.map_eq_some_iff,Prod.mk.injEq] at bad
+  obtain ⟨_,err,rfl,rfl⟩ := bad
+  refine ⟨before,after,order,err,fun v hv world => ?_⟩
+  exact (a.contactIssue_iff root c _ world).mp (Option.map_eq_none_iff.mp (passed v hv))
+
+end Assembly
 end Gamelib

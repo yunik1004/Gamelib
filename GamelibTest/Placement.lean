@@ -72,4 +72,41 @@ private def same (a : Assembly String String Unit) (root : String) (queries : Li
 #guard same (parts ++ parts) "body" paths
 #guard same parts "body" (List.replicate 16 ["left","tip"])
 
+-- The two instances share an asset ID but have different world poses.
+private def tips : MountContact String :=
+  ⟨["left","tip"],⟨0,1,0⟩,["right","tip"],⟨0,1,0⟩,4⟩
+
+#guard parts.contactIssue "body" tips joint == none
+#guard parts.contactIssue "body" {tips with maxGap := 399/100} joint == some (.separated 16)
+#guard parts.contactIssue "body" {tips with maxGap := 0, right := tips.left} joint == none
+#guard parts.contactIssue "body" {tips with right := ["absent"]} joint ==
+  some (.right (.missingSlot "body" "absent"))
+#guard parts.contactIssue "absent" {tips with maxGap := -1} joint == some (.negativeLimit (-1))
+#guard parts.contactIssue "absent" tips joint == some (.left (.missingRoot "absent"))
+#guard match (parts ++ parts).contactIssue "body" tips joint with
+  | some (.left (.invalid (_ :: _))) => true
+  | _ => false
+
+private def drift (n : Nat) (p s k : String) : Option Joint3 :=
+  if s != "right" then joint p s k else
+  if n == 7 then none else some {socket := {position := ⟨2,n/2,0⟩}}
+
+#guard parts.firstContactIssue "body" tips drift [0,0,3,2,7] == some (3,.separated (73/4))
+#guard parts.firstContactIssue "body" tips drift [0,7,1] ==
+  some (7,.right (.missingJoint "body" "right" "arm"))
+#guard parts.firstContactIssue "absent" tips drift [] == none
+#guard parts.firstContactIssue "body" tips drift [0,0] == none
+
+-- Compare with direct world-space measurements, including rotated pivots.
+private def checkGap (pose : Rigid3) (tick : Nat) (limit : Rat) : Bool := Id.run do
+  let c := {tips with maxGap := limit, leftPoint := ⟨2,1,3/4⟩}
+  let .ok (_,p) := parts.placeAt (drift tick) "body" pose c.left | return false
+  let .ok (_,q) := parts.placeAt (drift tick) "body" pose c.right | return false
+  let d := (p.point c.leftPoint - q.point c.rightPoint).normSq
+  let expected := if d ≤ limit * limit then none else some (tick,ContactIssue.separated d)
+  return parts.firstContactIssue "body" c drift [tick] == expected
+
+example : (transforms.all fun pose => (List.range 7).all fun tick =>
+    [0,1/8,1,2,3,4,5,10].all (checkGap pose tick)) = true := by native_decide
+
 end GamelibTest.Placement

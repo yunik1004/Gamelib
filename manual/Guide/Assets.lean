@@ -2032,6 +2032,42 @@ For repeated queries, call `preparePlacements` once per assembly, root and list 
 
 Use `world.relativeTo parent` to move an object under a new parent while keeping its world pose. Use `pose.rotation.rotate` for directions and `pose.point` for positions. Rigid transforms preserve distance and exclude scaling. Existing translation-only placements convert with `Attachment3.rigid`.
 
+## Find the first frame where a hand leaves a handle
+%%%
+tag := "assets-hand-contact"
+%%%
+
+A character carries a crate in both hands. The crate follows the left hand. Its other handle sits two units along the crate's local X axis. The right palm may drift up to 1/8 unit from that handle.
+
+Import `Gamelib.Presentation.Placement`.
+
+```lean
+namespace AssetsExamples.CarryCrate
+open Gamelib
+
+def parts : Assembly String String Unit :=
+  [⟨⟨"body","",()⟩,[⟨"left","hand"⟩,⟨"right","palm"⟩]⟩,
+   ⟨⟨"hand","",()⟩,[⟨"grip","crate"⟩]⟩,
+   ⟨⟨"crate","",()⟩,[]⟩,⟨⟨"palm","",()⟩,[]⟩]
+
+def frames (tick : Nat) : String → String → String → Option Joint3
+  | "body","left","hand" => some {socket := {position := ⟨-1,0,0⟩}}
+  | "hand","grip","crate" => some {socket := {}}
+  | "body","right","palm" => some {socket := {position := ⟨1,tick/8,0⟩}}
+  | _,_,_ => none
+
+def grip : MountContact String :=
+  ⟨["left","grip"],⟨2,0,0⟩,["right"],⟨0,0,0⟩,1/8⟩
+
+#guard parts.contactIssue "body" grip (frames 1) == none
+#guard parts.firstContactIssue "body" grip frames [0,1,2,3] == some (2,.separated (1/16))
+end AssetsExamples.CarryCrate
+```
+
+{name Gamelib.MountContact}`MountContact` pairs two slot paths with a point in each model. Supply the maximum gap in length units. {name Gamelib.Assembly.contactIssue}`Assembly.contactIssue` accepts equality. At tick 2 the gap is 1/4 unit, so the reported squared distance is 1/16. A negative limit takes priority over a placement error on the left path, then the right path.
+
+{name Gamelib.Assembly.firstContactIssue}`Assembly.firstContactIssue` prepares both paths once and checks samples in list order. {name Gamelib.Assembly.firstContactIssue_first}`firstContactIssue_first` proves every earlier sample passes for any root pose. This covers the supplied samples only. An empty list returns `none` even if a path is missing.
+
 # Budget overlapping particle effects
 %%%
 tag := "assets-budget-overlapping-particle-effects"

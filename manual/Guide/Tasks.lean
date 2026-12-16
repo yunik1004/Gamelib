@@ -818,6 +818,9 @@ tag := "tasks-animation-and-particles"
   * Task
   * API
 *
+  * {ref "assets-hand-contact"}[Find the first frame where a hand leaves a handle]
+  * {name}`MountContact`, {name}`Assembly.contactIssue`, {name}`Assembly.firstContactIssue`
+*
   * {ref "assets-place-a-nested-attachment-in-world-space"}[Resolve nested sockets and preserve a world pose across parents]
   * {name}`Assembly.placeAt`, {name}`Assembly.preparePlacements`, {name}`Rigid3.attach`, {name}`Rigid3.relativeTo`
 *
