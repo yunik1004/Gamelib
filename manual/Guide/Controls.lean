@@ -1724,6 +1724,19 @@ def stale := layout false true
 #guard fixed.panel.findPointerMismatch game required (fixed.pointerInputs [()]) 2 ==
   .unreachable
 
+-- Check the center of the reward button after the chest opens.
+def center : Input Unit Unit Point2 := ⟨(),(),(150,25)⟩
+def checks (opened : Bool) :
+    List (Input Unit Unit Point2 × Panel.ClickOutcome Nat Action Bool) :=
+  if opened then [(center,.activate 1 .collect false)] else []
+
+def audit (view : RegionPanel Nat Bool Unit Action) :=
+  view.panel.diagnoseClickMismatch game Change.state checks (view.pointerInputs [()]) 1
+
+#guard (audit blocked) == .found [⟨(),(),(0,0)⟩] true
+  ⟨center,.activate 1 .collect false,.disabled 2⟩
+#guard (audit fixed) == .unreachable
+
 end ControlsExamples.ChestPanel
 ```
 
@@ -1734,6 +1747,10 @@ Compute the representative inputs once per layout and control list. {name Gameli
 {name Gamelib.Panel.findPointerMismatch}`Panel.findPointerMismatch` counts only the accepted clicks needed to reach the screen. The blocked layout takes one click to unlock the chest. The stale button already sends a rejected action on the opening screen, so the shortest setup is empty.
 
 {name Gamelib.Panel.diagnosePointerMismatch}`Panel.diagnosePointerMismatch` returns the clicks, the reached screen and the issue together. Here the state is `true` because the chest is open. Collection is unavailable under the overlay.
+
+{name Gamelib.Panel.diagnoseClickMismatch}`Panel.diagnoseClickMismatch` checks the reward button at (150, 25). The expected click reaches widget 1, collects the reward and closes the chest. The report identifies disabled widget 2 as the blocker. Pass `Change.signals` to compare ordered cues, or use `fun out => (out.state,out.signals)` to compare both.
+
+{name Gamelib.Panel.clickOutcome}`Panel.clickOutcome` distinguishes a miss, a disabled widget, an enabled widget with no binding, a rejected action and a successful activation. The search uses representative clicks for setup. It checks each listed coordinate on the reached screen, even when that coordinate has no representative in the setup list. Unlisted coordinates carry no response requirement.
 
 On a known screen, {name Gamelib.Panel.firstPointerMismatch}`Panel.firstPointerMismatch` reports rejected bindings in representative input order, even with an empty requirement list. If all bindings work, it checks required actions in list order and reports the first accepted action with no binding. Omit keyboard-only actions from the requirements.
 

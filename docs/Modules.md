@@ -175,7 +175,7 @@ Start with the [task index](../manual/Guide/Tasks.lean) to find an API by the qu
 | [Loop](../Gamelib/Interaction/Loop.lean) | Coordinate sustained channels, order commands around game events and compare recordings |
 | [Pagination](../Gamelib/Interaction/Pagination.lean) | Page capacity, cyclic navigation, preferred slots, stable ID lookup and list partition proofs |
 | [Palette](../Gamelib/Interaction/Palette.lean) | Shared color roles, per-pair contrast audits and minimum edit count or cost |
-| [Pointer](../Gamelib/Interaction/Pointer.lean) | Viewport scans, shortest click sequences with the failing screen and binding diagnostic, shared hit areas across layouts, replay preservation and shortest paths to failed action probes |
+| [Pointer](../Gamelib/Interaction/Pointer.lean) | Viewport scans, exact click responses, shortest click sequences with the failing screen and binding diagnostic, shared hit areas across layouts, replay preservation and shortest paths to failed action probes |
 | [PointerArea](../Gamelib/Interaction/PointerArea.lean) | Fixed hit rectangles, shortest pointer replays and unreachable handler regions |
 | [Policy](../Gamelib/Interaction/Policy.lean) | Online key selection, shortest replay gaps and cumulative effort budgets |
 | [Rebinding](../Gamelib/Interaction/Rebinding.lean) | Shared controls, conflicts, missing actions, weighted key changes and minimum distinct key cost |
@@ -564,6 +564,8 @@ For consecutive turns, use adjacent windows such as `[0, 10)` and `[10, 20)`. At
 Use `Panel.diagnoseKeyMismatchBy` to compare a controller activation with the expected game response. The callback receives the action and the change for that press. Include the action to catch swapped bindings and the ordered signal list to catch missing or reordered cues. The search depth counts setup keys. See the [sound preview example](../manual/Guide/Controls.lean).
 
 `Gamelib.Presentation.Lifecycle` imports `Gamelib.Presentation.CueIndex` for the asset index. Use `Presentation.prepare` once per design to share it across transitions. The direct checks still work without an order on asset IDs.
+
+Use `Panel.diagnoseClickMismatch` for expectations at specific pointer coordinates. It compares widget IDs and actions even when they produce identical game changes. A pointer cover extends the shortest setup guarantee to all viewport coordinates for the chosen controls. Destination checks cover only the listed inputs. See the [chest example](../manual/Guide/Controls.lean).
 
 For a closed recording, `CuePlan.issues` reports unfinished observation windows, invalid variants, count errors and unexpected outputs. See [presentation checks](../manual/Guide/Systems.lean).
 

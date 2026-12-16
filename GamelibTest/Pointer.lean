@@ -39,6 +39,36 @@ private def blocked : Panel Nat Bool Unit Nat := ⟨⟨0,0,2,1⟩,[
 #guard [false,true].all fun s =>
   (blocked.pointerInputs [()]).map (blocked.binding.resolve s) == [none,some 0]
 
+-- A click can miss, stop at a disabled widget or hit a widget without a handler.
+private def toggle : Gamelib.System Bool Nat Nat := ⟨false,fun s a => some ⟨!s,[a,1]⟩⟩
+private def point (x : Nat) : Input Unit Unit Point2 := ⟨(),(),(x,0)⟩
+#guard blocked.clickOutcome toggle Change.signals false (point 0) == .disabled 1
+#guard blocked.clickOutcome toggle Change.signals true (point 0) == .unbound 1
+#guard blocked.clickOutcome toggle Change.signals true (point 2) == .miss
+#guard blocked.clickOutcome toggle Change.signals true (point 1) == .activate 0 0 [0,1]
+#guard blocked.firstClickMismatch toggle Change.signals (fun _ =>
+    [(point 1,.activate 0 0 [0,1]),(point 1,.activate 0 0 [1,0]),(point 0,.miss)]) false ==
+  some ⟨point 1,.activate 0 0 [1,0],.activate 0 0 [0,1]⟩
+
+-- The setup control cannot trigger the final action. The last pixel is a
+-- separate probe, and the previous press's event must not enter its result.
+private def lastPixel : Input Unit Bool Point2 := ⟨(),true,(13,21)⟩
+private def wants (target : Nat) (s : Nat) :
+    List (Input Unit Bool Point2 × Panel.ClickOutcome Nat Nat (Nat × List Nat)) :=
+  if s == 1 then [(lastPixel,.activate target 2 (2,[2]))] else []
+private def clicksAt (target limit : Nat) :=
+  panel.diagnoseClickMismatch game (fun out => (out.state,out.signals))
+    (wants target) (panel.pointerInputs [false]) limit
+
+#guard clicksAt 0 1 == .unreachable
+#guard clicksAt 1 0 == .cutoff
+#guard clicksAt 1 1 == .found [⟨(),false,(10,20)⟩] 1
+  ⟨lastPixel,.activate 1 2 (2,[2]),.activate 0 2 (2,[2])⟩
+#guard panel.clickOutcome game Change.signals 2 lastPixel == .rejected 0 2
+#guard panel.diagnoseClickMismatch game Change.signals
+    (fun _ => [(lastPixel,.miss)]) [] 0 ==
+  .found [] 0 ⟨lastPixel,.miss,.activate 1 1 [1]⟩
+
 -- Compare shortest failures against every pointer input. Six bits select
 -- lower-layer actions and six select the upper layer's bound positions.
 private def compare (mask : Nat) :=
