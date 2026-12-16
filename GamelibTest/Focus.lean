@@ -291,4 +291,40 @@ private def checkReserved (mask : Nat) (screen : Bool) :=
 
 #guard (List.range 16).all fun mask => [true,false].all (checkReserved mask)
 
+private abbrev Event := PanelInput Key Unit
+private def clickable : Panel Nat Bool Unit Bool :=
+  {menu with widgets := menu.widgets.map fun w => {w with handle := fun _ _ => some (w.id == 1)}}
+private def original : FocusPlan Nat Bool Key Bool :=
+  {plan with moves := fun s => plan.moves s ++ [⟨0,.other,0⟩]}
+private def reserved (dialog : Bool) : List Key :=
+  if dialog then [.right,.enter] else [.right,.back,.other]
+private def trim := clickable.stripBoundary game original reserved (false,0)
+private def clickAt (x : Nat) : Event := .click ⟨(),(),(x,10)⟩
+
+-- Keep a declared self-loop even when it emits nothing.
+#guard trim [.key .other,.key .back,.key .right,.key .right] == [.key .other,.key .right]
+#guard trim [.key .back,clickAt 40,.key .enter,.key .back,.key .back] ==
+  [clickAt 40,.key .back]
+#guard trim [clickAt 40,.key .enter,clickAt 10,.key .back] == [clickAt 40,clickAt 10]
+-- A blocked move or missed click ends filtering before the next reserved key.
+#guard trim [clickAt 40,.key .right,.key .enter] == [clickAt 40,.key .right,.key .enter]
+#guard trim [.key .back,clickAt 60,.key .back] == [clickAt 60,.key .back]
+
+private def events : List Event :=
+  [.key .right,.key .enter,.key .back,.key .other,clickAt 10,clickAt 40,clickAt 60]
+
+private def playMixed (pad : FocusPlan Nat Bool Key Bool) (path : List Event) := do
+  let ui ← (clickable.mixedController game pad 0).toOption
+  let out ← ui.replay path
+  return (out.state,out.signals)
+
+#guard playMixed original (trim [clickAt 40,.key .enter,.key .back,.key .back]) ==
+  some ((false,1),[1,2,3])
+
+#guard events.all fun a => events.all fun b => events.all fun c => events.all fun d =>
+  let path := [a,b,c,d]
+  let short := trim path
+  trim short == short &&
+    playMixed original short == playMixed (clickable.reserveNavigation original reserved) path
+
 end GamelibTest.Focus

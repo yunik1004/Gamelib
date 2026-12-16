@@ -2324,6 +2324,53 @@ end ControlsExamples.ReserveNavigation
 
 {name Gamelib.Panel.reserveNavigation_run}`Panel.reserveNavigation_run` proves that any successful recording made entirely of keys reserved on the starting screen preserves game state and emits no signals. Use {ref "controls-find-focus-traps-on-one-screen"}[the focus path check] to test whether those keys reach a particular widget.
 
+## Replay a recording without boundary presses
+%%%
+tag := "controls-strip-boundary"
+%%%
+
+A player presses Back on the main screen, clicks Settings and presses Back twice more. The main screen reserves Back. The dialog uses it to close. To replay the recording on the original controller, keep only the second of the three Back presses.
+
+Import `Gamelib.Interaction.Focus`.
+
+```lean
+namespace ControlsExamples.StripBoundary
+open Gamelib
+
+def panel : Panel Nat Bool Unit Bool where
+  viewport := ⟨0,0,40,30⟩
+  widgets := [{id := 0, frame := ⟨0,0,40,30⟩, handle := fun _ _ => some true}]
+
+def game : System Bool Bool String :=
+  ⟨false,fun _ showDialog => some ⟨showDialog,[if showDialog then "open" else "close"]⟩⟩
+
+def plan : FocusPlan Nat Bool String Bool where
+  moves _ := []
+  activate _ _ key := if key == "back" then some false else none
+
+def keys (dialog : Bool) := if dialog then [] else ["back"]
+abbrev Event := PanelInput String Unit
+def settings : Event := .click ⟨(),(),(10,10)⟩
+def recording : List Event := [.key "back",settings,.key "back",.key "back"]
+def trim := panel.stripBoundary game plan keys (false,0)
+
+#guard trim recording == [settings,.key "back"]
+#guard trim [.key "back",.key "unknown",.key "back"] == [.key "unknown",.key "back"]
+
+def play (pad : FocusPlan Nat Bool String Bool) (path : List Event) := do
+  let ui ← (panel.mixedController game pad 0).toOption
+  let out ← ui.replay path
+  return (out.state,out.signals)
+
+#guard play (panel.reserveNavigation plan keys) recording == some ((false,0),["open","close"])
+#guard play plan (trim recording) == some ((false,0),["open","close"])
+end ControlsExamples.StripBoundary
+```
+
+Pass the original plan and the same key policy used by {ref "controls-reserve-navigation"}[the guarded controller]. {name Gamelib.Panel.stripBoundary}`Panel.stripBoundary` keeps clicks and explicit self-loops. It stops filtering at the first rejected input and keeps the rest of the recording for diagnosis. Input indices can shift.
+
+{name Gamelib.Panel.stripBoundary_replay}`Panel.stripBoundary_replay` proves that both runs reject or return the same game state, focus and ordered signals from the same starting pair. {name Gamelib.Panel.stripBoundary_idempotent}`Panel.stripBoundary_idempotent` proves that a second pass removes nothing further.
+
 ## Wrap focus at the end of a row
 %%%
 tag := "controls-wrap-focus"

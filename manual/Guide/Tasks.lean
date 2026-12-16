@@ -1435,6 +1435,9 @@ tag := "tasks-controls-and-focus"
   * {ref "controls-reserve-navigation"}[Keep direction keys from activating a button]
   * {name}`Panel.reserveNavigation`, {name}`Panel.reserveNavigation_step`, {name}`Panel.reserveNavigation_run`
 *
+  * {ref "controls-strip-boundary"}[Replay a recording without boundary presses]
+  * {name}`Panel.stripBoundary`, {name}`Panel.stripBoundary_replay`, {name}`Panel.stripBoundary_idempotent`
+*
   * {ref "controls-wrap-focus"}[Wrap focus at the end of a row]
   * {name}`Panel.wrappedPlan`, {name}`Panel.wrappedTarget_reverse`, {name}`Panel.wrappedPlan_roundTrip`
 *
