@@ -2479,6 +2479,40 @@ Use `loopContributions` to inspect any tick. Each row combines all live repeats 
 
 `loopOverloadReportUntil` stops births at the supplied cut. `loopLoadAt_tail` proves that the load can only stay level or fall after the last allowed birth tick. A missing report therefore covers the entire tail. To request only the failing tick, use `firstLoopOverloadUntil`.
 
+## Fit synchronized effects into a particle budget
+%%%
+tag := "assets-loop-copy-limit"
+%%%
+
+A beacon uses eight slots on the first tick of each cycle. Each player adds a three-slot trail on the third tick. Three players fit in a ten-slot pool because the beacon and trails peak at different times. A fourth player would raise the load to twelve at tick 2.
+
+Import `Gamelib.Presentation.ParticleReport`.
+
+```lean
+namespace AssetsExamples.LoopCopyLimit
+open Gamelib Particle
+
+def cycle : Window := ⟨0,4,by decide⟩
+def cues : Timeline Nat String := [⟨0,"beacon"⟩,⟨2,"trail"⟩]
+def effects (cue : String) : List (Emitter String) :=
+  [{ id := cue, start := 0, lifetime := 1, burst := 1 }]
+def fixed (id : String) := if id == "beacon" then 8 else 0
+def player (id : String) := if id == "trail" then 3 else 0
+
+#guard loopCopyLimit cycle cues effects fixed player 10 == .maximum 3
+#guard loopCopyLimit cycle cues effects fixed player 7 == .infeasible
+#guard loopCopyLimit cycle cues effects fixed (fun _ => 0) 10 == .unlimited
+#guard (loopOverloadReport cycle cues effects (copyCost fixed player 4) 10).map
+  (fun r => (r.tick,r.load)) == some (2,12)
+end AssetsExamples.LoopCopyLimit
+```
+
+{name Gamelib.Particle.loopCopyLimit}`Particle.loopCopyLimit` takes two per-particle costs. The fixed cost applies once. Each synchronized copy adds the second cost. A source can contribute to both. Use separate marker times for effects with different phases.
+
+A result of `.maximum 0` means the fixed layer fits alone. With `.infeasible`, even that layer exceeds the budget. An additional layer with zero peak permits unlimited copies if the fixed layer fits.
+
+{name Gamelib.Particle.loopCopyLimit_iff}`Particle.loopCopyLimit_iff` characterizes the safe counts for every tick and every shared emission cutoff. The search divides the budget by one copy's peak to bound the count, then uses binary search on the combined peak. Pass {name Gamelib.Particle.copyCost}`Particle.copyCost` to {ref "assets-diagnose-the-first-particle-overload"}[the overload report] to locate the first failure for a proposed count.
+
 ## Bound a dense particle stream
 %%%
 tag := "assets-bound-a-dense-particle-stream"

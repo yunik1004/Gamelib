@@ -49,4 +49,29 @@ private def starts : Timeline Nat Unit := [⟨0,()⟩]
 #guard loopOverloadReportUntil every starts ramp id far (far-1) ==
   some ⟨far-1,[⟨0,⟨0,()⟩,0,1,far,1⟩]⟩
 
+private def fixed (i : Nat) := if i == 2 then 4 else 0
+private def extra (i : Nat) := if i == 1 then 1 else 0
+
+#guard loopCopyLimit rhythm cues effects fixed extra 3 == .infeasible
+#guard loopCopyLimit rhythm cues effects fixed extra 4 == .maximum 0
+#guard loopCopyLimit rhythm cues effects fixed extra 10 == .maximum 1
+#guard loopCopyLimit rhythm cues effects fixed (fun _ => 0) 4 == .unlimited
+#guard loopCopyLimit rhythm cues effects fixed (fun _ => 0) 3 == .infeasible
+#guard loopCopyLimit rhythm [] effects id id 0 == .unlimited
+#guard loopCopyLimit every starts ramp id id (far * (far+1)) == .maximum far
+
+-- This fixture has no births before tick 1. All intro particles and the first
+-- repeating copies expire by tick 7. The remaining load repeats every 3 ticks.
+private def compareCopies (base add : Nat → Nat) :=
+  let es := trigger effects (rhythm.loopEvents cues 0 16)
+  let ticks := List.range 16
+  (List.range 21).all fun budget =>
+    let result := loopCopyLimit rhythm cues effects base add budget
+    (List.range 23).all fun n =>
+      result.allows n == ticks.all fun t =>
+        decide (loadAt es base t + n * loadAt es add t ≤ budget)
+
+#guard [fixed,extra,id,fun _ => 0].all fun base =>
+  [fixed,extra,id,fun _ => 0].all (compareCopies base)
+
 end GamelibTest.ParticleReport

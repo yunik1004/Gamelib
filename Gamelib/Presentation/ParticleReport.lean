@@ -1,3 +1,4 @@
+import Gamelib.Core.Threshold
 import Gamelib.Presentation.ParticlePeak
 
 namespace Gamelib.Particle
@@ -119,5 +120,91 @@ theorem loopOverloadReportUntil_spec (cut limit : Nat) :
       (loopLoadAt_before_cut w markers templates cost h.1).symm
     exact ⟨h.1,Nat.lt_of_lt_of_eq h.2.1 eq.symm,eq,loopContributions_positive w markers templates cost t,
       h.2.2⟩
+
+/-- How many synchronized copies fit alongside a fixed load. A maximum of
+zero means the fixed load fits but one copy would exceed the budget. -/
+inductive CopyLimit where
+  | infeasible
+  | maximum (copies : Nat)
+  | unlimited
+  deriving Repr, DecidableEq
+
+def CopyLimit.allows (limit : CopyLimit) (n : Nat) : Bool :=
+  match limit with
+  | .infeasible => false
+  | .maximum k => n ≤ k
+  | .unlimited => true
+
+variable (fixed extra : I → Nat)
+
+/-- Unit cost for a fixed layer and a synchronized group repeated n times. -/
+def copyCost (n : Nat) (i : I) := fixed i + n * extra i
+
+theorem loopLoadAt_copies (n t cut : Nat) :
+    loopLoadAt w markers templates (copyCost fixed extra n) t cut =
+      loopLoadAt w markers templates fixed t cut +
+        n * loopLoadAt w markers templates extra t cut := by
+  simp only [loopLoadAt_cut_sources]
+  generalize sources markers templates = ps
+  induction ps with
+  | nil => simp
+  | cons p ps ih =>
+    simp only [List.map_cons,List.sum_cons,ih]
+    simp only [copyCost,Nat.add_mul,Nat.mul_add,Nat.mul_assoc]
+    omega
+
+/-- Search the combined load at coincident ticks. The peak of a single
+additional copy supplies a finite upper bound whenever it costs anything. -/
+def loopCopyLimit (budget : Nat) : CopyLimit :=
+  let peak := (loopPeak w markers templates extra).2
+  if peak = 0 then
+    if (loopPeak w markers templates fixed).2 ≤ budget then .unlimited else .infeasible
+  else
+    match Threshold.greatest? (fun n =>
+        decide ((loopPeak w markers templates (copyCost fixed extra n)).2 ≤ budget))
+        (budget / peak) with
+    | none => .infeasible
+    | some n => .maximum n
+
+/-- The reported counts are exactly those safe at every tick for every
+shared emission cutoff, including ticks after emission stops. -/
+theorem loopCopyLimit_iff (budget n : Nat) :
+    (loopCopyLimit w markers templates fixed extra budget).allows n ↔
+      ∀ t cut, loopLoadAt w markers templates fixed t cut +
+        n * loopLoadAt w markers templates extra t cut ≤ budget := by
+  let fits := fun k => ∀ t cut, loopLoadAt w markers templates fixed t cut +
+    k * loopLoadAt w markers templates extra t cut ≤ budget
+  let check := fun k => decide ((loopPeak w markers templates (copyCost fixed extra k)).2 ≤ budget)
+  have exactCheck (k : Nat) : check k ↔ fits k := by
+    simp only [check,decide_eq_true_eq,loopPeak_cuts_iff,loopLoadAt_copies,fits]
+  have down {a b : Nat} (ok : fits b) (le : a ≤ b) : fits a :=
+    fun t cut => Nat.le_trans (Nat.add_le_add_left (Nat.mul_le_mul_right _ le) _) (ok t cut)
+  let peak := loopPeak w markers templates extra
+  unfold loopCopyLimit
+  dsimp only
+  split
+  next zero =>
+    have free := (loopPeak_cuts_iff w markers templates extra 0).mp (Nat.le_of_eq zero)
+    have empty (t cut : Nat) := Nat.eq_zero_of_le_zero (free t cut)
+    simp only [empty,Nat.mul_zero,Nat.add_zero,← loopPeak_cuts_iff]
+    split <;> simp_all [CopyLimit.allows]
+  next pos =>
+    have cap (k : Nat) (ok : fits k) : k ≤ budget / peak.2 := by
+      apply (Nat.le_div_iff_mul_le (Nat.pos_of_ne_zero pos)).mpr
+      have atPeak : peak.2 = loopLoadAt w markers templates extra peak.1 :=
+        (loopPeak_spec w markers templates extra).1
+      rw [atPeak]
+      exact Nat.le_trans (Nat.le_add_left _ _) (ok peak.1 (peak.1+1))
+    have spec := Threshold.greatest_spec check fits exactCheck down (budget / peak.2)
+    change (match Threshold.greatest? check (budget / peak.2) with
+      | none => CopyLimit.infeasible | some k => .maximum k).allows n ↔ fits n
+    cases h : Threshold.greatest? check (budget / peak.2) with
+    | none =>
+      rw [h] at spec
+      exact ⟨by simp [CopyLimit.allows],fun ok => False.elim (spec n (cap n ok) ok)⟩
+    | some k =>
+      rw [h] at spec
+      simp only [CopyLimit.allows,decide_eq_true_eq]
+      exact ⟨down spec.1,fun ok => spec.2.2 n (cap n ok) ok⟩
 
 end Gamelib.Particle

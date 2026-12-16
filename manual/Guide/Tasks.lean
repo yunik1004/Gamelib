@@ -881,6 +881,9 @@ tag := "tasks-animation-and-particles"
   * {ref "assets-size-a-particle-pool-for-indefinite-playback"}[Size a particle pool for indefinite playback]
   * {name}`Particle.loopPeak`, {name}`Particle.loopPeakIn`, {name}`Particle.loopWindowLoad`
 *
+  * {ref "assets-loop-copy-limit"}[Fit synchronized effects into a particle budget]
+  * {name}`Particle.loopCopyLimit`, {name}`Particle.copyCost`, {name}`Particle.loopCopyLimit_iff`
+*
   * {ref "assets-diagnose-the-first-particle-overload"}[Locate the first particle budget violation and identify its sources]
   * {name}`Particle.loopOverloadReport`, {name}`Particle.loopContributions`
 *
