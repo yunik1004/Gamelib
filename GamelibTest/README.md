@@ -283,7 +283,7 @@ Tests are grouped by the first `Gamelib` module they import. Integration tests i
 
 | Test module | Coverage |
 |---|---|
-| [Activation](Activation.lean) | Conditional dialogue replies, missing keys, focus restoration, direct shortcuts, shortest action sequences and 625 two-key bindings |
+| [Activation](Activation.lean) | Conditional dialogue replies, missing keys, focus restoration, direct shortcuts, shortest action sequences, swapped actions, unexpected focus targets and 2,500 key outcomes across 625 bindings |
 | [Ambiguity](Ambiguity.lean) | Shortest ambiguous recordings under three observation formats across 625 systems |
 | [AssignmentComponents](AssignmentComponents.lean) | Empty rows, interleaved groups, indirect conflicts and 1,536 comparisons with asymmetric compatibility tables |
 | [Balance](Balance.lean) | Profit after setup, liquidity, dominance and growth |

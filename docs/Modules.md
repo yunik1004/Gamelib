@@ -437,7 +437,7 @@ Start with the [task index](../manual/Guide/Tasks.lean) to find an API by the qu
 
 | Module | Features |
 |---|---|
-| [Activation](../Gamelib/Verification/Activation.lean) | Shortest key sequences for game actions, failed focus requirements and device coverage across screens |
+| [Activation](../Gamelib/Verification/Activation.lean) | Shortest key sequences, expected actions, focus destinations, intentional rejections and device coverage across screens |
 | [Allocation](../Gamelib/Verification/Allocation.lean) | Conflict-free assignments, backward ranks and exact goal reachability in the last layer of a closed finite network |
 | [Ambiguity](../Gamelib/Verification/Ambiguity.lean) | Shortest indistinguishable input lists and uniqueness of successful recordings |
 | [AttemptPatch](../Gamelib/Verification/AttemptPatch.lean) | Shortest paths and exact probabilities for changed offers, seeded replay and save compatibility |

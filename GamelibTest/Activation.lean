@@ -85,6 +85,13 @@ private def compare : Bool := Id.run do
         if op i k < 3 then none else some (.choose (op i k == 4))
       restore := fun _ _ _ _ => 0 }
     for i in [:2] do
+      for k in device do
+        let want : KeyOutcome Nat Action := match op i k with
+          | 0 => .error .unbound
+          | 1 => .move 0
+          | 2 => .move 1
+          | n => .activate (.choose (n == 4)) 0
+        if panel.keyOutcome game config (unlocked,i) k != want then return false
       for a in [false,true] do
         let button := fun n => device.any fun k => op n k == (if a then 4 else 3)
         let directHit := button i
@@ -135,6 +142,33 @@ private def buttons := ["open","run","right"]
   some .unreachable
 #guard ((strip.actionLog quiet menu 0).replay ["open","right","right","run"]).map (·.signals) ==
   some [false,true]
+
+-- Both actions leave the state and events unchanged. The key must dispatch
+-- the specified action and restore the specified widget.
+private def behavior (_ : Unit) (i : Nat) : List (String × KeyOutcome Nat Bool) :=
+  match i with
+  | 0 => [("right",.move 1),("open",.activate false 2),("run",.error .unbound)]
+  | 1 => [("run",.activate true 1)]
+  | _ => [("right",.move 0)]
+
+private def swapped := {menu with activate := fun s i k =>
+  if k == "run" && i == 1 then some false else menu.activate s i k}
+
+#guard (strip.diagnoseKeyMismatch quiet menu behavior 0 buttons 2).toOption == some .unreachable
+#guard (strip.diagnoseKeyMismatch quiet swapped behavior 0 buttons 0).toOption == some .cutoff
+#guard (strip.diagnoseKeyMismatch quiet swapped behavior 0 ["right"] 1).toOption ==
+  some (.found ["right"] ((),1) ⟨"run",.activate true 1,.activate false 1⟩)
+#guard (strip.diagnoseKeyMismatch quiet swapped behavior 0 ["open"] 2).toOption == some .unreachable
+#guard strip.diagnoseKeyMismatch quiet menu behavior 5 [] 0 matches .error (.unavailable 5)
+#guard strip.firstKeyMismatch quiet menu (fun _ _ => [("right",.move 1),("right",.move 0),
+    ("open",.activate true 0)]) ((),0) == some ⟨"right",.move 0,.move 1⟩
+#guard strip.firstKeyMismatch quiet menu (fun _ _ => [("open",.activate false 0)]) ((),0) ==
+  some ⟨"open",.activate false 0,.activate false 2⟩
+#guard panel.keyOutcome game shadow (game.initial,0) "ok" == .error (.blockedMove 1)
+#guard panel.keyOutcome game stale (unlocked,1) "ok" == .error (.lostFocus 1)
+#guard panel.keyOutcome game pad (game.initial,1) "ok" == .error (.unavailable 1)
+#guard panel.keyOutcome game direct (game.initial,0) "exit" == .error .rejected
+#guard panel.keyOutcome game shadow (unlocked,0) "ok" == .move 1
 
 -- Only the first reply can be confirmed on a device with no arrow keys.
 #guard (panel.actionLog game pad 0).diagnoseSignals [.choose false,.choose true] ["ok"] 5

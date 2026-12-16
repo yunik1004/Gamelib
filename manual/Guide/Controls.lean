@@ -2508,6 +2508,53 @@ The limit counts successful setup presses. The required keys are checked indepen
 
 {name Gamelib.Panel.diagnoseRequiredKeys_clear}`Panel.diagnoseRequiredKeys_clear` proves that every required press succeeds after any accepted setup covered by the search result. A successful press can still trigger the wrong action. Use {name Gamelib.Panel.actionSequence}`Panel.actionSequence` to check a specific sequence of game actions.
 
+## Detect a key that succeeds with the wrong action
+%%%
+tag := "controls-key-outcomes"
+%%%
+
+A sound preview panel has two buttons. Pressing right moves focus to the second button. Confirm should preview the music there, but the binding still selects the first button's chime. Both previews leave the same screen open. The game model emits no events, so comparing final states and event lists would miss the swap.
+
+Import `Gamelib.Verification.Activation`.
+
+```lean
+namespace ControlsExamples.PreviewKeys
+open Gamelib
+
+def preview : Gamelib.System Unit String Unit :=
+  ⟨(),fun _ _ => some ⟨(),[]⟩⟩
+
+def panel : Panel Nat Unit Unit String where
+  viewport := ⟨0,0,100,30⟩
+  widgets := [0,1].map fun i =>
+    {id := i, frame := ⟨50*i,0,50,30⟩, handle := fun _ _ => none}
+
+def plan (fixed : Bool) : FocusPlan Nat Unit String String where
+  moves _ := [⟨0,"right",1⟩]
+  activate _ i key :=
+    if key == "confirm" then some (if fixed && i == 1 then "music" else "chime")
+    else none
+
+def expected (_ : Unit) (i : Nat) : List (String × KeyOutcome Nat String) :=
+  if i == 0 then [("right",.move 1),("confirm",.activate "chime" 0)]
+  else [("right",.error .unbound),("confirm",.activate "music" 1)]
+
+def audit (fixed : Bool) (limit : Nat) :=
+  panel.diagnoseKeyMismatch preview (plan fixed) expected 0 ["right"] limit
+
+#guard (audit false 0).toOption == some .cutoff
+#guard (audit false 1).toOption ==
+  some (.found ["right"] ((),1) ⟨"confirm",.activate "music" 1,.activate "chime" 1⟩)
+#guard (audit true 2).toOption == some .unreachable
+end ControlsExamples.PreviewKeys
+```
+
+{name Gamelib.Panel.diagnoseKeyMismatch}`Panel.diagnoseKeyMismatch` counts the right press as setup. It checks confirm at the destination even though confirm is absent from the setup list. The report gives the key, expected response and actual response in that order. Invalid layouts and unavailable starting widgets return a controller error before search.
+
+{name Gamelib.Panel.firstKeyMismatch}`Panel.firstKeyMismatch` checks expectations in order from the same focus position. Use `.move` for a focus destination, `.activate` for an action and its restored focus, and `.error` when a specific rejection is intentional. A movement binding takes priority over activation.
+
+{name Gamelib.Panel.keyOutcome_sound}`Panel.keyOutcome_sound` relates each response to the game and focus steps. {name Gamelib.Panel.diagnoseKeyMismatch_clear}`Panel.diagnoseKeyMismatch_clear` covers listed expectations after accepted setups within the certified bound. To check whether a preview actually plays, add a {ref "audio-check-feedback-on-accepted-and-rejected-inputs"}[feedback check].
+
 ## Keep focus after deleting a row
 %%%
 tag := "controls-keep-focus-after-deleting-a-row"
