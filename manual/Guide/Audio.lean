@@ -1722,6 +1722,46 @@ end AudioExamples.Tram
 
 {name Gamelib.SpatialAudio.peak}`SpatialAudio.peak` returns a fraction of the {ref "assets-slide-contact"}[linear slide] and the distance multiplier there. The bell reaches a gain of 1/2 one third of the way through. If several fractions share the peak, the result selects the closest approach. {name Gamelib.SpatialAudio.reaches_iff}`SpatialAudio.reaches_iff` checks a threshold on the multiplier. Fades, occlusion and bus volume are separate inputs to the final mix.
 
+## Schedule a cue while a moving sound exceeds a level
+%%%
+tag := "audio-distance-window"
+%%%
+
+A tram passes a listener from tick 100 through tick 112. A visual cue should appear while the distance multiplier is at least 1/2. At ticks 102 and 106 the multiplier is exactly 1/2.
+
+Import `Gamelib.Presentation.SpatialAudio`.
+
+```lean
+namespace AudioExamples.TramCue
+open Gamelib
+
+def scene : Assembly String String Unit :=
+  [⟨⟨"listener","",()⟩,[⟨"track","tram"⟩]⟩,⟨⟨"tram","",()⟩,[]⟩]
+
+def motion : String → String → String → Option JointSlide
+  | "listener","track","tram" => some {
+      start := {socket := {position := ⟨-2,2,0⟩}}, socketEnd := ⟨4,2,0⟩ }
+  | _,_,_ => none
+
+def path : SpatialAudio String :=
+  {curve := {inner := 1, outer := 3}, source := ["track"], listener := []}
+
+def cue (level : Rat) (strict : Bool) :=
+  (path.gainWindow scene "listener" motion 100 12 level strict).toOption.map
+    (fun result => result.map fun w => (w.start,w.stop))
+
+#guard cue (1/2) false == some (some (102,107))
+#guard cue (1/2) true == some (some (103,106))
+#guard cue 0 false == some (some (100,113))
+#guard cue 0 true == some (some (100,109))
+#guard cue 1 false == some none
+end AudioExamples.TramCue
+```
+
+{name Gamelib.SpatialAudio.gainWindow}`SpatialAudio.gainWindow` returns a playback window with an exclusive stop. The default comparison includes equality. Set `strict` to `true` with a zero threshold to exclude silence. A zero-duration slide samples the start once. A valid slide with no qualifying sample returns `.ok none`. Missing mounts return placement errors.
+
+{name Gamelib.SpatialAudio.gainWindow_iff}`gainWindow_iff` relates each tick to the {ref "audio-distance-gain"}[distance multiplier] before clip gain and mixing. Two binary searches locate the window on the {ref "assets-slide-contact"}[linear slide]. A peak between samples can fall outside every qualifying tick.
+
 ## Require playback above a gain threshold
 %%%
 tag := "audio-require-playback-above-a-gain-threshold"

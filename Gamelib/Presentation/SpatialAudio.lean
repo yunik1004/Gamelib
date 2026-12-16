@@ -1,5 +1,6 @@
 import Gamelib.Presentation.Placement
 import Gamelib.Presentation.Representation
+import Gamelib.Time.Schedule
 
 /-! Distance attenuation for point sources and listeners. Gains are linear
 multipliers. The transition is affine in squared distance so rational positions
@@ -161,6 +162,68 @@ theorem reaches_iff {u gain : Rat} (ok : path.peak parts root slides = .ok (u,ga
     cases found
     exact Rat.le_trans le bound
   · exact fun le => ⟨u,gain,lo,hi,hit,le⟩
+
+private def passes (g : DistanceGain) (level : Rat) (strict : Bool) (d : Rat) : Bool :=
+  if strict then level < g.atSq d else level ≤ g.atSq d
+
+private theorem passes_closed (g : DistanceGain) (level : Rat) (strict : Bool)
+    {x y : Rat} (le : x ≤ y) (hit : passes g level strict y) :
+    passes g level strict x := by
+  have := g.antitone le
+  cases strict <;> simp [passes] at hit ⊢ <;> grind
+
+/-- Half-open window on the playback clock where the distance multiplier
+meets the level. The slide starts at `start` and includes `start + ticks`.
+Use strict comparison at zero to exclude silent samples. -/
+def gainWindow (start ticks : Nat) (level : Rat) (strict : Bool := false) :
+    Except (ContactIssue I S) (Option Window) :=
+  match parts.slideDistanceTicks root path.mounts slides ticks
+      (passes path.curve level strict) (passes_closed path.curve level strict) with
+  | .error err => .error err
+  | .ok none => .ok none
+  | .ok (some (lo,hi)) =>
+    if h : lo ≤ hi then .ok (some ⟨start+lo,start+hi+1,by omega⟩) else .ok none
+
+/-- Membership is equivalent to sampling the slide at the corresponding
+local tick and comparing the multiplier. This includes zero-duration slides. -/
+theorem gainWindow_iff (start ticks : Nat) (level : Rat) (strict : Bool)
+    {out : Option Window} (ok : path.gainWindow parts root slides start ticks level strict = .ok out)
+    (tick : Nat) :
+    out.any (fun w => w.active tick) ↔
+      start ≤ tick ∧ tick ≤ start+ticks ∧ ∃ gain,
+        path.sample parts root (Assembly.slideFrames slides
+          (Assembly.slideFraction ticks (tick-start))) = .ok gain ∧
+        (if strict then level < gain else level ≤ gain) := by
+  let hit := fun n => ∃ d,
+    parts.mountOffset root path.mounts
+      (Assembly.slideFrames slides (Assembly.slideFraction ticks n)) = .ok d ∧
+    passes path.curve level strict d.normSq
+  have eq (n : Nat) :
+      (∃ gain, path.sample parts root (Assembly.slideFrames slides
+        (Assembly.slideFraction ticks n)) = .ok gain ∧
+        (if strict then level < gain else level ≤ gain)) ↔ hit n := by
+    unfold sample hit
+    cases parts.mountOffset root path.mounts
+      (Assembly.slideFrames slides (Assembly.slideFraction ticks n)) <;>
+      cases strict <;> simp [passes]
+  rw [eq]
+  have spec {result : Option (Nat × Nat)} := parts.slideDistanceTicks_spec root path.mounts slides ticks
+    (passes path.curve level strict) (passes_closed path.curve level strict) (result := result)
+  unfold gainWindow at ok
+  split at ok
+  · contradiction
+  · rename_i found
+    have no : ∀ n, n ≤ ticks → ¬hit n := spec found
+    cases ok
+    simp only [Option.any_none,Bool.false_eq_true,false_iff]
+    exact fun ⟨_,le,h⟩ => no _ (by omega) h
+  · rename_i lo hi found
+    have bounds : lo ≤ hi ∧ ∀ n, lo ≤ n ∧ n ≤ hi ↔ n ≤ ticks ∧ hit n := spec found
+    rw [dite_eq_left bounds.1] at ok
+    cases ok
+    simp only [Option.any_some,Window.active,Bool.and_eq_true,decide_eq_true_eq]
+    rw [show tick ≤ start+ticks ↔ tick-start ≤ ticks by omega,← bounds.2]
+    omega
 
 end SpatialAudio
 end Gamelib

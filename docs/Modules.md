@@ -311,7 +311,7 @@ Start with the [task index](../manual/Guide/Tasks.lean) to find an API by the qu
 | [Selection.Counts](../Gamelib/Presentation/Selection/Counts.lean) | Whole-assembly checks, required counts and conflicting quotas |
 | [Selection.Preferences](../Gamelib/Presentation/Selection/Preferences.lean) | Slot preferences, named requests and minimum penalties for missed rules or quotas |
 | [Sequence](../Gamelib/Presentation/Sequence.lean) | Expansion and ordering of cues with relative timing |
-| [SpatialAudio](../Gamelib/Presentation/SpatialAudio.lean) | Distance gain, mounted sources and listeners, and peak gain during a slide |
+| [SpatialAudio](../Gamelib/Presentation/SpatialAudio.lean) | Mounted sources and listeners, peak distance gain and playback windows above a threshold |
 | [Template](../Gamelib/Presentation/Template.lean) | Channel-specific references, inherited edits and parameter sampling |
 | [Wrapping](../Gamelib/Presentation/Wrapping.lean) | Minimum line counts, token preservation and shared box widths |
 
@@ -589,6 +589,8 @@ Use a distinct trigger ID for each occurrence. `CueRule.satisfied` counts events
 
 Use `Audio.spatial` to scale clip gain by distance. `DistanceGain` interpolates in squared distance between two radii. `SpatialAudio.peak` returns the peak multiplier and a time that attains it for a linear joint slide. The [tram example](../manual/Guide/Audio.lean) applies the multiplier to the clip before mixing.
 
+`Gamelib.Presentation.SpatialAudio` imports `Gamelib.Time.Schedule` for `SpatialAudio.gainWindow`. The result uses playback ticks with an exclusive stop. Compare the distance multiplier against a level before applying clip gain. Use strict comparison at zero to exclude silence. See the [tram cue example](../manual/Guide/Audio.lean).
+
 Use one time unit for `Audio.loopFits` and supply an exclusive loop end. For a full clip, `Animation.fits` requires a first key at zero and strictly increasing times below the duration. `Animation.pulses` counts entries into a pose condition in frame order. For `textFits`, choose a measurement function that matches the budget. `String.length` counts Unicode code points.
 
 ### Asset checks
@@ -602,6 +604,8 @@ For fixed local orientations and linearly moving sockets and pivots, `Assembly.s
 Use `Assembly.closestSlide` to find the minimum squared gap and its fraction of the segment. The measurement ignores `MountContact.maxGap`. `Assembly.closestSlide_contact_iff` checks whether the points come within that limit at least once. See the [sensor example](../manual/Guide/Assets.lean).
 
 `Gamelib.Presentation.Placement` imports `Gamelib.Core.Threshold` for `Assembly.slideContactTicks`. Two binary searches find the inclusive range of matching ticks. A zero-duration slide tests only its start. A valid slide can touch between ticks and return `.ok none`. See the [beacon example](../manual/Guide/Assets.lean).
+
+`Assembly.slideDistanceTicks` accepts a test on squared distance and a proof that smaller distances also pass. It uses the mount paths and local points and ignores the contact limit. The returned tick range includes both endpoints.
 
 Use `Assembly.firstSlideContact` to trigger once on the earliest tick that includes contact, even if the points separate before the tick ends. The returned fraction gives a time in contact within that tick. Initial contact belongs to tick zero. Later ticks exclude their starting boundary. See the [gate example](../manual/Guide/Assets.lean).
 

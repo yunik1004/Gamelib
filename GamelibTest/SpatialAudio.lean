@@ -59,4 +59,38 @@ private def check (x y z : Rat) : Bool := Id.run do
 example : ([-2,-1,0,1,2].all fun x => [-2,-1,0,1,2].all fun y =>
     [0,1,2,3,4].all (check x y)) = true := by native_decide
 
+private def span (x y z : Rat) (ticks : Nat) (level : Rat) (strict : Bool := false) :=
+  (path.gainWindow scene "map" (move x y z) 17 ticks level strict).toOption.map
+    (fun out => out.map fun w => (w.start,w.stop))
+
+#guard span 0 4 0 0 1 == some (some (17,18))
+#guard span 4 0 0 0 1 == some none
+#guard span 3 3 0 12 0 == some (some (17,30))
+#guard span 3 3 0 12 0 true == some none
+#guard span (-2) 4 2 10 (5/8) == some none
+#guard span (-2) 4 2 12 (5/8) == some (some (21,22))
+#guard span (-2) 4 2 3000000000 (5/8) == some (some (1000000017,1000000018))
+#guard match path.gainWindow scene "map" (fun _ _ _ => none) 0 0 0 with
+  | .error (.left (.missingJoint "map" "emit" "actor")) => true
+  | _ => false
+
+-- Compare with direct sampling at every tick. The expected stop is the
+-- first tick after the last qualifying sample on the playback clock.
+private def windows (x y z : Rat) : Bool := Id.run do
+  let slides := move x y z
+  let mut samples : List (Nat × Rat) := []
+  for i in [:13] do
+    let .ok v := path.sample scene "map" (Assembly.slideFrames slides ((i : Rat)/12))
+      | return false
+    samples := (i+17,v)::samples
+  for level in [(-1/4 : Rat),0,1/8,1/2,5/8,1,5/4] do
+    for strict in [false,true] do
+      let hits := samples.filter fun p => if strict then level < p.2 else level ≤ p.2
+      let expected := hits.getLast?.bind fun lo => hits.head?.map fun hi => (lo.1,hi.1+1)
+      if span x y z 12 level strict != some expected then return false
+  return true
+
+example : ([-2,-1,0,1,2].all fun x => [-2,-1,0,1,2].all fun y =>
+    [0,1,2,3,4].all (windows x y)) = true := by native_decide
+
 end GamelibTest.SpatialAudio

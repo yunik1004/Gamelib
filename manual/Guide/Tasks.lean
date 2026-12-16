@@ -1771,6 +1771,9 @@ tag := "tasks-audio-channels-and-mixing"
   * {ref "audio-simulate-voice-stealing-on-an-audio-bus"}[Size a voice pool and identify the first dropped clip]
   * {name}`VoicePool.required`, {name}`VoicePool.firstLoss`, {name}`VoicePool.prepare`, {name}`VoicePool.frames`
 *
+  * {ref "audio-distance-window"}[Schedule a cue while a moving sound exceeds a level]
+  * {name}`SpatialAudio.gainWindow`, {name}`SpatialAudio.gainWindow_iff`, {name}`Assembly.slideDistanceTicks`
+*
   * {ref "audio-distance-gain"}[Set distance gain and find the loudest point on a slide]
   * {name}`DistanceGain`, {name}`Audio.spatial`, {name}`SpatialAudio.sample`, {name}`SpatialAudio.peak`
 *
