@@ -767,6 +767,85 @@ theorem diagnoseInputIssueBy_route (choices : S → List A) (depth : Nat) :
 
 end InputDiagnosis
 
+section LocalCoverage
+variable {choices : S → List A} {limit : Nat}
+
+private theorem permitted_extend {path : List A} {s t : S}
+    (permitted : m.Permitted choices s path) (run : m.endpoint s path = some t)
+    {a : A} (listed : a ∈ choices t) : m.Permitted choices s (path ++ [a]) := by
+  induction path generalizing s with
+  | nil =>
+    simp [endpoint] at run
+    subst t
+    simp [Permitted,listed]
+  | cons b rest ih =>
+    refine ⟨permitted.1,fun c st => ih (permitted.2 c st) ?_⟩
+    simpa [endpoint,st] using run
+
+variable [DecidableEq S] [Hashable S] [DecidableEq A]
+
+/-- No listed trace within the certified bound reports an issue. A rejection
+without an issue can still end the trace before all inputs have run. -/
+theorem findInputIssueBy_clean {path : List A}
+    (bound : (m.findInputIssueBy issue choices limit).ExcludesThrough limit path.length)
+    (allowed : m.Permitted choices m.initial path) :
+    m.firstInputIssue issue m.initial path = none := by
+  cases h : m.firstInputIssue issue m.initial path with
+  | none => rfl
+  | some d =>
+    have prev : m.firstInputIssue issue m.initial path.dropLast = none := by
+      have shorter : path.dropLast.length < path.length := by
+        cases path <;> simp [firstInputIssue] at h ⊢
+      have cut : ∀ (xs ys : List A) s, m.Permitted choices s (xs ++ ys) →
+          m.Permitted choices s xs := by
+        intro xs ys
+        induction xs with
+        | nil => intros; trivial
+        | cons b rest ih =>
+          intro s ok
+          exact ⟨ok.1,fun c st => ih _ (ok.2 c st)⟩
+      have prefixOk : m.Permitted choices m.initial path.dropLast := by
+        obtain ⟨tail,eq⟩ := List.dropLast_prefix path
+        exact cut _ tail _ (eq.symm ▸ allowed)
+      exact findInputIssueBy_clean (bound.mono (Nat.le_of_lt shorter)) prefixOk
+    exact ((m.findInputIssueBy_sound issue choices limit).excludes bound
+      (Nat.le_refl _) ⟨allowed,prev,by simp [h]⟩).elim
+termination_by path.length
+
+/-- A listed attempt after an accepted setup is clear if the search excludes
+faults through the length of the setup plus one. -/
+theorem findInputIssueBy_clear_after {path : List A} {s : S} {a : A}
+    (bound : (m.findInputIssueBy issue choices limit).ExcludesThrough limit (path.length + 1))
+    (allowed : m.Permitted choices m.initial path)
+    (setup : m.endpoint m.initial path = some s) (listed : a ∈ choices s) :
+    issue s a (m.step s a) = none := by
+  have clear := m.findInputIssueBy_clean issue (bound.mono (Nat.le_succ _)) allowed
+  have last := m.findInputIssueBy_clean issue (limit := limit) (by simpa using bound)
+    (m.permitted_extend allowed setup listed)
+  simpa [m.firstInputIssue_append issue clear,setup] using last
+
+/-- Once the search covers every enabled transition, each listed attempt is
+clear at each reachable state, including listed attempts that the game rejects. -/
+theorem findInputIssueBy_clear
+    (clear : m.findInputIssueBy issue choices limit = .unreachable)
+    (covers : ∀ s, m.Reachable s → ∀ a c, m.step s a = some c → a ∈ choices s)
+    {s : S} (seen : m.Reachable s) {a : A} (listed : a ∈ choices s) :
+    issue s a (m.step s a) = none := by
+  have trace : ∃ path, m.Permitted choices m.initial path ∧ m.endpoint m.initial path = some s := by
+    clear listed
+    induction seen with
+    | start => exact ⟨[],trivial,rfl⟩
+    | @next t b c prev step ih =>
+      obtain ⟨path,allowed,setup⟩ := ih
+      exact ⟨path ++ [b],m.permitted_extend allowed setup (covers t prev b c step),
+        by simp [endpoint_append,setup,endpoint,step]⟩
+  obtain ⟨path,allowed,setup⟩ := trace
+  apply m.findInputIssueBy_clear_after issue (limit := limit) _ allowed setup listed
+  rw [clear]
+  trivial
+
+end LocalCoverage
+
 /-- A fault on the final attempt makes the trace fail, whether the game accepts
 that attempt or rejects it. An earlier fault may be reported first. -/
 theorem input_issue_at_attempt {s : S} {path : List A} {out : Change S E} {a : A}
@@ -872,6 +951,24 @@ theorem availability_eq [DecidableEq S] [Hashable S] [DecidableEq A]
   by_cases listed : a ∈ actions
   · apply (availabilityIssue_eq_none enabled s a _).mp
     exact m.findInputIssue_clear _ clear
+      (fun t rt b c step => covers t rt b (.inr (by simp [step]))) seen listed
+  · have neither := mt (covers s seen a) listed
+    simp at neither
+    simp [neither]
+
+/-- Exhaustive agreement extends to every input when the local choices include every
+action enabled by either side at reachable states. Inputs disabled by both sides
+need no representative in the search. -/
+theorem availabilityBy_eq [DecidableEq S] [Hashable S] [DecidableEq A]
+    (enabled : S → A → Bool) {choices : S → List A} {limit : Nat}
+    (clear : m.findInputIssueBy (availabilityIssue enabled) choices limit = .unreachable)
+    (covers : ∀ s, m.Reachable s → ∀ a,
+      enabled s a = true ∨ (m.step s a).isSome → a ∈ choices s)
+    {s : S} (seen : m.Reachable s) (a : A) :
+    enabled s a = (m.step s a).isSome := by
+  by_cases listed : a ∈ choices s
+  · apply (availabilityIssue_eq_none enabled s a _).mp
+    exact m.findInputIssueBy_clear _ clear
       (fun t rt b c step => covers t rt b (.inr (by simp [step]))) seen listed
   · have neither := mt (covers s seen a) listed
     simp at neither

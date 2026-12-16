@@ -233,6 +233,18 @@ private def buttons (shown : Bool) := if shown then [false,true] else [true]
 #guard menu.findInputIssueBy (missing true) (fun _ => [false]) 3 == .unreachable
 #guard menu.findInputIssueBy (missing true) (fun _ => [true,true]) 2 == .found [true,true]
 
+-- A cutoff through depth one includes the opening attempt.
+example : missing true false true (menu.step false true) = none := by
+  refine menu.findInputIssueBy_clear_after (missing true) (choices := buttons)
+    (limit := 1) (path := []) ?_ (by trivial) rfl (by decide)
+  native_decide
+
+-- The rejected close ends this branch. A later repeat-open is never attempted.
+example : menu.firstInputIssue (missing true) false [false,true,true] = none := by
+  apply menu.findInputIssueBy_clean (missing true) (choices := fun _ => [false]) (limit := 3)
+  · native_decide
+  · simp [System.Permitted,menu]
+
 #guard menu.findInputIssue (missing false) [true,false] 0 == .cutoff
 #guard menu.findInputIssue (missing false) [true,false] 1 == .cutoff
 #guard menu.findInputIssue (missing false) [true,false] 2 == .found [true,false]

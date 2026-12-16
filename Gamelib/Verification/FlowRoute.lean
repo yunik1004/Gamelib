@@ -1,5 +1,6 @@
 import Gamelib.Verification.Flow
 import Gamelib.Verification.Reachability
+import Gamelib.Verification.Observation
 
 /-!
 # Shortest inputs through a transition table
@@ -111,5 +112,54 @@ theorem findStranded_sound [Hashable S] {start : S} {goals : List S} {limit : Na
   · apply RouteResult.Spec.transfer (edges.findRoute_sound h)
     intro xs
     simp [strands_iff]
+
+section Availability
+variable (buttons : S → List A)
+
+/-- Try enabled buttons first, then any remaining table actions at this state.
+Duplicates keep their first position. -/
+def availabilityAttempts (s : S) : List A :=
+  (buttons s ++ edges.actionsAt s).eraseDups
+
+theorem mem_availabilityAttempts (s : S) (a : A) :
+    a ∈ edges.availabilityAttempts buttons s ↔
+      a ∈ buttons s ∨ (∃ t, edges.step s a = some t) := by
+  simp [availabilityAttempts,mem_actionsAt]
+
+variable [Hashable S] (start : S) (limit : Nat)
+
+/-- Find a shortest sequence ending in a button the table rejects or an accepted
+table action missing from the enabled buttons. Count the last attempt. -/
+def diagnoseAvailability :=
+  (edges.system start).diagnoseInputIssueBy
+    (System.availabilityIssue fun s a => (buttons s).contains a)
+    (edges.availabilityAttempts buttons) limit
+
+/-- The diagnostic preserves the shortest path and the search status. -/
+theorem diagnoseAvailability_route :
+    (edges.diagnoseAvailability buttons start limit).route =
+      (edges.system start).findInputIssueBy
+        (System.availabilityIssue fun s a => (buttons s).contains a)
+        (edges.availabilityAttempts buttons) limit :=
+  System.diagnoseInputIssueBy_route ..
+
+/-- Exhaustive agreement applies to every action after every successful table
+replay, without an enumeration of the action type or a separate coverage proof. -/
+theorem availability_iff
+    (clear : edges.diagnoseAvailability buttons start limit = .unreachable)
+    {path : List A} {s : S} (run : edges.follow start path = some s) (a : A) :
+    a ∈ buttons s ↔ ∃ t, edges.step s a = some t := by
+  have seen : (edges.system start).Reachable s := by
+    rw [← edges.endpoint_eq_follow start, System.endpoint_eq] at run
+    obtain ⟨out,ok,rfl⟩ := Option.map_eq_some_iff.mp run
+    exact (edges.system start).run_reachable .start ok
+  have excluded := (edges.diagnoseAvailability_route buttons start limit).symm
+  rw [clear] at excluded
+  have eq := (edges.system start).availabilityBy_eq _ excluded (by
+    intro t _ b h
+    simpa [mem_availabilityAttempts,system,Option.isSome_iff_exists] using h) seen a
+  simpa [system,Option.isSome_iff_exists] using Bool.eq_iff_iff.mp eq
+
+end Availability
 
 end Gamelib.Transitions

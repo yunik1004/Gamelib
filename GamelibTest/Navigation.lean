@@ -117,6 +117,62 @@ private def traps : Transitions Nat String :=
   [⟨0,"slow",1⟩, ⟨1,"back",0⟩, ⟨1,"drop",3⟩,
    ⟨0,"jump",2⟩, ⟨0,"jump",0⟩, ⟨0,"fall",3⟩]
 
+private def visibleButtons : Nat → List String
+  | 0 => ["jump","slow","jump","fall"]
+  | 1 => ["back","drop"]
+  | 9 => ["unused"]
+  | _ => []
+
+#guard traps.availabilityAttempts visibleButtons 0 == ["jump","slow","fall"]
+#guard traps.diagnoseAvailability visibleButtons 0 2 == .unreachable
+#guard traps.diagnoseAvailability visibleButtons 9 1 ==
+  .rejected [] 9 "unused" (.unexpectedRejection "unused")
+
+private def extra (s : Nat) := if s == 2 then ["back"] else visibleButtons s
+private def absent (s : Nat) := if s == 1 then ["back"] else visibleButtons s
+
+#guard traps.diagnoseAvailability extra 0 1 == .cutoff
+#guard traps.diagnoseAvailability extra 0 2 ==
+  .rejected ["jump"] 2 "back" (.unexpectedRejection "back")
+#guard traps.diagnoseAvailability absent 0 2 ==
+  .failed ["slow"] 1 "drop" 3 [] (.unexpectedAcceptance "drop")
+#guard traps.diagnoseAvailability (fun _ => ["extra"]) 0 1 ==
+  .rejected [] 0 "extra" (.unexpectedRejection "extra")
+
+example {path : List String} {s : Nat} (run : traps.follow 0 path = some s) (key : String) :
+    key ∈ visibleButtons s ↔ ∃ t, traps.step s key = some t :=
+  traps.availability_iff visibleButtons 0 2 (by native_decide) run key
+
+-- All two-state tables with two possible actions. A shortest mismatch needs at
+-- most one accepted setup action. Enumerate both buttons even when neither side
+-- offers them, independently of the optimized choice list.
+private def compareButtons (code mask : Nat) : Bool :=
+  let keys := [false,true]
+  let index := fun (s a : Bool) => 2*s.toNat + a.toNat
+  let rows : Transitions Bool Bool := keys.flatMap fun s => keys.filterMap fun a =>
+    match code / 3 ^ index s a % 3 with
+    | 0 => none
+    | n => some ⟨s,a,n == 2⟩
+  let buttons := fun s => keys.filter fun a => mask.testBit (index s a)
+  let expected := [[],[false],[true]].flatMap fun setup =>
+    match rows.follow false setup with
+    | none => []
+    | some s => keys.filterMap fun a =>
+      let report : Option (InputReport Bool Bool Unit (System.AvailabilityIssue Bool)) :=
+        match mask.testBit (index s a), rows.step s a with
+        | true, none => some (.rejected setup s a (.unexpectedRejection a))
+        | false, some t => some (.failed setup s a t [] (.unexpectedAcceptance a))
+        | _, _ => none
+      report.map fun r => (setup.length + 1,r)
+  let actual := rows.diagnoseAvailability buttons false 2
+  match actual.route with
+  | .found path => expected.head?.any (fun e => e.1 == path.length) &&
+      expected.contains (path.length,actual)
+  | .unreachable => expected.isEmpty
+  | _ => false
+
+#guard (List.range 81).all fun code => (List.range 16).all (compareButtons code)
+
 #guard traps.actionsAt 0 == ["slow","jump","fall"]
 #guard traps.findRoute 0 0 (· == 0) == .found []
 #guard traps.findRoute 0 1 (· == 3) == .found ["fall"]

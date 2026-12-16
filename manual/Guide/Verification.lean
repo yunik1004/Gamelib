@@ -492,6 +492,8 @@ end VerificationExamples.RewardButtons
 
 {name Gamelib.System.diagnoseInputIssueBy}`System.diagnoseInputIssueBy` shows how the two layouts fail. The game rejects the second collection. It accepts reset despite the locked layout. The depth includes that last attempt. {name Gamelib.System.findInputIssueBy_sound}`System.findInputIssueBy_sound` proves that the search finds a shortest fault among the listed attempts. A rejection ends the branch even when the check allows it.
 
+For state-dependent choices, {name Gamelib.System.findInputIssueBy_clear_after}`System.findInputIssueBy_clear_after` checks a listed attempt following an accepted setup within the search bound. {name Gamelib.System.availabilityBy_eq}`System.availabilityBy_eq` proves agreement for every reachable state when the search is exhaustive and each local list covers the actions allowed by either side. A {ref "planning-table-buttons"}[transition table] can supply this coverage automatically.
+
 For a custom diagnostic, {name Gamelib.System.findInputIssue_clear_after}`System.findInputIssue_clear_after` checks a listed attempt after an accepted sequence within the certified length. The final attempt counts toward the limit even if the game rejects it. {name Gamelib.System.findInputIssue_clear}`System.findInputIssue_clear` covers listed attempts at every reachable state when the search is exhaustive and includes all inputs the game accepts.
 
 ## Inspect the first stop in a recording

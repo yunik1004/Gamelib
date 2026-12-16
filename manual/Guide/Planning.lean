@@ -1041,6 +1041,51 @@ The tower cannot trap the player because no route reaches it. Removing the first
 
 Use {name Gamelib.Transitions.stranded_eq_nil_iff_follow}`Transitions.stranded_eq_nil_iff_follow` for recorded inputs. Every accepted trace in the repaired table admits a continuation to camp. A trace that ends at camp needs no further inputs.
 
+## Check every button against a transition table
+%%%
+tag := "planning-table-buttons"
+%%%
+
+Opening the shop should replace the shop button with a back button. One layout leaves the shop button active. Another hides the back button. Both faults need one successful input to reach the shop and a second attempt to expose the mismatch.
+
+Import `Gamelib.Verification.FlowRoute`.
+
+```lean
+namespace PlanningExamples.ShopButtons
+open Gamelib
+
+def rows : Transitions String String :=
+  [⟨"home","shop","store"⟩, ⟨"store","back","home"⟩]
+
+def panel (screen : String) :=
+  if screen == "home" then ["shop"] else ["back"]
+
+def stale (screen : String) :=
+  if screen == "store" then ["shop","back"] else panel screen
+
+def hidden (screen : String) :=
+  if screen == "store" then [] else panel screen
+
+#guard rows.diagnoseAvailability stale "home" 1 == .cutoff
+#guard rows.diagnoseAvailability stale "home" 2 ==
+  .rejected ["shop"] "store" "shop" (.unexpectedRejection "shop")
+#guard rows.diagnoseAvailability hidden "home" 2 ==
+  .failed ["shop"] "store" "back" "home" [] (.unexpectedAcceptance "back")
+
+example {path : List String} {screen : String}
+    (run : rows.follow "home" path = some screen) (action : String) :
+    action ∈ panel screen ↔ ∃ target, rows.step screen action = some target :=
+  rows.availability_iff panel "home" 2 (by native_decide) run action
+
+end PlanningExamples.ShopButtons
+```
+
+{name Gamelib.Transitions.availabilityAttempts}`Transitions.availabilityAttempts` lists enabled buttons first, then the remaining table actions at that screen. Repeated actions keep their first position. The first matching table row determines the destination. Each action that either side allows appears in the search.
+
+{name Gamelib.Transitions.diagnoseAvailability}`Transitions.diagnoseAvailability` checks both directions. The hidden back action still gets tested because the table accepts it. An action absent on both sides needs no test. {name Gamelib.Transitions.availability_iff}`Transitions.availability_iff` turns an unreachable result into agreement after every successful replay from the chosen start, including the empty replay.
+
+This check compares enabled actions. Use {ref "controls-pointer-availability"}[pointer availability] to check whether a player can click them. For a game with custom step logic, use {ref "verification-button-availability"}[state-dependent attempts].
+
 ## Reproduce a trap with the fewest inputs
 %%%
 tag := "planning-shortest-trap"
