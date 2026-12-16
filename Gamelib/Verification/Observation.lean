@@ -439,6 +439,25 @@ theorem equal_of_unreachable {actions : List A} {limit : Nat}
   exact Classical.byContradiction fun diff => cert path ⟨allowed,diff⟩
 
 end Observation
+
+/-- A shortest failing attempt. The setup contains only accepted inputs that
+passed the check. The final input contributes one more step to the search depth.
+An accepted failure carries only that step's signals. -/
+inductive InputReport (S A E D : Type) where
+  | rejected (setup : List A) (before : S) (action : A) (issue : D)
+  | failed (setup : List A) (before : S) (action : A) (after : S) (signals : List E) (issue : D)
+  | unreachable
+  | cutoff
+  | invalidCertificate
+  deriving Repr, DecidableEq
+
+/-- Recover the original search result, including the failing attempt. -/
+def InputReport.route {S A E D : Type} : InputReport S A E D → RouteResult A
+  | .rejected setup _ a _ | .failed setup _ a _ _ _ => .found (setup ++ [a])
+  | .unreachable => .unreachable
+  | .cutoff => .cutoff
+  | .invalidCertificate => .invalidCertificate
+
 end Gamelib
 
 namespace Gamelib.System
@@ -558,6 +577,73 @@ theorem findInputIssue_last [DecidableEq S] [Hashable S] [DecidableEq A]
   have empty : rest = [] := by simpa using bound
   subst rest
   exact ⟨setup,a,out,d,rfl,run,reason,diag⟩
+
+section InputDiagnosis
+variable [DecidableEq S] [Hashable S] [DecidableEq A] (actions : List A) (limit : Nat)
+
+/-- Search for a shortest faulty attempt and recover the state immediately before
+it. A rejected input is a failure only when the check returns a diagnostic. -/
+def diagnoseInputIssue : InputReport S A E D :=
+  match m.findInputIssue issue actions limit with
+  | .found path =>
+    let setup := path.dropLast
+    match path.getLast?, m.endpoint m.initial setup with
+    | some a, some s =>
+      let out := m.step s a
+      match issue s a out with
+      | some d =>
+        match out with
+        | none => .rejected setup s a d
+        | some c => .failed setup s a c.state c.signals d
+      | none => .invalidCertificate
+    | _, _ => .invalidCertificate
+  | .unreachable => .unreachable
+  | .cutoff => .cutoff
+  | .invalidCertificate => .invalidCertificate
+
+/-- The setup reaches the reported state without an earlier fault. The last
+attempt produces the reported response and the first diagnostic on the trace. -/
+def InputEvidence (setup : List A) (before : S) (a : A) (out : Option (Change S E)) (d : D) :
+    Prop :=
+  m.endpoint m.initial setup = some before ∧
+    m.firstInputIssue issue m.initial setup = none ∧ m.step before a = out ∧
+    issue before a out = some d ∧ m.firstInputIssue issue m.initial (setup ++ [a]) = some d
+
+/-- The report preserves the original path or exclusion status. Both failure
+variants give exact evidence for the last attempt. -/
+theorem diagnoseInputIssue_sound :
+    let report := m.diagnoseInputIssue issue actions limit
+    report.route = m.findInputIssue issue actions limit ∧
+      match report with
+      | .rejected setup s a d => m.InputEvidence issue setup s a none d
+      | .failed setup s a t events d => m.InputEvidence issue setup s a (some ⟨t,events⟩) d
+      | _ => True := by
+  dsimp only [diagnoseInputIssue]
+  cases found : m.findInputIssue issue actions limit with
+  | found path =>
+    obtain ⟨setup,a,out,d,rfl,run,reason,first⟩ := m.findInputIssue_last issue found
+    have spec := m.findInputIssue_sound issue actions limit
+    rw [found] at spec
+    obtain ⟨⟨listed,_⟩,_,shortest⟩ := spec
+    have clear : m.firstInputIssue issue m.initial setup = none := by
+      cases h : m.firstInputIssue issue m.initial setup with
+      | none => rfl
+      | some earlier =>
+        have le := shortest setup ⟨fun b hb => listed b (List.mem_append_left _ hb),by simp [h]⟩
+        simp at le
+        omega
+    have reached : m.endpoint m.initial setup = some out.state := by
+      rw [endpoint_eq,← replay,run]
+      rfl
+    cases step : m.step out.state a <;> rw [step] at reason <;>
+      simp [List.getLast?_append,reached,step,reason,InputReport.route,InputEvidence,first,clear]
+  | unreachable | cutoff | invalidCertificate => exact ⟨rfl,trivial⟩
+
+theorem diagnoseInputIssue_route :
+    (m.diagnoseInputIssue issue actions limit).route = m.findInputIssue issue actions limit :=
+  (m.diagnoseInputIssue_sound issue actions limit).1
+
+end InputDiagnosis
 
 /-- A fault on the final attempt makes the trace fail, whether the game accepts
 that attempt or rejects it. An earlier fault may be reported first. -/

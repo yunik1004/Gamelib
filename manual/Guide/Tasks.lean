@@ -1803,6 +1803,9 @@ tag := "tasks-feedback-timing-and-playback"
   * {ref "audio-suppress-repeated-warnings-after-a-rejection"}[Track feedback across repeated rejections]
   * {name}`System.withFeedback`, {name}`System.acceptedInputs`
 *
+  * {ref "audio-check-feedback-on-accepted-and-rejected-inputs"}[Inspect the state and response at the first faulty input]
+  * {name}`System.diagnoseInputIssue`, {name}`InputReport.route`, {name}`System.InputEvidence`, {name}`System.diagnoseInputIssue_sound`
+*
   * {ref "audio-check-feedback-on-accepted-and-rejected-inputs"}[Find missing feedback on accepted or rejected inputs]
   * {name}`System.findInputIssue`, {name}`System.firstInputIssue`
 *

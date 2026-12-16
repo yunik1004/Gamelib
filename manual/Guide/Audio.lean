@@ -76,8 +76,20 @@ def feedback (showNotice : Bool) (_ : Bool) (_ : Unit)
 #guard reward.findInputIssue (feedback false) [()] 2 == .found [(),()]
 #guard reward.firstInputIssue (feedback false) false [(),()] == some (.count 0 0)
 #guard reward.findInputIssue (feedback true) [()] 2 == .unreachable
+
+def silent := reward.mapSignals (fun _ => ([] : List Output))
+
+#guard silent.diagnoseInputIssue (feedback false) [()] 2 ==
+  .failed [] false () true [] (.count 0 0)
+#guard reward.diagnoseInputIssue (feedback false) [()] 2 ==
+  .rejected [()] true () (.count 0 0)
+#guard reward.diagnoseInputIssue (feedback true) [()] 2 == .unreachable
 end AudioExamples.CheckFeedbackOnAcceptedAndRejectedInputs
 ```
+
+Both failures return `.count 0 0` for the first cue requirement. {name Gamelib.System.diagnoseInputIssue}`System.diagnoseInputIssue` distinguishes the two attempts. The silent game accepts the first press, changes the claim flag from false to true and emits no signals. The original game rejects the second press after one successful claim. The missing notice is the error. Rejecting the duplicate claim is intentional.
+
+{name Gamelib.InputReport.route}`InputReport.route` appends the failing input to the setup. {name Gamelib.System.diagnoseInputIssue_sound}`System.diagnoseInputIssue_sound` proves that the setup passes the check and reaches the reported state. The final attempt produces the reported diagnostic. An accepted failure includes only the final step’s signals.
 
 The diagnostic receives the prior state, the attempted input and the result of `System.step`. Return `none` when the input meets the rule. A rejected input has no game events, so supply the UI response separately. Each attempt here has its own closed two-tick recording. Use {ref "systems-check-a-complete-feedback-recording"}[a complete recording] when response windows overlap across inputs.
 

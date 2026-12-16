@@ -91,13 +91,19 @@ private def issuesAgree (code mask : Nat) : Bool :=
   let candidates := [[],[true],[false]].flatMap fun setup =>
     [true,false].filterMap fun a => do
       let c ← game.replay setup
-      let reason ← rule c.state a (game.step c.state a)
-      return (setup ++ [a],reason)
-  match game.findInputIssue rule [true,false] 2 with
+      let out := game.step c.state a
+      let reason ← rule c.state a out
+      let report : InputReport Bool Bool Bool Bool := match out with
+        | none => .rejected setup c.state a reason
+        | some step => .failed setup c.state a step.state step.signals reason
+      return (setup ++ [a],report,reason)
+  let report := game.diagnoseInputIssue rule [true,false] 2
+  let route := game.findInputIssue rule [true,false] 2
+  report.route == route && match route with
   | .unreachable => candidates.isEmpty
   | .found path =>
     candidates.head?.any (fun x => x.1.length == path.length) &&
-    (game.firstInputIssue rule false path).any fun reason => candidates.contains (path,reason)
+    (game.firstInputIssue rule false path).any fun d => candidates.contains (path,report,d)
   | _ => false
 
 #guard (List.range 81).all fun code => (List.range 16).all (issuesAgree code)
@@ -147,6 +153,18 @@ private def locked (shown key : Bool) := !shown && key
 #guard menu.firstInputIssue (System.availabilityIssue stale) false [false,true,true] == none
 #guard menu.findInputIssue (System.availabilityIssue locked) [true] 2 == .unreachable
 #guard menu.findInputIssue (System.availabilityIssue controls) [true,false] 2 == .unreachable
+
+#guard menu.diagnoseInputIssue (System.availabilityIssue stale) [true,false] 1 == .cutoff
+#guard menu.diagnoseInputIssue (System.availabilityIssue stale) [true,false] 2 ==
+  .rejected [true] true true (.unexpectedRejection true)
+#guard menu.diagnoseInputIssue (System.availabilityIssue locked) [true,false] 2 ==
+  .failed [true] true false false [] (.unexpectedAcceptance false)
+#guard menu.diagnoseInputIssue (System.availabilityIssue controls) [true,false] 2 == .unreachable
+#guard menu.diagnoseInputIssue (fun _ _ _ => some 1) [] 0 == .unreachable
+#guard menu.diagnoseInputIssue (fun _ _ _ => some 1) [false,true] 0 == .cutoff
+#guard menu.diagnoseInputIssue (fun _ _ _ => some 1) [false,true] 1 == .rejected [] false false 1
+#guard menu.diagnoseInputIssue (fun _ _ _ => some 1) [true,false] 1 ==
+  .failed [] false true true [⟨1,0,true,1⟩] 1
 
 -- A cutoff covers the first attempt, including a rejected close.
 example (key : Bool) :
