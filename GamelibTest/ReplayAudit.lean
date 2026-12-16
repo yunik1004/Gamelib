@@ -204,4 +204,42 @@ private def pick (n : Nat) : Option Nat := if n == 0 then none else some (10*n)
 #guard (mixed.filterEach (fun d => d.getLeft?)).timeline game [true,false,true] ==
   [.failed 1 2 false 3 [2] ["late"],.rejected 2 3 true]
 
+#guard IssueDelta.between [1,2,1,3,2] [2,4,2,1,5,4] == ⟨[4,5,4],[1,3]⟩
+#guard IssueDelta.report [1,2,1] [2,1,1] == none
+#guard IssueDelta.report [1,2] [1,1,2] == some ⟨[1],[]⟩
+#guard IssueDelta.report [1,1,2] [1,2] == some ⟨[],[1]⟩
+#guard IssueDelta.report [1] [2] == some ⟨[2],[1]⟩
+
+private def faults : Nat → List Nat
+  | 0 => [1,2,1]
+  | 1 => [1,1,2]
+  | 2 => [2]
+  | _ => [1,2]
+
+#guard (ReplayAudit.changes faults).timeline game [false,false,false,true] ==
+  [.failed 1 1 false 2 [1] ⟨[],[1,1]⟩,.failed 2 2 false 3 [2] ⟨[1],[]⟩,.rejected 3 3 true]
+#guard (ReplayAudit.regressions faults).timeline game [false,false,false,true] ==
+  [.failed 2 2 false 3 [2] [1],.rejected 3 3 true]
+#guard (ReplayAudit.regressions faults).findIssue game keys 1 == .cutoff
+#guard (ReplayAudit.regressions faults).findIssue game keys 2 == .found [true,false]
+#guard (ReplayAudit.regressions faults).findIssue game [] 0 == .unreachable
+#guard (ReplayAudit.regressions faults).findIssue {game with initial := 3} keys 0 == .unreachable
+
+-- Compare shortest reports with a direct count test on every accepted edge.
+-- The two issue IDs have independent counts from zero through two.
+private def compareCounts (mask : Nat) : Bool := Id.run do
+  let count := fun s d => mask / 3^(2*s+d) % 3
+  let snapshot := fun s => List.replicate (count s 0) false ++ List.replicate (count s 1) true
+  let edges : List (Nat × Nat × List Bool) :=
+    [(0,1,[false]),(0,2,[true]),(1,2,[false,false]),(1,3,[false,true]),
+     (2,3,[true,false]),(2,4,[true,true])]
+  let expected := fun (test : Nat → Nat → Bool) =>
+    match edges.find? (fun (s,t,_) => [0,1].any fun d => test (count s d) (count t d)) with
+    | some (_,_,path) => RouteResult.found path
+    | none => .unreachable
+  return (ReplayAudit.changes snapshot).findIssue game keys 3 == expected (· != ·) &&
+    (ReplayAudit.regressions snapshot).findIssue game keys 3 == expected (· < ·)
+
+example : (List.range (3^10)).all compareCounts = true := by native_decide
+
 end GamelibTest.ReplayAudit

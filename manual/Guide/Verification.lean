@@ -639,6 +639,47 @@ end VerificationExamples.ReportFailuresAfterTheFirstError
 
 Use {name Gamelib.ReplayAudit.ofLists}`ReplayAudit.ofLists` when the opening and step checks already return lists. An empty list passes. {name Gamelib.ReplayAudit.filterEach}`ReplayAudit.filterEach` applies a selector to each entry and skips observations with no matches. It preserves order and duplicates. {name Gamelib.ReplayAudit.filterEach_findIssue}`ReplayAudit.filterEach_findIssue` covers any matching entry in the original timeline, including one after an unrelated failure at the same input.
 
+## Find when a snapshot error returns
+%%%
+tag := "verification-snapshot-regressions"
+%%%
+
+A loadout starts with two missing icons and a missing label. The next screen reorders the warnings. A refresh restores both icons. Switching tabs loses one icon again. Comparing only with the opening count would miss the regression.
+
+Import `Gamelib.Verification.ReplayAudit`.
+
+```lean
+namespace VerificationExamples.SnapshotChanges
+open Gamelib
+
+def screens : Gamelib.System Nat Unit String :=
+  ⟨0,fun s _ => if s < 3 then some ⟨s+1,[]⟩ else none⟩
+
+def warnings : Nat → List String
+  | 0 => ["icon","label","icon"]
+  | 1 => ["icon","icon","label"]
+  | 2 => ["label"]
+  | _ => ["label","icon"]
+
+#guard (ReplayAudit.changes warnings).timeline screens [(),(),(),()] ==
+  [.failed 1 1 () 2 [] ⟨[],["icon","icon"]⟩,
+   .failed 2 2 () 3 [] ⟨["icon"],[]⟩,
+   .rejected 3 3 ()]
+
+def checkIcons : ReplayAudit Nat Unit String (List String) :=
+  ReplayAudit.regressions warnings
+#guard checkIcons.findIssue screens [()] 2 == .cutoff
+#guard checkIcons.findIssue screens [()] 3 == .found [(),(),()]
+#guard checkIcons.inspect screens [(),(),()] == .failed 2 2 () 3 [] ["icon"]
+end VerificationExamples.SnapshotChanges
+```
+
+{name Gamelib.ReplayAudit.changes}`ReplayAudit.changes` uses the opening list as a baseline. At each accepted input, {name Gamelib.IssueDelta.between}`IssueDelta.between` cancels matching occurrences from the front. The `added` list keeps destination order and `removed` keeps source order. A removal means the check no longer reports that occurrence. A rule change can also remove a warning.
+
+The timeline uses `.failed` for every change, including decreases. Input indices start at zero. {name Gamelib.ReplayAudit.regressions}`ReplayAudit.regressions` reports only increases relative to the preceding state. A rejected input ends the recording without a new snapshot. Use {ref "verification-report-failures-after-the-first-error"}[a full audit] to check the opening list itself.
+
+The search depth includes the input that increases a count. {name Gamelib.ReplayAudit.regressions_clear_after}`ReplayAudit.regressions_clear_after` rules out an increase on each accepted step within the certified bound. {name Gamelib.ReplayAudit.regressions_bound}`ReplayAudit.regressions_bound` bounds every reachable count by its opening value when the audit is valid for all reachable transitions.
+
 ## Reproduce an exact event sequence
 %%%
 tag := "verification-reproduce-an-exact-event-sequence"

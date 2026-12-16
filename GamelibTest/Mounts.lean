@@ -45,6 +45,15 @@ private def invalid : Plan := {plan with parts := fun s => lamp s 3}
   some (.before (.atPath "body" ["left"] (.rejected "lamp" (.palette [1,2]))))
 #guard (invalid.auditStep 0 false ⟨1,[true]⟩).length == 2
 
+-- A path change moves the error even when the invalid tint stays the same.
+#guard (ReplayAudit.changes invalid.audit).timeline game [false,true] ==
+  [.failed 0 0 false 1 []
+    ⟨[.atPath "body" ["right"] (.rejected "lamp" (.palette [1,2]))],
+     [.atPath "body" ["left"] (.rejected "lamp" (.palette [1,2]))]⟩]
+#guard (ReplayAudit.regressions invalid.audit).findIssue game keys 1 == .found [false]
+#guard (ReplayAudit.regressions plan.audit).findIssue game keys 2 == .unreachable
+#guard plan.findIssue game keys 2 == .found [false,false]
+
 private def broken : Plan := {plan with
   parts := fun s => if s == 1 then [] else plan.parts s}
 #guard broken.findIssue game keys 1 == .found [false]

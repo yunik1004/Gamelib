@@ -745,3 +745,163 @@ theorem filterEach_findIssue (game : System S A E) [DecidableEq S] [Hashable S]
     simp [Option.isSome_iff_ne_none,batch_none,List.filterMap_eq_nil_iff]
 
 end Gamelib.ReplayAudit
+
+namespace Gamelib
+
+/-- Changes in the multiplicities of snapshot diagnostics. A removed entry
+means the check stopped reporting it. The cause may be a rule change. -/
+structure IssueDelta (D : Type) where
+  added : List D
+  removed : List D
+  deriving Repr, DecidableEq
+
+namespace IssueDelta
+variable {D : Type} [DecidableEq D]
+
+private def excess (xs ys : List D) := ys.foldl List.erase xs
+
+private theorem count_excess (xs ys : List D) (d : D) :
+    (excess xs ys).count d = xs.count d - ys.count d := by
+  unfold excess
+  induction ys generalizing xs with
+  | nil => simp
+  | cons y ys ih =>
+    rw [List.foldl_cons,ih,List.count_erase,List.count_cons]
+    omega
+
+private theorem excess_sublist (xs ys : List D) : (excess xs ys).Sublist xs := by
+  unfold excess
+  induction ys generalizing xs with
+  | nil => exact List.Sublist.refl _
+  | cons y ys ih => exact (ih (xs.erase y)).trans List.erase_sublist
+
+/-- Cancel matching occurrences one at a time, starting with the first.
+Additions retain destination order and removals retain source order. -/
+def between (before after : List D) : IssueDelta D :=
+  ⟨excess after before,excess before after⟩
+
+theorem added_count (before after : List D) (d : D) :
+    (between before after).added.count d = after.count d - before.count d :=
+  count_excess _ _ _
+
+theorem removed_count (before after : List D) (d : D) :
+    (between before after).removed.count d = before.count d - after.count d :=
+  count_excess _ _ _
+
+theorem order (before after : List D) :
+    (between before after).added.Sublist after ∧ (between before after).removed.Sublist before :=
+  ⟨excess_sublist _ _,excess_sublist _ _⟩
+
+theorem added_nil (before after : List D) :
+    (between before after).added = [] ↔ ∀ d, after.count d ≤ before.count d := by
+  simp only [List.eq_nil_iff_forall_not_mem,← List.count_eq_zero,added_count,Nat.sub_eq_zero_iff_le]
+
+theorem removed_nil (before after : List D) :
+    (between before after).removed = [] ↔ ∀ d, before.count d ≤ after.count d :=
+  added_nil after before
+
+/-- Reordering alone produces no report. -/
+def report (before after : List D) : Option (IssueDelta D) :=
+  let delta := between before after
+  if delta.added.isEmpty && delta.removed.isEmpty then none else some delta
+
+theorem report_none (before after : List D) :
+    report before after = none ↔ ∀ d, before.count d = after.count d := by
+  simp [report,added_nil,removed_nil]
+  exact ⟨fun h d => Nat.le_antisymm (h.2 d) (h.1 d),
+    fun h => ⟨fun d => Nat.le_of_eq (h d).symm,fun d => Nat.le_of_eq (h d)⟩⟩
+
+end IssueDelta
+
+namespace ReplayAudit
+variable {S A E D : Type} [DecidableEq D] (issues : S → List D) (game : System S A E)
+
+/-- Compare consecutive snapshots. Opening issues establish the baseline.
+Use `timeline` to see both increases and decreases along a recording. -/
+def changes : ReplayAudit S A E (IssueDelta D) where
+  step s _ out := IssueDelta.report (issues s) (issues out.state)
+
+/-- Search only increases. A recurring issue counts again after its removal.
+An unchanged opening issue cannot mask a later increase. -/
+def regressions : ReplayAudit S A E (List D) where
+  step s _ out := batch (IssueDelta.between (issues s) (issues out.state)).added
+
+theorem changes_valid :
+    (changes issues).Valid game ↔
+      ∀ s, game.Reachable s → ∀ a out, game.step s a = some out →
+        ∀ d, (issues s).count d = (issues out.state).count d := by
+  simp [Valid,changes,IssueDelta.report_none]
+
+theorem regressions_valid :
+    (regressions issues).Valid game ↔
+      ∀ s, game.Reachable s → ∀ a out, game.step s a = some out →
+        ∀ d, (issues out.state).count d ≤ (issues s).count d := by
+  simp [Valid,regressions,batch_none,IssueDelta.added_nil]
+
+/-- A valid regression audit bounds every reachable count by its opening value. -/
+theorem regressions_bound (valid : (regressions issues).Valid game)
+    {s : S} (seen : game.Reachable s) (d : D) :
+    (issues s).count d ≤ (issues game.initial).count d := by
+  induction seen with
+  | start => exact Nat.le_refl _
+  | next prev step ih =>
+    exact Nat.le_trans ((regressions_valid issues game).mp valid _ prev _ _ step d) ih
+
+/-- A timeline entry identifies the accepted step and the exact changes in
+its two snapshots. Unchanged counts never produce an entry. -/
+theorem changes_timeline_iff (path : List A) (n : Nat) (s : S) (a : A) (t : S)
+    (es : List E) (delta : IssueDelta D) :
+    .failed n s a t es delta ∈ (changes issues).timeline game path ↔
+      (∃ prior rest signals, path = prior ++ a :: rest ∧ n = prior.length ∧
+        game.replay prior = some ⟨s,signals⟩) ∧
+      game.step s a = some ⟨t,es⟩ ∧
+      delta = IssueDelta.between (issues s) (issues t) ∧
+      ∃ d, (issues s).count d ≠ (issues t).count d := by
+  rw [timeline_failed_iff]
+  simp only [changes,IssueDelta.report]
+  split
+  · rename_i empty
+    simp [IssueDelta.added_nil,IssueDelta.removed_nil] at empty
+    have eq := fun d => Nat.le_antisymm (empty.2 d) (empty.1 d)
+    simp [eq]
+  · rename_i diff
+    have someDiff : ∃ d, (issues s).count d ≠ (issues t).count d := by
+      apply Classical.byContradiction
+      intro same
+      simp at same
+      exact diff (by simp [IssueDelta.added_nil,IssueDelta.removed_nil,same])
+    simp only [someDiff,and_true,Option.some.injEq]
+    grind
+
+variable [DecidableEq S] [Hashable S] [DecidableEq A]
+
+/-- A shortest regression replay ends on a strict count increase. -/
+theorem regressions_last {actions path : List A} {limit : Nat}
+    (found : (regressions issues).findIssue game actions limit = .found path) :
+    ∃ setup a before out, path = setup ++ [a] ∧ game.replay setup = some before ∧
+      game.step before.state a = some out ∧
+      (regressions issues).diagnose game path =
+        some (IssueDelta.between (issues before.state) (issues out.state)).added ∧
+      ∃ d, (issues before.state).count d < (issues out.state).count d := by
+  rcases (regressions issues).findIssue_last game found with opening |
+    ⟨setup,a,before,out,ds,eq,run,step,hit,diag⟩
+  · simp [regressions] at opening
+  simp [regressions,batch,IssueDelta.added_nil] at hit
+  obtain ⟨increase,rfl⟩ := hit
+  exact ⟨setup,a,before,out,eq,run,step,diag,increase⟩
+
+/-- Within the certified depth, no listed accepted step can increase a count.
+The bound includes the final action. -/
+theorem regressions_clear_after {actions path : List A} {limit : Nat}
+    (bound : ((regressions issues).findIssue game actions limit).ExcludesThrough limit
+      (path.length + 1))
+    (allowed : ∀ b ∈ path, b ∈ actions) {before : Change S E} (run : game.replay path = some before)
+    {a : A} (listed : a ∈ actions) {out : Change S E} (step : game.step before.state a = some out)
+    (d : D) :
+    (issues out.state).count d ≤ (issues before.state).count d := by
+  have ok := game.findInputIssue_clear_after (regressions issues).issue bound allowed run listed
+  simp [issue,step,regressions,batch_none,IssueDelta.added_nil] at ok
+  exact ok d
+
+end ReplayAudit
+end Gamelib

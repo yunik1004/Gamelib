@@ -1150,6 +1150,11 @@ def palette : MountChangeIssue String String Rule VisualRelation → Option Stri
 def tints := faulty.fullAudit.filterEach palette
 #guard tints.findIssue game [()] 1 == .found [()]
 #guard tints.inspect game [()] == .failed 0 false () true [] ["lamp"]
+
+-- Start in the faulty pose. The fault disappears and then returns.
+def startRight := {game with initial := true}
+#guard (ReplayAudit.regressions faulty.audit).findIssue startRight [()] 2 == .found [(),()]
+#guard (ReplayAudit.regressions (carry ice).audit).findIssue game [()] 2 == .unreachable
 end AssetsExamples.CheckACarriedItemAcrossGameStates
 ```
 
@@ -1164,6 +1169,8 @@ Use `auditStep` for all issues on a supplied transition. It calls `Assembly.audi
 In the faulty pose, the geometry error comes first. Filtering `replayAudit` sees only that error. {name Gamelib.MountPlan.fullAudit}`MountPlan.fullAudit` keeps the complete list at each observation, so the palette search finds the second error on the same handoff. {name Gamelib.MountPlan.fullAudit_head}`MountPlan.fullAudit_head` proves that taking the first error in each list recovers `replayAudit`.
 
 The opening list uses `.before`. Each accepted step checks both poses again, so a persistent fault can appear in consecutive reports. Filtering snapshot errors cannot enable comparisons that `auditStep` skipped. Use {ref "verification-report-failures-after-the-first-error"}[a timeline] to inspect all matching observations.
+
+Pass `faulty.audit` to {ref "verification-snapshot-regressions"}[a regression check] to find the return of a snapshot error. The full error includes the mount path. To track a palette error across hands, project the error to the asset ID and rule before comparing counts. The ice tint passes both snapshots but violates a handoff rule. Use `fullAudit` for such comparisons.
 
 ## Detect duplicated or lost attachments
 %%%

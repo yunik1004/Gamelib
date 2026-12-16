@@ -34,6 +34,9 @@ tag := "tasks-rules-and-verification"
   * {ref "verification-find-a-specific-first-error-or-rejection"}[Reproduce a specific error or rejected input]
   * {name}`ReplayAudit.findStop`, {name}`StopFilter`
 *
+  * {ref "verification-snapshot-regressions"}[Find when a warning appears, disappears or returns]
+  * {name}`IssueDelta.between`, {name}`ReplayAudit.changes`, {name}`ReplayAudit.regressions`
+*
   * {ref "verification-report-failures-after-the-first-error"}[Collect simultaneous and later errors in a replay]
   * {name}`ReplayAudit.collect`, {name}`ReplayAudit.ofLists`, {name}`ReplayAudit.filterEach`, {name Gamelib.ReplayAudit.timeline}`timeline`, {name Gamelib.ReplayAudit.filterMap}`filterMap`
 *
