@@ -1,18 +1,57 @@
-# Audio and channel scheduling
+import VersoManual
+import Gamelib.Core.Slider
+import Gamelib.Interaction.Basic
+import Gamelib.Interaction.LightLayer
+import Gamelib.Interaction.Rhythm.Transition
+import Gamelib.Presentation.Feedback
+import Gamelib.Presentation.LoopMix
+import Gamelib.Presentation.LoopPlayback
+import Gamelib.Presentation.Merge
+import Gamelib.Time.Allocation
+import Gamelib.Time.Capacity
+import Gamelib.Time.Channels
+import Gamelib.Time.CycleIntersection
+import Gamelib.Time.Ducking
+import Gamelib.Time.Fade
+import Gamelib.Time.GainMix
+import Gamelib.Time.LiveMix
+import Gamelib.Time.LoadIndex
+import Gamelib.Time.MixBalance
+import Gamelib.Time.Playback
+import Gamelib.Time.Routing
+import Gamelib.Time.Runs
+import Gamelib.Time.Segments
+import Gamelib.Time.SnapshotLog
+import Gamelib.Time.TrackBookings
+import Gamelib.Time.TrackPeak
+import Gamelib.Time.Tracks
+import Gamelib.Time.Transition
+import Gamelib.Time.VoicePlan
+import Gamelib.Time.VoiceStealing
+import Gamelib.Time.Voices
+import Gamelib.Time.WeightedAdmission
+import Gamelib.Verification.Observation
 
-[Module guide](Modules.md) · [Verification guide](Verification.md) · [Modeling guide](Modeling.md) · [Interacting systems](Systems.md)
+open Verso.Genre Manual InlineLean
 
-Run each example in its own file with `lake env lean Check.lean`.
+set_option verso.code.warnLineLength 110
 
-[Input feedback](#check-feedback-on-accepted-and-rejected-inputs) · [Repeated effects](#count-distinct-pulses-across-layers) · [Clip and mix edits](#merge-clip-and-mix-edits) · [Concurrent sounds](#concurrent-sounds) · [Selection and scheduling](#selection-and-scheduling) · [Routing and reassignment](#routing-and-reassignment)
+#doc (Manual) "Audio and channel scheduling" =>
+%%%
+tag := "audio"
+%%%
 
-## Check feedback on accepted and rejected inputs
+# Check feedback on accepted and rejected inputs
+%%%
+tag := "audio-check-feedback-on-accepted-and-rejected-inputs"
+%%%
 
 A player can claim a reward once. The first press should play a chime. A second press should show a notice even though the game rejects the request. The UI in this example omits the notice.
 
+Import `Gamelib.Verification.Observation`, `Gamelib.Presentation.Feedback`.
+
 ```lean
-import Gamelib.Verification.Observation
-import Gamelib.Presentation.Feedback
+namespace AudioExamples.CheckFeedbackOnAcceptedAndRejectedInputs
 open Gamelib
 
 abbrev Output := Timed Nat (Cue Nat String String)
@@ -37,21 +76,26 @@ def feedback (showNotice : Bool) (_ : Bool) (_ : Unit)
 #guard reward.findInputIssue (feedback false) [()] 2 == .found [(),()]
 #guard reward.firstInputIssue (feedback false) false [(),()] == some (.count 0 0)
 #guard reward.findInputIssue (feedback true) [()] 2 == .unreachable
+end AudioExamples.CheckFeedbackOnAcceptedAndRejectedInputs
 ```
 
-The diagnostic receives the prior state, the attempted input and the result of `System.step`. Return `none` when the input meets the rule. A rejected input has no game events, so supply the UI response separately. Each attempt here has its own closed two-tick recording. Use [a complete recording](Systems.md#check-a-complete-feedback-recording) when response windows overlap across inputs.
+The diagnostic receives the prior state, the attempted input and the result of `System.step`. Return `none` when the input meets the rule. A rejected input has no game events, so supply the UI response separately. Each attempt here has its own closed two-tick recording. Use {ref "systems-check-a-complete-feedback-recording"}[a complete recording] when response windows overlap across inputs.
 
-`firstInputIssue` stops at the first issue or rejection. The search also stops that branch on a rejection, even if the rule accepts the rejection. Use [`System.withFeedback`](#suppress-repeated-warnings-after-a-rejection) to keep processing inputs after a denial.
+`firstInputIssue` stops at the first issue or rejection. The search also stops that branch on a rejection, even if the rule accepts the rejection. Use {ref "audio-suppress-repeated-warnings-after-a-rejection"}[`System.withFeedback`] to keep processing inputs after a denial.
 
 `findInputIssue_sound` proves that a found sequence is shortest. The limit includes the failing input. A cutoff excludes issues through that limit, and an unreachable result excludes them at every depth for the supplied inputs. An invalid certificate gives no verdict. By `findInputIssue_last`, the prefix before the last input replays successfully and the last attempt produces the reported issue.
 
-## Suppress repeated warnings after a rejection
+# Suppress repeated warnings after a rejection
+%%%
+tag := "audio-suppress-repeated-warnings-after-a-rejection"
+%%%
 
 A player can press Claim again after collecting a reward. Play a warning on the first rejected press and keep subsequent presses quiet.
 
+Import `Gamelib.Interaction.Basic`, `Gamelib.Verification.Observation`.
+
 ```lean
-import Gamelib.Interaction.Basic
-import Gamelib.Verification.Observation
+namespace AudioExamples.SuppressRepeatedWarningsAfterARejection
 open Gamelib
 
 def reward : Gamelib.System Bool Unit String :=
@@ -71,19 +115,24 @@ def repeated (before : Bool × Bool) (_ : Unit)
 #guard ((player false).replay [(),(),()]).any fun out =>
   out.signals == [.inl "claim",.inr "chime",.inr "warning"]
 #guard reward.acceptedInputs false [(),(),()] == [()]
+end AudioExamples.SuppressRepeatedWarningsAfterARejection
 ```
 
 `System.withFeedback` pairs game state with feedback memory. Its callback receives the previous memory, previous game state, input and optional game result. It returns the next memory and any feedback events. Rejections pass `none` and leave the game state unchanged. Each accepted step emits its game events (`.inl`) before the callback's events (`.inr`).
 
 `withFeedback_run` proves that every input sequence runs to completion. Replay `acceptedInputs` on the original game to obtain the same game state and ordered game events. `withFeedback_reachable` proves that the set of reachable game states stays the same. Search also tracks feedback memory, so an unbounded counter can prevent the search from finishing within the limit. A Boolean flag suffices here.
 
-## Count distinct pulses across layers
+# Count distinct pulses across layers
+%%%
+tag := "audio-count-distinct-pulses-across-layers"
+%%%
 
 A status light should blink twice. Three layers drive the same light. Treat it as on whenever any layer exceeds half gain.
 
+Import `Gamelib.Time.Fade`, `Gamelib.Time.Runs`.
+
 ```lean
-import Gamelib.Time.Fade
-import Gamelib.Time.Runs
+namespace AudioExamples.CountDistinctPulsesAcrossLayers
 open Gamelib
 
 def layers : List (Fade × Window) :=
@@ -93,8 +142,11 @@ def lit := layers.filterMap fun (fade,slot) => fade.above slot (1/2)
 #guard Window.onsets lit == [2,7]
 #guard (Window.runs lit).map (fun w => (w.start,w.stop)) == [(2,6),(7,9)]
 #guard (Window.onsetOverloads lit 5 1).isEmpty
-#guard (Window.onsetOverloads lit 6 1).map (fun (w,ss) => (w.start,w.stop,ss)) ==
-  [(7,8,[2,7])]
+private def checkResult1 : Bool :=
+  (Window.onsetOverloads lit 6 1).map (fun (w,ss) => (w.start,w.stop,ss)) ==
+    [(7,8,[2,7])]
+#guard checkResult1
+end AudioExamples.CountDistinctPulsesAcrossLayers
 ```
 
 The second layer takes over at tick 4 with no dark tick between layers. Tick 6 separates the two pulses. At tick 7 a five-tick window includes ticks 3 through 7. A six-tick window also includes the first start at tick 2, so the limit of one start fails for one tick.
@@ -103,12 +155,53 @@ The second layer takes over at tick 4 with no dark tick between layers. Tick 6 s
 
 `Window.onsetOverloads` reports half-open intervals and the start ticks responsible for each violation. A zero-width window contains no starts. `Window.onsetOverloads_iff` relates each report to the count in `Window.recentOnsets`. Group layers by the signal they control. The check uses the supplied on/off intervals and does not simulate blending or measure screen luminance.
 
-### Count pulses after alpha blending
+## Sample a timeline by subdividing windows
+%%%
+tag := "audio-sample-a-timeline-by-subdividing-windows"
+%%%
+
+Use `Window.sampleRuns` when a cheap check can settle an entire window. Return `some true` if every tick passes, `some false` if every tick fails and `none` to request a split. A single unresolved tick uses the exact sample.
+
+Import `Gamelib.Time.Runs`.
+
+```lean
+namespace AudioExamples.SampleATimelineBySubdividingWindows
+open Gamelib
+
+def live (t : Nat) := decide (12 ≤ t ∧ t < 20)
+def classify (w : Window) : Option Bool :=
+  if w.stop ≤ 12 ∨ 20 ≤ w.start then some false
+  else if 12 ≤ w.start ∧ w.stop ≤ 20 then some true
+  else none
+
+theorem sound (w : Window) (b : Bool) (h : classify w = some b)
+    (t : Nat) (on : w.active t) : live t = b := by
+  simp [Window.active] at on
+  unfold classify at h
+  split at h <;> simp [live] <;> grind
+
+def view : Window := ⟨0,10^12,by decide⟩
+#guard (Window.sampleRuns live classify view).map (fun w => (w.start,w.stop)) == [(12,20)]
+
+example (t : Nat) :
+    (∃ v ∈ Window.sampleRuns live classify view, v.active t) ↔ view.active t ∧ live t :=
+  (Window.sampleRuns_spec live classify sound view).2 t
+end AudioExamples.SampleATimelineBySubdividingWindows
+```
+
+`sampleRuns_spec` requires a proof that every definite classification agrees with every sample in that window. A wrong classification can skip ticks without evaluating them. Returning `none` everywhere visits every tick.
+
+## Count pulses after alpha blending
+%%%
+tag := "audio-count-pulses-after-alpha-blending"
+%%%
 
 Use `LightLayer` when overlapping layers change the brightness at the same point. Supply relative luminance in linear light and opacity between zero and one. Draw from back to front over an opaque scene. A layer's fade multiplies its opacity.
 
+Import `Gamelib.Interaction.LightLayer`.
+
 ```lean
-import Gamelib.Interaction.LightLayer
+namespace AudioExamples.CountPulsesAfterAlphaBlending
 open Gamelib
 
 def glow : LightLayer :=
@@ -127,20 +220,26 @@ def view : Window := ⟨0,11,by decide⟩
 def bright := LightLayer.above layers 0 (1/2) view
 #guard bright.map (fun w => (w.start,w.stop)) == [(3,4),(6,8)]
 #guard Window.onsets bright == [3,6]
+end AudioExamples.CountPulsesAfterAlphaBlending
 ```
 
 Neither white layer alone exceeds half brightness on black. Together they reach three quarters. The opaque mask hides both at ticks 4 and 5. Moving it behind them leaves one continuous pulse.
 
 `LightLayer.above_iff` proves that the returned runs contain exactly the observed ticks strictly above the cap. The result clips runs at the observation boundaries. To distinguish a new pulse from one already in progress, include the previous tick before counting starts and discard starts before the period of interest.
 
-`LightLayer.bounds` encloses the samples in a window. The search splits windows whose bounds straddle the cap. In the worst case it can inspect every tick. This model assumes uniform layers at a single point and linear source-over blending. Supply the scene luminance in the range [0,1]. The model omits tone mapping, additive effects and spatial filtering.
+`LightLayer.bounds` encloses the samples in a window. The search splits windows whose bounds straddle the cap. In the worst case it can inspect every tick. This model assumes uniform layers at a single point and linear source-over blending. Supply the scene luminance in the range `[0,1]`. The model omits tone mapping, additive effects and spatial filtering.
 
-## Merge clip and mix edits
+# Merge clip and mix edits
+%%%
+tag := "audio-merge-clip-and-mix-edits"
+%%%
 
 A sound designer replaces the chime while a mixer changes its bus and gain. Each field accepts a one-sided change or two identical edits. Two different replacements for the same clip cause a conflict.
 
+Import `Gamelib.Presentation.Merge`.
+
 ```lean
-import Gamelib.Presentation.Merge
+namespace AudioExamples.MergeClipAndMixEdits
 open Gamelib
 
 abbrev Cue := Audio String String Nat
@@ -149,18 +248,27 @@ def replacement : Cue := ⟨"glass","effects",80⟩
 def mix : Cue := ⟨"bell","ui",60⟩
 #guard chime.mergeFields? replacement mix == some ⟨"glass","ui",60⟩
 #guard chime.mergeFields? replacement {mix with clip := "harp"} == none
+end AudioExamples.MergeClipAndMixEdits
 ```
 
-For [mounted audio assets](Assets.md#merge-fields-inside-an-asset), pass `fun _ => Audio.mergeFields?` to `Assembly.mergeChangesWith`. Use mount requirements to check that the chosen clip can play on the resulting bus.
+For {ref "assets-merge-fields-inside-an-asset"}[mounted audio assets], pass `fun _ => Audio.mergeFields?` to `Assembly.mergeChangesWith`. Use mount requirements to check that the chosen clip can play on the resulting bus.
 
-## Concurrent sounds
+# Concurrent sounds
+%%%
+tag := "audio-concurrent-sounds"
+%%%
 
-### Give sound and effects a shared period
+## Give sound and effects a shared period
+%%%
+tag := "audio-give-sound-and-effects-a-shared-period"
+%%%
 
 A flash must start by tick 1 and fire a third time by tick 9. A chime starts at tick 3 and must wait until after tick 6 to sound again. These deadlines force a four-tick period. The two tracks keep their own start times.
 
+Import `Gamelib.Time.Tracks`.
+
 ```lean
-import Gamelib.Time.Tracks
+namespace AudioExamples.GiveSoundAndEffectsASharedPeriod
 open Gamelib Gamelib.Cadence
 
 def cues : Tracks String String where
@@ -180,20 +288,26 @@ def late : Tracks String String :=
     else cues.schedule k}
 
 #guard late.conflict == some ("chime","flash")
+end AudioExamples.GiveSoundAndEffectsASharedPeriod
 ```
 
-`Tracks.fit` chooses the feasible period nearest the requested value, then the nearest first tick for each listed key. Each [schedule](Controls.md#constrain-a-repeating-event-by-its-deadlines) uses a positive first tick. Use the same unit across tracks. A shared period keeps the time difference between corresponding events constant. It allows clips to overlap. Check their durations separately when channels are limited.
+`Tracks.fit` chooses the feasible period nearest the requested value, then the nearest first tick for each listed key. Each {ref "controls-constrain-a-repeating-event-by-its-deadlines"}[schedule] uses a positive first tick. Use the same unit across tracks. A shared period keeps the time difference between corresponding events constant. It allows clips to overlap. Check their durations separately when channels are limited.
 
 `Timing.events` returns the track and its zero-based occurrence index in chronological order. It includes tick 3 and excludes tick 11. Indices count from the start of the track, even for a window late in playback. The first appearance of each key determines tie order. Duplicate keys produce no extra events.
 
 In `late`, the chime needs a period of at least five ticks, while the flash allows at most four. `Tracks.conflict` identifies two incompatible tracks. A track that cannot satisfy its own deadlines can appear twice.
 
-### Count channels for repeating clips across a window
+## Count channels for repeating clips across a window
+%%%
+tag := "audio-count-channels-for-repeating-clips-across-a-window"
+%%%
 
 A bell starts at tick 1 and repeats every four ticks. Each ring lasts six ticks. At tick 6 the first two rings are still playing. Counting starts inside the playback window would miss both.
 
+Import `Gamelib.Time.TrackBookings`.
+
 ```lean
-import Gamelib.Time.TrackBookings
+namespace AudioExamples.CountChannelsForRepeatingClipsAcrossAWindow
 open Gamelib Gamelib.Cadence
 
 def timing : Timing String := ⟨4,fun k => if k == "bell" then 1 else 3,by decide⟩
@@ -207,18 +321,24 @@ def clips := timing.bookings keys bus duration ⟨6,10,by decide⟩
 #guard Capacity.activeAt "audio" clips 7 == [("bell",1),("tap",1)]
 #guard (Booking.channels "audio" clips).length == 2
 #guard (Booking.channels "visual" clips).length == 1
+end AudioExamples.CountChannelsForRepeatingClipsAcrossAWindow
 ```
 
 `Timing.bookings` clips each occurrence to the window, including the start tick and excluding the stop tick. The task keeps its track key and original occurrence index. A zero duration produces no booking. A clip ending at the window start leaves the channel free. For a fixed channel assignment across several windows, pack their combined interval once. Separate calls can assign the same occurrence to different channels.
 
 Use `Timing.demand` for a single tick. It counts concurrent occurrences directly from the first tick, period and duration of each distinct track. It skips elapsed cycles even when a long clip overlaps many later starts. `Timing.channels_iff` proves that the minimum channel count fits a budget exactly when demand stays within budget throughout the window. This assumes one interchangeable channel per active occurrence on the selected bus.
 
-### Size a bus for indefinite playback
+## Size a bus for indefinite playback
+%%%
+tag := "audio-size-a-bus-for-indefinite-playback"
+%%%
 
 A bell rings every four ticks, starting at tick 1. Each ring lasts ten ticks. A two-channel bus handles the first two rings. At tick 9 the third ring starts before the first one ends.
 
+Import `Gamelib.Time.TrackPeak`.
+
 ```lean
-import Gamelib.Time.TrackPeak
+namespace AudioExamples.SizeABusForIndefinitePlayback
 open Gamelib Gamelib.Cadence
 
 def loopTiming : Timing String := ⟨4,fun _ => 1,by decide⟩
@@ -228,6 +348,7 @@ def duration (_ : String) := 10
 #guard loopTiming.peakDemand ["bell"] bus duration "effects" == 3
 #guard loopTiming.firstDemand ["bell"] bus duration "effects" 3 == some 9
 #guard loopTiming.firstDemand ["bell"] bus duration "effects" 4 == none
+end AudioExamples.SizeABusForIndefinitePlayback
 ```
 
 `peakDemand` gives the minimum number of interchangeable channels that suffices for every finite playback window. `peakDemand_le_iff` proves this for all windows, including those that begin during a clip. The tracks share a positive period, have fixed durations and keep repeating. Each active occurrence uses one channel on its bus.
@@ -236,12 +357,17 @@ Pass the budget plus one to `firstDemand` to find the first overload. It returns
 
 Demand can increase only at a clip start. At a fixed position within each period, demand never decreases across successive cycles. Once the first clip of each track has ended, the count at that position repeats. The peak calculation checks the distinct start positions and tick zero. The earliest-hit search uses binary search over cycle numbers at each position. Neither operation enumerates all ticks or builds a list of overlapping clips.
 
-### Combine tracks with different periods
+## Combine tracks with different periods
+%%%
+tag := "audio-combine-tracks-with-different-periods"
+%%%
 
 A bell rings every four ticks starting at tick 1. A tap sounds every six ticks starting at tick 3. Both clips last one tick. Each needs one channel, and the first overlap occurs at tick 9.
 
+Import `Gamelib.Time.TrackPeak`.
+
 ```lean
-import Gamelib.Time.TrackPeak
+namespace AudioExamples.CombineTracksWithDifferentPeriods
 open Gamelib Gamelib.Cadence
 
 def rhythm (key : String) : Cycle :=
@@ -258,18 +384,24 @@ def mix := Mix.onBus keys rhythm bus duration "effects"
 
 def clips := Cadence.bookings rhythm keys bus duration ⟨8,11,by decide⟩
 #guard Capacity.activeAt "effects" clips 9 == [("bell",2),("tap",1)]
+end AudioExamples.CombineTracksWithDifferentPeriods
 ```
 
 `Mix.onBus` counts each key once and drops other buses and zero-duration clips. It computes the least common multiple of the remaining periods. `Mix.peakDemand_le_iff` proves that a channel budget covers the peak exactly when it covers every finite playback window.
 
 Check `mix.startCount` before searching a long common period. It counts starts before merging simultaneous events. Here three bell starts and two tap starts give five. The phase search checks at most `startCount + 2` candidate ticks for the peak. For a single tick, `mix.demand t` counts active clips directly. For a short interval, `Cadence.bookings` skips earlier clips that have already ended.
 
-### Find the first simultaneous start
+## Find the first simultaneous start
+%%%
+tag := "audio-find-the-first-simultaneous-start"
+%%%
 
 Use `Cycle.intersect` for two repeating events or `Cycle.common` for a list. The result is a cycle whose first tick is the earliest simultaneous start and whose period is the least common multiple. The first two cycles below meet at tick 9 and every 12 ticks after that. Adding a third cycle shifts the first coincidence to tick 45.
 
+Import `Gamelib.Time.CycleIntersection`.
+
 ```lean
-import Gamelib.Time.CycleIntersection
+namespace AudioExamples.FindTheFirstSimultaneousStart
 open Gamelib
 
 def bell : Cycle := ⟨1,4,by decide⟩
@@ -279,6 +411,7 @@ def tap : Cycle := ⟨3,6,by decide⟩
 #guard (Cycle.common [bell,tap,⟨0,5,by decide⟩]).any fun c =>
   c.first == 45 && c.period == 60
 #guard (Cycle.common [bell,tap,⟨0,2,by decide⟩]).isNone
+end AudioExamples.FindTheFirstSimultaneousStart
 ```
 
 Two cycles can meet when the difference between their first ticks is divisible by the greatest common divisor of the periods. The calculation uses the extended Euclidean algorithm and respects both first ticks. `Cycle.common_spec` proves that the result covers exactly the ticks shared by every input. An empty list allows every tick starting at zero.
@@ -287,12 +420,19 @@ Two cycles can meet when the difference between their first ticks is divisible b
 
 `Mix.firstDemand` handles the first active clip and thresholds above the upper bound directly. If all clips last one tick, reaching the upper bound requires a simultaneous start. That query also avoids phase enumeration. For other thresholds, the search compares the cost of checking partial overlaps with the number of starts in a common period.
 
-### Align a scene change with musical beats
+## Align a scene change with musical beats
+%%%
+tag := "audio-align-a-scene-change-with-musical-beats"
+%%%
+
+For tempo changes or fractional subdivisions, use {ref "modeling-schedule-bars-and-subdivisions-across-tempo-changes"}[`BeatGrid`] to find the next playback tick or list the beats due in an audio buffer.
 
 A bell and a tap start together at ticks 9, 21 and 33. A scene change can start at tick 9, but the cue closes at tick 10. With one tick of possible delay, tick 21 is the first shared beat that leaves enough time.
 
+Import `Gamelib.Time.Transition`.
+
 ```lean
-import Gamelib.Time.Transition
+namespace AudioExamples.AlignASceneChangeWithMusicalBeats
 open Gamelib
 
 def bell : Cycle := ⟨1,4,by decide⟩
@@ -304,20 +444,70 @@ def cue := TransitionRule.during [⟨5,10,by decide⟩,⟨20,24,by decide⟩]
 #guard (cue.tolerate 1).earliestAligned? [bell,tap] 1 30 == some 21
 #guard (cue.tolerate 1).earliestAligned? [bell,tap] 1 20 == none
 #guard (cue.onCycle bell).earliest? 0 7 == some 1
+end AudioExamples.AlignASceneChangeWithMusicalBeats
 ```
 
-`earliestOn?` and `earliestAligned?` accept inclusive tick bounds and return an absolute tick. They align the request with a beat. The actual cut may occur later if the game delays it. Combine the cue with [loading budgets](Transitions.md#find-a-cut-that-fits-graphics-audio-and-cue-timing) before applying `tolerate` to require every possible cut to fit.
+`earliestOn?` and `earliestAligned?` accept inclusive tick bounds and return an absolute tick. They align the request with a beat. The actual cut may occur later if the game delays it. Combine the cue with {ref "transitions-find-a-cut-that-fits-graphics-audio-and-cue-timing"}[loading budgets] before applying `tolerate` to require every possible cut to fit.
 
 `onCycle` converts a tick rule to a rule on zero-based occurrence indices. In the example, bell occurrence 1 lands at tick 5. Apply `tolerate` before `onCycle` to measure delay in ticks, or after it to measure delay in occurrences.
 
 `earliestAligned_spec` proves that the chosen tick is the first passing occurrence of every cycle in the range. Incompatible cycles give `none`. An empty list permits every tick. The search uses `Cycle.common` and maps changes in the rule to occurrence indices without enumerating every beat.
 
-### Start preparation before a beat
+## Prepare a scene across tempo changes
+%%%
+tag := "audio-prepare-a-scene-across-tempo-changes"
+%%%
+
+The music slows at beat 4 and speeds up at beat 6. The first permitted bar starts at tick 4500. Preparation takes 300 to 400 ticks. A wait limit of 100 ticks forces the request to start at tick 4100. With 150 ticks of waiting available, it can start at tick 4050.
+
+Import `Gamelib.Interaction.Rhythm.Transition`.
+
+```lean
+namespace AudioExamples.PrepareASceneAcrossTempoChanges
+open Gamelib
+
+def intro : Tempo := { bpm := 120, ticksPerMinute := 60000 }
+def song := (intro.toMap.change 4 60).change 6 240
+def bars : BeatGrid := { step := 4 }
+def request := TransitionRule.during [Window.mk 3900 4101]
+def cut := TransitionRule.during [Window.mk 2001 4501]
+def duration : Interval Nat := ⟨300,400,by decide⟩
+
+#guard cut.earliestOnGrid? bars song 0 4500 == some 4500
+#guard request.bufferedOnGrid? cut duration bars song 2000 4500 99 == none
+#guard request.bufferedOnGrid? cut duration bars song 2000 4500 100 == some ⟨4100,4500⟩
+#guard request.bufferedOnGrid? cut duration bars song 2000 4500 150 == some ⟨4050,4500⟩
+
+def starts := TransitionRule.during [Window.mk 1000 1001, Window.mk 4100 4101]
+def anyCut := TransitionRule.all []
+#guard starts.bufferedOnGrid? anyCut duration bars song 2000 4500 700 == some ⟨1000,2000⟩
+#guard starts.minimumHoldOnGrid? anyCut duration bars song 2000 4500 == some (100,⟨4100,4500⟩)
+end AudioExamples.PrepareASceneAcrossTempoChanges
+```
+
+`Gamelib.Interaction.Rhythm.Transition` imports `Gamelib.Time.Transition`. The queries take inclusive cut bounds in clock ticks. Only the cut must land on a {ref "modeling-schedule-bars-and-subdivisions-across-tempo-changes"}[grid position]. The request can precede the lower bound.
+
+`onGrid` converts a tick rule to a rule on grid indices. It maps each reset boundary through the tempo map and keeps all positions due at the same tick together. `earliestOnGrid_spec` proves the search returns the earliest passing tick or rules out all grid positions in the range. The search skips positions before the lower bound.
+
+`bufferedOnGrid_spec` proves that one request and cut work for every duration in the interval. The scheduler minimizes the cut tick, then the request tick. If it returns `none`, no pair meets all conditions. The scene must be able to wait after preparation finishes.
+
+Use `minimumHoldOnGrid?` to size the waiting allowance. In the second example, the cut at tick 2000 can require 700 ticks of waiting. Waiting for the next bar lets the game start preparation at tick 4100 and hold the prepared scene for at most 100 ticks.
+
+`minimumHoldOnGrid_spec` proves that the result minimizes the allowance, then the cut tick, then the request tick. A result of `none` rules out every allowance. `minimumHoldOnGrid_exact` proves that the shortest preparation uses the entire allowance. The scheduler uses binary search between zero and the upper cut bound.
+
+For shared memory or audio limits, {ref "transitions-keep-a-musical-cut-within-the-resource-budget"}[check the resource budget across all three phases].
+
+## Start preparation before a beat
+%%%
+tag := "audio-start-preparation-before-a-beat"
+%%%
 
 A scene can start preparing during ticks 2 through 4. The music tracks meet at tick 9, when the screen can change. With exactly five ticks of preparation, issue the request at tick 4. If the transition can take five to seven ticks, the request can start at tick 2.
 
+Import `Gamelib.Time.Transition`.
+
 ```lean
-import Gamelib.Time.Transition
+namespace AudioExamples.StartPreparationBeforeABeat
 open Gamelib
 
 def request := TransitionRule.during [⟨2,5,by decide⟩]
@@ -327,20 +517,26 @@ def beats : List Cycle := [⟨1,4,by decide⟩,⟨3,6,by decide⟩]
 #guard request.plan? cut ⟨5,5,by decide⟩ beats 8 11 == some ⟨4,9⟩
 #guard request.plan? cut ⟨5,7,by decide⟩ beats 8 11 == some ⟨2,9⟩
 #guard request.plan? cut ⟨1,4,by decide⟩ beats 8 11 == none
+end AudioExamples.StartPreparationBeforeABeat
 ```
 
 `plan?` returns the request tick followed by the actual cut tick. Its inclusive search bounds and all cycles constrain the cut. The request can precede the lower bound. Use a request rule to specify when preparation may start. The lead interval includes both endpoints. An empty cycle list removes beat alignment.
 
 `withLead` converts a request rule into a rule on possible cuts. Use `requestFor?` to recover the earliest request for a chosen cut. `plan_spec` proves that the result minimizes the cut tick, then the request tick, and that `none` excludes every valid pair.
 
-The scheduler chooses a duration within the lead interval. If the preparation time varies, the game can hold the result for a beat or [check the full delay range](Transitions.md#allow-for-a-delayed-scene-change) when the cut must happen immediately upon completion.
+The scheduler chooses a duration within the lead interval. If the preparation time varies, the game can hold the result for a beat or {ref "transitions-allow-for-a-delayed-scene-change"}[check the full delay range] when the cut must happen immediately upon completion.
 
-### Hold a prepared scene until the beat
+## Hold a prepared scene until the beat
+%%%
+tag := "audio-hold-a-prepared-scene-until-the-beat"
+%%%
 
 Preparation takes two to four ticks. The game can start it at ticks 2, 3 or 4. To hit the shared beat at tick 9, start at tick 4 and allow up to three ticks of waiting. The fastest preparation finishes at tick 6 and waits three ticks. The slowest finishes at tick 8 and waits one.
 
+Import `Gamelib.Time.Transition`.
+
 ```lean
-import Gamelib.Time.Transition
+namespace AudioExamples.HoldAPreparedSceneUntilTheBeat
 open Gamelib
 
 def request := TransitionRule.during [⟨2,5,by decide⟩]
@@ -352,18 +548,26 @@ def duration : Interval Nat := ⟨2,4,by decide⟩
 #guard request.bufferedPlan? cut duration beats 8 11 4 == some ⟨3,9⟩
 #guard request.minimumHold? cut duration beats 8 11 == some (3,⟨4,9⟩)
 #guard (List.range' 2 3).map (TransitionRule.Plan.mk 4 9).waitAfter == [3,2,1]
+end AudioExamples.HoldAPreparedSceneUntilTheBeat
 ```
 
-`bufferedPlan?` takes a maximum wait in ticks. It chooses the earliest feasible cut and then the earliest request. `minimumHold?` minimizes the waiting allowance first and uses the same tie order. Both methods require a single plan that works for every preparation duration in the closed interval. Use [storage rules](Transitions.md#reserve-memory-while-waiting-for-a-beat) to check memory during the wait. To limit clip starts and graphics memory together, [combine the audio and graphics rules](Transitions.md#schedule-a-cut-under-audio-and-memory-limits).
+`bufferedPlan?` takes a maximum wait in ticks. It chooses the earliest feasible cut and then the earliest request. `minimumHold?` minimizes the waiting allowance first and uses the same tie order. Both methods require a single plan that works for every preparation duration in the closed interval. Use {ref "transitions-reserve-memory-while-waiting-for-a-beat"}[storage rules] to check memory during the wait. To limit clip starts and graphics memory together, {ref "transitions-schedule-a-cut-under-audio-and-memory-limits"}[combine the audio and graphics rules].
 
 `buffered_iff` proves that checking the latest completion and the longest wait covers all possible durations. `Buffered.waitAfter` proves the wait reaches the target tick within the allowance. `minimumHold_exact` proves the shortest preparation uses the entire minimum allowance. These guarantees assume the game can trigger the cut at the chosen tick after preparation finishes.
 
-### Find the first overlap of recurring windows
+For a custom planner, `minimumHoldFor_spec` accepts a proof that each fixed allowance yields the earliest feasible cut and request or excludes all plans. Any extra condition on the plan must be independent of the allowance. `Buffered.tighten` shows that a feasible plan stays feasible with the wait implied by the shortest preparation.
+
+## Find the first overlap of recurring windows
+%%%
+tag := "audio-find-the-first-overlap-of-recurring-windows"
+%%%
 
 A light stays on for two ticks every four ticks, starting at tick 0. A chime lasts two ticks every six ticks, starting at tick 1. Their start times never coincide. Both are active at tick 1.
 
+Import `Gamelib.Time.TrackPeak`.
+
 ```lean
-import Gamelib.Time.TrackPeak
+namespace AudioExamples.FindTheFirstOverlapOfRecurringWindows
 open Gamelib Gamelib.Cadence
 
 def light : Cycle.Pulse := ⟨⟨0,4,by decide⟩,2⟩
@@ -377,6 +581,7 @@ def mix := Mix.onBus [true,false] (fun k => (clips k).cycle)
 
 #guard mix.alignedStarts.isNone
 #guard mix.firstDemand mix.upperBound == some 1
+end AudioExamples.FindTheFirstOverlapOfRecurringWindows
 ```
 
 Each pulse covers its start and excludes its end. A zero width never activates. A width at least as long as the period keeps the pulse active from its first tick onward. An empty list accepts tick zero. `Pulse.firstCommon_spec` proves that the reported tick is the first overlap and that `none` rules out any overlap.
@@ -385,12 +590,17 @@ For a clip lasting ten ticks on a four-tick cycle, three copies overlap for two 
 
 `Cycle.Pulse.combinations` multiplies the number of active offsets per pulse, counting uninterrupted coverage as one offset. The product can grow quickly. For the upper bound, `Mix.firstDemand` uses the window calculation when the product is at most `mix.startCount`. Otherwise it searches the start phases. If no common peak exists, the next step checks which tracks can peak together.
 
-### Size a bus when only some tracks can peak together
+## Size a bus when only some tracks can peak together
+%%%
+tag := "audio-size-a-bus-when-only-some-tracks-can-peak-together"
+%%%
 
 Two clips start on opposite tick parities and repeat every six and ten ticks. Each lasts three periods plus one tick. Once playback builds up, each track keeps three copies active. The fourth copy lasts one tick on each start. Those extra copies can never coincide, so seven channels suffice.
 
+Import `Gamelib.Time.TrackPeak`.
+
 ```lean
-import Gamelib.Time.TrackPeak
+namespace AudioExamples.SizeABusWhenOnlySomeTracksCanPeakTogether
 open Gamelib Gamelib.Cadence
 
 def rhythm (k : Bool) : Cycle :=
@@ -402,18 +612,24 @@ def mix := Mix.onBus [true,false] rhythm (fun _ => ())
 #guard mix.firstDemand 7 == some 24
 #guard mix.firstDemand 8 == none
 #guard mix.overlapCount == 4 && mix.startCount == 8
+end AudioExamples.SizeABusWhenOnlySomeTracksCanPeakTogether
 ```
 
 `Mix.overlapCount` bounds the number of combinations to check when any subset of tracks can peak. Each track contributes one choice for its baseline plus one for each possible peak offset. The count can grow exponentially with the number of tracks. When it exceeds `startCount`, the fallback uses start phases instead. Both methods include the buildup before the first clip ends.
 
 For recurring UI or effect windows, `Cycle.Pulse.concurrent` counts how many windows are active at a tick. It counts each window once, even when its own repetitions overlap. `Cycle.Pulse.overlaps` returns cycles paired with guaranteed counts. At each tick the largest count among the cycles firing then equals the actual count, as proved by `overlaps_spec`. Different pairs can describe the same tick, so adding their counts would overstate demand.
 
-### Limit overlapping sounds and effects
+## Limit overlapping sounds and effects
+%%%
+tag := "audio-limit-overlapping-sounds-and-effects"
+%%%
 
 Three sounds play on a bus with two voices. At tick 4 the bus needs an extra voice. Two sounds end at tick 5.
 
+Import `Gamelib.Time.Capacity`.
+
 ```lean
-import Gamelib.Time.Capacity
+namespace AudioExamples.LimitOverlappingSoundsAndEffects
 open Gamelib
 
 def bus : Capacity Nat := { limit := 2 }
@@ -422,11 +638,16 @@ def sounds : List (Booking Unit Nat) :=
 #guard bus.profile () sounds == [(0,1),(3,2),(4,3),(5,1),(10,0)]
 #guard bus.peak () sounds == 3
 #guard bus.peakTime () sounds == 4
+#guard bus.peakDuring () sounds ⟨3,4,by decide⟩ == 2
+#guard bus.peakDuring () sounds ⟨3,5,by decide⟩ == 3
 #guard bus.overloads () sounds == [4]
 #guard (bus.overloadSpans () sounds).map (fun w => (w.start,w.stop)) == [(4,5)]
-#guard (bus.overloadWindows () sounds).map (fun (w,ids) => (w.start,w.stop,ids)) ==
-  [(4,5,[8,4,3])]
+private def checkResult1 : Bool :=
+  (bus.overloadWindows () sounds).map (fun (w,ids) => (w.start,w.stop,ids)) ==
+    [(4,5,[8,4,3])]
+#guard checkResult1
 #guard bus.select (Capacity.activeAt () sounds 4) [ascending id] == [3,4]
+end AudioExamples.LimitOverlappingSoundsAndEffects
 ```
 
 Use one owner per resource pool. Each task costs one unit unless you supply a cost function. `peak` gives the smallest limit that covers every tick. `peak_spec` proves that `peakTime` returns the first tick with that load, including tick zero when all loads are zero. The search checks booking boundaries, so a long silence adds no work.
@@ -441,12 +662,62 @@ Request `overloadWindows` when you also need the active tasks in booking order, 
 
 Use `select` at each scheduling decision. Equal ranks retain input order. Tasks that exceed the remaining budget leave room for later tasks. The caller decides whether a skipped effect can resume. Use `Timeline.debounce` before booking if repeated triggers should merge.
 
-### Duck music during playback
+## Compare extra reservations on one timeline
+%%%
+tag := "audio-compare-extra-reservations-on-one-timeline"
+%%%
+
+A bus already carries two sounds at tick 4. Adding one sound there reaches the limit of three. Adding two would exceed it. Compare both proposals from the same index.
+
+Import `Gamelib.Time.LoadIndex`.
+
+```lean
+namespace AudioExamples.CompareExtraReservationsOnOneTimeline
+open Gamelib
+
+def bus : Capacity String := {limit := 3}
+def sounds : List (Booking Unit String) :=
+  [⟨(),"wind",⟨0,6,by decide⟩⟩,⟨(),"chime",⟨4,8,by decide⟩⟩]
+def original := LoadIndex.build bus () sounds 12
+def overlap : Window := ⟨4,6,by decide⟩
+def oneMore := original.add overlap 1
+def twoMore := original.add overlap 2
+
+#guard original.peakDuring overlap == 2
+#guard oneMore.peakDuring overlap == bus.limit
+#guard twoMore.peakDuring overlap == 4
+#guard oneMore.firstExcess ⟨0,12,by decide⟩ bus.limit == none
+#guard twoMore.firstExcess ⟨0,12,by decide⟩ bus.limit == some (4,4)
+#guard twoMore.firstExcess ⟨5,8,by decide⟩ bus.limit == some (5,4)
+#guard twoMore.peakDuring ⟨6,8,by decide⟩ == 1
+#guard twoMore.peakDuring ⟨12,20,by decide⟩ == 0
+
+example (w : Window) (inside : w.stop ≤ 12) :
+    original.peakDuring w = bus.peakDuring () sounds w :=
+  (LoadIndex.build_represents bus () sounds 12).peakDuring_eq bus () sounds w
+    (by simpa using inside)
+end AudioExamples.CompareExtraReservationsOnOneTimeline
+```
+
+`firstExcess` returns the first tick above the limit inside the query and the load at that tick. A query starting during an overload reports its own start. Equality passes. The search skips spans whose peak fits the limit. `Represents.firstExcess_spec` proves the reported load and excludes earlier failures in the query. `Represents.firstExcess_none` equates a clean result with a passing peak check.
+
+The last argument of `build` is the exclusive stop tick. Both updates and queries ignore ticks at or past that horizon. A query entirely outside it returns zero. Use `LoadIndex.empty stop` to start without bookings.
+
+`add` takes a nonnegative cost in the same units as the pool. It returns a new index and preserves earlier versions. It records demand even above the limit. Each addition or query visits a logarithmic number of nodes in the horizon. The index splits a span only when an update covers part of it.
+
+`build_represents` relates the index to the chosen owner's scheduled load. `Represents.add` describes the updated cost at every indexed tick. `Represents.peakDuring_iff` proves that a peak fits a budget exactly when every indexed tick in the query fits.
+
+## Duck music during playback
+%%%
+tag := "audio-duck-music-during-playback"
+%%%
 
 Use one request list per target mix. Give each source a positive reduction in decibels and set attack and release in playback ticks. At each tick, subtract the largest current reduction from the target level in dB. Each request has its own ramp, so overlapping requests never add their depths.
 
+Import `Gamelib.Time.Ducking`.
+
 ```lean
-import Gamelib.Time.Ducking
+namespace AudioExamples.DuckMusicDuringPlayback
 open Gamelib
 
 def pool : VoicePool Nat := ⟨1,id⟩
@@ -466,6 +737,7 @@ def fixed := requests.filterMap Duck.Request.fixedAttack
 #guard Duck.firstExcess requests ⟨4,8,by decide⟩ 0 == some 4
 #guard Duck.firstExcess requests ⟨4,8,by decide⟩ 2 == none
 #guard Duck.firstExcess requests ⟨5,8,by decide⟩ 0 == none
+end AudioExamples.DuckMusicDuringPlayback
 ```
 
 The default ramp uses the known playback length. Clip 2 takes the only voice at tick 3. Clip 1 reaches 4 dB on its last audible tick, tick 2, because the attack shortens to fit playback. Release starts at full depth on tick 3 and ends at zero on tick 5. A zero release drops to zero at the cut. Rejected clips and clips whose rule returns `none` produce no request.
@@ -476,14 +748,19 @@ Use `fixedAttack` to model interruptions that the mixer cannot predict. The atta
 
 To check recovery, pass the deadline and the end of the monitoring period as a window to `Duck.firstExcess`. At tick 4 the mix still carries 2 dB of attenuation. A cap of 2 dB passes, but a requirement to restore the original level fails until tick 5. The check includes new triggers anywhere in the window. A negative cap fails at the start even with no requests. `Duck.firstExcess_spec` proves that the result is the earliest violation or that the whole window passes.
 
-Use [the caption coverage check](Text.md#check-captions-across-ducking-intervals) when a bus reduction changes which ticks require subtitles.
+Use {ref "text-check-captions-across-ducking-intervals"}[the caption coverage check] when a bus reduction changes which ticks require subtitles.
 
-### Simulate voice stealing on an audio bus
+## Simulate voice stealing on an audio bus
+%%%
+tag := "audio-simulate-voice-stealing-on-an-audio-bus"
+%%%
 
 A warning interrupts a long ambient sound on a bus with one voice. A second ambient request arrives while the warning plays. The bus falls silent when the warning ends because neither ambient request resumes.
 
+Import `Gamelib.Time.Voices`.
+
 ```lean
-import Gamelib.Time.Voices
+namespace AudioExamples.SimulateVoiceStealingOnAnAudioBus
 open Gamelib
 
 def bus : VoicePool String :=
@@ -508,8 +785,11 @@ def trace := schedule.frames bus
 #guard trace.map (fun f => f.rejected.map (·.index)) == [[],[],[2]]
 #guard (VoicePool.snapshot trace 4).map (·.task) == ["warning"]
 #guard (VoicePool.snapshot trace 5).isEmpty
-#guard (bus.durations "effects" sounds).map (fun (v,n) => (v.index,n)) ==
-  [(0,3),(1,2),(2,0)]
+private def checkResult1 : Bool :=
+  (bus.durations "effects" sounds).map (fun (v,n) => (v.index,n)) ==
+    [(0,3),(1,2),(2,0)]
+#guard checkResult1
+end AudioExamples.SimulateVoiceStealingOnAnAudioBus
 ```
 
 Use `VoicePool.required` to size the bus before choosing priorities. All three original windows overlap at tick 4, so preserving every sound takes three voices. `required_iff` proves that this minimum works for any priority function.
@@ -526,12 +806,17 @@ Use `durations` to check how much of each sound plays. The first wind plays for 
 
 `frames_valid` proves that every arrival appears once, a loss requires a full pool, and no lost voice outranks a survivor. `no_resumption` excludes lost occurrences from all later frames. A new booking of the same clip can play again. The model assumes fixed priority and immediate cuts. It does not model fades or virtual playback.
 
-#### Guarantee a minimum playback time
+### Guarantee a minimum playback time
+%%%
+tag := "audio-guarantee-a-minimum-playback-time"
+%%%
 
 A wind loop starts at tick 0. A higher-priority warning arrives at tick 3 and lasts two ticks. A second wind request arrives at tick 4. Keeping every clip requires three voices, but one voice can play the first two ticks of wind and the entire warning.
 
+Import `Gamelib.Time.Voices`.
+
 ```lean
-import Gamelib.Time.Voices
+namespace AudioExamples.GuaranteeAMinimumPlaybackTime
 open Gamelib
 
 def sounds : List (Booking Unit String) := [
@@ -546,13 +831,18 @@ def need (v : VoicePool.Voice String) :=
   else if v.index == 0 then 2 else 0
 
 #guard VoicePool.required () sounds == 3
-#guard match VoicePool.minimumFor () sounds need priority with
-  | .ok n => n == 1
-  | .error _ => false
+private def checkResult1 : Bool :=
+  match VoicePool.minimumFor () sounds need priority with
+    | .ok n => n == 1
+    | .error _ => false
+#guard checkResult1
 
 def bus : VoicePool String := ⟨1,priority⟩
 #guard (bus.shortfalls () sounds need).isEmpty
-#guard (bus.shortfalls () sounds (fun _ => 1)).map (fun (v,n) => (v.index,n)) == [(2,0)]
+private def checkResult2 : Bool :=
+  (bus.shortfalls () sounds (fun _ => 1)).map (fun (v,n) => (v.index,n)) == [(2,0)]
+#guard checkResult2
+end AudioExamples.GuaranteeAMinimumPlaybackTime
 ```
 
 The minimum counts consecutive ticks from the scheduled start. Zero allows a request to be rejected. All requests still compete for voices until their scheduled end or interruption. A minimum changes the check without changing playback.
@@ -561,12 +851,17 @@ The minimum counts consecutive ticks from the scheduled start. Zero allows a req
 
 The search reuses the start batches while testing sizes below peak demand. If every clip must finish, the answer follows directly from peak demand.
 
-#### Choose priorities for a fixed voice limit
+### Choose priorities for a fixed voice limit
+%%%
+tag := "audio-choose-priorities-for-a-fixed-voice-limit"
+%%%
 
 The effects bus has one voice. Keeping the wind playing costs two missed warning ticks and four missed ticks of the second wind. Interrupting the wind for the warning costs seven ticks of the first wind and four of the second. The interruption becomes cheaper when each missed warning tick costs six points.
 
+Import `Gamelib.Time.Voices`.
+
 ```lean
-import Gamelib.Time.Voices
+namespace AudioExamples.ChoosePrioritiesForAFixedVoiceLimit
 open Gamelib
 
 def sounds : List (Booking Unit String) := [
@@ -585,19 +880,27 @@ def choose (warningCost : Nat) :=
 #guard choose 6 == some ("warning",11)
 def winner : VoicePool String := ⟨1,priority "warning"⟩
 #guard winner.shortfallCost () sounds need (weight 6) == 11
-#guard (winner.shortfalls () sounds need).map (fun (v,n) => (v.index,n)) == [(0,3),(2,0)]
+private def checkResult1 : Bool :=
+  (winner.shortfalls () sounds need).map (fun (v,n) => (v.index,n)) == [(0,3),(2,0)]
+#guard checkResult1
+end AudioExamples.ChoosePrioritiesForAFixedVoiceLimit
 ```
 
 `shortfallCost` charges each occurrence for the ticks missing from its requested minimum. Extra playback earns no credit. A zero weight waives the charge while the sound still competes for a voice. With positive weights, `shortfallCost_zero_iff` proves that a zero score means every occurrence meets its minimum and conversely.
 
 `bestPriority` groups starts once and simulates each supplied policy. It returns the first policy with the lowest cost and its score, or `none` for an empty candidate list. `bestPriority_spec` proves optimality for this bus, booking list, voice limit and set of candidates. An impossible minimum still incurs a charge. Use `minimumFor` to check whether the requested durations are possible.
 
-#### Share one priority policy across scenes
+### Share one priority policy across scenes
+%%%
+tag := "audio-share-one-priority-policy-across-scenes"
+%%%
 
 A short notification and a longer voice line start together on a bus with one voice. In the lobby, missing the notification costs one point and losing the line costs three. The tutorial requires the notification to play. Its minimum rules out the cheaper lobby policy.
 
+Import `Gamelib.Time.VoicePlan`.
+
 ```lean
-import Gamelib.Time.VoicePlan
+namespace AudioExamples.ShareOnePriorityPolicyAcrossScenes
 open Gamelib Gamelib.VoicePool
 
 def lobby : Scenario Unit String where
@@ -617,6 +920,7 @@ def choose (scenes : List (Scenario Unit String)) :=
 #guard choose [lobby] == some ("line",4)
 #guard choose [lobby,tutorial] == some ("notice",15)
 #guard choose [lobby,{tutorial with minimum := fun _ => 1}] == none
+end AudioExamples.ShareOnePriorityPolicyAcrossScenes
 ```
 
 Each `Scenario` simulates its own bookings from silence. Use separate limits for different devices or buses. A policy must meet every `minimum`, even in scenes with zero frequency. For passing policies, multiply each scene's `shortfallCost` by its `frequency` and sum the results. By default the minimum is zero, the target is the full booking and both weight and frequency are one.
@@ -625,13 +929,17 @@ Each `Scenario` simulates its own bookings from silence. Use separate limits for
 
 For repeated comparisons, `scene.prepareScore` returns a function from priorities to an optional score. A failed minimum yields `none`. Use `VoicePool.prepareDurations` to reuse the same booking index when comparing actual playback times across pools.
 
-#### Carry playback across scene transitions
+### Carry playback across scene transitions
+%%%
+tag := "audio-carry-playback-across-scene-transitions"
+%%%
 
 A music cue starts at tick 1 in a three-tick intro. A line of dialogue starts when the next scene opens at tick 3. The music can continue until tick 9. With one voice, equal priorities leave the music playing and reject the line. A policy that favors speech plays the full line and cuts the music after two ticks.
 
+Import `Gamelib.Time.Segments`, `Gamelib.Time.VoicePlan`.
+
 ```lean
-import Gamelib.Time.Segments
-import Gamelib.Time.VoicePlan
+namespace AudioExamples.CarryPlaybackAcrossSceneTransitions
 open Gamelib Gamelib.Booking Gamelib.VoicePool
 
 def introScene : Segment Unit String where
@@ -646,13 +954,16 @@ def conversation : Segment Unit String where
 def rank (favorSpeech : Bool) (clip : String) :=
   if favorSpeech && clip == "speech" then 1 else 0
 
-#guard match Segment.compile [introScene,conversation] with
-  | .error _ => false
-  | .ok bs =>
-    let run : Scenario Unit String := {
-      bus := (), bookings := bs, limit := 1
-      minimum := fun v => if v.task == "speech" then 2 else 0 }
-    bestAcross [run] [false,true] rank == some (true,6)
+private def checkResult1 : Bool :=
+  match Segment.compile [introScene,conversation] with
+    | .error _ => false
+    | .ok bs =>
+      let run : Scenario Unit String := {
+        bus := (), bookings := bs, limit := 1
+        minimum := fun v => if v.task == "speech" then 2 else 0 }
+      bestAcross [run] [false,true] rank == some (true,6)
+#guard checkResult1
+end AudioExamples.CarryPlaybackAcrossSceneTransitions
 ```
 
 `Booking.Segment.compile` adds each segment's duration to the next start time. A booking ends at the segment boundary if it would overrun and `carry` is false. A carried booking keeps its original duration even past the final segment. It still competes for a voice and can be interrupted. Use one pool limit and priority policy for the entire run on each bus.
@@ -661,12 +972,17 @@ A booking must start before the end of its own segment. A start at the boundary 
 
 `compile_iff` characterizes successful compilation. `compile_length` and `compile_at` prove that every booking keeps its position in concatenated input order, including bookings on other buses. `place_active` relates global playback windows to local ticks and the exit rule.
 
-#### Crossfade two clips
+### Crossfade two clips
+%%%
+tag := "audio-crossfade-two-clips"
+%%%
 
 The outgoing track runs from tick 1 to tick 8. The next track starts at tick 4 and ends at tick 10. The four-tick overlap sets the length of both ramps. To schedule this across a scene boundary at tick 4, mark the outgoing track for carry and start the incoming track at local tick zero.
 
+Import `Gamelib.Time.Fade`.
+
 ```lean
-import Gamelib.Time.Fade
+namespace AudioExamples.CrossfadeTwoClips
 open Gamelib
 
 def first : Window := ⟨1,8,by decide⟩
@@ -686,6 +1002,7 @@ def levels (limit tick : Nat) : List (String × Rat) :=
 #guard levels 2 8 == [("loop",1)]
 #guard levels 1 4 == [("loop",0)]
 #guard ((Fade.mk 4 0).above second (1/2)).map (fun w => (w.start,w.stop)) == some (7,10)
+end AudioExamples.CrossfadeTwoClips
 ```
 
 `Fade.crossfade` requires the second window to start during the first window or at its end and finish at or after the first end. Adjacent windows switch immediately. A gap or reversed endpoints yield `none`. During the overlap, `crossfade_gains` gives the exact linear fractions and `crossfade_sum` proves that the scheduled gains sum to one. This describes gain coefficients. Perceived loudness depends on the signals.
@@ -696,12 +1013,340 @@ For an individual sound or visual effect, sample `Fade.gain` with independent `r
 
 `Fade.above` returns the window where scheduled gain strictly exceeds a cap, or `none` if no tick qualifies. The incoming clip reaches half gain at tick 6 and exceeds it at tick 7. The result stays within the scheduled window even for a negative cap. If playback ends early, restrict the result to the ticks actually played.
 
-#### Find the peak combined gain
+### Crossfade looping scenes
+%%%
+tag := "audio-crossfade-looping-scenes"
+%%%
+
+Both scenes use two logical channels. Rain keeps playing while the music changes. The mixer needs three voices throughout the four-tick overlap, including the first tick when the incoming track is silent.
+
+Import `Gamelib.Presentation.LoopMix`.
+
+```lean
+namespace AudioExamples.CrossfadeLoopingScenes
+open Gamelib
+
+def menu : LoopScene String String :=
+  ⟨[("music","theme"),("weather","rain")]⟩
+def harbor : LoopScene String String :=
+  ⟨[("weather","rain"),("music","docks")]⟩
+def mix := menu.crossfade harbor ⟨12,16,by decide⟩
+
+#guard mix.voices.length == 3
+#guard mix.sample 12 ==
+  [("music","theme",1),("music","docks",0),("weather","rain",1)]
+#guard (mix.isolate "music").sample 13 ==
+  [("music","theme",3/4),("music","docks",1/4)]
+#guard mix.sample 16 == [("music","docks",1),("weather","rain",1)]
+
+example : ∀ t, (mix.sample t).length ≤ 3 :=
+  (mix.fits_iff 3).mp (by decide)
+end AudioExamples.CrossfadeLoopingScenes
+```
+
+`LoopScene.crossfade` compiles a gain schedule for a nonempty overlap. Use the {ref "transitions-carry-loops-across-a-scene-change"}[immediate handoff] for a cut. The schedule visits channels in first occurrence order across the two scenes and takes the first key per channel in each scene. A changed channel carries the outgoing voice first. Channels present on only one side fade in or out. Sample before the start for the outgoing scene and at or after the stop for the incoming scene.
+
+`LoopMix.fits_iff` proves that the number of planned voices is the exact capacity needed to play the entire schedule. It counts a voice even at zero gain. `sample_bounds` bounds every gain between zero and one. `LoopMix.crossfade_sum` proves unit total gain on each channel occupied on both sides. These are linear coefficients. Perceived loudness depends on the recordings. The plan assumes every voice plays and does not simulate stealing or device output.
+
+### Interrupt a crossfade
+%%%
+tag := "audio-interrupt-a-crossfade"
+%%%
+
+The title track is still at `3/4` gain when the player backs out of the harbor. Returning to the title raises that voice from its current level. Switching to a third track instead requires a third voice.
+
+Import `Gamelib.Presentation.LoopMix`.
+
+```lean
+namespace AudioExamples.InterruptACrossfade
+open Gamelib
+
+def music (song : String) : LoopScene String String := ⟨[("music",song)]⟩
+def opening := (music "title").crossfade (music "harbor") ⟨4,8,by decide⟩
+def back := opening.retarget (music "title") ⟨5,9,by decide⟩
+def chase := opening.retarget (music "chase") ⟨5,9,by decide⟩
+
+#guard back.voices.length == 2
+#guard back.sample 7 == [("music","title",7/8),("music","harbor",1/8)]
+#guard chase.sample 7 ==
+  [("music","title",3/8),("music","harbor",1/8),("music","chase",1/2)]
+#guard (chase.retarget {} ⟨7,9,by decide⟩).sample 9 == []
+end AudioExamples.InterruptACrossfade
+```
+
+Pass the new fade window to `retarget`. Its start tick selects the snapshot of the previous mix. Sample the previous plan for earlier ticks. The replacement holds the snapshot before its start and reaches the target at its stop. To change direction again, call `LoopBlend.retarget` on the latest plan. Use nondecreasing start ticks for a chronological sequence.
+
+`LoopMix.retarget_start` and `LoopBlend.retarget_start` prove that every channel/key pair retains its gain at the interruption. `LoopMix.level` reads a missing voice as zero. An abandoned voice already at zero releases its slot. An incoming voice reserves a slot immediately. `sample_nodup` rules out duplicate pairs and `fits_iff` gives the exact voice budget for the replacement. The model tracks gain and allocation. For playback positions, {ref "audio-resume-a-track-during-a-reversal"}[attach local cursors].
+
+### Resume a track during a reversal
+%%%
+tag := "audio-resume-a-track-during-a-reversal"
+%%%
+
+At tick 4, the title track has already played 12 ticks. The harbor track starts at tick 4. Reversing at tick 7 keeps the title cursor. Waiting until tick 8 releases the title voice, so switching back then starts it at zero.
+
+Import `Gamelib.Presentation.LoopPlayback`.
+
+```lean
+namespace AudioExamples.ResumeATrackDuringAReversal
+open Gamelib
+
+def song (key : String) : LoopScene String String := ⟨[("music",key)]⟩
+def fade := (song "title").crossfade (song "harbor") ⟨4,8,by decide⟩
+def player := fade.playback (fun _ _ => {ticks := 12})
+
+#guard player.sample 4 ==
+  [("music","title",1,⟨12,false⟩),("music","harbor",0,⟨0,false⟩)]
+#guard (player.retarget (song "title") ⟨7,9,by decide⟩).any fun back =>
+  back.cursor? 8 ("music","title") == some ⟨16,false⟩ &&
+    (back.cursor? 9 ("music","title")).map (fun c => (c.phase 8).val) == some 1
+#guard (player.retarget (song "title") ⟨8,10,by decide⟩).any fun back =>
+  back.cursor? 8 ("music","title") == some ⟨0,false⟩
+end AudioExamples.ResumeATrackDuringAReversal
+```
+
+`LoopMix.playback` takes the outgoing and steady cursors at the first overlap tick. The default is zero. Each incoming voice starts at zero even if the callback supplies a different value. A running cursor advances one local tick per clock tick, including silent ticks while allocated. A paused cursor stays frozen while the fade clock advances.
+
+`LoopPlayback.retarget` rejects a window that starts before the current segment. Use the previous segment to query earlier ticks. `sample` returns an empty list before the segment and `cursor?` returns `none` for a voice outside its allocation. `retarget_cursor` and `retarget_level` prove how cursor and gain carry across a switch. A cursor measures scheduled playback time. Device latency and seeking delays are outside this model.
+
+### Pause one voice during a fade
+%%%
+tag := "audio-pause-one-voice-during-a-fade"
+%%%
+
+Hold the incoming track at tick 5. Its local clock stops at 1 while the fade continues to full gain. Resume at tick 9 and read the position two ticks later.
+
+Import `Gamelib.Presentation.LoopPlayback`.
+
+```lean
+namespace AudioExamples.PauseOneVoiceDuringAFade
+open Gamelib
+
+def track (key : String) : LoopScene String String := ⟨[("music",key)]⟩
+def fade := (track "menu").crossfade (track "port") ⟨4,8,by decide⟩
+def port (channel key : String) := channel == "music" && key == "port"
+
+#guard (fade.playback.setPaused 5 port true).any fun held =>
+  held.sample 6 == [("music","menu",1/2,⟨2,false⟩),("music","port",1/2,⟨1,true⟩)] &&
+  held.sample 8 == [("music","port",1,⟨1,true⟩)] &&
+  (held.setPaused 9 port false).any fun resumed =>
+    resumed.cursor? 11 ("music","port") == some ⟨3,false⟩
+end AudioExamples.PauseOneVoiceDuringAFade
+```
+
+`setPaused` selects allocated voices by channel and key. The gain is the scheduled coefficient, even for a paused voice. The command leaves the fade window and release times intact. A voice that loses its slot also loses its pause state. `setPaused_cursor` proves the change at the command tick and `setPaused_levels` proves that the remaining gain schedule stays the same.
+
+Each successful command creates a snapshot with `since` equal to the command tick, even if the selection was empty. Apply commands at the same tick in call order. Both `setPaused` and `retarget` reject times earlier than `since`. Keep the previous snapshot for earlier queries. On the adjusted snapshot, `levels` and `sample` return empty lists before the command and `cursor?` returns `none`.
+
+### Play an intro once
+%%%
+tag := "audio-play-an-intro-once"
+%%%
+
+A 12-tick clip plays ticks 0 through 2 once, then repeats ticks 3 through 7. The last four ticks stay unused while looping. Pass the local cursor to the loop so a reversal keeps the correct position even after several repeats.
+
+Import `Gamelib.Presentation.Feedback`, `Gamelib.Presentation.LoopPlayback`.
+
+```lean
+namespace AudioExamples.PlayAnIntroOnce
+open Gamelib
+
+def scene (key : String) : LoopScene String String := ⟨[("music",key)]⟩
+def mix := (scene "title").crossfade (scene "port") ⟨4,8,by decide⟩
+def play := mix.playback (fun _ _ => ⟨12,false⟩)
+
+def titleTick (cut tick : Nat) : Option Nat := do
+  let loopArea ← Audio.loopWindow? 12 3 8
+  let back ← play.retarget (scene "title") ⟨cut,cut+2,by omega⟩
+  let cursor ← back.cursor? tick ("music","title")
+  return loopArea.loopTick cursor.ticks
+
+#guard titleTick 7 9 == some 7
+#guard titleTick 7 10 == some 3
+#guard titleTick 8 9 == some 1
+#guard (Audio.loopWindow? 12 3 13).isNone
+end AudioExamples.PlayAnIntroOnce
+```
+
+At tick 7 the title voice still holds its slot. At tick 8 the slot has been released, so switching back starts the intro again. A missing voice and invalid metadata both return `none` in this example.
+
+`Audio.loopWindow?` accepts exactly the points that pass `Audio.loopFits`. Use the same unit for the duration, both loop points and the cursor. `Audio.loopWindow_bounds` proves every mapped position lies inside the clip. `Window.loopTick_add` lets a player resume from a mapped position when it only needs the next position. Keep the original cursor for total elapsed time and {ref "assets-repeat-markers-after-an-intro"}[markers across repeated sections].
+
+### Read music markers during a transition
+%%%
+tag := "audio-read-music-markers-during-a-transition"
+%%%
+
+The port track starts silently at tick 4. Pause just before its first beat at tick 5 and resume at tick 10. The beat now fires at tick 10. The outgoing menu track releases its slot at tick 8, so its next beat never fires.
+
+Import `Gamelib.Presentation.LoopPlayback`.
+
+```lean
+namespace AudioExamples.ReadMusicMarkersDuringATransition
+open Gamelib
+
+def track (key : String) : LoopScene String String := ⟨[("music",key)]⟩
+def play := ((track "menu").crossfade (track "port") ⟨4,8,by decide⟩).playback
+def region : Window := ⟨1,4,by decide⟩
+def cues : Timeline Nat String := [⟨0,"intro"⟩,⟨1,"beat"⟩]
+def port (channel key : String) := channel == "music" && key == "port"
+
+#guard play.events ("music","menu") region cues 0 20 == [⟨4,"intro"⟩,⟨5,"beat"⟩]
+#guard play.events ("music","port") region cues 4 5 == [⟨4,"intro"⟩]
+#guard (play.setPaused 5 port true).any fun held =>
+  held.events ("music","port") region cues 5 10 == [] &&
+  (held.setPaused 10 port false).any fun resumed =>
+    resumed.events ("music","port") region cues 10 14 == [⟨10,"beat"⟩,⟨13,"beat"⟩]
+end AudioExamples.ReadMusicMarkersDuringATransition
+```
+
+`LoopPlayback.events` takes one channel and track, a {ref "assets-repeat-markers-after-an-intro"}[loop region and local markers], and a half-open range of global ticks. It returns global timestamps. Read the old snapshot up to each command tick and the new snapshot starting at that tick. A paused voice emits nothing. A running voice at zero gain still emits markers. Apply a separate gain rule if the effect depends on audibility.
+
+`activeUntil` clips the query to the voice allocation before expanding repeats. `events_at` relates each batch to `cursor?` and `events_append` proves that splitting a query within one snapshot preserves the event list.
+
+### Query a history of music commands
+%%%
+tag := "audio-query-a-history-of-music-commands"
+%%%
+
+Record each command when a later query may span several transitions. Here the port track pauses at tick 5, resumes at tick 10 and fades out from tick 12 to tick 15. One query covers the entire sequence.
+
+Import `Gamelib.Presentation.LoopPlayback`.
+
+```lean
+namespace AudioExamples.QueryAHistoryOfMusicCommands
+open Gamelib
+
+def scene (key : String) : LoopScene String String := ⟨[("music",key)]⟩
+def port (c k : String) := c == "music" && k == "port"
+def history : Option (LoopHistory String String) := do
+  let fade := (scene "menu").crossfade (scene "port") ⟨4,8,by decide⟩
+  let h ← fade.playback.history.setPaused 5 port true
+  let h ← h.setPaused 10 port false
+  h.retarget (scene "menu") ⟨12,15,by decide⟩
+
+#guard history.any fun h =>
+  let region : Window := ⟨1,4,by decide⟩
+  let cues := [Timed.mk 0 "intro", Timed.mk 1 "beat"]
+  let idx := h.index
+  idx.cursor? 7 ("music","port") == some ⟨1,true⟩ &&
+  idx.events ("music","port") region cues 0 20 ==
+    [⟨4,"intro"⟩,⟨10,"beat"⟩,⟨13,"beat"⟩]
+end AudioExamples.QueryAHistoryOfMusicCommands
+```
+
+Each command uses the latest state and rejects earlier ticks. Commands at the same tick run in call order. Only their final state owns that tick. Use `snapshot?` to inspect a past mix or `cursor?` for a single voice. Both return `none` before the first snapshot. `LoopHistory.events_at` identifies the markers at each tick and `events_append` preserves their order across query boundaries.
+
+The underlying `SnapshotLog` works with any state that supplies a start tick. `push?` takes constant time for a constant-time start lookup. Queries scan from the newest snapshot back to the requested tick or interval start. `events` calls the supplied reader once per intersecting interval and joins the results in chronological order. Its proofs require the reader to report exactly the expected batch at each tick and to return events in time order.
+
+### Index a fixed history
+%%%
+tag := "audio-index-a-fixed-history"
+%%%
+
+Use `LoopHistory.index` for repeated seeks, as in the example above. An index keeps the history it was built from. To record new commands, {ref "audio-extend-an-index-during-play"}[extend the index].
+
+For other state types, supply the start tick as a function. This log stores a scene name at each change. The final command at tick 12 replaces the earlier one.
+
+Import `Gamelib.Time.SnapshotLog`.
+
+```lean
+namespace AudioExamples.IndexAFixedHistory
+open Gamelib
+
+def scenes : Option (SnapshotLog (fun row : Nat × String => row.1)) := do
+  let log : SnapshotLog (fun row : Nat × String => row.1) := .start (3,"menu")
+  let log ← log.push? (12,"map")
+  log.push? (12,"port")
+
+#guard scenes.any fun log =>
+  log.withIndex fun idx =>
+    [2,3,11,12,50].map (fun t => (idx.snapshot? t).map Prod.snd) ==
+      [none,some "menu",some "menu",some "port",some "port"]
+end AudioExamples.IndexAFixedHistory
+```
+
+`SnapshotLog.withIndex` builds the index once outside the query loop. Each array entry points to an existing suffix of the history. For *n* snapshots, construction takes linear time and space. With constant-time start lookups, a point query takes logarithmic time. An interval query uses one binary search and visits the intersecting snapshots, plus the cost of reading and joining their events. `index_snapshot` and `index_events` prove equality with the direct queries for every tick and range.
+
+### Extend an index during play
+%%%
+tag := "audio-extend-an-index-during-play"
+%%%
+
+Apply commands to the current index and keep the result for the next command. Here the incoming track pauses after one tick. The fade completes during the pause. At tick 12 the resumed track has advanced three ticks in total.
+
+Import `Gamelib.Presentation.LoopPlayback`.
+
+```lean
+namespace AudioExamples.ExtendAnIndexDuringPlay
+open Gamelib
+
+def song (id : Nat) : LoopScene Nat Nat := ⟨[(0,id)]⟩
+def live : Option (LoopHistory.Index Nat Nat) := do
+  let mix := (song 1).crossfade (song 2) ⟨4,8,by decide⟩
+  let held ← mix.playback.history.index.setPaused 5 (fun _ k => k == 2) true
+  let running ← held.setPaused 10 (fun _ k => k == 2) false
+  running.retarget (song 3) ⟨12,15,by decide⟩
+
+#guard live.any fun idx =>
+  idx.cursor? 8 (0,2) == some ⟨1,true⟩ &&
+  idx.cursor? 12 (0,2) == some ⟨3,false⟩ &&
+  idx.cursor? 15 (0,2) == none
+end AudioExamples.ExtendAnIndexDuringPlay
+```
+
+`LoopHistory.index_setPaused` and `index_retarget` prove that each command gives the same result as applying it to the history and rebuilding the index, including rejected commands. Use `toHistory` to recover the recorded states.
+
+For arbitrary states, use `SnapshotLog.Index.push?` for a single update or `extend?` for a batch. Each later tick adds an entry. A matching tick replaces the last entry. An earlier tick rejects the entire batch. `index_extend` proves the result agrees with a sequence of ordinary log updates.
+
+Lean can reuse the array when the update consumes the only reference to the index. Keeping another reference, for example to branch from the same history, can require a linear copy on the next write. Use `extend?` to pass the updated index directly to each successive write.
+
+### Branch a replay at a command tick
+%%%
+tag := "audio-branch-a-replay-at-a-command-tick"
+%%%
+
+Try a different resume time while keeping the original replay. The port track pauses at tick 5. One run resumes at tick 10 and the other at tick 7.
+
+Import `Gamelib.Presentation.LoopPlayback`.
+
+```lean
+namespace AudioExamples.BranchAReplayAtACommandTick
+open Gamelib
+
+def scene (id : Nat) : LoopScene Nat Nat := ⟨[(0,id)]⟩
+def port (c k : Nat) := c == 0 && k == 2
+def original : Option (LoopHistory Nat Nat) := do
+  let mix := (scene 1).crossfade (scene 2) ⟨4,8,by decide⟩
+  let held ← mix.playback.history.setPaused 5 port true
+  held.setPaused 10 port false
+
+#guard original.any fun h =>
+  (h.index.fork? 3).isNone &&
+  (h.index.fork? 5).any fun branch =>
+    branch.cursor? 8 (0,1) == none &&
+    branch.cursor? 10 (0,2) == some ⟨1,true⟩ &&
+    (branch.setPaused 7 port false).any fun changed =>
+      changed.cursor? 10 (0,2) == some ⟨4,false⟩ &&
+      h.cursor? 10 (0,2) == some ⟨1,false⟩
+end AudioExamples.BranchAReplayAtACommandTick
+```
+
+`fork?` keeps all commands through the cut tick, including the final state of any same-tick changes. A cut before the first state returns `none`. A fade already in progress continues on its original schedule. In the example, the menu track still releases at tick 8. The branch accepts commands from its last retained timestamp. To preserve the entire replay through the cut, schedule new commands strictly after it.
+
+`SnapshotLog.fork?` scans past later commands. `SnapshotLog.Index.fork?` finds the same branch by binary search. Both return a log that shares the retained states. The music versions return a `LoopHistory`. Call `branch.index` to build an independent index for repeated seeks. `LoopHistory.fork_cursor` and `fork_events` prove that the unedited branch preserves cursors through the cut and events in ranges ending at or before `cut + 1`.
+
+### Find the peak combined gain
+%%%
+tag := "audio-find-the-peak-combined-gain"
+%%%
 
 A steady loop plays under a cue that rises for four ticks and falls for six. The cue lasts only eight ticks, so the ramps overlap. The combined gain peaks at tick 5, between the start and end of both clips.
 
+Import `Gamelib.Time.GainMix`.
+
 ```lean
-import Gamelib.Time.GainMix
+namespace AudioExamples.FindThePeakCombinedGain
 open Gamelib VoicePool
 
 def clips : List (Booking Unit String) :=
@@ -714,6 +1359,7 @@ def query : Window := ⟨0,12,by decide⟩
 #guard GainMix.peakTick ds curve (fun _ => 1) query == 5
 #guard GainMix.peak ds curve (fun _ => 1) query == 7/4
 #guard GainMix.peak ds curve (fun _ => 1/2) query == 7/8
+end AudioExamples.FindThePeakCombinedGain
 ```
 
 Pass the durations from either voice policy. Each occurrence contributes its linear fade gain times its constant volume until playback ends. A cut stops the contribution immediately. Nonpositive volumes contribute zero. This sum measures a gain budget. Actual sample peaks depend on the source waveforms, phase and mixer processing. The calculation omits time-varying ducking.
@@ -722,12 +1368,212 @@ Pass the durations from either voice policy. Each occurrence contributes its lin
 
 The search splits at starts and actual ends. Between those boundaries the sum has nonincreasing increments, so binary search locates the first maximum. Each sample visits the supplied voices. Restrict the input to the buses and occurrences of interest for large schedules.
 
-### Fit a mix to a gain limit
+## Change volume during a fade
+%%%
+tag := "audio-change-volume-during-a-fade"
+%%%
+
+A clip fades in over eight ticks. The player mutes it at tick 2 and restores the volume at tick 6. The fade continues during mute, so the gain at tick 6 is already `3/4`. The voice loses its channel at tick 10. Raising the volume then cannot bring it back.
+
+Import `Gamelib.Time.LiveMix`.
+
+```lean
+namespace AudioExamples.ChangeVolumeDuringAFade
+open Gamelib VoicePool GainMix
+
+def clip : Voice String := ⟨0,"rain",⟨0,12,by decide⟩⟩
+def played := [(clip,10)]
+def ramp (_ : Voice String) : Fade := ⟨8,4⟩
+def volume (level : Rat) (_ : Voice String) := level
+def changes : Timeline Nat Rat := [⟨2,0⟩,⟨6,1⟩,⟨10,2⟩]
+
+#guard liveTotal played ramp volume 1 changes 6 == 3/4
+#guard liveTotal played ramp volume 1 changes 10 == 0
+#guard livePeak played ramp volume 1 changes clip.slot == (8,1)
+#guard liveFirstExcess played ramp volume 1 changes clip.slot (fun _ => 3/4) == some 7
+end AudioExamples.ChangeVolumeDuringAFade
+```
+
+Pass the original voices and their played durations. The initial setting applies until the first change. Each assignment takes effect at its tick, with the last input winning ties. The setting can be a record of bus levels. The volume function chooses a level for each voice and the cap function chooses the limit for the current setting.
+
+`livePeak_spec` proves the returned pair gives the earliest peak tick and its gain. `liveFirstExcess_spec` covers every tick in the half-open window. Equality with the cap is allowed. The checks divide the query at setting changes while preserving the original fade windows and interruption times. They assume volume changes leave channel allocation unchanged.
+
+For other rules, `Timed.firstFailure?` combines checks that return the earliest failing absolute tick in each fixed-setting window. `Timed.firstFailure_spec` lifts their guarantees to the full query.
+
+## Require uninterrupted playback across volume changes
+%%%
+tag := "audio-require-uninterrupted-playback-across-volume-changes"
+%%%
+
+A cue plays for ten ticks. The player mutes it at tick 3, restores half volume at tick 7 and raises it to full volume at tick 8. The cue meets a gain threshold of `1/2` for six ticks in total. Neither run lasts four ticks.
+
+Import `Gamelib.Time.LiveMix`.
+
+```lean
+namespace AudioExamples.RequireUninterruptedPlaybackAcrossVolumeChanges
+open Gamelib VoicePool GainMix
+
+def cue : Voice String := ⟨0,"alert",⟨0,12,by decide⟩⟩
+def changes : Timeline Nat Rat := [⟨3,0⟩,⟨7,1/2⟩,⟨8,1⟩]
+def spans := liveRuns (fun _ => {}) (fun level _ => level)
+  1 changes (cue,10) (1/2) cue.slot
+
+#guard spans.map (fun s => (s.start,s.stop)) == [(0,3),(7,10)]
+#guard Window.totalTicks spans == 6
+#guard Window.continuous spans 3
+#guard !Window.continuous spans 4
+end AudioExamples.RequireUninterruptedPlaybackAcrossVolumeChanges
+```
+
+`liveRuns` clips each qualifying interval to the query window and the actual playback duration. It merges adjacent intervals, so raising the volume at tick 8 preserves the second run. A positive threshold excludes silence. A zero threshold includes muted ticks while the voice is playing. The check measures the individual voice's linear gain. It does not model masking by other sounds.
+
+`liveTicks_eq` proves that summing the run lengths gives the same count as checking each tick. `liveContinuous_iff` characterizes the existence of a qualifying stretch of the requested length. Zero ticks always pass. For raw windows from other sources, call `Window.runs` first to merge overlaps and touching intervals.
+
+## Keep dialogue above background music
+%%%
+tag := "audio-keep-dialogue-above-background-music"
+%%%
+
+Require the dialogue gain to be at least twice the combined background gain. Music rises from zero to full gain in six ticks, then fades out. At tick 3 the music reaches `1/2`, which still passes. At tick 4 it reaches `2/3`. The dialogue gain is 1, leaving a deficit of `1/3`.
+
+Import `Gamelib.Time.MixBalance`.
+
+```lean
+namespace AudioExamples.KeepDialogueAboveBackgroundMusic
+open Gamelib VoicePool GainMix
+
+def scene : Window := ⟨0,12,by decide⟩
+def speech : Voice String := ⟨0,"speech",scene⟩
+def music : Voice String := ⟨1,"music",scene⟩
+def fade (v : Voice String) : Fade := if v.task == "music" then ⟨6,6⟩ else {}
+def levels (s : Rat) (v : Voice String) := if v.task == "music" then s else 1
+def rule (_ : Rat) : Balance := {ratio := 2}
+def check := firstDeficit fade [(speech,12)] [(music,12)] levels
+
+#guard check 1 [] rule scene == some 4
+#guard deficit fade [(speech,12)] [(music,12)] levels rule 1 4 == 1/3
+#guard check 1 [⟨4,1/2⟩,⟨9,1⟩] rule scene == none
+end AudioExamples.KeepDialogueAboveBackgroundMusic
+```
+
+The required foreground gain is `floor + ratio * background`. Use a positive floor to require a minimum even during silence. Supply separate lists of foreground and background voices paired with their actual played durations. Each entry contributes once, including duplicates. Both the rule and the levels can depend on the current setting.
+
+`firstDeficit_spec` covers every tick of the half-open query, including gaps after an interruption. Restrict the query to the time when the dialogue must be present. The check compares linear gains. It cannot predict speech intelligibility or perceptual masking.
+
+`Fade.knots` locates changes in ramp slope, including where overlapping ramps switch. `Fade.gain_linear` proves equal increments between those cuts inside an active slot. The search also splits at starts, stops and setting changes. For custom gain curves, `firstAbove_spec` requires a proof of discrete concavity between the supplied cuts.
+
+## Find the loudest safe background mix
+%%%
+tag := "audio-find-the-loudest-safe-background-mix"
+%%%
+
+The dialogue gain is 1. Reserve a floor of `1/3` and require twice the background gain on top of that. Music peaks at 1, so a background multiplier of `1/3` uses the full allowance.
+
+Import `Gamelib.Time.MixBalance`.
+
+```lean
+namespace AudioExamples.FindTheLoudestSafeBackgroundMix
+open Gamelib VoicePool GainMix
+
+def scene : Window := ⟨0,12,by decide⟩
+def speech : Voice String := ⟨0,"speech",scene⟩
+def music : Voice String := ⟨1,"music",scene⟩
+def fade (v : Voice String) : Fade := if v.task == "music" then ⟨6,6⟩ else {}
+def levels (_ : Unit) (_ : Voice String) : Rat := 1
+def rule (_ : Unit) : Balance := {floor := 1/3, ratio := 2}
+def fit (played : Nat) :=
+  backgroundRange fade [(speech,played)] [(music,12)] levels () [] rule scene
+
+#guard (fit 12).toOption.map (fun r => (r.first,r.last)) == some (0,1/3)
+private def checkResult1 : Bool :=
+  match fit 5 with
+    | .error (_,tick) => 5 ≤ tick && tick < 12
+    | .ok _ => false
+#guard checkResult1
+end AudioExamples.FindTheLoudestSafeBackgroundMix
+```
+
+Use `range.last` for the loudest safe background setting. The same multiplier applies to every background voice after each volume assignment. Foreground levels and channel allocation stay fixed. When the speech ends at tick 5, even muting the music leaves the foreground below its floor.
+
+`backgroundRange_spec` covers all rational multipliers from 0 to 1, including both endpoints. An error gives two ticks whose requirements cannot both hold. They can coincide. Use `firstDeficit` to find the earliest failure for a specific mix.
+
+`balanceLimits` checks the first and last tick of each interval with constant gain slopes. Each tick contributes a linear inequality. `LinearLimit.solve` also works on other design parameters. Supply a closed interval and rows of the form `⟨id, coefficient, cap⟩` to require `coefficient * x ≤ cap`. The result gives the full feasible interval or a conflicting pair of rows.
+
+## Map a safe range to slider positions
+%%%
+tag := "audio-map-a-safe-range-to-slider-positions"
+%%%
+
+A menu divides full volume into nine equal steps. A background limit of `1/2` allows positions 0 through 4. The loudest allowed position gives `4/9`. Rounding up to 5 would exceed the limit.
+
+Import `Gamelib.Time.MixBalance`.
+
+```lean
+namespace AudioExamples.MapASafeRangeToSliderPositions
+open Gamelib VoicePool GainMix
+
+def window : Window := ⟨0,10,by decide⟩
+def speech : Voice String := ⟨0,"speech",window⟩
+def music : Voice String := ⟨1,"music",window⟩
+def menu := backgroundSlider (fun _ => {}) [(speech,10)] [(music,10)]
+  (fun _ _ => 1) () [] (fun _ => {ratio := 2}) window 9
+
+#guard menu == .positions 0 4
+#guard (Slider.unit 9).value 4 == 4/9
+end AudioExamples.MapASafeRangeToSliderPositions
+```
+
+`backgroundSlider_spec` distinguishes three outcomes.
+
+:::table +header
+*
+  * Result
+  * Meaning
+*
+  * `.positions lo hi`
+  * Every menu index from lo through hi passes. All other indices are excluded.
+*
+  * `.between low high`
+  * The rational interval is feasible, but the menu offers no value inside it.
+*
+  * `.conflict a b`
+  * No multiplier from 0 to 1 meets both ticks' requirements, regardless of slider resolution.
+:::
+
+`Slider.unit n` offers positions 0 through n. With zero steps, the only position is mute. `Slider.value` clamps inputs above the last position. `positions` returns only actual menu indices.
+
+If the scale has changed since the last save, {ref "controls-restore-a-setting-after-changing-slider-steps"}[restore the saved value]. For a custom scale, supply the origin, positive increment and step count. This speed control runs from `1/2` to `3/2` in increments of `1/8`. Preserve the player's saved position if possible. Otherwise move the fewest steps to reach an allowed speed.
+
+Import `Gamelib.Core.Slider`.
+
+```lean
+namespace AudioExamples.MapASafeRangeToSliderPositions2
+open Gamelib
+
+def speed : Slider := ⟨1/2,1/8,8,by decide +kernel⟩
+def allowed : Interval Rat := ⟨2/3,4/3,by decide +kernel⟩
+
+#guard (speed.positions allowed).map (fun r => (r.first,r.last)) == some (2,6)
+#guard speed.closest allowed 7 == some 6
+#guard speed.value 6 == 5/4
+#guard speed.closest allowed 4 == some 4
+#guard speed.closest ⟨2/3,2/3,by decide +kernel⟩ 4 == none
+end AudioExamples.MapASafeRangeToSliderPositions2
+```
+
+`positions_spec` proves the range includes exactly the allowed positions. `closest_spec` proves that every other permitted position requires more movement. Both operations use rational bounds and integer rounding, so the menu size does not determine the number of positions examined.
+
+## Fit a mix to a gain limit
+%%%
+tag := "audio-fit-a-mix-to-a-gain-limit"
+%%%
 
 The design allows a combined linear gain of 5/4. At tick 3 the mix equals the limit. It first exceeds the limit at tick 4 and peaks at tick 5. Reduce both volumes by the same factor to keep their ratio.
 
+Import `Gamelib.Time.GainMix`.
+
 ```lean
-import Gamelib.Time.GainMix
+namespace AudioExamples.FitAMixToAGainLimit
 open Gamelib VoicePool
 
 def clips : List (Booking Unit String) :=
@@ -742,18 +1588,24 @@ def query : Window := ⟨0,12,by decide⟩
 def factor := GainMix.fit ds fade volume query (5/4)
 #guard factor == some (5/7)
 #guard factor.map (fun k => GainMix.peak ds fade (fun v => volume v * k) query) == some (5/4)
+end AudioExamples.FitAMixToAGainLimit
 ```
 
 `fit` returns the largest multiplier from zero through one that meets the budget at every tick in the window. A silent mix keeps its original settings even with a zero budget. A negative limit returns `none`. `GainMix.fit_spec` proves that any larger multiplier up to one would exceed the limit at the original peak tick.
 
 `firstExcess` searches progressively longer prefixes for the first strict violation. The gain itself can rise and fall repeatedly. Once a prefix contains a violation, all longer prefixes contain one too. `GainMix.firstExcess_spec` proves that all earlier ticks pass, or that the whole window passes when the result is `none`.
 
-### Keep dialogue fixed while reducing music
+## Keep dialogue fixed while reducing music
+%%%
+tag := "audio-keep-dialogue-fixed-while-reducing-music"
+%%%
 
 A loud opening plays alone. Later, dialogue and music overlap. Keep dialogue at its original volume and adjust both music cues with a ten-step slider. The opening peaks at tick 0. Once the music is quieter, the overlap at tick 6 sets the limit.
 
+Import `Gamelib.Time.GainMix`.
+
 ```lean
-import Gamelib.Time.GainMix
+namespace AudioExamples.KeepDialogueFixedWhileReducingMusic
 open Gamelib VoicePool
 
 def clips : List (Booking Unit String) :=
@@ -770,23 +1622,67 @@ def fixed (v : Voice String) := v.task == "line"
 def query : Window := ⟨0,12,by decide⟩
 
 #guard GainMix.peakTick ds flat volume query == 0
-#guard GainMix.fitSlider ds flat volume fixed 10 query (6/5) matches .ok 4
+private def checkResult1 : Bool :=
+  GainMix.fitSlider ds flat volume fixed 10 query (6/5) matches .ok 4
+#guard checkResult1
 def adjusted := GainMix.sliderVolume volume fixed 10 4
 #guard GainMix.peakTick ds flat adjusted query == 6
 #guard GainMix.peak ds flat adjusted query == 6/5
-#guard GainMix.fitSlider ds flat volume fixed 10 query (9/10) matches .error 6
+private def checkResult2 : Bool :=
+  GainMix.fitSlider ds flat volume fixed 10 query (9/10) matches .error 6
+#guard checkResult2
+end AudioExamples.KeepDialogueFixedWhileReducingMusic
 ```
 
 Settings run from zero through the supplied step count. At setting 4, the opening contributes 4/5. The later overlap contributes 1 from dialogue and 1/5 from music. A budget of 9/10 is impossible because the dialogue alone reaches 1.
 
 `fitSlider` searches the settings by binary search and recomputes the peak for each candidate. `fitSlider_spec` proves that every setting up to the returned value fits and every higher setting in range fails. An error gives a tick where every setting exceeds the budget. Zero steps leaves only the mute setting for adjustable voices. Playback decisions remain fixed, so muted sounds still occupy their channels.
 
-### Require playback above a gain threshold
+## Find the range that preserves required sounds
+%%%
+tag := "audio-find-the-range-that-preserves-required-sounds"
+%%%
+
+A warning must reach a gain of 3/20 for three ticks while dialogue plays at gain 1. The mix must stay at or below 6/5. Settings 3 and 4 work. Raising the warning threshold to 1/4 would require setting 5, which breaks the budget at tick 6.
+
+Import `Gamelib.Time.GainMix`.
+
+```lean
+namespace AudioExamples.FindTheRangeThatPreservesRequiredSounds
+open Gamelib VoicePool
+
+def clips : List (Booking Unit String) :=
+  [⟨(),"line",⟨6,10,by decide⟩⟩, ⟨(),"warning",⟨6,9,by decide⟩⟩]
+def ds := (VoicePool.mk 2 (fun _ => 0)).durations () clips
+def fixed (v : Voice String) := v.task == "line"
+def volume (v : Voice String) : Rat := if fixed v then 1 else 1/2
+def need (v : Voice String) := if fixed v then 0 else 3
+def settings (threshold limit : Rat) :=
+  GainMix.sliderRange ds (fun _ => {}) volume fixed 10 (fun _ => threshold)
+    need ⟨6,10,by decide⟩ limit
+
+#guard settings (3/20) (6/5) == .range 3 4
+#guard settings (1/4) (6/5) == .tooQuiet 4 1 (some 6)
+#guard settings 1 2 == .tooQuiet 10 1 none
+#guard settings 0 (9/10) == .overBudget 6
+end AudioExamples.FindTheRangeThatPreservesRequiredSounds
+```
+
+`sliderRange` checks the budget inside the query window. It counts qualifying ticks across each entire played occurrence, including ticks outside that window. Supply a duration entry for every required booking, even when it played for zero ticks. A zero requirement skips the duration check for that booking. A zero threshold counts silent playback.
+
+`sliderRange_spec` proves both endpoints are inclusive and every valid setting lies between them. In `.tooQuiet high index next`, booking `index` misses its duration at every budget-safe setting. The optional tick shows where the next step exceeds the budget. It is absent when even full volume falls short. An `.overBudget` tick exceeds the limit at every setting.
+
+## Require playback above a gain threshold
+%%%
+tag := "audio-require-playback-above-a-gain-threshold"
+%%%
 
 The intro starts at tick 1 and takes four ticks to reach full gain. At tick 3 its gain reaches one half. A higher-priority cue starts at tick 4. With one voice the intro gets just one tick at or above half gain. Two voices let it play all five qualifying ticks.
 
+Import `Gamelib.Time.Fade`.
+
 ```lean
-import Gamelib.Time.Fade
+namespace AudioExamples.RequirePlaybackAboveAGainThreshold
 open Gamelib
 
 def tracks : List (Booking Unit Nat) := [
@@ -797,12 +1693,17 @@ def requirement (n : Nat) :=
   VoicePool.gainMinimum fade threshold (fun v => if v.task == 0 then n else 0)
 
 #guard ((VoicePool.mk 1 id).gainDurations () tracks fade threshold).map Prod.snd == [1,6]
-#guard match VoicePool.minimumFor () tracks (requirement 2) id with
-  | .ok 2 => true
-  | _ => false
-#guard match VoicePool.minimumFor () tracks (requirement 6) id with
-  | .error v => v.index == 0
-  | _ => false
+private def checkResult1 : Bool :=
+  match VoicePool.minimumFor () tracks (requirement 2) id with
+    | .ok 2 => true
+    | _ => false
+#guard checkResult1
+private def checkResult2 : Bool :=
+  match VoicePool.minimumFor () tracks (requirement 6) id with
+    | .error v => v.index == 0
+    | _ => false
+#guard checkResult2
+end AudioExamples.RequirePlaybackAboveAGainThreshold
 ```
 
 `gainDurations` counts consecutive qualifying ticks for each occurrence in booking order. It uses the scheduled ramps even if playback ends early. `gainDurations_iff` identifies the exact ticks when the voice is playing and its gain reaches the threshold. A threshold of zero includes silent ticks. A threshold above one yields zero ticks.
@@ -811,12 +1712,17 @@ Use `gainMinimum` with `minimumFor` or `Scenario.minimum`. The conversion includ
 
 For a single sound or effect, `fade.gainTicks window level played` computes the count from the number of ticks played. It rounds the rising threshold up to the first qualifying tick and includes the last qualifying tick on the falling ramp. The calculation uses exact rational arithmetic without sampling each tick.
 
-### Protect dialogue and replace the oldest ambience
+## Protect dialogue and replace the oldest ambience
+%%%
+tag := "audio-protect-dialogue-and-replace-the-oldest-ambience"
+%%%
 
 Keep two voices on the effects bus. When another sound arrives, replace wind first, then music. Protect every other sound. If both voices are protected, reject the arrival.
 
+Import `Gamelib.Time.VoiceStealing`.
+
 ```lean
-import Gamelib.Time.VoiceStealing
+namespace AudioExamples.ProtectDialogueAndReplaceTheOldestAmbience
 open Gamelib VoicePool
 
 def policy : Stealing String where
@@ -835,24 +1741,80 @@ def trace := policy.frames (prepare "fx" sounds)
 #guard trace.map (fun f => f.lost.map Voice.index) == [[],[],[0],[1],[4]]
 #guard (snapshot trace 4).map Voice.task == ["alert","dialogue"]
 #guard (snapshot trace 6).map Voice.task == ["dialogue"]
+end AudioExamples.ProtectDialogueAndReplaceTheOldestAmbience
 ```
 
 `score incoming incumbent` returns `none` to protect a voice or `some n` to allow replacement. The lowest score goes first. Ties favor removing the earliest start, then the earliest booking. To require a more important arrival, return `none` whenever the incumbent has equal or higher priority.
 
-At each start tick the policy releases expired voices, then handles arrivals in booking order. A later arrival can displace one from the same tick. The frame lists only the final survivors in start order and records losses in decision order. Interrupted sounds never resume. Use [the resulting durations to check captions](Text.md#end-captions-when-a-voice-is-replaced). For simultaneous selection by fixed priority, use [the batch policy](#simulate-voice-stealing-on-an-audio-bus).
+At each start tick the policy releases expired voices, then handles arrivals in booking order. A later arrival can displace one from the same tick. The frame lists only the final survivors in start order and records losses in decision order. Interrupted sounds never resume. Use {ref "text-end-captions-when-a-voice-is-replaced"}[the resulting durations to check captions]. For simultaneous selection by fixed priority, use {ref "audio-simulate-voice-stealing-on-an-audio-bus"}[the batch policy].
 
 `Stealing.victim_spec` and `replace_oldest` characterize the removed voice and the order of survivors. `keep_protected` proves that one admission preserves protected voices. `frames_bound` proves that no frame exceeds the limit.
 
-## Selection and scheduling
+## Size a pool with protected voices
+%%%
+tag := "audio-size-a-pool-with-protected-voices"
+%%%
 
-### Choose effects under a shared budget
+Music starts first. An alert can replace it, but the dialogue that follows cannot replace the alert. One voice drops the dialogue at tick 3. Two voices play the alert and dialogue in full. Preserving the music too would require three.
+
+Import `Gamelib.Time.VoiceStealing`.
+
+```lean
+namespace AudioExamples.SizeAPoolWithProtectedVoices
+open Gamelib VoicePool
+
+def clips : List (Booking Unit String) :=
+  [⟨(),"music",⟨0,9,by decide⟩⟩,⟨(),"alert",⟨2,6,by decide⟩⟩,
+   ⟨(),"dialogue",⟨3,8,by decide⟩⟩]
+
+def replaceMusic (_ incumbent : Voice String) : Option Nat :=
+  if incumbent.task == "music" then some 0 else none
+
+def need (v : Voice String) :=
+  if v.task == "music" then 0 else v.slot.stop - v.slot.start
+
+def one : Stealing String := ⟨1,replaceMusic⟩
+
+#guard (one.shortfalls () clips need).map (fun row => (row.1.task,row.2)) ==
+  [("dialogue",0)]
+#guard (Stealing.minimumFor () clips need replaceMusic).toOption == some 2
+#guard required () clips == 3
+private def checkResult1 : Bool :=
+  match Stealing.minimumFor () clips (fun _ => 5) replaceMusic with
+    | .error v => v.index == 1
+    | .ok _ => false
+#guard checkResult1
+
+-- Preserve an intentional cut in the music at tick 3.
+#guard Stealing.leastForDurations () clips replaceMusic
+  (fun rows => rows.map Prod.snd == [3,4,5]) == some 2
+end AudioExamples.SizeAPoolWithProtectedVoices
+```
+
+`Stealing.shortfalls` pairs each missed booking with its actual playback length. A zero minimum waives the requirement while the booking still competes for a voice. A protected voice can still fail to start if the pool is full.
+
+`Stealing.minimumFor_spec` proves that the returned capacity is the smallest one that keeps every required tick in the playback snapshots. An error identifies the first booking whose minimum exceeds its duration, in input order on the chosen bus. The check measures time occupying a voice. Use {ref "audio-require-playback-above-a-gain-threshold"}[gain thresholds] for volume requirements.
+
+Use `Stealing.leastForDurations` for a condition that can fail again at higher capacity. Here three voices let the music play past the intended cut. The search reuses the same arrival batches and tests capacities from zero through peak demand. `Stealing.durations_full` proves that larger pools have identical durations, so `none` rules out every capacity.
+
+# Selection and scheduling
+%%%
+tag := "audio-selection-and-scheduling"
+%%%
+
+## Choose effects under a shared budget
+%%%
+tag := "audio-choose-effects-under-a-shared-budget"
+%%%
 
 Use `Capacity.select` when the first effect in priority order must play if it fits. Use `Capacity.allocate` when you want the greatest total value across the effects you play together.
 
 This pool has ten units. Each pair gives the cost and value of one effect. The first effect costs six and scores nine. The other two fit together and score fourteen.
 
+Import `Gamelib.Time.Allocation`.
+
 ```lean
-import Gamelib.Time.Allocation
+namespace AudioExamples.ChooseEffectsUnderASharedBudget
 open Gamelib
 
 def effects : List (Nat × Int) := [(6,9),(5,7),(5,7)]
@@ -864,6 +1826,7 @@ def pool : Capacity (Nat × Int) := ⟨10,Prod.fst⟩
 def options := pool.frontier Prod.snd effects
 #guard options.map (fun p => (p.used,p.score)) == [(0,0),(5,7),(6,9),(10,14)]
 #guard (Capacity.Allocation.atMost options 7).tasks == [(6,9)]
+end AudioExamples.ChooseEffectsUnderASharedBudget
 ```
 
 Each occurrence can play once. The result keeps input order and reports `tasks`, `used` and `score`. Equal scores favor lower cost. If both match, the first differing input goes to the selection that includes it. This can include a free effect worth zero. Values are signed integers and costs are natural numbers.
@@ -872,12 +1835,17 @@ For several budgets, compute `frontier` once at the largest limit. It lists the 
 
 `allocate_optimal` proves the budget, maximum score and minimum cost at that score. `frontier_optimal` gives the same guarantees for every smaller budget. `select_le_allocate` compares the score with any priority ordering. These guarantees cover one decision with additive values. For successive decisions, decide which tasks may stop or resume before building the next candidate list.
 
-### Schedule uninterrupted clips on one channel
+## Schedule uninterrupted clips on one channel
+%%%
+tag := "audio-schedule-uninterrupted-clips-on-one-channel"
+%%%
 
 Use `Booking.schedule` when every selected clip must play from its fixed start to its fixed stop. The recap occupies the whole eight-tick window and scores eight. The intro and exit share a boundary at tick four and score nine together.
 
+Import `Gamelib.Time.Playback`.
+
 ```lean
-import Gamelib.Time.Playback
+namespace AudioExamples.ScheduleUninterruptedClipsOnOneChannel
 open Gamelib
 
 abbrev Clip := Booking String (String × Int)
@@ -895,6 +1863,7 @@ def chosen := Booking.schedule value "voice" queue
 
 example (t : Nat) : (Capacity.activeAt "voice" chosen.entries t).length ≤ 1 :=
   Booking.schedule_single value "voice" queue t
+end AudioExamples.ScheduleUninterruptedClipsOnOneChannel
 ```
 
 Pass a signed value per booking and the owner of the resource. You can supply bookings in any order. The result lists the selected occurrences in playback order. Use separate calls for independent channels. Each channel allows one active booking at a time.
@@ -903,16 +1872,21 @@ The scheduler sorts the start and stop events and scans backward. At each start,
 
 `Booking.schedule_optimal` proves that the result uses available occurrences, respects every selected window and scores at least as much as any compatible subset for the owner. `Booking.schedule_single` bounds the active count at every tick.
 
-When all clips have equal value and the bus has a fixed number of channels, use [`Window.select`](Modeling.md#fit-the-most-requests-into-a-fixed-number-of-slots). Pass `Booking.slot` and filter the input to one bus before selection. Use `Booking.channels` to assign the retained clips to channels.
+When all clips have equal value and the bus has a fixed number of channels, use {ref "modeling-fit-the-most-requests-into-a-fixed-number-of-slots"}[`Window.select`]. Pass `Booking.slot` and filter the input to one bus before selection. Use `Booking.channels` to assign the retained clips to channels.
 
-### Maximize playback value across a fixed channel pool
+## Maximize playback value across a fixed channel pool
+%%%
+tag := "audio-maximize-playback-value-across-a-fixed-channel-pool"
+%%%
 
 Use `Booking.scheduleWithin` when each clip has a score and can use any channel on its bus. Each selected clip needs one channel throughout its window.
 
 With two channels, assigning the opening and closing cues to the first channel scores 16. The middle cues overlap, so the second channel can play only one of them for another 4. Planning both channels together scores 24. Put the opening and the second middle cue on one channel, then the first middle cue and the closing on the other.
 
+Import `Gamelib.Time.WeightedAdmission`.
+
 ```lean
-import Gamelib.Time.WeightedAdmission
+namespace AudioExamples.MaximizePlaybackValueAcrossAFixedChannelPool
 open Gamelib
 
 abbrev Cue := Booking String (String × Int)
@@ -933,6 +1907,7 @@ def tracks := Booking.channels "fx" chosen.entries
 
 example : tracks.length ≤ 2 :=
   (Booking.scheduleWithin_channels score 2 "fx" clips).1
+end AudioExamples.MaximizePlaybackValueAcrossAFixedChannelPool
 ```
 
 The scheduler ignores other buses and clips with nonpositive scores. A zero-channel pool scores zero. Use `Booking.channels` for playback order. The entry order and the choice among tied maxima are unspecified.
@@ -941,14 +1916,19 @@ The scheduler ignores other buses and clips with nonpositive scores. A zero-chan
 
 When all positive clips fit, the scheduler keeps them all. Otherwise it starts a new group whenever all earlier clips end at or before the next start. If every clip in a group shares a tick, the scheduler takes the highest scores up to the channel limit.
 
-For other groups, it keeps the best score for each distinct list of active end times. The number of lists can grow exponentially when many overlapping clips have different end times. For one channel, use [the single-channel scheduler](#schedule-uninterrupted-clips-on-one-channel). For equal scores, use [maximum-count selection](Modeling.md#fit-the-most-requests-into-a-fixed-number-of-slots).
+For other groups, it keeps the best score for each distinct list of active end times. The number of lists can grow exponentially when many overlapping clips have different end times. For one channel, use {ref "audio-schedule-uninterrupted-clips-on-one-channel"}[the single-channel scheduler]. For equal scores, use {ref "modeling-fit-the-most-requests-into-a-fixed-number-of-slots"}[maximum-count selection].
 
-### Play every clip with the fewest channels
+## Play every clip with the fewest channels
+%%%
+tag := "audio-play-every-clip-with-the-fewest-channels"
+%%%
 
 Use `Booking.channels` when each booking needs one interchangeable channel for its whole window. In this queue, the chime overlaps both lines. The two lines can reuse the same channel because one ends when the next begins.
 
+Import `Gamelib.Time.Channels`.
+
 ```lean
-import Gamelib.Time.Channels
+namespace AudioExamples.PlayEveryClipWithTheFewestChannels
 open Gamelib
 
 def queue : List (Booking String String) := [
@@ -962,20 +1942,29 @@ def tracks := Booking.channels "dialogue" queue
 #guard tracks.map (fun row => row.map Booking.task) ==
   [["first line","second line"],["chime"]]
 #guard tracks.length == ({limit := 2} : Capacity String).peak "dialogue" queue
+end AudioExamples.PlayEveryClipWithTheFewestChannels
 ```
 
 Each inner list gives one channel in playback order. The algorithm processes bookings by decreasing stop time, visiting equal stops in reverse input order. It uses the first channel with room before its earliest booking and opens a channel only when all existing channels are busy. For an empty pool you get an empty list.
 
 `channels_packing` proves that every occurrence for the owner appears exactly once, including duplicates. `channels_order` proves chronological order. `channels_minimal` rules out a packing with fewer channels. Use `channels_fit_iff` to check an existing channel limit against the unit-cost overload report. These guarantees assume fixed windows, one channel per booking and no restrictions on which channel can play a clip.
 
-## Routing and reassignment
+# Routing and reassignment
+%%%
+tag := "audio-routing-and-reassignment"
+%%%
 
-### Route clips to eligible channels
+## Route clips to eligible channels
+%%%
+tag := "audio-route-clips-to-eligible-channels"
+%%%
 
 Two channels can carry two clips at once. A long clip can use either channel, but it must keep that channel throughout playback. A short clip needs the left channel in the first half and another needs the right channel in the second half. The long clip has nowhere to play.
 
+Import `Gamelib.Time.Routing`.
+
 ```lean
-import Gamelib.Time.Routing
+namespace AudioExamples.RouteClipsToEligibleChannels
 open Gamelib
 
 abbrev Clip := Booking Unit String
@@ -1000,10 +1989,13 @@ def allowed (clip : Clip) :=
 #guard (Booking.routeChannels allowed [long,early,late]).isNone
 #guard (Booking.channelConflict allowed [extra,long,early,late]).map (·.map Booking.task) ==
   some ["line","early","late"]
-#guard match Booking.routePinned allowed [long,long,extra]
-    [(2,"right"),(0,"left"),(1,"left")] with
-  | .conflict pins => pins == [(0,"left"),(1,"left")]
-  | _ => false
+private def checkResult1 : Bool :=
+  match Booking.routePinned allowed [long,long,extra]
+      [(2,"right"),(0,"left"),(1,"left")] with
+    | .conflict pins => pins == [(0,"left"),(1,"left")]
+    | _ => false
+#guard checkResult1
+end AudioExamples.RouteClipsToEligibleChannels
 ```
 
 List eligible channels in preference order. `routeChannels` returns one booking and channel pair per input occurrence in input order. A channel can start another clip at the previous clip's stop. Equal channel IDs refer to the same resource across the entire input. For independent pools, include the pool ID in the channel ID or pass separate queues.
@@ -1016,14 +2008,19 @@ Use `routePinned` to fix several channels at once. It keeps all bookings and iso
 
 `routeChannels_valid` proves eligibility and freedom from overlaps. `routeChannels_none_iff` rules out every assignment when the search returns `none`. Use `channelConflict` to isolate a failing sublist. By `channelConflict_minimal`, removing any occurrence from it restores feasibility. Other conflicts may remain in the full queue. The sublist can depend on input order and can be larger than another conflict.
 
-For other choices, use `Assignment.solve compatible rows`. Supply a list of candidates for each row. The predicate receives the earlier choice first for each pair. The search removes incompatible candidates from later rows and backtracks if necessary. Worst-case work grows exponentially. Conflict isolation can repeat the search once per input. For interchangeable channels, use [`Booking.channels`](#play-every-clip-with-the-fewest-channels).
+For other choices, use `Assignment.solve compatible rows`. Supply a list of candidates for each row. The predicate receives the earlier choice first for each pair. The search removes incompatible candidates from later rows and backtracks if necessary. Worst-case work grows exponentially. Conflict isolation can repeat the search once per input. For interchangeable channels, use {ref "audio-play-every-clip-with-the-fewest-channels"}[`Booking.channels`].
 
-### Keep channel changes within budget
+## Keep channel changes within budget
+%%%
+tag := "audio-keep-channel-changes-within-budget"
+%%%
 
 A four-second line overlaps two consecutive two-second cues. All three prefer the left channel. Moving the line costs five points. Moving both cues costs six. A final cue starts when the line ends and must stay on the left.
 
+Import `Gamelib.Time.Routing`.
+
 ```lean
-import Gamelib.Time.Routing
+namespace AudioExamples.KeepChannelChangesWithinBudget
 open Gamelib
 
 abbrev Clip := Booking Unit String
@@ -1035,17 +2032,20 @@ def cost (request : Nat × String) := if request.1 == 0 then 5 else 3
 def fixed := [(3,"left")]
 def prefs := [(0,"left"),(1,"left"),(2,"left")]
 
-#guard match Booking.routePreferred channels cost clips fixed prefs with
-  | .assigned pairs missed total =>
-    pairs.map Prod.snd == ["right","left","left","left"] &&
-    missed == [(0,"left")] && total == 5
-  | _ => false
+private def checkResult1 : Bool :=
+  match Booking.routePreferred channels cost clips fixed prefs with
+    | .assigned pairs missed total =>
+      pairs.map Prod.snd == ["right","left","left","left"] &&
+      missed == [(0,"left")] && total == 5
+    | _ => false
+#guard checkResult1
 #guard (Booking.routeWithin channels cost clips fixed prefs 4).isNone
 #guard (Booking.routeWithin channels cost clips fixed prefs 5).map Prod.snd == some 5
+end AudioExamples.KeepChannelChangesWithinBudget
 ```
 
 Use zero-based booking indices for both lists. Each missed preference incurs its own cost. A channel outside a booking's eligible list makes a fixed pin impossible. As a preference it always incurs its cost. An out-of-range index in either list gives `.invalidRow` before the feasibility check. For `.impossible`, use `routePinned` with the fixed pins to diagnose the conflict.
 
 `routePreferred_sound` proves that the routing keeps all bookings and fixed pins, reports the exact missed preferences and minimizes their total cost. Use `routeWithin` to start the search with an inclusive budget. It returns `some (pairs, total)` for a minimum-cost routing or `none` for invalid indices, infeasibility or insufficient budget. The theorems `routeWithin_valid` and `routeWithin_iff` cover these guarantees.
 
-See [caption timing](Text.md#check-captions-against-audible-playback) to compare subtitles with actual playback after interruptions.
+See {ref "text-check-captions-against-audible-playback"}[caption timing] to compare subtitles with actual playback after interruptions.

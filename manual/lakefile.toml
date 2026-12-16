@@ -1,0 +1,26 @@
+name = "gamelib-manual"
+reservoir = false
+testDriver = "checkExamples"
+defaultTargets = ["manual"]
+leanOptions = { warningAsError = true }
+
+[[require]]
+name = "verso"
+git = "https://github.com/leanprover/verso.git"
+rev = "v4.36.0"
+
+[[require]]
+name = "gamelib"
+path = ".."
+
+[[lean_exe]]
+name = "manual"
+root = "Main"
+
+[[lean_lib]]
+name = "Guide"
+
+[[lean_exe]]
+name = "checkExamples"
+root = "CheckExamples"
+needs = ["gamelib/Gamelib"]

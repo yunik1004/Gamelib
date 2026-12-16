@@ -1,17 +1,62 @@
-# Character assets and assembly
+import VersoManual
+import Gamelib.Logic.Basic
+import Gamelib.Presentation.Animation
+import Gamelib.Presentation.Assembly
+import Gamelib.Presentation.ContentRepair
+import Gamelib.Presentation.Hierarchy
+import Gamelib.Presentation.Hierarchy.Basic
+import Gamelib.Presentation.Hierarchy.Optimization
+import Gamelib.Presentation.Hierarchy.Paths
+import Gamelib.Presentation.Hierarchy.Rebuild
+import Gamelib.Presentation.Hierarchy.Repair
+import Gamelib.Presentation.Markers
+import Gamelib.Presentation.Merge
+import Gamelib.Presentation.ParticleBudget
+import Gamelib.Presentation.ParticlePeak
+import Gamelib.Presentation.ParticlePlayback
+import Gamelib.Presentation.ParticleReport
+import Gamelib.Presentation.Particles
+import Gamelib.Presentation.Placement
+import Gamelib.Presentation.Revision
+import Gamelib.Presentation.Selection
+import Gamelib.Presentation.Selection.Basic
+import Gamelib.Presentation.Selection.Budgets
+import Gamelib.Presentation.Selection.Preferences
+import Gamelib.Space.Rotation
+import Gamelib.Time.PausePlan
+import Gamelib.Time.PlaybackRate
+import Gamelib.Verification.Assignment.Shared
+import Gamelib.Verification.MountWaivers
+import Gamelib.Verification.Mounts
+import Gamelib.Verification.Relocation
+import Gamelib.Verification.Residency
+import Gamelib.Verification.VariantBudget
+import Gamelib.Verification.VariantCost
+import Gamelib.Verification.VariantStrategy
 
-[Module guide](Modules.md) · [Verification guide](Verification.md) · [Modeling guide](Modeling.md) · [Interacting systems](Systems.md)
+open Verso.Genre Manual InlineLean
 
-Run each example in its own file with `lake env lean Check.lean`.
+set_option verso.code.warnLineLength 110
 
-[Inventory rules and mounts](#inventory-rules-and-mounts) · [Animation layers](#layer-a-landing-over-a-walk-cycle) · [Catalog selection](#catalog-selection) · [Loading and scene transitions](Transitions.md) · [Nested assets and revisions](#nested-assets-and-revisions)
+#doc (Manual) "Character assets and assembly" =>
+%%%
+tag := "assets"
+%%%
 
-## Inventory rules and mounts
+# Inventory rules and mounts
+%%%
+tag := "assets-inventory-rules-and-mounts"
+%%%
 
-### Require exactly one matching accessory
+## Require exactly one matching accessory
+%%%
+tag := "assets-require-exactly-one-matching-accessory"
+%%%
+
+Import `Gamelib.Logic.Basic`.
 
 ```lean
-import Gamelib.Logic.Basic
+namespace AssetsExamples.RequireExactlyOneMatchingAccessory
 open Gamelib
 
 inductive Tag where
@@ -27,22 +72,32 @@ def scene (ids : List Nat) : Graph Nat Tag Unit where
     | .blue => i == 1
   link i _ j := i == 0 && j != 0
 
+def needsBlue : Rule Tag Unit := .whenTrue (.has .avatar) (.needs () (.has .blue))
+#guard violations (scene [0]) needsBlue == [0]
+#guard violations (scene [0,1,2]) needsBlue == []
+
 #guard (scene [0,1]).accepts look
 #guard !(scene [0,1,2]).accepts look
 #guard (scene [0,1,2]).wrongCounts look == [0]
 #guard (scene [0,1,2]).wrongTargets look 0 == [2]
+end AssetsExamples.RequireExactlyOneMatchingAccessory
 ```
 
-`Rule.needs` asks for at least one matching target. `Graph.accepts` also rejects duplicate node IDs, checks both inclusive count ranges and tests every target. Both operations inspect only registered nodes. Set the minimum source count to one when a missing source must fail.
+Node 0 needs a blue accessory. With only node 0, {name Gamelib.violations}`violations` reports the avatar. Adding nodes 1 and 2 satisfies {name Gamelib.Rule.needs}`Rule.needs` because node 1 is blue. The stricter rule rejects the extra accessory. `Graph.accepts` also rejects duplicate node IDs, checks both inclusive count ranges and tests every target. Both operations inspect only registered nodes. Set the minimum source count to one when a missing source must fail.
 
 Use `Assembly.mount` when the relation has a specific slot path. Unlike the first-match lookup in `resolve`, it rejects any assembly issue, including an unrelated cycle. A successful `Mounted` value carries evidence of the path, structural validity and the payload check.
 
-### Check a character and its mounted assets
+## Check a character and its mounted assets
+%%%
+tag := "assets-check-a-character-and-its-mounted-assets"
+%%%
 
 The courier carries a brass lantern in the right hand. Its glass must use one of two blue shades. Only the right hand may have an attachment on the courier, and nothing may attach to the glass.
 
+Import `Gamelib.Presentation.Assembly`.
+
 ```lean
-import Gamelib.Presentation.Assembly
+namespace AssetsExamples.CheckACharacterAndItsMountedAssets
 open Gamelib
 
 inductive PartId where
@@ -76,6 +131,7 @@ def outfit : List (MountSpec PartId Slot Look) :=
 #guard (courier ice).audit VisualRule.accepts outfit == []
 #guard (courier amber).audit VisualRule.accepts outfit ==
   [.atPath .courier [.rightHand,.window] (.rejected .lens (.palette [blue,ice]))]
+end AssetsExamples.CheckACharacterAndItsMountedAssets
 ```
 
 Each `MountSpec` requires the full path to exist even when the rule list is empty. Use `[]` for the root path. The optional slot list restricts immediate children. Use `none` to allow any children and `some []` to require a leaf. Listing a slot permits it. Add a path through that slot to require it.
@@ -84,13 +140,144 @@ Each `MountSpec` requires the full path to exist even when the rule list is empt
 
 `audit_iff` characterizes an empty report. By `audit_resolves`, all rules for a path hold on the same asset. Supply a custom rule type and a function from a rule and an asset to `Bool` for other payloads. These checks cover declared asset data. They do not inspect rendered pixels or infer properties from the intent string.
 
-### Repair a payload shared by several paths
+## Add delays along a mount path
+%%%
+tag := "assets-add-delays-along-a-mount-path"
+%%%
+
+A light cue passes from a character rig through a lamp to its lens. Each part adds a delay in ticks. The lens starts after 10 ticks through the lamp and after 5 through the badge.
+
+Import `Gamelib.Presentation.Assembly`.
+
+```lean
+namespace AssetsExamples.AddDelaysAlongAMountPath
+open Gamelib
+
+def rig : Assembly String String Nat :=
+  [⟨⟨"rig","",2⟩,[⟨"hand","lamp"⟩,⟨"badge","lens"⟩]⟩,
+   ⟨⟨"lamp","",5⟩,[⟨"window","lens"⟩]⟩,
+   ⟨⟨"lens","",3⟩,[]⟩]
+
+def delay := rig.foldPath (fun ticks part => ticks + part.content) 0 "rig"
+private def checkResult1 : Bool :=
+  (delay ["hand","window"]).toOption.map (fun (t,p) => (t,p.asset.id)) ==
+    some (10,"lens")
+#guard checkResult1
+#guard (delay ["badge"]).toOption.map Prod.fst == some 5
+#guard (delay []).toOption.map Prod.fst == some 2
+private def checkResult2 : Bool :=
+  delay ["hand","badge"] matches .error (.missingSlot "lamp" "badge")
+#guard checkResult2
+
+#guard rig.issuesIndexed.isEmpty
+def broken : Assembly String String Nat :=
+  [⟨⟨"rig","",2⟩,[⟨"badge","lens"⟩,⟨"badge","rig"⟩]⟩]
+#guard broken.issuesIndexed ==
+  [.occupied "rig" "badge",.missing "rig" "badge" "lens",.cycle ["rig","rig"]]
+
+def catalog := rig.index
+#guard (catalog.resolve "rig" ["badge"]).map Asset.id == some "lens"
+#guard catalog.child "rig" "hand" == some "lamp"
+#guard (catalog.foldPath (fun t p => t + p.content) 0 "rig" ["hand","window"]).toOption.map
+  Prod.fst == some 10
+
+def plan := rig.prepareAudit
+def faster := plan.mapContent fun key ticks => if key == "lens" then 1 else ticks
+def limits : List (MountSpec String String Nat) :=
+  [⟨"rig",["badge"],[1],none⟩, ⟨"rig",["hand","window"],[1],none⟩]
+def withinLimit (ticks : Nat) (a : Asset String Nat) := decide (a.content ≤ ticks)
+#guard (plan.audit withinLimit limits).length == 2
+#guard (faster.audit withinLimit limits).isEmpty
+end AssetsExamples.AddDelaysAlongAMountPath
+```
+
+`foldPath` applies the supplied function to the root and each subsequent placement in order. It returns the accumulated value and the terminal part, including its child slots. It stops at the first missing part or slot. Use `issues` to check the entire assembly for duplicates, missing links and cycles.
+
+`foldPath_value` proves agreement with a left fold over `lineage`. `foldPath_resolve` proves the terminal asset matches `resolve`. By `foldPath_error_iff`, changing the accumulator or update function preserves the path error.
+
+For a large catalog, `issuesIndexed` uses hash tables to count IDs and slots, resolve children and track visited parts. It reports duplicate IDs first. For each part in source order it lists occupied slots before missing children. It then reports the first cycle found in traversal order. `issuesIndexed_eq` proves that this list matches `issues` exactly.
+
+A shared child can occur on several branches. The traversal remembers completed parts across branches and removes each part from the active path on return. Only a link back to an active ancestor closes a cycle. For a path `[0,1,2,3,2]`, the diagnostic contains `[2,3,2]`. The indexed traversal stores pending visits and returns in a list. It processes each child before its next sibling without adding a call frame for each level. The list still needs memory for pending work.
+
+If you also need path checks, use `prepareAudit` once and read `plan.errors`. The structural check shares its index with the plan.
+
+For repeated queries, build `rig.index` once and reuse it across roots and paths. The index stores a hash table of parts and a separate slot table for each part. Both ID and slot types need `Hashable` instances. Rebuild the index when parts, IDs, order or links change. For payload edits, use `catalog.mapContent` to keep both tables. A direct lookup avoids building tables for a single short path.
+
+`index_foldPath` and `index_resolve` prove agreement with direct lookup, including failures. The first part with a given ID supplies all its slots. A later duplicate cannot add a slot. Within the chosen part, the first matching slot wins. Indexing leaves structural validation to `issues` and `audit`.
+
+Both the badge and the lamp window use the same lens. Reducing its delay from three ticks to one clears both failures. `prepareAudit` saves the structural diagnostics and index. Start each independent preview from the original plan. Each lookup applies the edit again, so chaining previews also chains their edits.
+
+`prepareAudit_mapContent` and `prepareAudit_audit` prove that a preview reports the same issues in the same order as a fresh audit. If the assembly has structural errors, both audits return those errors before checking any paths.
+
+## Check inherited opacity along a mount path
+%%%
+tag := "assets-check-inherited-opacity-along-a-mount-path"
+%%%
+
+Two placements share the same blue lens. One sits behind a dimmed lantern. The other sits directly on the courier. The courier fades to half opacity and the lantern transmits one third. Only the first lens falls below the required quarter opacity.
+
+Import `Gamelib.Presentation.Assembly`.
+
+```lean
+namespace AssetsExamples.CheckInheritedOpacityAlongAMountPath
+open Gamelib
+
+def parts : Assembly String String RGB :=
+  [⟨⟨"courier","",⟨0,0,0⟩⟩,[⟨"hand","lamp"⟩,⟨"badge","lens"⟩]⟩,
+   ⟨⟨"lamp","",⟨230,160,50⟩⟩,[⟨"window","lens"⟩]⟩,
+   ⟨⟨"lens","",⟨0,100,220⟩⟩,[]⟩]
+
+def level (lamp : Rat) (part : Asset String RGB) : Rat :=
+  match part.id with
+  | "courier" => 1/2
+  | "lamp" => lamp
+  | _ => 1
+
+def glass := ["hand","window"]
+def brightEnough (path : List String) :=
+  (parts.opacityAt (level (1/3)) "courier" path).any (· ≥ 1/4)
+
+#guard parts.issues.isEmpty
+#guard (parts.lineage "courier" glass).map (·.map Asset.id) ==
+  some ["courier","lamp","lens"]
+#guard parts.needs "courier" glass (· == ⟨0,100,220⟩)
+#guard parts.opacityAt (level (1/3)) "courier" glass == some (1/6)
+#guard !brightEnough glass && brightEnough ["badge"]
+#guard parts.opacityAt (level 0) "courier" glass == some 0
+#guard parts.opacityAt (level (4/3)) "courier" glass == none
+
+private def checkResult1 : Bool :=
+  match parts.checkOpacity (level (1/3)) "courier" glass (1/4) with
+    | .error (.below 1 "lamp" prior after) => prior == 1/2 && after == 1/6
+    | _ => false
+#guard checkResult1
+#guard (parts.checkOpacity (level (1/3)) "courier" glass (1/6)).toOption == some (1/6)
+private def checkResult2 : Bool :=
+  parts.checkOpacity (level 0) "courier" ["hand","lid"] (1/4) matches
+    .error (.missingSlot "lamp" "lid")
+#guard checkResult2
+end AssetsExamples.CheckInheritedOpacityAlongAMountPath
+```
+
+`lineage` follows one slot path. Entry zero is the root. By `lineage_spec`, entry i matches `resolve` on the first i slots. Both functions use the first matching ID and slot. Check `issues` or `audit` separately to reject malformed assemblies.
+
+`opacityAt` models multiplicative inheritance. It returns `none` for an unresolved path or a factor outside the closed interval from 0 to 1, even if an earlier factor was zero. `opacityAt_spec` proves that a successful result stays in that interval and equals zero exactly when some part on the path has zero opacity. Camera framing and occlusion require separate checks.
+
+`checkOpacity` reports where the cumulative opacity first falls below the minimum. Here the lamp at depth 1 reduces the value from `1/2` to `1/6`. The lens inherits the deficit. The root has depth 0. Use `path.take depth` to locate the reported part.
+
+The same index supports `lineage`, `opacityAt` and `checkOpacity`. The check rejects an out-of-range minimum first, then a missing part or slot, then the first invalid local factor in root-to-leaf order. Even a fully transparent parent cannot hide malformed data. A valid minimum is inclusive. `checkOpacity_ok` relates success to `opacityAt`. `checkOpacity_below` proves the reported change and that all earlier steps met the minimum.
+
+## Repair a payload shared by several paths
+%%%
+tag := "assets-repair-a-payload-shared-by-several-paths"
+%%%
 
 Two slots show the same light. The first permits blue or ice. The second permits green or ice. Trying blue at the first slot would leave the second one wrong. The only color that works for both is ice.
 
+Import `Gamelib.Presentation.ContentRepair`, `Gamelib.Presentation.Revision`.
+
 ```lean
-import Gamelib.Presentation.ContentRepair
-import Gamelib.Presentation.Revision
+namespace AssetsExamples.RepairAPayloadSharedBySeveralPaths
 open Gamelib
 
 inductive Tint where
@@ -147,15 +334,19 @@ def exceptions : List (MountWaiver Nat Nat Requirement) :=
   (exceptions ++ exceptions)).toOption == some ⟨exceptions,[],[]⟩
 #guard (before.reviewWaivers VisualRule.accepts limits exceptions).toOption ==
   some ⟨[],[],exceptions⟩
+end AssetsExamples.RepairAPayloadSharedBySeveralPaths
 ```
 
 `repairContent` checks the current payload first. When it fails, the function tries the candidates for that ID in order. It selects the first one that passes every rule on every path to the ID. The panel stays amber, and `contentDiff` reports one edit for the shared light.
 
 The function runs a final audit and returns either the complete assembly or a list of mount issues. If no candidate fits an ID, the audit reports failures against its original payload. A report can therefore omit rules that the original passes but a candidate would fail. Missing mounts and unexpected children require structural edits.
 
-`repairContent_sound` proves the result passes the audit and uses only the original or listed payloads. `repairContent_complete` proves the search preserves any asset that another permitted repair could leave unchanged. By `repairContent_iff`, failure rules out every combination of the supplied choices. These guarantees cover independent payload rules in `MountSpec`. For constraints between different assets, use [catalog selection](#select-compatible-assets-from-a-catalog).
+`repairContent_sound` proves the result passes the audit and uses only the original or listed payloads. `repairContent_complete` proves the search preserves any asset that another permitted repair could leave unchanged. By `repairContent_iff`, failure rules out every combination of the supplied choices. These guarantees cover independent payload rules in `MountSpec`. For constraints between different assets, use {ref "assets-select-compatible-assets-from-a-catalog"}[catalog selection].
 
-### Explain conflicting rules on a shared asset
+## Explain conflicting rules on a shared asset
+%%%
+tag := "assets-explain-conflicting-rules-on-a-shared-asset"
+%%%
 
 In the previous example, the amber light passes the first slot’s color rule. The ordinary audit flags only the second slot. Changing the light to green would break the first rule. `contentConflicts` identifies both paths and drops the unrelated geometry check.
 
@@ -163,7 +354,12 @@ The result is an `Except`. Structural errors, unresolved paths and unexpected ch
 
 `contentConflicts_minimal` proves that none of the original or listed payloads can satisfy the reported rules together. Removing any one rule from that group makes the rest of the group satisfiable. Other conflicts can remain in the full specification, and a smaller conflicting group may exist. `contentConflicts_iff` proves that `.ok []` means exactly that `repairContent` succeeds.
 
-### Compare exceptions for one asset
+See the example in {ref "assets-repair-a-payload-shared-by-several-paths"}[Repair a payload shared by several paths].
+
+## Compare exceptions for one asset
+%%%
+tag := "assets-compare-exceptions-for-one-asset"
+%%%
 
 Use `contentAlternatives test options specs id` to compare the original payload and its replacements against every rule for that ID. In the light example, keeping amber requires an exception at slot 2. Switching to green requires one at slot 1. Blue and ice would violate both rules, so neither appears.
 
@@ -171,7 +367,12 @@ Each row contains a proposed `value` and its `rejected` path and rule pairs. The
 
 `contentAlternatives_spec` proves that each row reports its exact failures and every omitted choice has a representative with the same or fewer failures by inclusion. By `contentAlternatives_waive`, a proposed set of exceptions suffices for this ID exactly when it covers every rejection in at least one row. These reports leave the assembly and the requirements unchanged. Invalid structure, unresolved paths, unexpected children and unknown IDs produce errors.
 
-### Apply an exception at one path
+See the example in {ref "assets-repair-a-payload-shared-by-several-paths"}[Repair a payload shared by several paths].
+
+## Apply an exception at one path
+%%%
+tag := "assets-apply-an-exception-at-one-path"
+%%%
 
 In the example above, `exceptions` permits asset 1 at slot 1 of root 0 to skip the amber requirement. Slot 2 still requires green. `auditWithWaivers` reports that violation, and `repairWithWaivers` finds a green replacement. Passing the original specifications to `audit` still checks both colors.
 
@@ -181,26 +382,47 @@ Use `row.proposedWaivers id` with the ID passed to `contentAlternatives` to turn
 
 For a custom selection policy, `filterRules` retains rules by root, path, resolved ID and rule. Recompute its output whenever links change. `filterRules_mapContent` proves that edits limited to payloads preserve the selection.
 
-### Review exceptions after an edit
+See the example in {ref "assets-repair-a-payload-shared-by-several-paths"}[Repair a payload shared by several paths].
+
+## Review exceptions after an edit
+%%%
+tag := "assets-review-exceptions-after-an-edit"
+%%%
 
 Run `reviewWaivers` on the assembly you intend to ship. It returns three lists in first occurrence order, with duplicate exceptions removed.
 
-| Field | Meaning |
-|---|---|
-| `active` | The rule fails at the specified path and ID. The exception suppresses a rejection. |
-| `satisfied` | The rule still applies and the asset passes it without the exception. |
-| `stale` | The path, ID or rule no longer matches the declaration. |
+:::table +header
+*
+  * Field
+  * Meaning
+*
+  * `active`
+  * The rule fails at the specified path and ID. The exception suppresses a rejection.
+*
+  * `satisfied`
+  * The rule still applies and the asset passes it without the exception.
+*
+  * `stale`
+  * The path, ID or rule no longer matches the declaration.
+:::
 
 The amber exception in the example starts in `satisfied`. Recoloring the light green moves it to `active`. Replacing the exact color rule with a palette moves it to `stale`. If the assembly has structural errors, missing paths or unexpected children, the review returns those issues instead of classifying exceptions.
 
 `reviewWaivers_minimum` proves that keeping only `active` preserves the full ordered audit report. Every list producing the same report must include those exceptions. This applies to the current assembly and specifications. Removing a satisfied exception before a repair can change which replacement the search selects. The review itself makes no edits.
 
-### Review exceptions across game states
+See the example in {ref "assets-repair-a-payload-shared-by-several-paths"}[Repair a payload shared by several paths].
+
+## Review exceptions across game states
+%%%
+tag := "assets-review-exceptions-across-game-states"
+%%%
 
 A signal starts at level zero. One input raises it to level one. The opening rule requires zero in both states. An exception looks unnecessary at the opening but suppresses a rejection after the input.
 
+Import `Gamelib.Verification.MountWaivers`.
+
 ```lean
-import Gamelib.Verification.MountWaivers
+namespace AssetsExamples.ReviewExceptionsAcrossGameStates
 open Gamelib
 
 abbrev ExceptionList := List (MountWaiver Nat Nat Nat)
@@ -227,6 +449,7 @@ def exceptions : ExceptionList := [⟨0,⟨0,[]⟩,0⟩]
 #guard plan.findWaiverChange exceptions game [] [()] 0 == .cutoff
 #guard plan.findWaiverChange exceptions game [] [()] 1 == .found [()]
 #guard plan.waiverChanges exceptions [] 1 == exceptions
+end AssetsExamples.ReviewExceptionsAcrossGameStates
 ```
 
 `MountPlan.reviewWaivers` takes an explicit state list. A successful `.reviewed rows active` contains a review for each state in input order. The shared list keeps each exception needed anywhere in those states once, in exception declaration order. A structural or path error returns `.blocked state issues` at the first affected state. `reviewWaivers_order` proves this ordering, including repeated states.
@@ -239,7 +462,10 @@ Use `activeWaivers` or `activeReachable` when you only need the shared list. Bot
 
 `withWaivers` applies exceptions to each state's own rules. The transition still fails because the comparison requires the signal level to stay constant. `reviewReachable_spec` proves the shared list is the least set preserving all state audits in scope. `SurveySpec.auditStep_eq` extends that guarantee to the full transition report when both endpoints are in scope.
 
-### Replay the first use of an exception
+## Replay the first use of an exception
+%%%
+tag := "assets-replay-the-first-use-of-an-exception"
+%%%
 
 In the signal example, `findWaiverUse` returns the shortest input sequence ending in a state where the original audit rejects the specified rule at that path and asset ID. The query works before the exception has been granted. It searches for an actual rejection. If a structural issue prevents the rule check, use `reviewReachable` to investigate the blocked review.
 
@@ -247,12 +473,19 @@ Use `findWaiverChange old game new actions limit` to compare two exception lists
 
 A result of `.found []` points to the opening state. A `.cutoff` rules out differences through the inclusive limit. An `.unreachable` result rules them out at every depth for the listed actions. With coverage of every enabled action, `findWaiverChange_unreachable` extends this guarantee to all reachable state and transition reports. An `.invalidCertificate` result gives no guarantee.
 
-### Keep mounted assets in one theme
+See the example in {ref "assets-review-exceptions-across-game-states"}[Review exceptions across game states].
+
+## Keep mounted assets in one theme
+%%%
+tag := "assets-keep-mounted-assets-in-one-theme"
+%%%
 
 A courier has two outfits. The river outfit pairs a blue scarf with a silver clasp. The autumn outfit pairs an amber scarf with a brass clasp. Checking each part against its own list of allowed values would also admit a blue scarf with a brass clasp.
 
+Import `Gamelib.Presentation.Assembly`.
+
 ```lean
-import Gamelib.Presentation.Assembly
+namespace AssetsExamples.KeepMountedAssetsInOneTheme
 open Gamelib
 
 inductive Theme where
@@ -283,8 +516,12 @@ def checkOutfit (color : RGB) (metal : String) :=
   (outfit color metal).matchVariants VisualRule.accepts [.river,.autumn] spec
     [.coat,.scarf,.clasp]
 
-#guard checkOutfit blue "silver" == .matches [.river]
-#guard checkOutfit amber "brass" == .matches [.autumn]
+private def checkResult1 : Bool :=
+  checkOutfit blue "silver" == .matches [.river]
+#guard checkResult1
+private def checkResult2 : Bool :=
+  checkOutfit amber "brass" == .matches [.autumn]
+#guard checkResult2
 #guard checkOutfit blue "brass" == .conflict [.scarf,.clasp]
 
 def price (_ : Theme) : Detail → Nat
@@ -295,12 +532,17 @@ def price (_ : Theme) : Detail → Nat
 def rankOutfits := (outfit blue "brass").preferVariants VisualRule.accepts
   [.river,.autumn] spec
 
-#guard rankOutfits [.coat] [.scarf,.clasp] price ==
-  .matches [⟨.river,[(.clasp,[.atPath "body" ["neck","pin"]
-    (.rejected "clasp" (.material "silver"))])],2⟩]
-#guard rankOutfits [.coat,.clasp] [.scarf] price ==
-  .matches [⟨.autumn,[(.scarf,[.atPath "body" ["neck"]
-    (.rejected "scarf" (.color amber))])],5⟩]
+private def checkResult3 : Bool :=
+  rankOutfits [.coat] [.scarf,.clasp] price ==
+    .matches [⟨.river,[(.clasp,[.atPath "body" ["neck","pin"]
+      (.rejected "clasp" (.material "silver"))])],2⟩]
+#guard checkResult3
+private def checkResult4 : Bool :=
+  rankOutfits [.coat,.clasp] [.scarf] price ==
+    .matches [⟨.autumn,[(.scarf,[.atPath "body" ["neck"]
+      (.rejected "scarf" (.color amber))])],5⟩]
+#guard checkResult4
+end AssetsExamples.KeepMountedAssetsInOneTheme
 ```
 
 `Assembly.matchVariants` checks the assembly structure first. An invalid assembly returns `.invalid` even when the variant list is empty. With a valid assembly, an empty list of variants returns `.noVariants`. An empty list of requirements admits every supplied variant. Matches retain input order and duplicates.
@@ -313,12 +555,237 @@ Use `preferVariants` to separate required details from preferences. With only th
 
 Each preference entry incurs its price once if any of its checks fail. Repeating the entry repeats the charge. `variantReport_cost` proves this accounting rule and `variantReport_issues` shows that the reported failures agree with a full audit of the preferred details.
 
-### Revise a shared asset and check every required path
+## Keep a theme consistent across a replay
+%%%
+tag := "assets-keep-a-theme-consistent-across-a-replay"
+%%%
+
+A courier carries a lantern. Its glass changes color as scenes advance. Each theme allows two colors. Blue and amber share the coast theme, and amber and green share the forest theme. No single theme covers all three scenes. Only a wardrobe change permits switching themes.
+
+Import `Gamelib.Presentation.Assembly`, `Gamelib.Verification.VariantCost`.
+
+```lean
+namespace AssetsExamples.KeepAThemeConsistentAcrossAReplay
+open Gamelib
+
+inductive Tint where
+  | blue | amber | green
+  deriving DecidableEq, Hashable
+inductive Theme where
+  | coast | forest | lake
+  deriving DecidableEq, Hashable
+
+abbrev Look := Visual String String Tint
+abbrev Rule := VisualRule String String String Tint
+
+def outfit (t : Tint) : Assembly String String Look :=
+  [⟨⟨"courier","",⟨"body","cloth",.blue⟩⟩,[⟨"hand","lamp"⟩]⟩,
+   ⟨⟨"lamp","",⟨"lantern","glass",t⟩⟩,[]⟩]
+
+def colors : Theme → List Tint
+  | .coast => [.blue,.amber]
+  | .forest => [.amber,.green]
+  | .lake => [.green,.blue]
+
+def spec (theme : Theme) (_ : Unit) : MountSpec String String Rule :=
+  ⟨"courier",["hand"],[.geometry "lantern",.palette (colors theme)],some []⟩
+
+def next : Tint → Tint
+  | .blue => .amber
+  | .amber => .green
+  | .green => .blue
+
+def game : System Tint Bool Unit := ⟨.blue,fun t _ => some ⟨next t,[]⟩⟩
+
+def plan : VariantPlan Tint Bool Unit Theme where
+  available t := (outfit t).viableVariants VisualRule.accepts [.coast,.forest,.lake] spec [()]
+  allows _ wardrobe _ before after := wardrobe || before == after
+
+#guard plan.survivors game [false] == some [.coast]
+#guard plan.survivors game [false,false] == some []
+#guard plan.survivors game [false,true] == some [.forest,.lake]
+#guard plan.findConflict game [false,true] 2 == .found [false,false]
+
+def prices : VariantPlan.Pricing Tint Bool Unit Theme where
+  visit t theme := if t == .blue && theme == .coast then 2 else 0
+  change _ _ _ u v := if u == v then 0 else 3
+  finish theme := theme == .forest
+
+#guard (plan.minimize game prices [true,false]).map (fun r => (r.values,r.cost)) ==
+  some ([.lake,.forest,.forest],3)
+#guard plan.minimize game prices [false,true] == some ⟨.coast,[.coast,.forest],5⟩
+#guard plan.minimize game prices [false,false] == none
+end AssetsExamples.KeepAThemeConsistentAcrossAReplay
+```
+
+`Assembly.viableVariants` checks the assembly once and keeps matching themes in catalog order. Invalid assemblies yield no candidates. Use `matchVariants` for a structural diagnosis. The checks read declared asset properties.
+
+`VariantPlan.survivors` returns `none` for a rejected recording. For a playable recording, `survivors_spec` proves that each returned variant ends at least one allowed sequence and that every possible ending appears. Once the list becomes empty, later changes cannot repair the earlier conflict.
+
+`findConflict_sound` guarantees a shortest conflicting replay among the supplied actions when the result is `.found`. A cutoff excludes conflicts through the depth limit. An unreachable result covers all depths for those actions. An invalid certificate gives no guarantee. The search tracks both the game state and its surviving list. With a fixed catalog of distinct variants, one game state can have up to one search entry per subset.
+
+## Choose the cheapest theme sequence
+%%%
+tag := "assets-choose-the-cheapest-theme-sequence"
+%%%
+
+In the {ref "assets-keep-a-theme-consistent-across-a-replay"}[courier example], the last scene requires forest. A wardrobe change on the first step lets the courier start with lake and pay only the change cost of three. Delaying the change forces the courier to wear coast in the blue scene, adding two.
+
+Use `VariantPlan.minimize` for a known recording. `Pricing.visit` charges every state, including the initial state and repeated visits. `Pricing.change` charges every transition and can inspect the action and emitted events. `Pricing.finish` restricts the last variant. By default both charges are zero and every ending is allowed.
+
+The search works backward, keeping one cheapest continuation per variant at each step. Catalog order breaks ties. `Selection.values` includes the initial variant. `minimize_spec` proves the returned choices satisfy the rules and have minimum total cost. `minimize_isSome` connects success to the possible endings. If the result is `none`, check `survivors` to distinguish rejected input, incompatible transitions and an excluded ending.
+
+## Choose a theme before the next player input
+%%%
+tag := "assets-choose-a-theme-before-the-next-player-input"
+%%%
+
+A player can enter a snowfield or a forest. Each destination requires a matching cloak. If the cloak cannot change after the player chooses a route, every recorded route has a solution but no opening cloak works for both routes.
+
+Import `Gamelib.Verification.VariantStrategy`.
+
+```lean
+namespace AssetsExamples.ChooseAThemeBeforeTheNextPlayerInput
+open Gamelib
+
+inductive Route where
+  | snow | forest
+  deriving DecidableEq, Hashable
+
+def routes := [Route.snow,.forest]
+def game : System (Option Route) Route Unit :=
+  ⟨none,fun s a => if s.isSome then none else some ⟨some a,[]⟩⟩
+
+def locked : VariantPlan (Option Route) Route Unit Route where
+  available
+    | none => routes
+    | some route => [route]
+  allows _ _ _ u v := u == v
+
+#guard locked.findConflict game routes 2 == .unreachable
+#guard locked.strategy game routes routes 1 == .impossible
+
+-- Only the forest cloak can switch to the other appearance.
+def reversible : VariantPlan (Option Route) Route Unit Route :=
+  { locked with allows := fun _ _ _ u v => u == v || u == .forest }
+
+def showCloaks (path : List Route) :=
+  match reversible.strategy game routes routes 1 with
+  | .ready safe => reversible.display game routes routes safe path
+  | _ => none
+
+#guard showCloaks [] == some [.forest]
+#guard showCloaks [.snow] == some [.forest,.snow]
+#guard showCloaks [.forest] == some [.forest,.forest]
+end AssetsExamples.ChooseAThemeBeforeTheNextPlayerInput
+```
+
+Pass the player actions, the variant catalog and the exploration depth to `strategy`. The depth counts game actions after the opening choice. A ready table covers every playable sequence of the supplied actions, including longer paths than the exploration depth. An impossible result rules out a strategy using that catalog. A cutoff leaves the question open.
+
+Reuse the same ready table for every input. `display_spec` verifies each choice against the state and transition rules. `display_prefix` proves that extending a recording keeps the earlier choices. To update one step at a time, use `(plan.online game actions catalog).reply` with the table. Start with state `none` and input `none`, then pass the returned state and `some action` for each move. See {ref "controls-choose-controls-during-live-play"}[live controls] for the underlying search.
+
+## Budget for every player branch
+%%%
+tag := "assets-budget-for-every-player-branch"
+%%%
+
+The player chooses a snowfield or a forest after the opening scene. Starting with the matching cloak costs nothing. Changing to the snow cloak costs two, while changing to the forest cloak costs seven. Each known route admits a free choice. To cover both routes with one opening choice, start with the forest cloak and reserve two.
+
+Import `Gamelib.Verification.VariantBudget`.
+
+```lean
+namespace AssetsExamples.BudgetForEveryPlayerBranch
+open Gamelib
+
+inductive Route where
+  | snow | forest
+  deriving DecidableEq, Hashable
+
+def routes := [Route.snow,.forest]
+def game : System (Option Route) Route Unit :=
+  ⟨none,fun s a => if s.isSome then none else some ⟨some a,[]⟩⟩
+
+def plan : VariantPlan (Option Route) Route Unit Route where
+  available
+    | none => routes
+    | some route => [route]
+  allows _ _ _ _ _ := true
+
+def fees : VariantPlan.Pricing (Option Route) Route Unit Route where
+  change _ _ _ u v := if u == v then 0 else if v == .snow then 2 else 7
+
+#guard routes.all fun a => (plan.minimize game fees [a]).map (·.cost) == some 0
+#guard plan.budgetStrategy game routes routes fees 1 1 == .impossible
+def strategy := plan.budgetStrategy game routes routes fees 2 1
+def showRoute (path : List Route) :=
+  match strategy with
+  | .ready safe => plan.budgetDisplay game routes routes fees 2 safe path
+  | _ => none
+
+#guard showRoute [] == some ⟨.forest,[],0⟩
+#guard showRoute [.snow] == some ⟨.forest,[.snow],2⟩
+#guard showRoute [.forest] == some ⟨.forest,[.forest],0⟩
+end AssetsExamples.BudgetForEveryPlayerBranch
+```
+
+The last two arguments to `budgetStrategy` are the total budget and the exploration depth. A ready table covers all playable continuations within the supplied actions. A cutoff means the search needs more information. An impossible result rules out any such table for that budget. `affordable_mono` proves that a feasible budget stays feasible when increased.
+
+The opening visit and every later visit count toward the total. A transition also incurs its change cost. The budget cannot disable player actions. A forced loop that charges on every visit eventually exhausts any finite budget. The search tracks the remaining balance, so a large budget can increase the number of states.
+
+`Pricing.finish` applies when no listed action is playable. Stopping a recording midway leaves this check pending. `budgetDisplay_spec` proves that a ready table returns an allowed sequence with its exact accumulated cost within budget. The first safe reply in catalog order may cost more than the cheapest choice for a known route.
+
+## Find the minimum live budget
+%%%
+tag := "assets-find-the-minimum-live-budget"
+%%%
+
+A player can keep entering rooms. Renting a costume costs one per entry. Buying it costs five at the start. The opening choice is permanent. A short search can verify that buying works before it can rule out renting at every lower budget.
+
+Import `Gamelib.Verification.VariantBudget`.
+
+```lean
+namespace AssetsExamples.FindTheMinimumLiveBudget
+open Gamelib
+
+def rooms : System Bool Unit Unit := ⟨false,fun _ _ => some ⟨true,[]⟩⟩
+def options := [false,true]
+def styles : VariantPlan Bool Unit Unit Bool :=
+  ⟨fun _ => options,fun _ _ _ before after => before == after⟩
+def fees : VariantPlan.Pricing Bool Unit Unit Bool where
+  visit entered buy :=
+    if buy then (if entered then 0 else 5) else (if entered then 1 else 0)
+
+def quote := styles.minimumBudget rooms [()] options fees
+private def checkResult1 : Bool :=
+  quote 1 10 matches .unresolved 2 (some (5,_))
+#guard checkResult1
+#guard quote 1 4 == .unresolved 2 none
+#guard quote 4 4 == .overCap
+private def checkResult2 : Bool :=
+  quote 4 10 matches .minimum 5 _
+#guard checkResult2
+end AssetsExamples.FindTheMinimumLiveBudget
+```
+
+The last two arguments are exploration depth and inclusive budget cap. `minimumBudget_spec` gives these guarantees.
+
+- `.minimum n table` returns a strategy at the least feasible budget. Every larger budget is feasible.
+- `.overCap` rules out every budget through the cap.
+- `.unresolved lower upper` rules out every budget below `lower`. The search at `lower` reached its depth limit. If `upper` contains an amount and a table, pass both to `budgetDisplay` for a verified strategy. Otherwise the cap itself was inconclusive.
+
+The search uses binary probes. It checks the lower boundary first, then looks for a ready table if the boundary was inconclusive. The bounds need not be tight. They remain valid even if the search reaches its depth limit at scattered budgets.
+
+## Revise a shared asset and check every required path
+%%%
+tag := "assets-revise-a-shared-asset-and-check-every-required-path"
+%%%
 
 Both sleeves use the same cuff asset. Recoloring the left cuff also changes the right cuff. The first edit fails because the right sleeve still requires blue. The second succeeds because both sleeves allow amber.
 
+Import `Gamelib.Presentation.Revision`.
+
 ```lean
-import Gamelib.Presentation.Revision
+namespace AssetsExamples.ReviseASharedAssetAndCheckEveryRequiredPath
 open Gamelib
 
 abbrev Look := Visual String String RGB
@@ -335,14 +802,33 @@ def recolor (right : RGB) :=
     ([⟨"coat",["left"],[.color amber],none⟩,
       ⟨"coat",["right"],[.color right],none⟩] : List (MountSpec String String Detail))
 
-#guard match recolor blue with
-  | .error errors => errors == [.atPath "coat" ["right"] (.rejected "cuff" (.color blue))]
-  | _ => false
-#guard match recolor amber with
-  | .ok updated =>
-    updated.resolve "coat" ["right"] == some ⟨"cuff","trim",⟨"band","silk",amber⟩⟩
-  | _ => false
+private def checkResult1 : Bool :=
+  match recolor blue with
+    | .error errors => errors == [.atPath "coat" ["right"] (.rejected "cuff" (.color blue))]
+    | _ => false
+#guard checkResult1
+private def checkResult2 : Bool :=
+  match recolor amber with
+    | .ok updated =>
+      updated.resolve "coat" ["right"] == some ⟨"cuff","trim",⟨"band","silk",amber⟩⟩
+    | _ => false
+#guard checkResult2
 #guard jacket.needs "coat" ["left"] (fun look => look.color == blue)
+
+-- Give only the left sleeve of the new coat an amber cuff.
+def asymmetric : List (MountSpec String String Detail) :=
+  [⟨"sample",["left"],[.color amber,.material "silk"],none⟩,
+   ⟨"sample",["right"],[.color blue],none⟩]
+
+private def checkResult3 : Bool :=
+  match jacket.forkAt VisualRule.accepts "coat" "sample" [("left","gold-cuff")]
+      (fun look => {look with color := amber}) asymmetric with
+    | .ok out =>
+      out.resolve "sample" ["left"] == some ⟨"gold-cuff","trim",⟨"band","silk",amber⟩⟩ &&
+      out.resolve "sample" ["right"] == jacket.resolve "coat" ["right"] &&
+      out.resolve "coat" ["left"] == jacket.resolve "coat" ["left"]
+    | .error _ => false
+#guard checkResult3
 
 def edits (right : RGB) : List (ContentEdit String String Look) :=
   [⟨⟨"coat",[]⟩,⟨"jacket","linen",blue⟩⟩,
@@ -352,29 +838,70 @@ def edits (right : RGB) : List (ContentEdit String String Look) :=
 def required : List (MountSpec String String Detail) :=
   [⟨"coat",[],[.material "linen"],none⟩,⟨"coat",["right"],[.color amber],none⟩]
 
-#guard match jacket.reviseMany VisualRule.accepts (edits blue) required with
-  | .error e => e == .conflict "cuff" ⟨"coat",["left"]⟩ ⟨"coat",["right"]⟩
-  | _ => false
-#guard match jacket.reviseMany VisualRule.accepts (edits amber) required with
-  | .ok updated => updated.needs "coat" [] (fun look => look.material == "linen") &&
-      updated.needs "coat" ["left"] (fun look => look.color == amber)
-  | _ => false
+def fitting := jacket.prepareAudit
+private def checkResult4 : Bool :=
+  match fitting.reviseMany VisualRule.accepts (edits blue) required with
+    | .error e => e == .conflict "cuff" ⟨"coat",["left"]⟩ ⟨"coat",["right"]⟩
+    | _ => false
+#guard checkResult4
+def accepted := fitting.reviseMany VisualRule.accepts (edits amber) required
+private def checkResult5 : Bool :=
+  match accepted with
+    | .ok preview =>
+      (preview.index.resolve "coat" ["left"]).map (fun a => a.content.color) == some amber
+    | _ => false
+#guard checkResult5
+
+def result := accepted.map Assembly.AuditPlan.materialize
+private def checkResult6 : Bool :=
+  match result with
+    | .ok updated => updated.needs "coat" [] (fun look => look.material == "linen") &&
+        updated.needs "coat" ["left"] (fun look => look.color == amber)
+    | _ => false
+#guard checkResult6
 
 def original : List (MountSpec String String Detail) :=
   [⟨"coat",[],[.material "cloth"],none⟩,⟨"coat",["right"],[.color blue],none⟩]
 
-#guard match jacket.reviseMany VisualRule.accepts (edits amber) required with
-  | .ok updated =>
-    let undo := updated.contentDiff jacket
-    undo == [⟨⟨"coat",[]⟩,⟨"jacket","cloth",blue⟩⟩,⟨⟨"cuff",[]⟩,⟨"band","silk",blue⟩⟩] &&
-      (updated.reviseMany VisualRule.accepts undo original).toOption.any
-        (fun restored => (restored.contentDiff jacket).isEmpty)
-  | _ => false
+private def checkResult7 : Bool :=
+  match fitting.forkAt VisualRule.accepts "coat" "sample" [("left","gold-cuff")]
+      (fun look => {look with color := amber}) asymmetric with
+    | .error _ => false
+    | .ok sample =>
+      let undo := fitting.ids.map PartEdit.keep
+      (sample.previewPatch VisualRule.accepts undo original).toOption.any
+        (fun restored => restored.materialize == jacket)
+#guard checkResult7
+
+private def checkResult8 : Bool :=
+  match accepted with
+    | .ok preview =>
+      let undo := preview.contentDiff fitting
+      undo == [⟨⟨"coat",[]⟩,⟨"jacket","cloth",blue⟩⟩,⟨⟨"cuff",[]⟩,⟨"band","silk",blue⟩⟩] &&
+        (preview.reviseMany VisualRule.accepts undo original).toOption.any
+          (fun restored => restored.materialize == jacket)
+    | _ => false
+#guard checkResult8
+end AssetsExamples.ReviseASharedAssetAndCheckEveryRequiredPath
 ```
 
 `reviseAt` returns a new Lean assembly. It leaves the original assembly and external files unchanged. Pass every mount requirement that must hold after the edit. A missing target fails even with an empty requirement list. Structural errors take precedence over missing paths and rule failures. `reviseAt_iff` states the exact conditions for success.
 
+Use `forkAt` when only one placement should change. The example keeps the original coat and appends a second coat with an amber left cuff. The right sleeve still points to the original blue cuff. Each route pair supplies a slot and a fresh child ID. For a nested path, supply one pair per step. An empty route copies and edits only the root.
+
+The operation checks the source first, then follows the route and audits the combined catalog. Missing slots identify the original parent. Reused IDs fail the final audit. `forkAt_sound` proves that the new endpoint has the edited content and original intent. `forkAt_preserves` proves that every previously resolved path still returns the same asset. `forkAt_ids` gives the exact output order. The original parts come first, followed by the new root and one copy per route step.
+
+`forkAt_shared` covers every query from the new root whose path is not a prefix of the selected route. This includes paths that turn away at a sibling slot and paths that continue below the edited part. They return the same asset as the original root, or the same missing result. A later edit by shared ID can still affect both coats. Ancestors on the route have fresh IDs because their links point to the new copies.
+
+For deep paths, `fitting.forkAt` looks up each step in the source index. It builds a new plan for the combined catalog after the entire route resolves. `prepareAudit_forkAt` proves agreement with the direct operation, including failures.
+
+To discard the sample immediately, keep the original IDs in order. `AuditPlan.forkAt_undo` proves that the resulting plan equals the original when it passes the restoration checks. This operation reads the current parts. If you later change a shared cuff, keeping its ID retains that change. Restore the saved plan to recover its earlier value.
+
 For coordinated changes, `reviseMany` resolves all targets on the original assembly and checks the final combination. Each `ContentEdit` supplies a complete replacement payload. Both sleeve paths must specify the same value for the shared cuff. The example changes the jacket material and cuff color together.
+
+To try several batches against one outfit, call `jacket.prepareAudit` once. Each `fitting.reviseMany` call reuses the part and slot tables and indexes the first edit for each asset ID. A successful preview is another audit plan. Use it for cumulative edits, or start from `fitting` for an independent variant. `prepareAudit_reviseMany` proves that a successful preview equals the plan prepared from the directly edited assembly.
+
+Use `preview.materialize` to obtain the full assembly in its original order, including parts outside the checked paths. It applies the accumulated edits in one pass over the list. Bind the result once if you need it again. Materialization runs no checks, so a plan created with `mapContent` can still contain errors. `materialize_reviseMany` proves that mapping this operation over a batch result gives exactly the assembly or error returned by `jacket.reviseMany`.
 
 An invalid structure takes priority. Next, the first unresolved path or conflicting replacement in input order stops the batch. A conflict identifies the asset ID, the first path and the path that disagrees. If the final audit fails, `.rejected` carries the mount errors. No error returns a partial assembly. `reviseMany_sound` proves all requested replacements and supplied requirements hold on success. `reviseMany_shared` covers other paths to the same ID.
 
@@ -384,16 +911,25 @@ An invalid structure takes priority. Next, the first unresolved path or conflict
 
 Use `before.contentDiff after` to replay the changes and `after.contentDiff before` to undo them. The two sleeve edits share one cuff ID, so restoring the jacket takes only two replacements. Each replacement uses the asset ID as the root and an empty path. Check the restored version against its original requirements.
 
+When both versions are audit plans, `preview.contentDiff fitting` uses their existing indexes. It visits IDs in the order stored by the source plan, without building either part list. `AuditPlan.reviseMany_undo` proves that undo returns the original plan when it passes the restoration checks.
+
+For two large assembly lists, `before.contentDiffIndexed after` builds a hash table per list. Only IDs need a `Hashable` instance. Both indexed comparisons preserve the exact output of `Assembly.contentDiff`, even for malformed input. A repeated source ID can emit the same edit twice because each lookup uses the first matching part. Check `issues` before relying on unique IDs.
+
 For a successful `reviseMany` batch, `reviseMany_replay` proves that replay produces the exact edited assembly. `reviseMany_undo` proves that undo restores the original assembly when it passes the supplied restoration checks. Between arbitrary assemblies, `contentDiff` compares only payloads for shared IDs. It ignores added or removed parts, intent, links and ordering. An empty difference alone cannot establish assembly equality.
 
 Use `editContent` when you already know the ID, or `mapContent` to change several assets by ID in one pass. These operations skip validation. An unknown ID has no effect. `resolve_editContent` proves that all paths to the edited ID see the new content and other paths keep their previous results. `issues_mapContent` proves that content changes preserve structural diagnostics.
 
-### Replace parts and rewire mounts
+## Replace parts and rewire mounts
+%%%
+tag := "assets-replace-parts-and-rewire-mounts"
+%%%
 
 The courier keeps the same coat and badge, replaces a pouch with a lamp and moves the badge to a new slot. The new assembly lists the badge first.
 
+Import `Gamelib.Presentation.Revision`.
+
 ```lean
-import Gamelib.Presentation.Revision
+namespace AssetsExamples.ReplacePartsAndRewireMounts
 open Gamelib
 
 def gear (id : String) (children : List (Mount String String)) : Part String String Unit :=
@@ -407,37 +943,66 @@ def hasId (id : String) (asset : Asset String Unit) := asset.id == id
 def checks : List (MountSpec String String String) :=
   [⟨"coat",["belt"],["lamp"],none⟩,⟨"coat",["collar"],["badge"],none⟩]
 
-def patch := before.partDiff after
+def source := before.prepareAudit
+def patch := source.index.partDiff after
+#guard patch == before.partDiff after
 #guard patch == [.keep "badge",.relink "coat" mounts,.put (gear "lamp" [])]
 #guard Assembly.payloadCount patch == 1
-#guard (before.applyPatch hasId patch checks).toOption == some after
-#guard (after.applyPatch hasId (after.partDiff before) []).toOption == some before
+#guard (source.applyPatch hasId patch checks).toOption == some after
+def originalChecks : List (MountSpec String String String) :=
+  [⟨"coat",["belt"],["pouch"],none⟩,⟨"coat",["chest"],["badge"],none⟩]
+
+private def checkResult1 : Bool :=
+  match source.previewPatch hasId patch checks with
+    | .error _ => false
+    | .ok next =>
+      let undo := next.index.partDiff before
+      next.index.child "coat" "belt" == some "lamp" &&
+        (next.previewPatch hasId undo originalChecks).toOption.any
+          (fun restored => restored.materialize == before)
+#guard checkResult1
 
 def changedBadge : Assembly String String Unit :=
   [gear "coat" [],⟨⟨"badge","updated",()⟩,[]⟩]
-#guard changedBadge.patchConflicts before patch == [.keep "badge"]
-#guard match changedBadge.applyPatchFrom hasId before patch checks with
-  | .error (.stale [.keep "badge"]) => true
-  | _ => false
+def current := changedBadge.prepareAudit
+#guard current.index.patchConflicts source.index patch == [.keep "badge"]
+private def checkResult2 : Bool :=
+  match current.applyPatchFrom hasId source.index patch checks with
+    | .error (.stale [.keep "badge"]) => true
+    | _ => false
+#guard checkResult2
 
 def detached : Assembly String String Unit := [gear "badge" [],gear "coat" []]
-#guard (detached.applyPatchFrom hasId before patch checks).toOption == some after
+#guard (detached.prepareAudit.previewPatchFrom hasId source.index patch checks).toOption.any
+  (fun next => next.materialize == after)
+end AssetsExamples.ReplacePartsAndRewireMounts
 ```
 
 Each entry produces one part in output order. `.keep` copies the source part by ID. `.relink` retains its asset and replaces the entire list of child links. `.put` supplies a complete part for a new ID or a changed asset, including a change of intent. Omitting the pouch removes it. An empty patch requests an empty assembly.
 
 Use `applyPatch` on the original assembly. If the assembly has changed, pass the original as the base to `applyPatchFrom`. It reports all stale entries in patch order before running the usual checks. The changed badge conflicts because `.keep` reads the whole part. Detaching the badge succeeds because `.relink` replaces the coat’s links. The patch discards omitted parts, including any new parts added since the base.
 
+For repeated layout changes, keep the original index for `Index.partDiff` and the current plan for `AuditPlan.applyPatchFrom`. The original index records what each patch entry used to read. The current plan supplies the parts to copy. Both `applyPatch` and `applyPatchFrom` return an assembly on success.
+
+Use `previewPatch` or `previewPatchFrom` to keep editing the result. Each builds a fresh index for the changed links and IDs, audits it and returns the checked plan. In the example, the new belt slot resolves to the lamp. To restore the pouch and move the badge back, generate the reverse patch from the new index and check it against `originalChecks`. `AuditPlan.previewPatch_undo` proves that this restores the original plan when the original assembly passes those checks.
+
+`index_partDiff`, `index_patchConflicts`, `prepareAudit_applyPatch` and `prepareAudit_applyPatchFrom` prove equality with the direct operations, including entry order and error details.
+
 If the patch succeeded on the base, `applyPatchFrom_exact` proves that every successful replay produces exactly the same assembly. Replay wraps ordinary patch errors in `.failed`, including an invalid current assembly or a missing reference. The final audit checks duplicate IDs, occupied slots, missing children, cycles and every supplied mount requirement. Pass the original requirements when applying the reverse patch if restoration must meet them.
 
 `applyPatch_partDiff` proves exact reconstruction when the source is valid and the target passes its audit. `partDiff_minimal` proves that no successful patch producing that target uses fewer `.put` entries. This counts complete parts, regardless of their byte sizes.
 
-### Merge independent assembly changes
+## Merge independent assembly changes
+%%%
+tag := "assets-merge-independent-assembly-changes"
+%%%
 
 Two designers start with the same courier. One dyes the coat blue and adds a belt pouch. The other attaches a badge at the collar. Pass the shared starting point first so the merge can tell an unchanged value from a replacement.
 
+Import `Gamelib.Presentation.Merge`.
+
 ```lean
-import Gamelib.Presentation.Merge
+namespace AssetsExamples.MergeIndependentAssemblyChanges
 open Gamelib
 
 abbrev Outfit := Assembly String String String
@@ -454,12 +1019,15 @@ def checks : List (MountSpec String String String) :=
 
 #guard (base.mergeChanges left right colorIs checks).toOption ==
   some [coat "blue" [⟨"belt","pouch"⟩,⟨"collar","badge"⟩],pouch,badge]
-#guard match base.mergeChanges left [coat "red" []] colorIs checks with
-  | .error (.conflicts [.content "coat"]) => true
-  | _ => false
+private def checkResult1 : Bool :=
+  match base.mergeChanges left [coat "red" []] colorIs checks with
+    | .error (.conflicts [.content "coat"]) => true
+    | _ => false
+#guard checkResult1
+end AssetsExamples.MergeIndependentAssemblyChanges
 ```
 
-Use `mergeChanges` to preserve edits from both sides. Use [patch replay](#replace-parts-and-rewire-mounts) to reproduce a specific target.
+Use `mergeChanges` to preserve edits from both sides. Use {ref "assets-replace-parts-and-rewire-mounts"}[patch replay] to reproduce a specific target.
 
 The merge checks the base, left and right assemblies for structural errors in that order. It compares intent, content and each slot independently on existing parts. Content counts as one value even when it contains several fields. Equal edits agree. Different edits to the same value conflict. Deleting an edited part or adding different parts under the same ID produces a `.part` conflict. The result lists all conflicts together.
 
@@ -467,12 +1035,17 @@ For both part IDs and slots, the merge follows the right order if the left key l
 
 Even independent edits can form a cycle or leave a link to a deleted part. The final audit returns `.rejected` for these errors or failed mount requirements. `mergeChanges_sound` proves that every successful result has valid links and meets all supplied requirements.
 
-### Merge fields inside an asset
+## Merge fields inside an asset
+%%%
+tag := "assets-merge-fields-inside-an-asset"
+%%%
 
 One artist changes the coat material while another changes its color. Pass `Visual.mergeFields?` to `mergeChangesWith` to keep both changes. The mount requirements check the combined appearance.
 
+Import `Gamelib.Presentation.Merge`.
+
 ```lean
-import Gamelib.Presentation.Merge
+namespace AssetsExamples.MergeFieldsInsideAnAsset
 open Gamelib
 
 abbrev Look := Visual String String String
@@ -484,18 +1057,23 @@ def right := outfit "wool" "blue"
 def result := base.mergeChangesWith left right (fun _ => Visual.mergeFields?)
   VisualRule.accepts [⟨"coat",[],[.material "linen",.color "blue"],none⟩]
 #guard result.toOption == some (outfit "linen" "blue")
-#guard match base.mergeChangesWith right (outfit "wool" "red")
-    (fun _ => Visual.mergeFields?) VisualRule.accepts [] with
-  | .error (.conflicts [.content "coat"]) => true
-  | _ => false
+private def checkResult1 : Bool :=
+  match base.mergeChangesWith right (outfit "wool" "red")
+      (fun _ => Visual.mergeFields?) VisualRule.accepts [] with
+    | .error (.conflicts [.content "coat"]) => true
+    | _ => false
+#guard checkResult1
+end AssetsExamples.MergeFieldsInsideAnAsset
 ```
 
 The resolver receives the part ID followed by the base, left and right content. It runs only when both sides changed the content of an existing part differently. Return `some value` to use that value or `none` to report a content conflict. A resolver cannot override a slot conflict or skip the final audit. Choose requirements that capture any restrictions on the combined fields.
 
 For a project record, use `Assembly.mergeField` once per independent value. Group fields that must change together. Here the atlas and frame index form one value because indices depend on the atlas.
 
+Import `Gamelib.Presentation.Merge`.
+
 ```lean
-import Gamelib.Presentation.Merge
+namespace AssetsExamples.MergeFieldsInsideAnAsset2
 open Gamelib
 
 structure Sprite where
@@ -510,16 +1088,22 @@ def mergeSprite (b l r : Sprite) : Option Sprite := do
 def base : Sprite := ⟨("idle",0),100⟩
 #guard mergeSprite base ⟨("walk",0),100⟩ ⟨("idle",0),80⟩ == some ⟨("walk",0),80⟩
 #guard mergeSprite base ⟨("walk",0),100⟩ ⟨("idle",1),100⟩ == none
+end AssetsExamples.MergeFieldsInsideAnAsset2
 ```
 
-`Visual.mergeFields?` compares geometry, material and color. [Audio.mergeFields?](Audio.md#merge-clip-and-mix-edits) compares clip, bus and gain. Each type’s `mergeFields_iff` theorem characterizes success by the three field results.
+`Visual.mergeFields?` compares geometry, material and color. {ref "audio-merge-clip-and-mix-edits"}[Audio.mergeFields?] compares clip, bus and gain. Each type’s `mergeFields_iff` theorem characterizes success by the three field results.
 
-### Check a carried item across game states
+## Check a carried item across game states
+%%%
+tag := "assets-check-a-carried-item-across-game-states"
+%%%
 
 The courier moves a lantern from one hand to the other. Either blue tint is valid in each pose. During a handoff, the lantern must keep its ID and color.
 
+Import `Gamelib.Verification.Mounts`.
+
 ```lean
-import Gamelib.Verification.Mounts
+namespace AssetsExamples.CheckACarriedItemAcrossGameStates
 open Gamelib
 
 abbrev Look := Visual String String RGB
@@ -551,6 +1135,7 @@ def game : System Bool Unit Unit := ⟨false,fun s _ => some ⟨!s,[]⟩⟩
   some (.comparison (.rejected ⟨"body",["left"]⟩ ⟨"body",["right"]⟩
     "lamp" "lamp" (.same .color)))
 #guard (carry blue).findIssue game [()] 2 == .unreachable
+end AssetsExamples.CheckACarriedItemAcrossGameStates
 ```
 
 `MountPlan.changes` receives the prior state, action and full result. For example, require a different color when the action emits a dye event. Each pair resolves its left path before the action and its right path after it. Both paths must exist even when the comparison list is empty.
@@ -561,12 +1146,17 @@ Use `auditStep` for all issues on a supplied transition. It calls `Assembly.audi
 
 `findIssue_spec` and `findIssue_last` prove that a shortest failing path either starts with an invalid assembly or ends on the reported transition. If the action list covers every enabled input, `findIssue_unreachable` proves all reachable snapshots and transitions satisfy their rules. It uses `System.findInputIssue_unreachable` to cover accepted transitions. The checks use declared asset data.
 
-### Detect duplicated or lost attachments
+## Detect duplicated or lost attachments
+%%%
+tag := "assets-detect-duplicated-or-lost-attachments"
+%%%
 
 A transfer can leave the same lantern in both hands. Comparing the old left hand with the new right hand alone would miss the duplicate. Use `attachmentLedger` to scan the entire outfit after each input. Use `ledger` to restrict the check to specific slots.
 
+Import `Gamelib.Verification.Mounts`.
+
 ```lean
-import Gamelib.Verification.Mounts
+namespace AssetsExamples.DetectDuplicatedOrLostAttachments
 open Gamelib
 
 def outfit : MountPlan Bool Unit Unit String String Unit Unit Unit where
@@ -588,24 +1178,30 @@ def checks := outfit.replayAudit.combine (lamps.audit ["lamp"])
 #guard checks.findIssue game [()] 1 == .found [()]
 #guard checks.diagnose game [()] == some (.inr (.count "lamp" 1 2))
 #guard checks.findIssue {game with initial := true} [] 0 == .found []
+end AssetsExamples.DetectDuplicatedOrLostAttachments
 ```
 
-`Assembly.mountedItems` counts each distinct path once. Two different paths to one asset contribute two placements. Choose `Asset.id` to track IDs or a key such as `fun a => (a.id,a.content.color)` to track tinted variants. Supply [exchanges for events](Economy.md#reconcile-item-counts-with-events) that grant or remove items.
+`Assembly.mountedItems` counts each distinct path once. Two different paths to one asset contribute two placements. Choose `Asset.id` to track IDs or a key such as `fun a => (a.id,a.content.color)` to track tinted variants. Supply {ref "economy-reconcile-item-counts-with-events"}[exchanges for events] that grant or remove items.
 
 `Assembly.attachmentPaths` walks occupied slots in depth-first declaration order and excludes the root. If a bag contains another lamp, the check counts it even when the design never names the pocket. Returning `none` for the bag skips its own count and still visits its contents. Shared subtrees contribute once per placement, so a small catalog can produce many paths.
 
 The walk stops at the number of parts, which bounds the depth of an acyclic assembly. A missing root or any structural issue yields an empty list. Require the root with a mount rule at `[]` if its absence should fail the check. For a fixed list of paths, use `outfit.ledger (fun _ => hands) Asset.id (fun _ => [])` and include optional slots even when empty.
 
-The [combined audit](Verification.md#search-several-checks-in-one-pass) checks the mount plan first, then compares counts with the declared starting list and the event history. A broken link or missing required item gives `.inl`. A count mismatch or unpaid cost gives `.inr`. If both fail at the same step, the mount error takes priority.
+The {ref "verification-search-several-checks-in-one-pass"}[combined audit] checks the mount plan first, then compares counts with the declared starting list and the event history. A broken link or missing required item gives `.inl`. A count mismatch or unpaid cost gives `.inr`. If both fail at the same step, the mount error takes priority.
 
 After an exhaustive check with complete input coverage, apply `ReplayAudit.combine_valid` to separate the results. `MountPlan.replayAudit_valid` covers each reachable assembly and transition. `Ledger.balance_of_valid` relates the declared opening inventory to the final counts of every successful replay.
 
-### Check inventory across several characters
+## Check inventory across several characters
+%%%
+tag := "assets-check-inventory-across-several-characters"
+%%%
 
 A courier hands a lamp to a guide. The handoff changes the holder and preserves the party total. The design requires both characters to remain present, even when neither holds a lamp.
 
+Import `Gamelib.Verification.Mounts`.
+
 ```lean
-import Gamelib.Verification.Mounts
+namespace AssetsExamples.CheckInventoryAcrossSeveralCharacters
 open Gamelib
 
 def team : MountPlan Bool Unit Unit String String Unit Unit Unit where
@@ -630,6 +1226,7 @@ def missing : MountPlan Bool Unit Unit String String Unit Unit Unit :=
 
 #guard (checkTeam missing).diagnose handoff [()] ==
   some (.inl (.after (.atPath "courier" [] (.missingPart "courier"))))
+end AssetsExamples.CheckInventoryAcrossSeveralCharacters
 ```
 
 Use `attachmentAudit` to require each listed root, check the original mount rules and reconcile the pooled inventory. The missing courier has empty hands, so the inventory alone would still balance. For one required owner, pass `fun _ => ["courier"]`.
@@ -638,14 +1235,19 @@ Choose the owner list from the design for each state. Deriving it from the parts
 
 `MountPlan.attachmentAudit_valid` separates the three guarantees. After an exhaustive search covering all enabled inputs, `MountPlan.attachment_balance` proves that each successful replay ends with all required owners present and the sum of their counts equal to the opening stock adjusted by events.
 
-Use `team.ownerAudit owners select entries opening` when the event stream specifies who should receive each item. Supply owner and item pairs in `opening` and record each handoff with [`Exchange.transfer`](Economy.md#verify-the-sender-and-recipient). A silent handoff then fails even if the party total stays constant. `MountPlan.owner_balance` relates the ordered events to each owner's final holdings for every successful replay of a valid audit. Moving an item between slots on the same character leaves their count unchanged. Use a [placement audit](#check-the-destination-slot-of-a-move) to verify the recorded slot.
+Use `team.ownerAudit owners select entries opening` when the event stream specifies who should receive each item. Supply owner and item pairs in `opening` and record each handoff with {ref "economy-verify-the-sender-and-recipient"}[`Exchange.transfer`]. A silent handoff then fails even if the party total stays constant. `MountPlan.owner_balance` relates the ordered events to each owner's final holdings for every successful replay of a valid audit. Moving an item between slots on the same character leaves their count unchanged. Use a {ref "assets-check-the-destination-slot-of-a-move"}[placement audit] to verify the recorded slot.
 
-### Check the destination slot of a move
+## Check the destination slot of a move
+%%%
+tag := "assets-check-the-destination-slot-of-a-move"
+%%%
 
 A courier puts a lamp in a bag. The event names the front pocket. The courier still owns the lamp if it lands in the back pocket, so check the full path.
 
+Import `Gamelib.Verification.Mounts`.
+
 ```lean
-import Gamelib.Verification.Mounts
+namespace AssetsExamples.CheckTheDestinationSlotOfAMove
 open Gamelib
 
 abbrev Place := MountPath String String
@@ -674,18 +1276,24 @@ def checkMove (destination : String) :=
 #guard (checkMove "back").findIssue stow [()] 1 == .found [()]
 #guard (checkMove "back").diagnose stow [()] ==
   some (.inr (.count (pocket "back","lamp") 0 1))
+end AssetsExamples.CheckTheDestinationSlotOfAMove
 ```
 
-`placementLedger` tracks each selected item by root and slot sequence. `placementAudit` also checks required owners and mount rules. For exchanges that include grants or costs, record the changed path of each selected item. For pure moves, [move the whole container](#move-a-container-with-its-contents). The ledger checks the final positions after each accepted input. It checks affordability at each exchange within the input. Use separate inputs if intermediate placements must satisfy mount rules.
+`placementLedger` tracks each selected item by root and slot sequence. `placementAudit` also checks required owners and mount rules. For exchanges that include grants or costs, record the changed path of each selected item. For pure moves, {ref "assets-move-a-container-with-its-contents"}[move the whole container]. The ledger checks the final positions after each accepted input. It checks affordability at each exchange within the input. Use separate inputs if intermediate placements must satisfy mount rules.
 
 `MountPlan.placement_stock` gives the exact count at a path. A listed owner's nonempty path contributes one when it resolves to the selected item in a valid assembly, within the assembly depth bound. Other paths contribute zero. For a valid audit, `MountPlan.placement_balance` proves that the opening placements and ordered exchanges reproduce the final counts on every successful replay.
 
-### Move a container with its contents
+## Move a container with its contents
+%%%
+tag := "assets-move-a-container-with-its-contents"
+%%%
 
 Ada hands Bo a pack containing a lamp. Record one move for the pack. The lamp must arrive in the same pocket, even when both characters still have the expected number of bags.
 
+Import `Gamelib.Verification.Relocation`.
+
 ```lean
-import Gamelib.Verification.Relocation
+namespace AssetsExamples.MoveAContainerWithItsContents
 open Gamelib
 
 abbrev Move := Relocation String String
@@ -712,20 +1320,26 @@ def checkKit (lost : Bool) :=
 #guard (checkKit false).findIssue game [()] 2 == .unreachable
 #guard (checkKit true).findIssue game [()] 1 == .found [()]
 #guard (checkKit true).diagnose game [()] == some (.inr (.inventory (.count (pocket,"lamp") 1 0)))
+end AssetsExamples.MoveAContainerWithItsContents
 ```
 
 `relocationAudit` checks the listed roots and mount rules first. It reads the starting placements from the model. Use opening mount rules to require specific contents. Choose `Asset.id` to detect substitutions or include appearance properties in the key to check those too. The check covers all attachments under a fixed set of owners.
 
 Each move replaces the source path prefix and preserves the remaining slots. The next move sees the updated paths. Moving to the same slot requires an existing source. Moving a root, moving into a descendant, using a missing parent or filling an occupied slot fails at the zero-based move index within the input. Inventory errors compare the predicted placements with the observed ones after the input. Mount rules apply at input boundaries.
 
-Use `Relocation.check` directly on complete placement lists with one entry per occupied path. `Relocation.check_iff` proves that success requires the same placements and multiplicities in any order. `MountPlan.relocation_preserves_items` proves that a valid audit preserves the initial item counts in every reachable state. Use [ordered edits](#mix-moves-with-grants-and-consumption) to add grants or consumption to a container move.
+Use `Relocation.check` directly on complete placement lists with one entry per occupied path. `Relocation.check_iff` proves that success requires the same placements and multiplicities in any order. `MountPlan.relocation_preserves_items` proves that a valid audit preserves the initial item counts in every reachable state. Use {ref "assets-mix-moves-with-grants-and-consumption"}[ordered edits] to add grants or consumption to a container move.
 
-### Mix moves with grants and consumption
+## Mix moves with grants and consumption
+%%%
+tag := "assets-mix-moves-with-grants-and-consumption"
+%%%
 
 Ada gives Bo a pack. Bo uses the lamp inside and receives a map in the same pocket. The game records three edits in order. The pack move carries the lamp to Bo's pocket.
 
+Import `Gamelib.Verification.Relocation`.
+
 ```lean
-import Gamelib.Verification.Relocation
+namespace AssetsExamples.MixMovesWithGrantsAndConsumption
 open Gamelib
 
 abbrev Place := MountPath String String
@@ -743,6 +1357,7 @@ def edits : List Edit := [give,.consume pocket "lamp",.grant pocket "map"]
   some (.nonempty 1 hand)
 #guard PlacementEdit.check ["ada","bo"] before after [give,.grant pocket "map"] ==
   some (.occupied 1 pocket)
+end AssetsExamples.MixMovesWithGrantsAndConsumption
 ```
 
 Use `plan.editAudit roots Asset.id editsForSignal` to check all accepted inputs. Return an ordered list of edits for each signal. The audit reads the initial placements from the model and checks mount rules at input boundaries. It requires a fixed roster and includes every attachment under each listed root. For direct calls to `PlacementEdit.check`, supply complete snapshots with one item per occupied path.
@@ -751,12 +1366,17 @@ Grant a container before granting its contents. Move or consume its children bef
 
 `PlacementEdit.run_moves` proves that a sequence of moves behaves like `Relocation.run`. For every successful replay under a valid audit, `MountPlan.edit_balance` proves that each item's final count plus consumption equals its starting count plus grants.
 
-### Check joins and departures during a handoff
+## Check joins and departures during a handoff
+%%%
+tag := "assets-check-joins-and-departures-during-a-handoff"
+%%%
 
 Bo joins before Ada hands over a pack. Ada can leave once the transfer succeeds. Both the pack and its contents must appear under Bo's hand.
 
+Import `Gamelib.Verification.Relocation`.
+
 ```lean
-import Gamelib.Verification.Relocation
+namespace AssetsExamples.CheckJoinsAndDeparturesDuringAHandoff
 open Gamelib
 
 abbrev Event := RosterEdit String String String
@@ -787,20 +1407,26 @@ def checks := team.rosterAudit owners Asset.id (fun e => [e])
 #guard checks.diagnose game [true] == none
 #guard checks.findIssue game [true,false] 1 == .found [false]
 #guard checks.diagnose game [false] == some (.inr (.stillEquipped 1 bag))
+end AssetsExamples.CheckJoinsAndDeparturesDuringAHandoff
 ```
 
 `rosterAudit` reads the initial roster and placements from the model. Supply the active owner IDs for each state. Order and duplicate IDs in this list do not affect membership. Each listed owner must exist in the assembly. Parts outside the roster can remain in the catalog.
 
-The individual `.join` and `.leave` edits require empty hands. Use a [loadout](#bring-equipment-into-and-out-of-the-party) to record an equipped arrival or departure in one event. Before departure, transfer or consume all attachments. Repeated joins and departures of absent owners fail at the offending edit. The index starts at zero for each input and includes equipment edits. The final roster must agree with the recorded changes even if nobody carries anything.
+The individual `.join` and `.leave` edits require empty hands. Use a {ref "assets-bring-equipment-into-and-out-of-the-party"}[loadout] to record an equipped arrival or departure in one event. Before departure, transfer or consume all attachments. Repeated joins and departures of absent owners fail at the offending edit. The index starts at zero for each input and includes equipment edits. The final roster must agree with the recorded changes even if nobody carries anything.
 
 `RosterEdit.check_iff` characterizes agreement of both the roster and the complete placement list. For each successful replay under a valid audit, `MountPlan.roster_members` accounts for joins and departures per owner. `MountPlan.roster_balance` accounts for grants and consumption per item across changes of ownership.
 
-### Bring equipment into and out of the party
+## Bring equipment into and out of the party
+%%%
+tag := "assets-bring-equipment-into-and-out-of-the-party"
+%%%
 
 A recruit arrives with a pack and a lamp. List the lamp first if that matches the design sheet. Both paths are relative to the recruit.
 
+Import `Gamelib.Verification.Relocation`.
+
 ```lean
-import Gamelib.Verification.Relocation
+namespace AssetsExamples.BringEquipmentIntoAndOutOfTheParty
 open Gamelib
 
 def kit : Loadout String String :=
@@ -818,6 +1444,7 @@ def edits : Event → List (RosterEdit String String String)
 #guard RosterEdit.check ["ada"] [] (kit.placements "ada") []
   (RosterEdit.leaveWith "ada" [(["back"],"pack")]) ==
     some (.equipment (.nonempty 0 ⟨"ada",["back"]⟩))
+end AssetsExamples.BringEquipmentIntoAndOutOfTheParty
 ```
 
 Pass `edits` to `plan.rosterAudit owners Asset.id edits`. Use the expected equipment for each event. If a recruit gives away the lamp before leaving, remove it from the departure list.
@@ -826,12 +1453,17 @@ Pass `edits` to `plan.rosterAudit owners Asset.id edits`. Use the expected equip
 
 The item balance counts arriving equipment as grants and departing equipment as consumption. `RosterEdit.run_joinWith` and `RosterEdit.run_leaveWith` account for the exact changes to the placement list. `RosterEdit.leaveWith_exact` proves that a successful departure lists every item the owner carried at departure, including repeated item keys at distinct paths.
 
-### Require a matching asset in either hand
+## Require a matching asset in either hand
+%%%
+tag := "assets-require-a-matching-asset-in-either-hand"
+%%%
 
 Exactly one hand must hold a blue brass lantern. A blue bag in one hand and an amber lantern in the other fail the rule.
 
+Import `Gamelib.Presentation.Assembly`.
+
 ```lean
-import Gamelib.Presentation.Assembly
+namespace AssetsExamples.RequireAMatchingAssetInEitherHand
 open Gamelib
 
 abbrev Look := Visual String String RGB
@@ -852,15 +1484,18 @@ def oneLamp : MountQuota String String RuleForPart where
 
 #guard (courier "bag" "cool").auditQuotas VisualRule.accepts [oneLamp] == []
 #guard (courier "bag" "warm").auditQuotas VisualRule.accepts [oneLamp] == [.count 0 0 []]
-#guard match (courier "bag" "warm").explainQuota VisualRule.accepts oneLamp with
-  | .ok report =>
-    report.shortage == 1 && report.misses == [
-      .atPath "body" ["left"] (.rejected "bag" (.geometry "lantern")),
-      .atPath "body" ["left"] (.rejected "bag" (.material "brass")),
-      .atPath "body" ["right"] (.rejected "warm" (.color blue))]
-  | .error _ => false
+private def checkResult1 : Bool :=
+  match (courier "bag" "warm").explainQuota VisualRule.accepts oneLamp with
+    | .ok report =>
+      report.shortage == 1 && report.misses == [
+        .atPath "body" ["left"] (.rejected "bag" (.geometry "lantern")),
+        .atPath "body" ["left"] (.rejected "bag" (.material "brass")),
+        .atPath "body" ["right"] (.rejected "warm" (.color blue))]
+    | .error _ => false
+#guard checkResult1
 #guard (courier "cool" "cool").mountCount VisualRule.accepts oneLamp == 2
 #guard (courier "cool" "cool").mountCount VisualRule.accepts {oneLamp with unit := .asset} == 1
+end AssetsExamples.RequireAMatchingAssetInEitherHand
 ```
 
 `MountQuota` counts distinct candidate paths by default. Set `unit := .asset` to count distinct asset IDs across those paths. Repeating a path never increases the count. Both bounds are inclusive. An empty rule list counts every resolved candidate. A missing path contributes zero. Use `Assembly.audit` as well when a particular path must exist.
@@ -875,12 +1510,17 @@ The report gives the actual count, shortage below the minimum, excess above the 
 
 `auditQuotas_iff` characterizes an empty report. `mem_matchingMounts` and `mountCount_pos` prove that each match resolves to one asset that meets every rule.
 
-### Check details under every matching mount
+## Check details under every matching mount
+%%%
+tag := "assets-check-details-under-every-matching-mount"
+%%%
 
 The courier can carry a lantern in either hand. Require exactly one lantern, a brass frame and a blue glass pane. The bag in the other hand needs no pane.
 
+Import `Gamelib.Presentation.Assembly`.
+
 ```lean
-import Gamelib.Presentation.Assembly
+namespace AssetsExamples.CheckDetailsUnderEveryMatchingMount
 open Gamelib
 
 abbrev Look := Visual String String RGB
@@ -907,6 +1547,7 @@ def lamp : MountGroup String String RuleForPart where
 #guard (outfit "right" blue).auditGroups VisualRule.accepts [lamp] == []
 #guard (outfit "right" amber).auditGroups VisualRule.accepts [lamp] ==
   [.detail 0 ⟨"body",["right"]⟩ "lamp" ["window"] (.rejected "pane" (.color blue))]
+end AssetsExamples.CheckDetailsUnderEveryMatchingMount
 ```
 
 Use `quota.rules` to select the parts to count. Put properties that every selected part must have in `each`. This separation lets a lantern with the wrong frame count as a lantern and produce a material error. A detail with path `[]` checks the selected part itself. Longer paths start there. To make lanterns optional, set the minimum count to zero.
@@ -915,12 +1556,17 @@ Use `quota.rules` to select the parts to count. Put properties that every select
 
 `auditGroups_iff` characterizes an empty report. `auditGroups_resolves` proves that every required detail resolves under the selected asset and satisfies all its rules.
 
-### Compare mounted assets
+## Compare mounted assets
+%%%
+tag := "assets-compare-mounted-assets"
+%%%
 
 Three costume badges must use distinct asset IDs and the same enamel color. The designer can change the color without editing the rule. A shared asset fails the ID check even when the slots differ.
 
+Import `Gamelib.Presentation.Assembly`.
+
 ```lean
-import Gamelib.Presentation.Assembly
+namespace AssetsExamples.CompareMountedAssets
 open Gamelib
 
 def badges (last : Nat) : Assembly Nat Nat (Visual Unit Unit RGB) :=
@@ -935,18 +1581,24 @@ def checks : List (MountPair Nat Nat VisualRelation) :=
 #guard (badges 30).auditPairs VisualRelation.accepts checks == []
 #guard (badges 10).auditPairs VisualRelation.accepts checks ==
   [.rejected ⟨0,[1]⟩ ⟨0,[3]⟩ 10 10 (.different .id)]
+end AssetsExamples.CompareMountedAssets
 ```
 
 Use one `MountPair` to compare two paths, even across different roots in the same assembly. Both paths must resolve. Each failed comparison includes both paths, both resolved IDs and the rule. Structural errors take precedence. Use `VisualRelation.same` or `VisualRelation.different` with `.id`, `.geometry`, `.material` or `.color`. For other relations, supply a function that takes a rule and two assets in left-to-right order.
 
 `auditPairs_iff` proves that an empty report requires a valid structure and all comparisons to hold. `MountPair.allPairs` compares each earlier position with each later one, including repeated paths. The theorem `auditPairs_allPairs_iff` connects this check to Lean's `List.Pairwise`. An empty or singleton list generates no pairs. Use `Assembly.audit` to require individual paths regardless of group size.
 
-## Layer a landing over a walk cycle
+# Layer a landing over a walk cycle
+%%%
+tag := "assets-layer-a-landing-over-a-walk-cycle"
+%%%
 
 Keep the walk cycle running while a landing lowers the hips. A jump at tick 3 cancels the landing. The arm continues to follow the walk throughout.
 
+Import `Gamelib.Presentation.Animation`.
+
 ```lean
-import Gamelib.Presentation.Animation
+namespace AssetsExamples.LayerALandingOverAWalkCycle
 open Gamelib Gamelib.Animation
 
 inductive Channel where
@@ -976,6 +1628,7 @@ def trace : Option (List (Rat × Rat)) := do
     (p .hips,p .arm)
 
 #guard trace == some [(10,0),(11,10),(9,20),(11,10),(10,0)]
+end AssetsExamples.LayerALandingOverAWalkCycle
 ```
 
 At tick 2 the walk sets the hips to 12 and the arm to 20. The landing adds −3 to the hips. The mask excludes its arm offset of 5. At tick 3 the cut removes the landing immediately. The walk reaches its last key and wraps at tick 4.
@@ -988,12 +1641,17 @@ For repeated playback, call `prepareLayers` once and reuse `playback.poseAt` wit
 
 The slot and optional cut use global ticks with exclusive ends. A one-shot also ends when the clip runs out. A loop repeats inside its slot. The fade spans the scheduled slot and keeps its timing when a cut interrupts playback. `Layer.before_cut` proves that setting a future cut preserves earlier poses. `poseAt_masked` proves that a stack leaves any channel excluded by every mask unchanged.
 
-### Emit footsteps across playback updates
+## Emit footsteps across playback updates
+%%%
+tag := "assets-emit-footsteps-across-playback-updates"
+%%%
 
 Use local markers for sounds or effects tied to a clip. The walk below repeats every four ticks starting at global tick 10. An update from tick 11 to tick 17 crosses a loop boundary. A cut at tick 16 cancels the second right step.
 
+Import `Gamelib.Presentation.Markers`.
+
 ```lean
-import Gamelib.Presentation.Markers
+namespace AssetsExamples.EmitFootstepsAcrossPlaybackUpdates
 open Gamelib Gamelib.Animation
 
 def walk : Animation Nat (Unit → Rat) := ⟨[⟨0,fun _ => 0⟩,⟨2,fun _ => 1⟩]⟩
@@ -1006,6 +1664,7 @@ def steps : Option (Timeline Nat String) := do
   return layer.events markers 10 11 ++ layer.events markers 11 17
 
 #guard steps == some [⟨10,"left"⟩,⟨12,"right"⟩,⟨12,"dust"⟩,⟨14,"left"⟩]
+end AssetsExamples.EmitFootstepsAcrossPlaybackUpdates
 ```
 
 `Clip.markers` accepts local ticks from zero up to the exclusive clip duration. Markers can fall between pose keys. On failure the error contains every invalid entry in input order. Prepare the markers once and reuse them with the layer. The example converts the error to `none` for brevity.
@@ -1014,13 +1673,51 @@ def steps : Option (Timeline Nat String) := do
 
 The slot, loop setting, clip duration and cut determine which ticks play. `events_at` relates every returned tick to `localTick`. Masks, fades and zero pose weight leave markers active.
 
-### Change playback speed
+## Repeat markers after an intro
+%%%
+tag := "assets-repeat-markers-after-an-intro"
+%%%
+
+The opening cue plays once. The rhythm repeats ticks 2 through 4, so the two markers at tick 2 return together at ticks 5 and 8. A marker at the exclusive stop never plays.
+
+Import `Gamelib.Presentation.Markers`.
+
+```lean
+namespace AssetsExamples.RepeatMarkersAfterAnIntro
+open Gamelib
+
+def rhythm : Window := ⟨2,5,by decide⟩
+def cues : Timeline Nat String :=
+  [⟨4,"clap"⟩,⟨2,"beat"⟩,⟨0,"opening"⟩,⟨5,"outro"⟩,⟨2,"flash"⟩]
+
+#guard rhythm.loopEvents cues 0 5 ==
+  [⟨0,"opening"⟩,⟨2,"beat"⟩,⟨2,"flash"⟩,⟨4,"clap"⟩]
+#guard rhythm.loopEvents cues 5 9 ==
+  [⟨5,"beat"⟩,⟨5,"flash"⟩,⟨7,"clap"⟩,⟨8,"beat"⟩,⟨8,"flash"⟩]
+
+#guard rhythm.loopCount 2 5 9 == 2
+#guard rhythm.loopCount 0 0 9 == 1
+#guard rhythm.loopCount 5 0 9 == 0
+end AssetsExamples.RepeatMarkersAfterAnIntro
+```
+
+Pass elapsed local ticks to `Window.loopEvents`. Wrapping the query endpoints with `loopTick` would discard the number of repeats. The query includes its start and excludes its stop. Empty and reversed ranges return no events. The reader skips earlier repetitions by division and keeps declaration order for ties, including duplicates.
+
+Use `rhythm.loopCount k a b` to count visits to local tick `k` in `[a,b)` without building a timeline. The clip visits tick 2 twice in `[5,9)`. Both the beat and flash fire on each visit. `loopEvents_length` proves that summing the counts over all marker entries gives the event list length.
+
+`loopEvents_at` proves that the events at each elapsed tick match the markers at its {ref "audio-play-an-intro-once"}[clip position]. `loopEvents_append` proves that splitting a query preserves the complete event list. Pass `rhythm.loopEvents cues` to `PlaybackRate.events` or `PlaybackClock.events` to account for speed changes and pauses.
+
+## Change playback speed
+%%%
+tag := "assets-change-playback-speed"
+%%%
 
 At 1.5× speed, playback tick 2 reaches source tick 3. The pose skips tick 2, but the step at tick 2 still plays before the dust effect at tick 3.
 
+Import `Gamelib.Presentation.Markers`, `Gamelib.Time.PlaybackRate`.
+
 ```lean
-import Gamelib.Presentation.Markers
-import Gamelib.Time.PlaybackRate
+namespace AssetsExamples.ChangePlaybackSpeed
 open Gamelib Gamelib.Animation
 
 def rate : PlaybackRate := .mk 3 2
@@ -1034,18 +1731,24 @@ def cues : Option (Timeline Nat String) := do
   return rate.events (layer.events markers) 2 3
 
 #guard cues == some [⟨2,"step"⟩,⟨2,"dust"⟩]
+end AssetsExamples.ChangePlaybackSpeed
 ```
 
 Pass `rate.sourceAt t` to `Playback.poseAt` and keep slots, cuts and fades in source ticks. Use absolute playback ticks from zero so fractional progress carries across updates. For runtime input, `PlaybackRate.ofTicks?` rejects a zero numerator or denominator. Pause by holding the playback clock still.
 
 `rate.events` takes a half-open playback interval and queries only the corresponding source interval. It also accepts `MarkerTrack.events tracks`. A marker fires on the first tick that reaches or passes it, even if the pose has already left the slot. Holding a pose for several ticks never repeats its markers. `due_le_iff` proves the timing rule. `events_append` and `events_ordered` preserve the source reader’s guarantees about splitting updates and event order.
 
-### Switch speeds during playback
+## Switch speeds during playback
+%%%
+tag := "assets-switch-speeds-during-playback"
+%%%
 
 Start at half speed. At playback tick 1 the clip has advanced half a source tick. Switching to 1.5× carries that half tick forward, so the next update reaches source tick 2 and delivers both markers.
 
+Import `Gamelib.Time.PlaybackRate`.
+
 ```lean
-import Gamelib.Time.PlaybackRate
+namespace AssetsExamples.SwitchSpeedsDuringPlayback
 open Gamelib
 
 def slow : PlaybackRate := .mk 1 2
@@ -1058,18 +1761,24 @@ def cues (a b : Nat) : Timeline Nat String :=
 #guard clock.sourceAt 2 == 2
 #guard clock.events cues 0 2 == [⟨0,"start"⟩]
 #guard clock.events cues 2 3 == [⟨2,"step"⟩,⟨2,"dust"⟩]
+end AssetsExamples.SwitchSpeedsDuringPlayback
 ```
 
 `clock.change b rate` keeps the old schedule through tick `b` and replaces all later speed changes. Apply changes in time order to keep each segment. A second change at the same tick replaces the first. The clock stores the exact rational position at each switch. Looking up earlier ticks can traverse later changes, without scanning the intervening ticks.
 
 Use `clock.events (layer.events markers)` or `clock.events (MarkerTrack.events tracks)` with the same playback windows as before. For a window ending at or before `b + 1`, `PlaybackClock.events_before` proves that the switch leaves the event list unchanged. Supply `Layer.events_inside` or `MarkerTrack.events_inside` to establish that the reader respects its window.
 
-### Pause selected tracks on a shared timeline
+## Pause selected tracks on a shared timeline
+%%%
+tag := "assets-pause-selected-tracks-on-a-shared-timeline"
+%%%
 
 Use `PausePlan` to hold a character pose while the music and interface keep running. The two pauses below overlap. Together they stop five steps, from wall tick 1 through the step ending at tick 6.
 
+Import `Gamelib.Time.PausePlan`.
+
 ```lean
-import Gamelib.Time.PausePlan
+namespace AssetsExamples.PauseSelectedTracksOnASharedTimeline
 open Gamelib
 
 def pauses := PausePlan.prepare [⟨3,6,by decide⟩,⟨1,4,by decide⟩]
@@ -1080,6 +1789,7 @@ def character := pauses.apply (slow.clock.change 2 (.mk 3 2))
 #guard character.position 6 == 1/2
 #guard character.due 1 == 7
 #guard character.position 8 == 5/2
+end AssetsExamples.PauseSelectedTracksOnASharedTimeline
 ```
 
 A window `[a,b)` blocks each step from `t` to `t+1` for `a ≤ t < b`. Markers due at `a` still fire. The pose stays fixed through `b`, so the next marker can fire at `b+1` at the earliest. `PausePlan.events_hold` proves that the event window `[a+1,b+1)` is empty whenever the pauses cover every step.
@@ -1088,12 +1798,17 @@ Prepare the windows once in any order. Overlaps and duplicates count once. Apply
 
 `elapsed_step` relates the interval calculation to advancing one tick at a time. `due_le_iff` identifies the first wall tick that reaches each playback tick. Both lookups scan windows up to the requested time and skip gaps by arithmetic.
 
-### Reuse a pause schedule across frames
+## Reuse a pause schedule across frames
+%%%
+tag := "assets-reuse-a-pause-schedule-across-frames"
+%%%
 
 Build one index per plan when many tracks or frames share the same pauses. The index stores one entry per input window. Building it takes a single pass over the prepared plan. Each lookup uses binary search, including when windows overlap or share an endpoint.
 
+Import `Gamelib.Time.PausePlan`.
+
 ```lean
-import Gamelib.Time.PausePlan
+namespace AssetsExamples.ReuseAPauseScheduleAcrossFrames
 open Gamelib
 
 def plan := PausePlan.prepare [⟨2,5,by decide⟩,⟨4,7,by decide⟩]
@@ -1106,16 +1821,22 @@ def track := idx.apply (PlaybackRate.mk 1 1).clock
 #guard track.due 2 == 2
 #guard track.due 3 == 8
 example (c : PlaybackClock) : idx.apply c = plan.apply c := idx.apply_eq c
+end AssetsExamples.ReuseAPauseScheduleAcrossFrames
 ```
 
 `idx.nextFree t` returns the first unpaused tick at or after `t`. The step from that tick to the next advances playback. Here the pose reaches source tick 2 just as the pause starts. Its marker fires at wall tick 2. The clock holds that pose through wall tick 7 and reaches source tick 3 at wall tick 8. Use `Index.apply_eq` to transfer a proof about the original clock to the indexed one.
 
-### Choose one footstep track during a crossfade
+## Choose one footstep track during a crossfade
+%%%
+tag := "assets-choose-one-footstep-track-during-a-crossfade"
+%%%
 
 Group the walk and run footsteps so that only the stronger layer supplies them. Keep independent effects such as dust on their own timeline.
 
+Import `Gamelib.Presentation.Markers`.
+
 ```lean
-import Gamelib.Presentation.Markers
+namespace AssetsExamples.ChooseOneFootstepTrackDuringACrossfade
 open Gamelib Gamelib.Animation
 
 def motion : Animation Nat (Unit → Rat) := ⟨[⟨0,fun _ => 0⟩]⟩
@@ -1134,6 +1855,7 @@ def transition : Option (Timeline Nat String × Timeline Nat String) := do
 
 #guard transition == some ([⟨4,"step"⟩,⟨6,"step"⟩,⟨8,"stride"⟩],
                            [⟨5,"dust"⟩,⟨7,"dust"⟩,⟨9,"dust"⟩])
+end AssetsExamples.ChooseOneFootstepTrackDuringACrossfade
 ```
 
 At tick 6 both layers have half weight. The walk wins because it appears first. By tick 8 only the run is active. Dust starts at tick 5 even while the walk supplies footsteps.
@@ -1144,12 +1866,17 @@ At tick 6 both layers have half weight. The walk wins because it appears first. 
 
 For groups with multiple tracks, each query stores one selection per distinct candidate tick and sorts only the events it keeps. The scan stops at the first track with strength one. The cache lasts for one query. Split a long recording into adjacent updates to bound its memory use.
 
-### Rotate across zero or keep full turns
+## Rotate across zero or keep full turns
+%%%
+tag := "assets-rotate-across-zero-or-keep-full-turns"
+%%%
 
 Set `Layer.circular` for each absolute channel that should take the shortest path. A heading in degrees has period 360. A phase measured in turns has period 1. Leave the channel at `none` to preserve the number of turns in the keys.
 
+Import `Gamelib.Presentation.Animation`.
+
 ```lean
-import Gamelib.Presentation.Animation
+namespace AssetsExamples.RotateAcrossZeroOrKeepFullTurns
 open Gamelib Gamelib.Animation
 
 def degrees : Circular := {period := 360}
@@ -1167,6 +1894,7 @@ def headings : Option (List Rat) := do
 #guard headings == some [350,355,0,5,10]
 #guard degrees.delta 10 350 == -20
 #guard degrees.delta 0 180 == -180
+end AssetsExamples.RotateAcrossZeroOrKeepFullTurns
 ```
 
 Linear sampling takes the shortest arc between successive keys. A weighted override also takes the shortest arc from the current pose to the sampled target. At exactly half a turn, `Circular.delta` chooses the negative direction. `Circular.shortest` compares the displacement with every whole-turn shift of the target.
@@ -1175,13 +1903,17 @@ The output stays relative to the base pose, so the last sample in the example is
 
 Additive layers always interpolate signed offsets directly. For two full spins, use offsets from 0 to 720 degrees. Wrap the result after applying the layers.
 
-### Rotate a model and its attachment points
+## Rotate a model and its attachment points
+%%%
+tag := "assets-rotate-a-model-and-its-attachment-points"
+%%%
 
 Sample a quaternion clip once per tick. Apply that rotation to the model axes and to each offset from the pivot. This example turns the forward axis from positive Z to negative Z around positive Y. The roof stays upright.
 
+Import `Gamelib.Space.Rotation`, `Gamelib.Presentation.Animation`.
+
 ```lean
-import Gamelib.Space.Rotation
-import Gamelib.Presentation.Animation
+namespace AssetsExamples.RotateAModelAndItsAttachmentPoints
 open Gamelib
 
 def forward : Vector3 := ⟨0,0,1⟩
@@ -1199,6 +1931,7 @@ def axes : Option (List (Vector3 × Vector3 × Vector3)) := do
 
 #guard axes.bind (fun xs => xs[2]?) == some (⟨1,0,0⟩,roof,⟨3,2,0⟩)
 #guard axes.bind (fun xs => xs[4]?) == some (⟨0,0,-1⟩,roof,⟨0,2,-3⟩)
+end AssetsExamples.RotateAModelAndItsAttachmentPoints
 ```
 
 For single clips, `clip.index` builds the same search structure independently of the interpolation function. Construction takes linear time and space in the key count. Each lookup uses logarithmically many key comparisons. `Clip.index_sample` proves that indexed and sequential sampling agree for any interpolation function and every valid local tick.
@@ -1209,12 +1942,17 @@ Use scalar-first Hamilton components `(w,x,y,z)`. `Rotation3.ofUnit` checks for 
 
 `a.compose b` applies `b` first. `compose_rotate`, `inverse_rotate` and `rotate_norm` prove the order, the inverse operation and preservation of squared length. A rotation acts on offsets about the origin. Use `Rigid3.point` to include translation.
 
-### Place a nested attachment in world space
+## Place a nested attachment in world space
+%%%
+tag := "assets-place-a-nested-attachment-in-world-space"
+%%%
 
 A rover carries a mast with a lamp at its tip. The lamp model has its origin one unit below its mounting point. The rover faces positive X, so the four-unit offset along local Z moves the lamp along world X.
 
+Import `Gamelib.Presentation.Placement`.
+
 ```lean
-import Gamelib.Presentation.Placement
+namespace AssetsExamples.PlaceANestedAttachmentInWorldSpace
 open Gamelib
 
 def parts : Assembly String String Unit :=
@@ -1231,9 +1969,11 @@ def joint : String → String → String → Option Joint3
 def rover : Rigid3 := {position := ⟨10,0,0⟩, rotation := {q := ⟨1,0,1,0⟩}}
 def lamp := parts.placeAt joint "rover" rover ["top","tip"]
 
-#guard lamp.toOption.any fun (asset,pose) =>
-  asset.id == "lamp" && pose.position == ⟨14,1,0⟩ &&
-    pose.point ⟨0,1,0⟩ == ⟨14,2,0⟩
+private def checkResult1 : Bool :=
+  lamp.toOption.any fun (asset,pose) =>
+    asset.id == "lamp" && pose.position == ⟨14,1,0⟩ &&
+      pose.point ⟨0,1,0⟩ == ⟨14,2,0⟩
+#guard checkResult1
 
 def plan := parts.preparePlacements "rover" [["top"],["top","tip"],["unknown"]]
 def positions (world : Rigid3) :=
@@ -1241,6 +1981,7 @@ def positions (world : Rigid3) :=
 
 #guard positions rover == [some ⟨10,2,0⟩,some ⟨14,1,0⟩,none]
 #guard positions {} == [some ⟨0,2,0⟩,some ⟨0,1,4⟩,none]
+end AssetsExamples.PlaceANestedAttachmentInWorldSpace
 ```
 
 A joint specifies a socket in the parent model and a pivot in the child model. Both can have a position and a rotation. The pivot defaults to the child's origin and identity orientation. `Rigid3.attach` aligns the frames by composing the parent pose, the socket and the inverse pivot. `Assembly.placeAt_child` proves that every point expressed in the pivot frame lands at the corresponding socket point.
@@ -1253,14 +1994,353 @@ For repeated queries, call `preparePlacements` once per assembly, root and list 
 
 Use `world.relativeTo parent` to move an object under a new parent while keeping its world pose. Use `pose.rotation.rotate` for directions and `pose.point` for positions. Rigid transforms preserve distance and exclude scaling. Existing translation-only placements convert with `Attachment3.rigid`.
 
-## Catalog selection
+# Budget overlapping particle effects
+%%%
+tag := "assets-budget-overlapping-particle-effects"
+%%%
 
-### Select compatible assets from a catalog
+A landing emits four sparks immediately, plus a stream at `3/2` particles per tick for six ticks. Each spark lasts three ticks. A puff of haze adds three particles at tick 4. Haze costs twice as much per particle as sparks.
+
+Import `Gamelib.Presentation.Particles`.
+
+```lean
+namespace AssetsExamples.BudgetOverlappingParticleEffects
+open Gamelib Particle
+
+def sparks : Emitter String where
+  id := "sparks"
+  start := 2
+  burst := 4
+  duration := 6
+  count := 3
+  period := 2
+  lifetime := 3
+
+def haze : Emitter String where
+  id := "haze"
+  start := 4
+  burst := 3
+  lifetime := 2
+
+def effects := [sparks,haze]
+def cost (source : String) := if source == "haze" then 2 else 1
+
+#guard (List.range 11).map sparks.births == [0,0,5,2,1,2,1,2,0,0,0]
+#guard sparks.live 9 == 2
+#guard peak effects (fun _ => 1) == (4,11)
+#guard peak effects cost == (4,14)
+#guard firstOverload effects cost 10 == some 4
+#guard firstOverload effects cost 14 == none
+
+-- Reduce only the haze burst to fit ten units.
+#guard peak [sparks,{haze with burst := 1}] cost == (4,10)
+end AssetsExamples.BudgetOverlappingParticleEffects
+```
+
+The stream adds `count / period` each tick, starting on the burst tick. Whole particles spawn immediately and the fractional remainder carries forward. Set `phase` to the initial remainder in units of `1 / period`. With `phase := 1` and `period := 2`, the stream starts half a particle ahead. A zero duration still allows the burst.
+
+Particles born at tick `t` occupy slots from `t` through `t + lifetime - 1`. The last sparks spawn at tick 7 and expire at tick 10. Use `Emitter.live` or `Particle.loadAt` to sample a tick directly, including the tail after emission stops. The cost is a fixed integer per live particle supplied by the designer. It estimates demand in the chosen units without measuring rendering time.
+
+`Particle.schedule` groups births by emitter and tick. Repeated IDs share the cost function and contribute separately. To inspect the sources at an overloaded tick, call `Capacity.activeAt () (schedule effects) tick`. To list all overloaded intervals, use {ref "audio-limit-overlapping-sounds-and-effects"}[the capacity checks] with `Particle.budget limit cost`.
+
+`Emitter.bookings_eq` proves that skipping empty spans produces the same batches as a tick scan. A dense stream still needs one booking per emitting tick. `Particle.schedule_load` proves agreement with direct samples at every tick. `peak_spec` gives the earliest maximum, with tick zero for an empty scene. `firstOverload_spec` locates the first strict excess or proves the limit holds throughout.
+
+## Trigger particles from animation markers
+%%%
+tag := "assets-trigger-particles-from-animation-markers"
+%%%
+
+A footstep repeats at ticks 1, 4 and 7. Each puff starts two ticks later. Cancelling at tick 8 removes the pending puff at tick 9. The puff from tick 6 still occupies two slots through tick 9.
+
+Import `Gamelib.Presentation.Markers`, `Gamelib.Presentation.Particles`.
+
+```lean
+namespace AssetsExamples.TriggerParticlesFromAnimationMarkers
+open Gamelib Particle
+
+def strideLoop : Window := ⟨0,3,by decide⟩
+def steps : Timeline Nat String := [⟨1,"step"⟩]
+def puffs (cue : String) : List (Emitter String) :=
+  if cue == "step" then
+    [{ id := "dust", start := 2, burst := 2, lifetime := 4 }]
+  else []
+
+def pending := trigger puffs (strideLoop.loopEvents steps 0 8)
+def dust := Particle.stopAt pending 8
+
+#guard pending.map Emitter.start == [3,6,9]
+#guard dust.map Emitter.start == [3,6]
+#guard firstOverload dust (fun _ => 1) 3 == some 6
+#guard loadAt dust (fun _ => 1) 9 == 2
+#guard loadAt dust (fun _ => 1) 10 == 0
+end AssetsExamples.TriggerParticlesFromAnimationMarkers
+```
+
+Each template's `start` is a delay from the marker. `trigger` preserves marker order and duplicates. When reading markers in chunks, append the resulting lists. `trigger_append` proves that this gives the same effects as reading the combined timeline.
+
+Use `Particle.stopAt` only when emission should end. It drops starts at or after the cut and stops new births from ongoing streams. `loadAt_stopAt` proves that earlier samples stay unchanged and the load never increases at any tick.
+
+## Sample a late tick in a looping effect
+%%%
+tag := "assets-sample-a-late-tick-in-a-looping-effect"
+%%%
+
+Use `Particle.loopLoadAt` to check a single tick of a {ref "assets-repeat-markers-after-an-intro"}[repeating clip]. Each step below starts a puff two ticks later. At the sampled tick, the previous puff has one tick left. A new puff doubles the load unless emission stops at that tick.
+
+Import `Gamelib.Presentation.ParticlePlayback`.
+
+```lean
+namespace AssetsExamples.SampleALateTickInALoopingEffect
+open Gamelib Particle
+
+def strideLoop : Window := ⟨0,3,by decide⟩
+def steps : Timeline Nat Unit := [⟨1,()⟩]
+def puffs (_ : Unit) : List (Emitter String) :=
+  [{ id := "dust", start := 2, burst := 2, lifetime := 4 }]
+
+def tick := 3 * 10^50 + 3
+#guard loopLoadAt strideLoop steps puffs (fun _ => 1) tick == 4
+#guard loopLoadAt strideLoop steps puffs (fun _ => 1) tick (cut := tick) == 2
+#guard loopLoadAt strideLoop steps puffs (fun _ => 1) (tick+1) (cut := tick) == 0
+end AssetsExamples.SampleALateTickInALoopingEffect
+```
+
+The sample and the optional cut use elapsed clip ticks. The sampler counts births through the sample and subtracts births that have expired. It visits each marker and its templates once. Arithmetic costs depend on the size of the numbers and the rate denominator. Neither long lifetimes nor long emission streams require enumerating repeats.
+
+A single burst has no partial repeats, even if particles survive for many loops. Here one particle expires just as a new one arrives.
+
+Import `Gamelib.Presentation.ParticlePlayback`.
+
+```lean
+namespace AssetsExamples.SampleALateTickInALoopingEffect2
+open Gamelib Particle
+
+def cycle : Window := ⟨0,3,by decide⟩
+def loops := 10^50
+def trail (_ : Unit) : List (Emitter Nat) :=
+  [{ id := 1, start := 0, lifetime := 3*loops, positive := by decide, burst := 1 }]
+
+#guard loopLoadAt cycle [⟨0,()⟩] trail id (3*loops) == loops
+#guard loopLoadAt cycle [⟨0,()⟩] trail id (3*loops) (cut := 3*loops) == loops-1
+end AssetsExamples.SampleALateTickInALoopingEffect2
+```
+
+`Emitter.birthStop` gives an exclusive bound on birth ticks. If all births occur at the start, it returns `start + 1` even for a long stream.
+
+`loopLoadAt_uncut` proves agreement with replay from tick zero. `loopLoadAt_eq` proves agreement with replay followed by `Particle.stopAt` for any cut. For a peak or the first overloaded tick across a finite scene, use {ref "assets-budget-overlapping-particle-effects"}[the schedule checks].
+
+## Count overlapping fractional streams
+%%%
+tag := "assets-count-overlapping-fractional-streams"
+%%%
+
+Use `Emitter.cycleLive` when a fixed cadence triggers an emitter. A new stream starts every tick below. Each stream adds `2/3` of a particle per tick with an initial remainder of `1/3`. At tick 5, the six streams have produced 1, 1, 2, 3, 3 and 4 particles, counting from newest to oldest. Four of the 14 have expired. Cutting at tick 5 also prevents four births.
+
+Import `Gamelib.Presentation.ParticlePlayback`.
+
+```lean
+namespace AssetsExamples.CountOverlappingFractionalStreams
+open Gamelib Particle
+
+def cadence : Cycle := ⟨0,1,by decide⟩
+def spray : Emitter Unit where
+  id := ()
+  start := 0
+  lifetime := 3
+  duration := 10^50
+  count := 2
+  period := 3
+  phase := 1
+
+#guard spray.cycleBirthsBefore cadence 6 == 14
+#guard spray.cycleLive cadence 5 == 10
+#guard spray.cycleLive cadence 5 (cut := 5) == 6
+#guard Series.floorSum 6 2 3 3 == 14
+end AssetsExamples.CountOverlappingFractionalStreams
+```
+
+`cycleBirthsBefore` excludes its endpoint. Each repeat starts with its own phase. The calculation adds `Emitter.total` for completed streams and uses `Series.floorSum n step base denom` for the remaining streams. This function sums `(step*i + base) / denom` for indices 0 through `n-1`, rounding each term down. Its recursion follows the Euclidean algorithm. A zero denominator yields zero under Lean's natural division. Emitters require a positive period.
+
+`Series.floorSum_eq` proves agreement with summing the terms individually. `Emitter.cycleLive_eq` proves that the result matches sampling every triggered emitter with the same cut.
+
+## Size a particle pool for indefinite playback
+%%%
+tag := "assets-size-a-particle-pool-for-indefinite-playback"
+%%%
+
+The loop alone needs four slots. An opening flash costs eight slots and overlaps the first puff at tick 2. A budget of nine fails even though it covers every later repetition.
+
+Import `Gamelib.Presentation.ParticlePeak`.
+
+```lean
+namespace AssetsExamples.SizeAParticlePoolForIndefinitePlayback
+open Gamelib Particle
+
+def clipLoop : Window := ⟨2,5,by decide⟩
+def cues : Timeline Nat String := [⟨1,"flash"⟩,⟨2,"puff"⟩]
+def effects (cue : String) : List (Emitter Nat) :=
+  if cue == "flash" then [{ id := 2, start := 0, lifetime := 3, burst := 4 }]
+  else [{ id := 1, start := 0, lifetime := 4, burst := 2 }]
+
+def demand := loopPeak clipLoop cues effects id
+#guard (loopPeak clipLoop [⟨2,"puff"⟩] effects id).2 == 4
+#guard demand.2 == 10
+#guard loopLoadAt clipLoop cues effects id demand.1 > 9
+#guard loopWindowLoad clipLoop cues effects id 5 9 == 6
+#guard loopPeakIn clipLoop cues effects id ⟨5,9,by decide⟩ == (5,4)
+#guard loopPeakIn clipLoop cues effects id ⟨6,10^50,by decide⟩ == (8,4)
+
+example (budget : Nat) (fits : demand.2 ≤ budget) (t cut : Nat) :
+    loopLoadAt clipLoop cues effects id t cut ≤ budget :=
+  (loopPeak_cuts_iff clipLoop cues effects id budget).mp fits t cut
+end AssetsExamples.SizeAParticlePoolForIndefinitePlayback
+```
+
+`loopPeak` returns a tick that attains the highest load and the load at that tick. Earlier ties are possible. `loopPeak_le_iff` covers every tick of uninterrupted playback. `loopPeak_cuts_iff` covers every tick and every shared cutoff, including the tail after cancellation.
+
+Use `loopPeakIn` for the earliest maximum in a half-open window of elapsed ticks. Particles born before the window still count. At tick 5, the puff from tick 2 overlaps the new puff. They cost four slots together. Starting the query at tick 6 moves the first peak to tick 8.
+
+`loopWindowLoad` counts the cost of every particle alive at any point in the window, once per particle. The three puffs touching `[5,9)` cost six slots in total. At most four slots are busy at once. Empty and reversed intervals return zero.
+
+One period later, a repeating emitter contributes the previous load plus any survivors from the first copy. Only a one-time intro effect can lose particles across that step. The all-time search covers tick zero, possible losses from the intro, and one period after the first copies expire. A window query also skips repeated periods once the load has settled.
+
+Both searches split large intervals. They skip an interval when its `loopPeakBound` cannot beat the best sample. The search probes the middle and end of a range before descending, keeping earlier ties eligible. Several sources with peaks at different times can still require a tick-by-tick search.
+
+## Diagnose the first particle overload
+%%%
+tag := "assets-diagnose-the-first-particle-overload"
+%%%
+
+A flash costs four slots. A puff adds two slots at tick 2 and three more at tick 3. The peak costs nine slots, but a budget of five already fails at tick 2. The report lists the two sources active at that first failure.
+
+Import `Gamelib.Presentation.ParticleReport`.
+
+```lean
+namespace AssetsExamples.DiagnoseTheFirstParticleOverload
+open Gamelib Particle
+
+def clipLoop : Window := ⟨2,5,by decide⟩
+def cues : Timeline Nat String := [⟨1,"flash"⟩,⟨2,"puff"⟩]
+def effects (cue : String) : List (Emitter String) :=
+  if cue == "flash" then [{ id := "glow", start := 0, lifetime := 3, burst := 2 }]
+  else [{ id := "dust", start := 0, lifetime := 4, burst := 2 },
+        { id := "dust", start := 1, lifetime := 1, burst := 3 }]
+def cost (id : String) := if id == "glow" then 2 else 1
+
+def report := loopOverloadReport clipLoop cues effects cost 5
+#guard (loopPeak clipLoop cues effects cost).2 == 9
+#guard report.map (fun r => (r.tick,r.load)) == some (2,6)
+#guard report.map (fun r => r.contributions.map fun row =>
+  (row.marker.event,row.source,row.count,row.load)) ==
+  some [("flash","glow",2,4),("puff","dust",2,2)]
+#guard firstLoopOverload clipLoop cues effects cost 6 == some 3
+#guard firstLoopOverloadIn clipLoop cues effects cost ⟨4,7,by decide⟩ 5 == none
+#guard loopOverloadReportUntil clipLoop cues effects cost 2 5 == none
+end AssetsExamples.DiagnoseTheFirstParticleOverload
+```
+
+`firstLoopOverload` returns the earliest tick strictly above the limit. `firstLoopOverloadIn` restricts the search to a half-open window. Earlier particles still count. The search caps scores at one unit above the limit so all violations tie and the earliest wins.
+
+Use `loopContributions` to inspect any tick. Each row combines all live repeats of one marker and one emitter template. Rows follow declaration order and omit zero costs. The zero-based `markerIndex` and `templateIndex` distinguish duplicate declarations. `loopContributions_source` verifies both lookups. `loopContributions_sum` proves the rows account for the full load.
+
+`loopOverloadReportUntil` stops births at the supplied cut. `loopLoadAt_tail` proves that the load can only stay level or fall after the last allowed birth tick. A missing report therefore covers the entire tail. To request only the failing tick, use `firstLoopOverloadUntil`.
+
+## Bound a dense particle stream
+%%%
+tag := "assets-bound-a-dense-particle-stream"
+%%%
+
+A stream adds `2/3` of a particle per tick for 120 ticks. It produces 80 particles in total. Each particle lives for four ticks, so at most three are alive together. A pool of three suffices if the stream repeats every 123 ticks. Starting another stream every tick instead requires 320 slots at full load.
+
+Import `Gamelib.Presentation.ParticlePeak`.
+
+```lean
+namespace AssetsExamples.BoundADenseParticleStream
+open Gamelib Particle
+
+def stream : Emitter Unit :=
+  { id := (), start := 0, lifetime := 4, duration := 120, count := 2, period := 3 }
+def clipLoop : Window := ⟨0,123,by decide⟩
+def cue : Timeline Nat Unit := [⟨0,()⟩]
+def effects (_ : Unit) := [stream]
+def cost (_ : Unit) := 1
+
+#guard stream.total == 80
+#guard stream.liveBound == 3
+#guard stream.cycleLiveBound ⟨0,1,by decide⟩ == 320
+#guard stream.cycleLive ⟨0,1,by decide⟩ 122 == 320
+#guard loopWindowLoad clipLoop cue effects cost 0 123 == 80
+#guard loopPeakBound clipLoop cue effects cost 0 123 == 3
+#guard loopPeakIn clipLoop cue effects cost ⟨0,123,by decide⟩ == (4,3)
+end AssetsExamples.BoundADenseParticleStream
+```
+
+`Emitter.liveBound` accounts for the initial burst and the largest possible fractional carry after the burst expires. `Emitter.cycleLiveBound` uses the smaller of two limits. One counts overlapping copies and multiplies by the bound for a single copy. The other counts how many periods cover a particle lifetime and multiplies by the total births per copy.
+
+`loopPeakBound` limits each source separately. For a repeating source it only needs the final period of the query, since the same phase in a later period contributes at least as much. `loopLoadAt_le_peakBound` and `loopPeakBound_le_window` prove that the result covers every tick and never exceeds `loopWindowLoad`. Use `loopPeakIn` for the exact peak when the bound exceeds the budget.
+
+## Reduce bursts in priority order
+%%%
+tag := "assets-reduce-bursts-in-priority-order"
+%%%
+
+A glow starts at tick 0 and fog starts at tick 2. Both ask for six particles. Each glow particle costs two units and each fog particle costs one. Reserve at least one glow particle and two fog particles.
+
+Import `Gamelib.Presentation.ParticleBudget`.
+
+```lean
+namespace AssetsExamples.ReduceBurstsInPriorityOrder
+open Gamelib Particle
+
+def glow : Request String where
+  effect := { id := "glow", start := 0, lifetime := 4, burst := 6 }
+  minimum := 1
+
+def fog : Request String where
+  effect := { id := "fog", start := 2, lifetime := 3, burst := 6 }
+  minimum := 2
+
+def cost (name : String) := if name == "glow" then 2 else 1
+
+def sizes (requests : List (Request String)) :=
+  (fitBursts cost 9 requests).toOption.map (List.map Emitter.burst)
+
+#guard sizes [glow,fog] == some [3,3]
+#guard sizes [fog,glow] == some [6,1]
+private def checkResult1 : Bool :=
+  match fitBursts cost 3 [glow,fog] with
+    | .error tick => tick == 2
+    | .ok _ => false
+#guard checkResult1
+end AssetsExamples.ReduceBurstsInPriorityOrder
+```
+
+With glow first, the two mandatory fog particles leave seven units for glow. Three glow particles fit, and the remaining unit buys a third fog particle. With fog first, all six fog particles fit alongside the one mandatory glow particle. At a budget of three, the minimums alone need four units at tick 2.
+
+`fitBursts` takes requests in priority order. It reserves every minimum and every continuous stream before assigning extra particles. Set `minimum` equal to the requested burst to protect it in full. The result keeps the input order, emitter IDs, start times, lifetimes and stream settings. It maximizes the burst counts in priority order, so moving an expensive effect earlier can reduce the total particle count.
+
+`fitBursts_spec` proves the result fits at every tick and that no other allowed result has a larger burst at the first position where the counts differ. On failure, the error tick is the first overload of `baseline`. Every allowed result exceeds the budget at that tick.
+
+Each adjustable burst uses `Capacity.peakDuring` over its lifetime. This includes earlier particles still alive at the start and excludes arrivals at the end. The calculation divides the remaining budget by the per-particle cost. Zero-cost bursts keep their full size.
+
+Compiled code indexes the mandatory load once and adds each accepted burst to {ref "audio-compare-extra-reservations-on-one-timeline"}[the load index]. The index covers both the initial bursts and the last particles from continuous emission. The minimum check searches this same index for the first overload before allocating any extra particles.
+
+# Catalog selection
+%%%
+tag := "assets-catalog-selection"
+%%%
+
+## Select compatible assets from a catalog
+%%%
+tag := "assets-select-compatible-assets-from-a-catalog"
+%%%
 
 The costume needs three enamel badges with distinct IDs and a shared color. Two blue badges and one red badge can fill any two slots. A third blue badge makes the full costume possible.
 
+Import `Gamelib.Presentation.Selection.Basic`.
+
 ```lean
-import Gamelib.Presentation.Selection.Basic
+namespace AssetsExamples.SelectCompatibleAssetsFromACatalog
 open Gamelib
 
 abbrev Badge := Asset String (Visual Unit String RGB)
@@ -1279,17 +2359,21 @@ def plan (catalog : List Badge) :=
 
 #guard (plan stock).canAssign ["left","right"]
 #guard !((plan stock).canAssign slots)
-#guard match (plan stock).select slots with
-  | .conflict core => core == slots
-  | _ => false
+private def checkResult1 : Bool :=
+  match (plan stock).select slots with
+    | .conflict core => core == slots
+    | _ => false
+#guard checkResult1
 #guard (plan stock).viableIds ["left","right"] "left" == some ["wave","star"]
 #guard (plan stock).viableIds slots "left" == some []
 
 def available := plan (stock ++ [badge "moon" blue])
-#guard match available.select slots with
-  | .selected bs => bs.map (fun b => (b.1,b.2.id)) ==
-    [("left","wave"),("right","star"),("center","moon")]
-  | _ => false
+private def checkResult2 : Bool :=
+  match available.select slots with
+    | .selected bs => bs.map (fun b => (b.1,b.2.id)) ==
+      [("left","wave"),("right","star"),("center","moon")]
+    | _ => false
+#guard checkResult2
 
 def costume : Badge := ⟨"costume","",⟨(),"cloth",blue⟩⟩
 #guard (available.assemble costume slots).any fun parts =>
@@ -1298,6 +2382,7 @@ def costume : Badge := ⟨"costume","",⟨(),"cloth",blue⟩⟩
   (parts.auditPairs VisualRelation.accepts
     (MountPair.allPairs [.same .color,.different .id]
       (slots.map fun s => ⟨"costume",[s]⟩))).isEmpty
+end AssetsExamples.SelectCompatibleAssetsFromACatalog
 ```
 
 Supply a rule list for each slot and a relation list for each ordered pair of distinct slots. The search checks both directions. For a one-way requirement, return an empty list in the other direction. Assets can fill multiple slots unless a rule forbids reuse. The same predicates work with `Assembly.audit` and `Assembly.auditPairs` after mounting. Selection alone does not check the mount hierarchy.
@@ -1306,7 +2391,7 @@ Use `assemble` to attach the selected assets directly to a root. The search excl
 
 `assemble_iff` characterizes success by unique IDs, unique slots and a feasible selection with the root reserved. `assemble_valid` proves that the assembly passes structural checks and each requested path resolves to the complete selected asset. `assemble_exact` rules out extra slots, unused assets and duplicate entries. Several slots can share one leaf. The root comes first, followed by the used assets in catalog order.
 
-For nested instances, use [path-based selection](#assemble-nested-assets). You can also construct the parts and child lists directly. To prove structural validity with `Assembly.issues_eq_nil_of_rank`, show that IDs and sibling slots are unique, every child exists, and a natural number assigned to each ID strictly decreases along each link. Each rank must be at most the number of parts.
+For nested instances, use {ref "assets-assemble-nested-assets"}[path-based selection]. You can also construct the parts and child lists directly. To prove structural validity with `Assembly.issues_eq_nil_of_rank`, show that IDs and sibling slots are unique, every child exists, and a natural number assigned to each ID strictly decreases along each link. Each rank must be at most the number of parts.
 
 `select` checks for duplicate catalog IDs before duplicate slot names. It then tries eligible assets in catalog order. `select_sound` proves that a successful result fills every requested slot in order. A conflict identifies a failing sublist of slots. Every proper sublist of that conflict admits a selection. Other conflicts may remain elsewhere.
 
@@ -1316,12 +2401,17 @@ Use `canAssign` to test whether the catalog can fill all slots together. It retu
 
 Use `viableIds` for IDs that occur in at least one complete selection, as proved by `viableIds_iff`. An unknown slot or duplicate identifiers give `none`. A valid slot list with no solution gives `some []`. Each candidate can require a separate search, and the worst case is exponential in the number of slots.
 
-### Select assets under a shared quota
+## Select assets under a shared quota
+%%%
+tag := "assets-select-assets-under-a-shared-quota"
+%%%
 
 A courier carries a bag and a blue lantern. Either hand can hold either item. The bag comes first in the catalog, so selecting each hand independently would give the courier two bags.
 
+Import `Gamelib.Presentation.Selection`.
+
 ```lean
-import Gamelib.Presentation.Selection
+namespace AssetsExamples.SelectAssetsUnderASharedQuota
 open Gamelib
 
 abbrev Look := Visual String String RGB
@@ -1354,38 +2444,51 @@ def countRule : Loadout → Assignment.CountRule (String × Asset String Look)
   | .oneLamp => oneBlueLamp
   | .twoBags => ⟨fun b => b.2.id == "bag",⟨2,2,by decide⟩⟩
 
-#guard gear.diagnoseCounts body hands countRule [.oneLamp,.twoBags]
-  matches .conflict [.oneLamp,.twoBags]
-#guard gear.diagnoseCounts body hands countRule [.oneLamp,.twoBags] ready
-  matches .conflict [.twoBags]
+private def checkResult1 : Bool :=
+  gear.diagnoseCounts body hands countRule [.oneLamp,.twoBags]
+    matches .conflict [.oneLamp,.twoBags]
+#guard checkResult1
+private def checkResult2 : Bool :=
+  gear.diagnoseCounts body hands countRule [.oneLamp,.twoBags] ready
+    matches .conflict [.twoBags]
+#guard checkResult2
 
 def penalty : Loadout → Nat
   | .oneLamp => 5
   | .twoBags => 2
 
-#guard (gear.repairCounts body hands countRule penalty [] [.oneLamp,.twoBags]).any
-  fun (parts,unmet,total) => ready parts && (unmet matches [.twoBags]) && total == 2
-#guard gear.repairCounts body hands countRule penalty [.twoBags] [.oneLamp]
-  matches some (_, [.oneLamp], 5)
+private def checkResult3 : Bool :=
+  (gear.repairCounts body hands countRule penalty [] [.oneLamp,.twoBags]).any
+    fun (parts,unmet,total) => ready parts && (unmet matches [.twoBags]) && total == 2
+#guard checkResult3
+private def checkResult4 : Bool :=
+  gear.repairCounts body hands countRule penalty [.twoBags] [.oneLamp]
+    matches some (_, [.oneLamp], 5)
+#guard checkResult4
 
 def prices : List (Assignment.CountCost (String × Asset String Look)) :=
   [⟨oneBlueLamp,5,1⟩, ⟨countRule .twoBags,3,0⟩]
 
-#guard (gear.balanceCounts body hands [] prices).any fun (parts,total) =>
-  ready parts && total == 3
+private def checkResult5 : Bool :=
+  (gear.balanceCounts body hands [] prices).any fun (parts,total) =>
+    ready parts && total == 3
+#guard checkResult5
 #guard (gear.balanceCounts body hands [countRule .twoBags] prices).map Prod.snd == some 5
 
 def mounting : Assignment.Objective (String × Asset String Look) :=
   .additive fun (hand,item) => if hand == "right" && item.id == "lamp" then 4 else 0
 
-#guard (gear.minimizeWith body hands [oneBlueLamp]
-    (mounting.add (.counts prices))).any fun (parts,total) =>
-  total == 3 && (parts.resolve body.id ["left"]).any (·.id == "lamp")
+private def checkResult6 : Bool :=
+  (gear.minimizeWith body hands [oneBlueLamp]
+      (mounting.add (.counts prices))).any fun (parts,total) =>
+    total == 3 && (parts.resolve body.id ["left"]).any (·.id == "lamp")
+#guard checkResult6
 
 #guard (gear.assemble body hands).any (fun parts => !ready parts)
 #guard (gear.assembleWhere body hands ready).any fun parts =>
   (parts.resolve body.id ["left"]).any (·.id == "bag") &&
   (parts.resolve body.id ["right"]).any (·.id == "lamp")
+end AssetsExamples.SelectAssetsUnderASharedQuota
 ```
 
 `assembleWhere` reserves the root ID and fills each requested slot with a direct attachment. It tries slots in the supplied order and candidates in catalog order. It checks eligibility and both directions of each pairwise relation before applying the final predicate to a complete assembly. A failed predicate sends the search back to the remaining choices. The number of complete combinations can grow exponentially. Put single-slot checks in `eligible` and pairwise checks in `relates` to prune candidates early.
@@ -1412,17 +2515,37 @@ The result contains the assembly, missed labels in input order and the total pen
 
 Use `balanceCounts` when the size of a shortage matters. Each `Assignment.CountCost` specifies a preferred count interval, a cost per missing unit and a cost per excess unit. Counts inside the interval cost zero. The example charges 5 for a missing lamp, 1 for each extra lamp and 3 for each missing bag.
 
-| Contents | Lamp penalty | Bag penalty | Total |
-| --- | ---: | ---: | ---: |
-| Two bags | 5 | 0 | 5 |
-| One lamp and one bag | 0 | 3 | 3 |
-| Two lamps | 1 | 6 | 7 |
+:::table +header
+*
+  * Contents
+  * Lamp penalty
+  * Bag penalty
+  * Total
+*
+  * Two bags
+  * 5
+  * 0
+  * 5
+*
+  * One lamp and one bag
+  * 0
+  * 3
+  * 3
+*
+  * Two lamps
+  * 1
+  * 6
+  * 7
+:::
 
 The first call picks one lamp and one bag. The second requires two bags, so the missing lamp costs 5. Both calls return the assembly and total cost. Duplicate catalog IDs, repeated slots or infeasible mandatory checks return `none`.
 
 `Assignment.balanceCounts_spec` and `AssetPlan.balanceCounts_spec` prove that the total is minimal among all assignments passing the required counts and final check. The search keeps the first solution in input order on ties. It bounds each count using the remaining slots that must or could contribute, then skips branches whose minimum possible cost cannot improve the best result so far. In the worst case it visits every combination.
 
-#### Combine mounting costs and quotas
+### Combine mounting costs and quotas
+%%%
+tag := "assets-combine-mounting-costs-and-quotas"
+%%%
 
 The example requires one blue lamp. Mounting it on the right costs four extra units. The left hand has no mounting charge, so the cheapest assembly places the lamp there and pays three units for the missing second bag.
 
@@ -1436,12 +2559,19 @@ The example requires one blue lamp. Mounting it on the right costs four extra un
 
 A custom `Objective` supplies a score, a lower bound and a proof that the bound holds for every completion. The bound receives the selected prefix in reverse order and the remaining rows after compatibility filtering. Better bounds can skip more combinations. The search can still visit every complete assignment.
 
-#### Charge once for shared resources
+See the example in {ref "assets-select-assets-under-a-shared-quota"}[Select assets under a shared quota].
+
+### Charge once for shared resources
+%%%
+tag := "assets-charge-once-for-shared-resources"
+%%%
 
 A menu needs a confirm sound and a cancel sound. The standalone clips cost four units each. The alternate clips use one shared bank that costs six units. Both choices in each row also use a common mixer that costs one unit.
 
+Import `Gamelib.Verification.Assignment.Shared`.
+
 ```lean
-import Gamelib.Verification.Assignment.Shared
+namespace AssetsExamples.ChargeOnceForSharedResources
 open Gamelib
 
 abbrev Clip := String × List String
@@ -1458,13 +2588,18 @@ def size : String → Nat
 def memory : Assignment.Objective Clip := .shared Prod.snd size
 
 #guard Assignment.forcedKeys Prod.snd clips == ["mixer"]
-#guard (Assignment.minimizeWith (fun _ _ => true) clips [] memory).any fun (chosen,total) =>
-  chosen.map Prod.fst == ["confirm-alt","cancel-alt"] &&
-    Assignment.sharedKeys Prod.snd chosen == ["mixer","bank"] && total == 7
+private def checkResult1 : Bool :=
+  (Assignment.minimizeWith (fun _ _ => true) clips [] memory).any fun (chosen,total) =>
+    chosen.map Prod.fst == ["confirm-alt","cancel-alt"] &&
+      Assignment.sharedKeys Prod.snd chosen == ["mixer","bank"] && total == 7
+#guard checkResult1
 
 def threeKeys : Assignment.Limit Clip := .distinct Prod.snd ⟨3,3,by decide⟩
-#guard (Assignment.minimizeWithin (fun _ _ => true) clips [] [threeKeys] memory).any
-  fun (chosen,total) => Assignment.sharedKeys Prod.snd chosen == ["mixer","a","b"] && total == 9
+private def checkResult2 : Bool :=
+  (Assignment.minimizeWithin (fun _ _ => true) clips [] [threeKeys] memory).any
+    fun (chosen,total) => Assignment.sharedKeys Prod.snd chosen == ["mixer","a","b"] && total == 9
+#guard checkResult2
+end AssetsExamples.ChargeOnceForSharedResources
 ```
 
 `Objective.shared` charges each resource key once across the whole selection, including keys repeated within an item. Supply a stable key and one price per resource. The example assumes that the two sounds stay loaded together. If each occurrence also needs its own buffer, add an `Objective.additive` charge for that buffer.
@@ -1473,14 +2608,19 @@ def threeKeys : Assignment.Limit Clip := .distinct Prod.snd ⟨3,3,by decide⟩
 
 `sharedKeys` lists the selected keys in order of first use. `forcedKeys` finds keys common to every candidate of at least one nonempty row. With nonempty rows, `mem_forcedKeys_iff` proves that these are exactly the keys used by every independent selection. Extra constraints can force more keys. The search combines forced keys with those already selected to bound the cost of each branch.
 
-For assets that enter and leave memory, [compare peak and cumulative memory](Transitions.md#memory-over-time) or [price repeated loads](Transitions.md#loading-costs). To schedule preparation around an audio cue, [check both budgets together](Transitions.md#schedule-a-cut-under-audio-and-memory-limits).
+For assets that enter and leave memory, {ref "transitions-memory-over-time"}[compare peak and cumulative memory] or {ref "transitions-loading-costs"}[price repeated loads]. To schedule preparation around an audio cue, {ref "transitions-schedule-a-cut-under-audio-and-memory-limits"}[check both budgets together].
 
-#### Keep several budgets while minimizing delay
+### Keep several budgets while minimizing delay
+%%%
+tag := "assets-keep-several-budgets-while-minimizing-delay"
+%%%
 
 A transition can preload its textures to reduce delay. The fastest variant uses too much texture memory. The next variant plays too many voices. The third reaches both limits exactly. The fourth is cheaper to run but takes another tick.
 
+Import `Gamelib.Verification.Residency`.
+
 ```lean
-import Gamelib.Verification.Residency
+namespace AssetsExamples.KeepSeveralBudgetsWhileMinimizingDelay
 open Gamelib
 
 structure Variant where
@@ -1513,22 +2653,32 @@ def cap : Budget → Assignment.Limit Variant
   | .delay => ⟨.additive Variant.delay,2⟩
   | .storage => ⟨.additive Variant.texture,10⟩
 
-#guard Assignment.diagnoseLimits (fun _ _ => true) [variants] [] cap
-  [.memory,.storage,.voices,.delay] matches .conflict [.memory,.voices,.delay]
-#guard Assignment.diagnoseLimits (fun _ _ => true) [variants] [] cap
-  [.memory,.voices] matches .assigned _
-#guard Assignment.diagnoseLimits (fun _ _ => true) [variants] [] cap
-  [.memory] (fun xs => xs.isEmpty) matches .impossible
+private def checkResult1 : Bool :=
+  Assignment.diagnoseLimits (fun _ _ => true) [variants] [] cap
+    [.memory,.storage,.voices,.delay] matches .conflict [.memory,.voices,.delay]
+#guard checkResult1
+private def checkResult2 : Bool :=
+  Assignment.diagnoseLimits (fun _ _ => true) [variants] [] cap
+    [.memory,.voices] matches .assigned _
+#guard checkResult2
+private def checkResult3 : Bool :=
+  Assignment.diagnoseLimits (fun _ _ => true) [variants] [] cap
+    [.memory] (fun xs => xs.isEmpty) matches .impossible
+#guard checkResult3
 
 def unitPrice : Budget → Nat
   | .memory => 1
   | .delay => 3
   | _ => 0
 
-#guard Assignment.repairLimits (fun _ _ => true) [variants] [] cap unitPrice
-  [.voices,.storage] [.memory,.delay] matches some ([⟨8,1,0⟩],[(.memory,2)],2)
-#guard Assignment.repairLimits (fun _ _ => true) [variants] [] cap unitPrice
-  [.memory,.voices,.storage] [.delay] matches some ([⟨4,1,3⟩],[(.delay,1)],3)
+private def checkResult4 : Bool :=
+  Assignment.repairLimits (fun _ _ => true) [variants] [] cap unitPrice
+    [.voices,.storage] [.memory,.delay] matches some ([⟨8,1,0⟩],[(.memory,2)],2)
+#guard checkResult4
+private def checkResult5 : Bool :=
+  Assignment.repairLimits (fun _ _ => true) [variants] [] cap unitPrice
+    [.memory,.voices,.storage] [.delay] matches some ([⟨4,1,3⟩],[(.delay,1)],3)
+#guard checkResult5
 #guard (Assignment.repairLimits (fun _ _ => true) [variants] [] cap unitPrice
   [.memory,.voices,.delay] []).isNone
 
@@ -1537,11 +2687,14 @@ def charge : Budget → Charge
   | .delay => .tiered [(1,3)] 8
   | _ => .linear 0
 
-#guard Assignment.repairLimitsWith (fun _ _ => true) [variants] [] cap charge
-  [.voices,.storage] [.memory,.delay] matches some ([⟨4,1,3⟩],[(.delay,1)],3)
+private def checkResult6 : Bool :=
+  Assignment.repairLimitsWith (fun _ _ => true) [variants] [] cap charge
+    [.voices,.storage] [.memory,.delay] matches some ([⟨4,1,3⟩],[(.delay,1)],3)
+#guard checkResult6
 #guard (charge .memory).cost 2 == 6
 #guard (charge .memory).cost 5 == 11
 #guard (charge .delay).cost 2 == 11
+end AssetsExamples.KeepSeveralBudgetsWhileMinimizingDelay
 ```
 
 Each `Assignment.Limit` pairs a measure with an inclusive maximum. Only the final objective determines which feasible assignment wins. Each variant here uses its own texture. For several slots, give different textures distinct keys even when they have the same size.
@@ -1550,13 +2703,17 @@ The solver checks each limit's lower bound before exploring a branch and its exa
 
 `Assignment.minimizeWithin_spec` proves feasibility and minimum cost, or that no assignment fits. `AssetPlan.minimizeWithin` applies these checks to direct attachments. A duplicate catalog ID or slot also yields `none` there. Pass an empty list of limits to recover `minimizeWith`.
 
-#### Compare the cost of slot alternatives
+### Compare the cost of slot alternatives
+%%%
+tag := "assets-compare-the-cost-of-slot-alternatives"
+%%%
 
 Two sleeves must use the same fabric. Each catalog entry gives a per-sleeve cost. The budget covers both sleeves.
 
+Import `Gamelib.Presentation.Selection.Budgets`, `Gamelib.Presentation.Selection.Preferences`.
+
 ```lean
-import Gamelib.Presentation.Selection.Budgets
-import Gamelib.Presentation.Selection.Preferences
+namespace AssetsExamples.CompareTheCostOfSlotAlternatives
 open Gamelib
 
 def coat : Asset String Nat := ⟨"coat","",0⟩
@@ -1578,29 +2735,40 @@ def options (budget : Nat) :=
 def assemblies :=
   sleeves.assembliesById coat ["left","right"] "left" [] [⟨cost,6⟩] cost
 
-#guard assemblies.any fun results =>
-  (results.map fun (id,parts,total) =>
-    (id,(parts.resolve coat.id ["right"]).map Asset.id,total)) ==
-    [("linen",some "linen",4),("cotton",some "cotton",4),("wool",some "wool",6)]
+private def checkResult1 : Bool :=
+  assemblies.any fun results =>
+    (results.map fun (id,parts,total) =>
+      (id,(parts.resolve coat.id ["right"]).map Asset.id,total)) ==
+      [("linen",some "linen",4),("cotton",some "cotton",4),("wool",some "wool",6)]
+#guard checkResult1
 
 #guard sleeves.optimalIds coat ["left","right"] [] [⟨cost,6⟩] cost ==
   some (4,[("left",["linen","cotton"]),("right",["linen","cotton"])])
 
-#guard match sleeves.classifyMinimum coat ["left","right"] [] [⟨cost,6⟩] cost with
-  | some (.multiple xs ys) =>
-    xs.map (fun b => b.2.id) == ["linen","linen"] &&
-    ys.map (fun b => b.2.id) == ["cotton","cotton"]
-  | _ => false
+private def checkResult2 : Bool :=
+  match sleeves.classifyMinimum coat ["left","right"] [] [⟨cost,6⟩] cost with
+    | some (.multiple xs ys) =>
+      xs.map (fun b => b.2.id) == ["linen","linen"] &&
+      ys.map (fun b => b.2.id) == ["cotton","cotton"]
+    | _ => false
+#guard checkResult2
 
 def choose (r : String × String) : AssetPlan.Requirement String String Nat :=
   .atSlot r.1 (fun a => a.id == r.2)
 
 def checkRequests := sleeves.requestCost choose coat ["left","right"] [] [⟨cost,6⟩] cost
 
-#guard checkRequests [("left","cotton")] matches some (.priced 4 _ 4 [])
-#guard checkRequests [("left","wool")] matches some (.priced 4 _ 6 [("left","wool")])
-#guard checkRequests [("left","linen"),("right","cotton")] matches
-  some (.conflict [("left","linen"),("right","cotton")])
+private def checkResult3 : Bool :=
+  checkRequests [("left","cotton")] matches some (.priced 4 _ 4 [])
+#guard checkResult3
+private def checkResult4 : Bool :=
+  checkRequests [("left","wool")] matches some (.priced 4 _ 6 [("left","wool")])
+#guard checkResult4
+private def checkResult5 : Bool :=
+  checkRequests [("left","linen"),("right","cotton")] matches
+    some (.conflict [("left","linen"),("right","cotton")])
+#guard checkResult5
+end AssetsExamples.CompareTheCostOfSlotAlternatives
 ```
 
 Each number is the minimum cost of the whole assembly with that ID in the requested slot. Switching the left sleeve to wool forces the right sleeve to change too. Silk would cost ten and exceeds the budget. A missing slot, duplicate slot or duplicate catalog ID gives `none`. A valid request with no feasible assembly gives `some []`.
@@ -1609,7 +2777,7 @@ Each number is the minimum cost of the whole assembly with that ID in the reques
 
 Use `AssetPlan.optimalIds` to get the minimum cost and every slot's alternatives together. It returns slots in request order and IDs in catalog order. A slot with one ID is fixed across all minimum-cost assemblies. Both sleeves above allow linen and cotton, but a linen left sleeve still requires a linen right sleeve. Duplicate IDs, repeated slots and infeasible constraints all give `none`.
 
-Use `AssetPlan.requestCost` to check several requests together. Cotton keeps the total at four. Wool raises it to six. The two different fabrics conflict because the sleeves must match. The same check accepts directed `Requirement.between` rules. Duplicate catalog IDs, repeated slots and invalid slot references give `none`. See [request costs](Modeling.md#explain-the-cost-of-combined-requests) for the meaning of each result.
+Use `AssetPlan.requestCost` to check several requests together. Cotton keeps the total at four. Wool raises it to six. The two different fabrics conflict because the sleeves must match. The same check accepts directed `Requirement.between` rules. Duplicate catalog IDs, repeated slots and invalid slot references give `none`. See {ref "modeling-explain-the-cost-of-combined-requests"}[request costs] for the meaning of each result.
 
 Use `AssetPlan.classifyMinimum` to check whether the entire list of asset IDs is fixed at minimum cost. The example returns two lists of slot bindings, one for linen and one for cotton. Wool meets the budget but costs more. A unique minimum gives `some (.unique bindings)`. Infeasible constraints give `some .impossible`, while duplicate catalog IDs or repeated slots give `none`.
 
@@ -1617,7 +2785,10 @@ Use `AssetPlan.assembliesById` when you need the other slots too. Each entry hol
 
 For other assignments, `Assignment.minimumByKey` groups candidates at a zero-based row by a key you supply. It runs one constrained search per distinct key, keeping the original count rules, limits and final predicate. `mem_minimumByKey` and `AssetPlan.minimumById_spec` prove that each reported cost is attainable and minimal for its key. Use `Assignment.solutionsByKey` to keep the full selection for each key.
 
-#### Isolate conflicting budgets
+### Isolate conflicting budgets
+%%%
+tag := "assets-isolate-conflicting-budgets"
+%%%
 
 In the example, every pair of the memory, voice and delay limits admits a variant. All three together exclude every variant. The storage limit permits all four, so it drops out of the conflict.
 
@@ -1628,7 +2799,12 @@ Pass labels and a function from labels to limits to `Assignment.diagnoseLimits`.
 
 `AssetPlan.diagnoseLimits` checks duplicate catalog IDs and duplicate slots before searching. On success it returns an assembled asset. Both `diagnoseLimits_spec` theorems prove the conflict and feasibility guarantees. Isolating a conflict can require one additional search per label.
 
-#### Price the smallest budget increases
+See the example in {ref "assets-keep-several-budgets-while-minimizing-delay"}[Keep several budgets while minimizing delay].
+
+### Price the smallest budget increases
+%%%
+tag := "assets-price-the-smallest-budget-increases"
+%%%
 
 Keep the voice and storage limits fixed. Raising the memory limit from six to eight costs two units. Allowing a third tick of delay costs three. The first call to `repairLimits` selects the faster variant and reports a memory increase of two. Fixing memory as well leaves only the delay increase.
 
@@ -1636,7 +2812,12 @@ Pass the fixed labels first, followed by the flexible labels. `Assignment.repair
 
 `Limit.excess_le_iff` proves that each increase is the smallest one that admits the selected combination. Both `repairLimits_spec` theorems prove that no other eligible selection and sufficient increases cost less. The result minimizes total price. Depending on the prices, several small increases can cost less than changing a single cap. For a combined objective, add `Objective.overages` to another cost with `Objective.add`.
 
-#### Charge for blocks and tiers
+See the example in {ref "assets-keep-several-budgets-while-minimizing-delay"}[Keep several budgets while minimizing delay].
+
+### Charge for blocks and tiers
+%%%
+tag := "assets-charge-for-blocks-and-tiers"
+%%%
 
 The last example changes the optimal choice. Memory costs one setup unit plus five units for each started block of four. Increasing memory by two costs six. The first extra tick costs three, so the solver now chooses the delay increase.
 
@@ -1650,12 +2831,19 @@ Use `repairLimitsWith` on an assignment or asset plan to supply a `Charge` per l
 
 Custom charges must prove zero cost at zero and a nondecreasing total cost. Unit prices can fall between tiers. A discount that lowers the total bill when quantity increases violates the assumption behind `repairLimitsWith_spec`.
 
-### Identify conflicting asset rules
+See the example in {ref "assets-keep-several-budgets-while-minimizing-delay"}[Keep several budgets while minimizing delay].
+
+## Identify conflicting asset rules
+%%%
+tag := "assets-identify-conflicting-asset-rules"
+%%%
 
 A costume has two ribbons. The left ribbon must be blue, the right ribbon must be red, and the two ribbons must match. Each pair of requirements works. All three together fail. A fourth request for silk has no bearing on the conflict.
 
+Import `Gamelib.Presentation.Selection.Preferences`.
+
 ```lean
-import Gamelib.Presentation.Selection.Preferences
+namespace AssetsExamples.IdentifyConflictingAssetRules
 open Gamelib
 
 inductive Request where
@@ -1675,10 +2863,12 @@ def rule : Request → AssetPlan.Requirement String String Ribbon
   | .matchColors => .between "right" "left" (VisualRelation.accepts (.same .color))
   | .silkLeft => .atSlot "left" (VisualRule.accepts (.material "silk"))
 
-#guard match ribbons.diagnose rule ["left","right"]
-    [.blueLeft,.silkLeft,.redRight,.matchColors] with
-  | .conflict core => core == [.blueLeft,.redRight,.matchColors]
-  | _ => false
+private def checkResult1 : Bool :=
+  match ribbons.diagnose rule ["left","right"]
+      [.blueLeft,.silkLeft,.redRight,.matchColors] with
+    | .conflict core => core == [.blueLeft,.redRight,.matchColors]
+    | _ => false
+#guard checkResult1
 
 #guard (ribbons.constrain rule [.redRight,.matchColors]).viableIds
   ["left","right"] "left" == some ["rose"]
@@ -1688,12 +2878,15 @@ def penalty : Request → Nat
   | .redRight => 7
   | _ => 1
 
-#guard match ribbons.repair rule penalty ["left","right"]
-    [.matchColors] [.blueLeft,.redRight,.silkLeft] with
-  | some (bs,unmet,total) =>
-    bs.map (fun b => b.2.id) == ["rose","rose"] &&
-    unmet == [.blueLeft] && total == 2
-  | none => false
+private def checkResult2 : Bool :=
+  match ribbons.repair rule penalty ["left","right"]
+      [.matchColors] [.blueLeft,.redRight,.silkLeft] with
+    | some (bs,unmet,total) =>
+      bs.map (fun b => b.2.id) == ["rose","rose"] &&
+      unmet == [.blueLeft] && total == 2
+    | none => false
+#guard checkResult2
+end AssetsExamples.IdentifyConflictingAssetRules
 ```
 
 Use `AssetPlan.diagnose` to keep every slot and base condition fixed. It checks duplicate catalog IDs, duplicate slots, then the first request with an unknown slot or a relation from a slot to itself. A valid request list yields a selection, an impossible base plan or a conflict among the requests.
@@ -1708,15 +2901,22 @@ The result lists unmet preferences in input order. Repeated preferences count se
 
 `Preference.minimize` also works with a custom solver. Each search step first tries all remaining preferences together. If that fails, the solver checks each preference against the current requirements. It adds the cost of every impossible preference once per occurrence and branches on the first remaining choice. It skips relaxing that choice when the penalty alone would meet or exceed the cost of keeping it. The worst case takes exponentially many solver calls. To use `minimize_spec`, prove `Preference.SolverSpec` for the supplied solver, base condition and request predicate.
 
-## Nested assets and revisions
+# Nested assets and revisions
+%%%
+tag := "assets-nested-assets-and-revisions"
+%%%
 
-### Assemble nested assets
+## Assemble nested assets
+%%%
+tag := "assets-assemble-nested-assets"
+%%%
 
 Two lamps use the same frame asset. The left lamp has a blue lens and the right one has an amber lens. Each instance has its own children because the mounting path identifies the instance.
 
+Import `Gamelib.Presentation.Hierarchy.Optimization`, `Gamelib.Verification.Assignment.Shared`.
+
 ```lean
-import Gamelib.Presentation.Hierarchy.Optimization
-import Gamelib.Verification.Assignment.Shared
+namespace AssetsExamples.AssembleNestedAssets
 open Gamelib
 
 inductive Slot where
@@ -1742,15 +2942,19 @@ def plan := AssetPlan.ofRules stock VisualRule.accepts VisualRelation.accepts ru
   (fun p q => if p == [left] && q == [right] then [.same .id] else [])
 
 def paths := [[],[left],[right],[left,lens],[right,lens]]
-#guard match plan.assembleTree paths with
-  | .built parts =>
-    (plan.auditTree paths parts.reverse).isEmpty &&
-    (parts.source [left,lens]).map Asset.id == some "cool" &&
-    (parts.source [right,lens]).map Asset.id == some "warm"
-  | _ => false
-#guard match plan.assembleTree [[],[left,lens]] with
-  | .missingPath [left] => true
-  | _ => false
+private def checkResult1 : Bool :=
+  match plan.assembleTree paths with
+    | .built parts =>
+      (plan.auditTree paths parts.reverse).isEmpty &&
+      (parts.source [left,lens]).map Asset.id == some "cool" &&
+      (parts.source [right,lens]).map Asset.id == some "warm"
+    | _ => false
+#guard checkResult1
+private def checkResult2 : Bool :=
+  match plan.assembleTree [[],[left,lens]] with
+    | .missingPath [left] => true
+    | _ => false
+#guard checkResult2
 
 abbrev Binding := List Slot × Asset String Model
 
@@ -1763,9 +2967,11 @@ def qualityLoss : Assignment.Objective Binding :=
 def build (budget : Nat) := options.minimizeTree paths qualityLoss [] [⟨memory,budget⟩]
 
 #guard (build 7).map Prod.snd == some 0
-#guard (build 4).any fun (parts,loss) =>
-  loss == 1 && (parts.source [left,lens]).map Asset.id == some "compact" &&
-    (options.auditTree paths parts).isEmpty
+private def checkResult3 : Bool :=
+  (build 4).any fun (parts,loss) =>
+    loss == 1 && (parts.source [left,lens]).map Asset.id == some "compact" &&
+      (options.auditTree paths parts).isEmpty
+#guard checkResult3
 #guard (build 3).isNone
 
 def singleLamp := AssetPlan.completePaths [[left,lens]]
@@ -1775,26 +2981,34 @@ def chooseLayout (budget : Nat) :=
   options.minimizeTrees layouts qualityLoss [] [⟨memory,budget⟩]
 
 #guard (chooseLayout 7).map Prod.fst == layouts.head?
-#guard (chooseLayout 6).any fun (ps,parts,loss) =>
-  ps == singleLamp && loss == 0 && (options.auditTree ps parts).isEmpty
+private def checkResult4 : Bool :=
+  (chooseLayout 6).any fun (ps,parts,loss) =>
+    ps == singleLamp && loss == 0 && (options.auditTree ps parts).isEmpty
+#guard checkResult4
 #guard (chooseLayout 2).isNone
 
 def noAmberLens := {options with catalog := options.catalog.filter (·.id != "warm")}
 def inStock := noAmberLens.feasibleLayouts [[left,lens]] [[right,lens]]
 #guard inStock == [singleLamp]
 #guard (noAmberLens.minimizeTrees inStock qualityLoss).map Prod.fst == some singleLamp
+end AssetsExamples.AssembleNestedAssets
 ```
 
 Include the root `[]` and every intermediate path exactly once. Paths can appear in any order. The search checks for a missing root first, then missing parents in input order, duplicate catalog IDs and duplicate paths. A `.conflict` lists incompatible selection requirements. That sublist can omit parents because it describes a conflict among choices.
 
 `assembleTree_iff` proves that a tree exists exactly when the paths are complete, both sets of identifiers are unique and the selection is feasible. `assembleTree_sound` proves structural validity, preservation of the path list and recovery of every chosen source asset. Use `parts.source path` to retrieve the original ID and payload. In the underlying assembly the instance ID is the full path and the content is the original asset. For example, `Assembly.resolve parts [] [left]` returns the left instance.
 
-### Select catalog parts with relative mount rules
+## Select catalog parts with relative mount rules
+%%%
+tag := "assets-select-catalog-parts-with-relative-mount-rules"
+%%%
 
 Both hands use the same lantern model. Each instance needs a blue pane. The catalog offers a cheaper amber pane, so cost alone would choose the wrong color.
 
+Import `Gamelib.Presentation.Hierarchy`.
+
 ```lean
-import Gamelib.Presentation.Hierarchy
+namespace AssetsExamples.SelectCatalogPartsWithRelativeMountRules
 open Gamelib
 
 abbrev Look := Visual String String RGB
@@ -1829,10 +3043,13 @@ def price : Assignment.Objective (List String × Asset String Look) :=
 def missingPane := paths.erase ["right","window"]
 #guard (plan.screenLayout VisualRule.accepts [lamps] missingPane).candidates ["right"] |>.isEmpty
 #guard (plan.minimizeTree paths price).map Prod.snd == some 5
-#guard (plan.minimizeGroupedTree VisualRule.accepts [lamps] paths price).any fun (parts,total) =>
-  total == 7 && (parts.auditSourceGroups VisualRule.accepts [lamps]).isEmpty &&
-    (parts.source ["left","window"]).map Asset.id == some "cool" &&
-    (parts.source ["right","window"]).map Asset.id == some "cool"
+private def checkResult1 : Bool :=
+  (plan.minimizeGroupedTree VisualRule.accepts [lamps] paths price).any fun (parts,total) =>
+    total == 7 && (parts.auditSourceGroups VisualRule.accepts [lamps]).isEmpty &&
+      (parts.source ["left","window"]).map Asset.id == some "cool" &&
+      (parts.source ["right","window"]).map Asset.id == some "cool"
+#guard checkResult1
+end AssetsExamples.SelectCatalogPartsWithRelativeMountRules
 ```
 
 Use `[]` for the root instance. In `Hierarchy.acceptsGroups`, rules inspect the source asset, so `.id "lamp"` refers to the catalog ID. The quota counts distinct source IDs with `.asset` and distinct matching paths with `.path`. A path is a pair of a root and a relative path. For example, `⟨[],["left","window"]⟩` and `⟨["left"],["window"]⟩` count as two paths and one asset when both resolve to the same pane. Repeating either pair adds nothing. Both choices check the details at every matched position. Here the layout and eligibility rules require both hands to carry lanterns. The quota alone would also allow a single lantern.
@@ -1845,12 +3062,17 @@ To diagnose a supplied hierarchy, use `auditSourceGroups` for group failures and
 
 For other assembly types, `Assembly.auditGroupsBy` takes a key function on instance IDs. Only distinct-asset counts use that key. `auditGroupsBy_iff` characterizes a clean report and `auditGroupsBy_resolves` proves detail resolution for each match.
 
-### Isolate conflicting assembly rules
+## Isolate conflicting assembly rules
+%%%
+tag := "assets-isolate-conflicting-assembly-rules"
+%%%
 
 Two lights share a memory budget. The left light must be blue, at least one must be amber, and the budget covers only one distinct color. Any two of these requirements can hold together.
 
+Import `Gamelib.Presentation.Hierarchy.Repair`.
+
 ```lean
-import Gamelib.Presentation.Hierarchy.Repair
+namespace AssetsExamples.IsolateConflictingAssemblyRules
 open Gamelib
 
 inductive Request where
@@ -1872,30 +3094,39 @@ def rules : Request → AssetPlan.TreeRules String Nat Unit String
 
 def check (color : String) (a : Asset String Unit) := a.id == color
 def paths := [[],[0],[1]]
-#guard match plan.diagnoseTree check paths rules [bothLights,leftBlue,amber,memory] with
-  | .conflict labels => labels == [leftBlue,amber,memory]
-  | _ => false
-#guard match plan.diagnoseTree check paths rules [leftBlue,amber] with
-  | .built parts => (parts.source [1]).map Asset.id == some "amber"
-  | _ => false
+private def checkResult1 : Bool :=
+  match plan.diagnoseTree check paths rules [bothLights,leftBlue,amber,memory] with
+    | .conflict labels => labels == [leftBlue,amber,memory]
+    | _ => false
+#guard checkResult1
+private def checkResult2 : Bool :=
+  match plan.diagnoseTree check paths rules [leftBlue,amber] with
+    | .built parts => (parts.source [1]).map Asset.id == some "amber"
+    | _ => false
+#guard checkResult2
 
 def penalty : Request → Nat
   | leftBlue => 5
   | amber => 2
   | _ => 1
 
-#guard (plan.repairTree check paths rules penalty [memory] [leftBlue,amber]).any
-  fun (parts,missed,total) =>
-    missed == [amber] && total == 2 &&
-    (parts.source [0]).map Asset.id == some "blue" &&
-    (parts.source [1]).map Asset.id == some "blue"
+private def checkResult3 : Bool :=
+  (plan.repairTree check paths rules penalty [memory] [leftBlue,amber]).any
+    fun (parts,missed,total) =>
+      missed == [amber] && total == 2 &&
+      (parts.source [0]).map Asset.id == some "blue" &&
+      (parts.source [1]).map Asset.id == some "blue"
+#guard checkResult3
 
 def old := (plan.repairTree check paths rules penalty [memory,amber] []).map Prod.fst
-#guard old.any fun parts =>
-  (plan.repairRebuild check [[[],[0]],paths] rules (fun _ => 1) [memory]
-    [leftBlue,amber] parts (fun _ => 3) (fun _ => 1)).any fun (edit,missed,total) =>
-      missed == [leftBlue] && total == 1 && edit.paths == paths &&
-      edit.changed.isEmpty && edit.removed.isEmpty && edit.total == 0
+private def checkResult4 : Bool :=
+  old.any fun parts =>
+    (plan.repairRebuild check [[[],[0]],paths] rules (fun _ => 1) [memory]
+      [leftBlue,amber] parts (fun _ => 3) (fun _ => 1)).any fun (edit,missed,total) =>
+        missed == [leftBlue] && total == 1 && edit.paths == paths &&
+        edit.changed.isEmpty && edit.removed.isEmpty && edit.total == 0
+#guard checkResult4
+end AssetsExamples.IsolateConflictingAssemblyRules
 ```
 
 The base consumes one of the two memory units. Sharing a color costs one more unit. The two different colors required together cost two more. The layout already requires both lights, so the solver drops `bothLights` from the conflict.
@@ -1904,9 +3135,12 @@ Each label can bundle several groups, counts and limits. `diagnoseTree` holds th
 
 `diagnoseTree_spec` proves that the reported conflict fails on its own and every proper sublist succeeds. Input order can change which conflict the solver reports. Other conflicts may contain fewer labels or persist after a label is removed from the full request.
 
-### Minimize penalties for unmet assembly rules
+## Minimize penalties for unmet assembly rules
+%%%
+tag := "assets-minimize-penalties-for-unmet-assembly-rules"
+%%%
 
-In the [two-light example](#isolate-conflicting-assembly-rules), `repairTree` keeps the memory budget fixed. Two blue lights miss the amber preference at a cost of 2. Two amber lights miss the left blue preference at a cost of 5. The solver returns the two blue lights, the list `[amber]` and the penalty `2`.
+In the {ref "assets-isolate-conflicting-assembly-rules"}[two-light example], `repairTree` keeps the memory budget fixed. Two blue lights miss the amber preference at a cost of 2. Two amber lights miss the left blue preference at a cost of 5. The solver returns the two blue lights, the list `[amber]` and the penalty `2`.
 
 Pass required labels first, then preferences. The optional `accept` predicate always applies. A preference incurs its cost once per occurrence if any rule in its bundle fails. The returned list preserves input order, duplicates and missed preferences with zero cost. To charge once for each label, supply unique preferences.
 
@@ -1914,9 +3148,12 @@ Pass required labels first, then preferences. The optional `accept` predicate al
 
 `TreeRules.accepts` evaluates one bundle on an assembly. `Hierarchy.bindings` reads its path and source pairs in storage order. Generated assemblies follow the supplied path order. For imported assemblies, check that order before applying an order-sensitive limit.
 
-### Break preference ties across layouts
+## Break preference ties across layouts
+%%%
+tag := "assets-break-preference-ties-across-layouts"
+%%%
 
-The [two-light example](#isolate-conflicting-assembly-rules) starts the rebuild with two amber lights. Both color preferences now have weight 1. Keeping both lights, removing one or switching both to blue each misses one preference. Keeping both amber lights costs nothing to edit, so the solver keeps them.
+The {ref "assets-isolate-conflicting-assembly-rules"}[two-light example] starts the rebuild with two amber lights. Both color preferences now have weight 1. Keeping both lights, removing one or switching both to blue each misses one preference. Keeping both amber lights costs nothing to edit, so the solver keeps them.
 
 Use `repairLayouts` with a secondary `Assignment.Objective` such as memory use. The solver finds the lowest penalty for each feasible layout. It revisits all layouts tied for the lowest penalty and considers every way to attain that penalty, including different sets of missed labels. Ties on both scores favor the first layout. `LayoutRepair.penalty` records the preference cost and `LayoutRepair.score` records the secondary cost.
 
@@ -1924,7 +3161,10 @@ Use `repairRebuild` to minimize edit cost after preference cost. Supply separate
 
 `repairLayouts_spec` and `repairRebuild_spec` prove both minima. Both solvers skip invalid or infeasible target layouts and return `none` if none qualify. `repairRebuild` also returns `none` if the old assembly has structural errors. Inspect those with `Assembly.issues`.
 
-### Optimize nested assets under a budget
+## Optimize nested assets under a budget
+%%%
+tag := "assets-optimize-nested-assets-under-a-budget"
+%%%
 
 The lamp example adds a compact blue lens. The stand, shared frame and amber lens each cost one memory unit. The original blue lens costs four more. A budget of seven preserves full quality. At four units the solver switches to the compact lens. The shared frame costs one unit even though the design mounts it twice.
 
@@ -1932,7 +3172,12 @@ The lamp example adds a compact blue lens. The stand, shared frame and amber len
 
 `minimizeTree_spec` proves that a solution meets the constraints and has minimum cost. With unique catalog IDs and complete, unique paths, `none` rules out every selection satisfying the checks. `minimizeTree_audit` proves that the result passes `auditTree`. `Hierarchy.ofBindings` builds instances from supplied bindings without validating them.
 
-### Choose optional branches
+See the example in {ref "assets-assemble-nested-assets"}[Assemble nested assets].
+
+## Choose optional branches
+%%%
+tag := "assets-choose-optional-branches"
+%%%
 
 Use `AssetPlan.missingPath?` to check a path list before choosing assets. It reports the root first if absent, then the first missing parent in child order. A result of `none` means the path list is closed. Check for duplicates separately.
 
@@ -1944,7 +3189,12 @@ The full layout visits required paths first, then optional paths, adding ancesto
 
 Use `minimizeTrees` to compare the layouts. At seven units both layouts can use the blue lens at full quality. The first layout wins the tie. At six units only the single lamp can keep that lens. The search skips malformed and infeasible layouts. It runs `minimizeTree` once per supplied layout and returns the winning paths, instances and cost. `minimizeTrees_spec` proves optimality across all valid bindings for the supplied layouts. If none qualify, the result is `none`.
 
-### Skip layouts the catalog cannot fill
+See the example in {ref "assets-assemble-nested-assets"}[Assemble nested assets].
+
+## Skip layouts the catalog cannot fill
+%%%
+tag := "assets-skip-layouts-the-catalog-cannot-fill"
+%%%
 
 Use `plan.feasibleLayouts required optional` when many combinations lack compatible assets. In the lamp example, removing the amber lens rules out every layout that includes the right lens. The generator also checks whether all slots can satisfy their relations together. For example, three lamps that require distinct lens colors cannot share a catalog of two colors, even though every pair can.
 
@@ -1952,12 +3202,19 @@ Use `plan.feasibleLayouts required optional` when many combinations lack compati
 
 Pass the surviving layouts to `minimizeTrees` for quotas, resource limits and final checks. `minimizeTrees_feasibleLayouts` proves that the optimizer returns the same result as it would with every layout, including ties and failure.
 
-### Limit paths during generation
+See the example in {ref "assets-assemble-nested-assets"}[Assemble nested assets].
+
+## Limit paths during generation
+%%%
+tag := "assets-limit-paths-during-generation"
+%%%
 
 Use `pathLayoutsWithin` when each mounted instance has a known cost before asset selection. The design supports up to two lamps. Each lamp needs a frame and a lens. The stand takes no space in this limit. With three slots, the optional right lamp cannot fit.
 
+Import `Gamelib.Presentation.Hierarchy.Paths`.
+
 ```lean
-import Gamelib.Presentation.Hierarchy.Paths
+namespace AssetsExamples.LimitPathsDuringGeneration
 open Gamelib.AssetPlan
 
 #guard missingPath? [[],["left","lens"]] == some ["left"]
@@ -1970,18 +3227,24 @@ def lamps (limit : Nat) :=
 #guard lamps 1 == []
 #guard lamps 3 == [[[],["left"],["left","lens"]]]
 #guard (lamps 4).length == 2
+end AssetsExamples.LimitPathsDuringGeneration
 ```
 
 The generator charges each distinct path once, including the root and any parents it inserts. It stops expanding a layout when its cost exceeds the limit. `pathLayoutsWithin_eq` proves that this gives the same layouts in the same order as filtering the full list. Pass the result to `minimizeTrees` for limits that depend on the selected assets, such as memory shared across instances.
 
 For other checks, `pathLayoutsWhere` requires a proof that every sublist of a passing layout also passes. An upper bound on the number of paths qualifies. A minimum count can fail on a partial layout and pass after another branch joins it. Apply minimum counts during asset selection. `pathLayoutsWhere_eq` proves the same filtering guarantee for custom checks.
 
-### Check a supplied assembly against the plan
+## Check a supplied assembly against the plan
+%%%
+tag := "assets-check-a-supplied-assembly-against-the-plan"
+%%%
 
 Use `auditTree` on a hierarchy supplied by another tool or assembled by hand. In this example the frame and the lens have the right IDs. Changing the recorded lens color without updating the catalog triggers a `.changed` issue.
 
+Import `Gamelib.Presentation.Hierarchy.Basic`.
+
 ```lean
-import Gamelib.Presentation.Hierarchy.Basic
+namespace AssetsExamples.CheckASuppliedAssemblyAgainstThePlan
 open Gamelib
 
 def frame : Asset String RGB := ⟨"frame","",⟨40,40,40⟩⟩
@@ -1997,18 +3260,24 @@ def received (color : RGB) : AssetPlan.Hierarchy String String RGB :=
 #guard plan.auditTree [[],["glass"]] (received lens.content) == []
 #guard plan.auditTree [[],["glass"]] (received ⟨255,150,10⟩) ==
   [.changed ["glass"] "lens"]
+end AssetsExamples.CheckASuppliedAssemblyAgainstThePlan
 ```
 
 The audit accepts any part order and any selection that satisfies the plan. Structural errors, duplicate identifiers and missing parent declarations take precedence. The remaining checks report extra or unresolved paths, links to the wrong instance, unknown or changed source assets, ineligible choices and incompatible pairs. Each directed relation can fail independently.
 
 The audit requires decidable equality on the payload. It compares the source ID, intent string and payload with the catalog entry. The outer instance's intent string is independent. `auditTree_iff` characterizes an empty report. `assembleTree_audit` proves that every successful automatic assembly passes this audit.
 
-### Rebuild a costume after a rule change
+## Rebuild a costume after a rule change
+%%%
+tag := "assets-rebuild-a-costume-after-a-rule-change"
+%%%
 
 The two sleeve patches used to match. A new rule requires distinct colors. Replacing the left patch costs eight points and replacing the right one costs two. The new assembly keeps the left patch.
 
+Import `Gamelib.Presentation.Hierarchy.Rebuild`.
+
 ```lean
-import Gamelib.Presentation.Hierarchy.Rebuild
+namespace AssetsExamples.RebuildACostumeAfterARuleChange
 open Gamelib
 
 def coat : Asset String RGB := ⟨"coat","",⟨40,40,40⟩⟩
@@ -2023,14 +3292,16 @@ def revised := { original with relates := fun p q a b =>
 def price (p : List String) := if p == ["left"] then 8 else 2
 def paths := [[],["left"],["right"]]
 
-#guard match original.assembleTree paths with
-  | .built old =>
-    match revised.rebuild old price paths with
-    | some (parts,changed,total) =>
-      changed == [["right"]] && total == 2 &&
-      parts.source ["left"] == some blue && parts.source ["right"] == some gold
-    | none => false
-  | _ => false
+private def checkResult1 : Bool :=
+  match original.assembleTree paths with
+    | .built old =>
+      match revised.rebuild old price paths with
+      | some (parts,changed,total) =>
+        changed == [["right"]] && total == 2 &&
+        parts.source ["left"] == some blue && parts.source ["right"] == some gold
+      | none => false
+    | _ => false
+#guard checkResult1
 
 abbrev Binding := List String × Asset String RGB
 def embroidery : Assignment.Objective Binding :=
@@ -2056,6 +3327,7 @@ def compareCoats (removalFee : Nat) :=
   r.changed.isEmpty && r.removed == [["right"]] && r.total == 1
 #guard (compareCoats 2).any fun r =>
   r.changed == [["right"]] && r.removed.isEmpty && r.total == 2
+end AssetsExamples.RebuildACostumeAfterARuleChange
 ```
 
 Pass the old hierarchy, a cost per path and the target path list. `rebuild` returns the new hierarchy, the changed paths in target order and their total cost. A change to a source ID, intent string or payload incurs the full cost of that path. New paths also count. Removed paths incur no cost. Two instances of one asset count separately. Equal costs can yield several optimal results.
@@ -2064,7 +3336,10 @@ Pass the old hierarchy, a cost per path and the target path list. `rebuild` retu
 
 For a flat selection or a custom definition of change, use `plan.prefer keep cost slots`. The predicate `keep slot asset` identifies choices that incur no cost. The theorem `prefer_spec` covers the returned bindings, missed preferences and minimum cost. Both searches can take exponential time.
 
-### Rebuild under a budget
+## Rebuild under a budget
+%%%
+tag := "assets-rebuild-under-a-budget"
+%%%
 
 In the coat example, gold embroidery uses four units of thread on the right sleeve and two on the left. With four units available, changing the right patch costs two points. With only two units of thread, the solver must change the left patch for eight points. One unit cannot cover either patch.
 
@@ -2072,10 +3347,17 @@ In the coat example, gold embroidery uses four units of thread on the right slee
 
 Use `old.changeCost price` as an objective or a hard limit in `minimizeTree` when you want to combine replacement costs with another measure. The objective alone does not validate the old assembly.
 
-### Compare replacement and removal costs
+See the example in {ref "assets-rebuild-a-costume-after-a-rule-change"}[Rebuild a costume after a rule change].
+
+## Compare replacement and removal costs
+%%%
+tag := "assets-compare-replacement-and-removal-costs"
+%%%
 
 Use `rebuildLayouts` to choose between keeping both patches and removing the right one. A removal fee of one point makes the single-patch coat cheaper. At two points the layouts tie, so the first layout wins and the right patch changes color.
 
 The solver takes separate price functions for changes and removals, a list of target layouts and the same optional checks as `rebuildWithin`. Each new or replaced source costs one change fee. Each old path absent from the target costs one removal fee, including parents that disappear with a branch. Moving an instance to a new path incurs both fees.
 
 The result includes the winning `paths`, assembled `parts` and combined `total`. The `changed` list follows target path order and the `removed` list follows old assembly order. Both include edits priced at zero. `rebuildLayouts_spec` proves that the total matches these lists and is minimal across all qualifying layouts and assignments. Use `old.editCost price remove` as a separate budget when optimizing another objective.
+
+See the example in {ref "assets-rebuild-a-costume-after-a-rule-change"}[Rebuild a costume after a rule change].

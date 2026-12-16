@@ -1,0 +1,11 @@
+name = "docbuild"
+reservoir = false
+
+[[require]]
+name = "doc-gen4"
+git = "https://github.com/leanprover/doc-gen4.git"
+rev = "v4.36.0"
+
+[[require]]
+name = "gamelib"
+path = ".."

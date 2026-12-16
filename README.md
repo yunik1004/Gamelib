@@ -36,5 +36,8 @@ def inputWindow : Window := ⟨0, 10, by decide⟩
 
 ## Documentation
 
+- [Build the API reference and manual](docs/Modules.md#build-the-documentation) with doc-gen4 and Verso.
+- [Find an API by task](manual/Guide/Tasks.lean) links design questions to examples.
+- [Show a dash recharge on the HUD](manual/Guide/Dash.lean) connects a clock forecast to a visual cue.
 - [Module guide](docs/Modules.md) covers available APIs and their boundary conditions.
-- [Verification guide](docs/Verification.md) shows how to audit rules, diagnose failed transitions and prove reachability.
+- [Verification guide](manual/Guide/Verification.lean) shows how to audit rules, diagnose failed transitions and prove reachability.
