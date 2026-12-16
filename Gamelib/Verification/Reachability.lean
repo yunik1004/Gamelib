@@ -15,6 +15,22 @@ inductive RouteResult (A : Type) where
   | invalidCertificate
   deriving Repr, DecidableEq
 
+/-- A shortest route to a state with a diagnostic. Neither states nor diagnostics
+are part of the path. Only states participate in the search index. -/
+inductive RouteReport (S A D : Type) where
+  | found (path : List A) (state : S) (issue : D)
+  | unreachable
+  | cutoff
+  | invalidCertificate
+  deriving Repr, DecidableEq
+
+/-- Forget the endpoint and diagnostic while keeping the search outcome. -/
+def RouteReport.route {S A D : Type} : RouteReport S A D → RouteResult A
+  | .found path _ _ => .found path
+  | .unreachable => .unreachable
+  | .cutoff => .cutoff
+  | .invalidCertificate => .invalidCertificate
+
 /-- The shortest path, exclusion and cutoff guarantees for a path predicate. -/
 def RouteResult.Spec {A : Type} (valid : List A → Prop) (limit : Nat) : RouteResult A → Prop
   | .found path => valid path ∧ path.length ≤ limit ∧
@@ -346,6 +362,85 @@ theorem findRoute_sound [LawfulBEq S] [DecidableEq A] {actions : List A} {limit 
         | none => simp [runFrom,step,tail] at run
         | some d => exact ih d c.state (allowed.2 c step) tail
   · exact fun reach => ⟨m.permitted_fixed actions reach.1,reach.2⟩
+
+section StateIssue
+variable {D : Type} [DecidableEq A] (issue : S → Option D) (actions : S → List A) (limit : Nat)
+
+/-- Find a shortest path to a state where the check returns a diagnostic. Choose
+inputs at each state. Check the opening state at depth zero. Recover the endpoint
+without collecting signals. Diagnostics need no equality or hash instance. -/
+def findStateIssueBy : RouteReport S A D :=
+  match m.findRouteBy actions limit (fun s => (issue s).isSome) with
+  | .found path =>
+    match m.endpoint m.initial path with
+    | some s =>
+      match issue s with
+      | some why => .found path s why
+      | none => .invalidCertificate
+    | none => .invalidCertificate
+  | .unreachable => .unreachable
+  | .cutoff => .cutoff
+  | .invalidCertificate => .invalidCertificate
+
+/-- Attaching the diagnostic preserves every outcome of the underlying search. -/
+theorem findStateIssueBy_route [LawfulBEq S] :
+    (m.findStateIssueBy issue actions limit).route =
+      m.findRouteBy actions limit (fun s => (issue s).isSome) := by
+  unfold findStateIssueBy
+  cases h : m.findRouteBy actions limit (fun s => (issue s).isSome) with
+  | found path =>
+    obtain ⟨⟨_,out,run,hit⟩,_,_⟩ := m.findRouteBy_sound h
+    obtain ⟨why,eq⟩ := Option.isSome_iff_exists.mp hit
+    unfold replay at run
+    simp [endpoint_eq,run,eq,RouteReport.route]
+  | _ => rfl
+
+/-- A reported path is shortest among the supplied inputs. Cutoff and exclusion
+use the same bounds as `findRouteBy`. -/
+theorem findStateIssueBy_sound [LawfulBEq S] :
+    RouteResult.Spec (m.ReachesBy actions (fun s => (issue s).isSome)) limit
+      (m.findStateIssueBy issue actions limit).route := by
+  rw [m.findStateIssueBy_route]
+  exact m.findRouteBy_sound rfl
+
+/-- The returned state is the exact replay endpoint and the diagnostic is the
+check's value there, including when the path is empty. -/
+theorem findStateIssueBy_found {path : List A} {s : S} {why : D}
+    (found : m.findStateIssueBy issue actions limit = .found path s why) :
+    m.endpoint m.initial path = some s ∧ issue s = some why := by
+  unfold findStateIssueBy at found
+  split at found <;> try contradiction
+  split at found <;> try contradiction
+  split at found <;> try contradiction
+  cases found
+  exact ⟨by assumption,by assumption⟩
+
+end StateIssue
+
+section StateIssue
+variable {D : Type} [DecidableEq A] (issue : S → Option D) (actions : List A) (limit : Nat)
+
+/-- Search with the same inputs at every state, including the opening state. -/
+def findStateIssue : RouteReport S A D :=
+  m.findStateIssueBy issue (fun _ => actions) limit
+
+theorem findStateIssue_route [LawfulBEq S] :
+    (m.findStateIssue issue actions limit).route =
+      m.findRoute actions limit (fun s => (issue s).isSome) :=
+  m.findStateIssueBy_route issue _ limit
+
+theorem findStateIssue_sound [LawfulBEq S] :
+    m.RouteSpec actions limit (fun s => (issue s).isSome)
+      (m.findStateIssue issue actions limit).route := by
+  rw [m.findStateIssue_route]
+  exact m.findRoute_sound rfl
+
+theorem findStateIssue_found {path : List A} {s : S} {why : D}
+    (found : m.findStateIssue issue actions limit = .found path s why) :
+    m.endpoint m.initial path = some s ∧ issue s = some why :=
+  m.findStateIssueBy_found issue (fun _ => actions) limit found
+
+end StateIssue
 
 omit [BEq S] [Hashable S] in
 /-- A successful run from a reachable state uses only covered inputs. -/

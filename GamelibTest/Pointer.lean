@@ -58,6 +58,8 @@ private def compare (mask : Nat) :=
   let bad := fun s =>
     let actions := all.filterMap (p.binding.resolve s)
     actions.any (fun a => (game.step s a).isNone) || !actions.contains (s+1)
+  (p.diagnosePointerMismatch game required small 2).route ==
+    p.findPointerMismatch game required small 2 &&
   p.findPointerMismatch game required small 2 ==
     (p.binding.controller game id).findRoute all 2 bad &&
     small.length ≤ 4 &&
@@ -115,6 +117,13 @@ private def sample := layout.pointerInputs [false]
 #guard layout.panel.findPointerMismatch game (fun _ => [1]) [] 0 == .found []
 #guard layout.panel.findPointerMismatch game (fun _ => []) [] 3 == .unreachable
 #guard layout.panel.firstPointerMismatch game (fun _ => [0,2,2]) [] 1 == some (.unbound 2)
+
+#guard layout.panel.diagnosePointerMismatch game (fun _ => [1,2]) sample 1 ==
+  .found [⟨(),false,(10,20)⟩] 1 (.rejected 0 ⟨(),false,(10,20)⟩)
+#guard layout.panel.diagnosePointerMismatch game (fun _ => [1]) [] 0 ==
+  .found [] 0 (.unbound 1)
+#guard layout.panel.diagnosePointerMismatch game (fun _ => []) [] 0 == .unreachable
+#guard layout.panel.diagnosePointerMismatch game (fun _ => []) sample 0 == .cutoff
 
 -- Only the keyboard can leave the opening screen. A later pointer error cannot
 -- be reached by an accepted click sequence.

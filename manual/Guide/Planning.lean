@@ -123,10 +123,21 @@ def exits : Nat → List Nat
 #guard rooms.findRouteBy exits 2 (· == 3) == .found [2,3]
 #guard rooms.findRouteBy exits 1 (· == 3) == .cutoff
 #guard rooms.findRouteBy exits 3 (· == 4) == .unreachable
+
+def trapped (room : Nat) : Option String :=
+  if (exits room).isEmpty then some "no exit" else none
+
+#guard rooms.findStateIssueBy trapped exits 2 == .found [2,3] 3 "no exit"
+#guard rooms.findStateIssueBy trapped exits 1 == .cutoff
+#guard rooms.findStateIssue trapped [1,2,3] 1 == .found [3] 3 "no exit"
 end PlanningExamples.ChooseActionsAtEachState
 ```
 
 `System.findRouteBy_sound` gives the same shortest path and exclusion guarantees as `findRoute`, relative to the choices available at each step. A transition must also succeed in `System.step`. `System.ReachesBy` records both conditions. An empty list closes that branch. The initial state can still satisfy the goal with an empty path.
+
+{name Gamelib.System.findStateIssueBy}`System.findStateIssueBy` returns the shortest path, the room it reaches and the diagnostic. Room three has no exit. Reaching it takes two moves through the doors. The fixed input list in {name Gamelib.System.findStateIssue}`System.findStateIssue` permits a direct jump because this example's step function accepts any destination.
+
+{name Gamelib.RouteReport.route}`RouteReport.route` keeps the path and search status. {name Gamelib.System.findStateIssueBy_route}`System.findStateIssueBy_route` proves that this result agrees with the corresponding route search. {name Gamelib.System.findStateIssueBy_found}`System.findStateIssueBy_found` verifies the endpoint and the check's value there. A failed certificate gives no verdict.
 
 Use this search to reduce branching only when the choice function covers every transition you want to consider. For example, {ref "modeling-search-every-valid-camera-origin"}[camera routing] proves that every legal step lies inside its local search region.
 

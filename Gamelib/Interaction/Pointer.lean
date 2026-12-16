@@ -447,6 +447,26 @@ def findPointerMismatch (limit : Nat) :=
   (p.binding.controller game id).findRoute inputs limit fun s =>
     (p.firstPointerMismatch game required inputs s).isSome
 
+/-- Return the shortest accepted setup, the screen it reaches and the first
+binding mismatch on that screen. Pass the same cover used for pointer search. -/
+def diagnosePointerMismatch (limit : Nat) :=
+  (p.binding.controller game id).findStateIssue
+    (p.firstPointerMismatch game required inputs) inputs limit
+
+omit [DecidableEq I] in
+theorem diagnosePointerMismatch_route (limit : Nat) :
+    (p.diagnosePointerMismatch game required inputs limit).route =
+      p.findPointerMismatch game required inputs limit :=
+  System.findStateIssue_route ..
+
+omit [DecidableEq I] in
+theorem diagnosePointerMismatch_found {limit : Nat} {path : List (Input Unit K Point2)}
+    {s : S} {issue : PointerMismatch K A}
+    (found : p.diagnosePointerMismatch game required inputs limit = .found path s issue) :
+    (p.binding.controller game id).endpoint game.initial path = some s ∧
+      p.firstPointerMismatch game required inputs s = some issue :=
+  (p.binding.controller game id).findStateIssue_found _ inputs limit found
+
 variable {p inputs controls}
 
 omit [DecidableEq I] in

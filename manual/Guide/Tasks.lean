@@ -252,6 +252,9 @@ tag := "tasks-routes-and-ai"
   * {ref "planning-list-reachable-states"}[List states reachable within a limit or at any depth]
   * {name}`System.checkedStates`, {name}`StateReport`
 *
+  * {ref "planning-choose-actions-at-each-state"}[Return the shortest route, destination and state diagnostic together]
+  * {name}`System.findStateIssueBy`, {name}`System.findStateIssue`, {name}`RouteReport.route`
+*
   * {ref "planning-choose-actions-at-each-state"}[Choose actions at each state]
   * {name}`System.findRouteBy`
 *
@@ -1271,7 +1274,7 @@ tag := "tasks-controls-and-focus"
   * {name}`Panel.largestActionArea`, {name}`RegionPanel.largestActionArea`, {name}`Rect.largestRegionPatch`, {name}`Threshold.greatest?`, {name}`Threshold.greatestAmong?`
 *
   * {ref "controls-pointer-availability"}[Reproduce a binding mismatch using only accepted clicks]
-  * {name}`Panel.findPointerMismatch`, {name}`Panel.firstPointerMismatch`, {name}`Panel.PointerConsistent`, {name}`Panel.PointerCover.findPointerMismatch_sound`
+  * {name}`Panel.findPointerMismatch`, {name}`Panel.diagnosePointerMismatch`, {name}`Panel.firstPointerMismatch`, {name}`Panel.PointerConsistent`, {name}`Panel.PointerCover.findPointerMismatch_sound`
 *
   * {ref "controls-pointer-availability"}[Find a game action with no clickable point or a click the game rejects]
   * {name}`Panel.pointerFor`, {name}`Panel.pointerMismatch`, {name}`Panel.HasPointer`, {name}`Panel.PointerCover.pointerMismatch_sound`

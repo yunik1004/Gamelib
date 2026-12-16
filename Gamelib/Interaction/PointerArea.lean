@@ -83,14 +83,8 @@ variable [Hashable A] [DecidableEq S] [Hashable S] [DecidableEq K]
 def findAreaIssue : AreaReport I S K :=
   let controller := layout.panel.binding.controller game id
   let issue := fun state => layout.areaIssue state widget key expected area
-  match controller.findRoute (layout.pointerInputs controls) limit (fun st => (issue st).isSome) with
-  | .found path =>
-    match controller.replay path with
-    | some out =>
-      match issue out.state with
-      | some why => .found path out.state why
-      | none => .invalidCertificate
-    | none => .invalidCertificate
+  match controller.findStateIssue issue (layout.pointerInputs controls) limit with
+  | .found path state why => .found path state why
   | .cutoff => .cutoff
   | .unreachable => .unreachable
   | .invalidCertificate => .invalidCertificate
@@ -118,19 +112,18 @@ theorem findAreaIssue_sound :
     apply RouteResult.Spec.transfer ((layout.pointerInputs_complete controls).route_sound game limit goal)
     intro path
     simp [goal,AreaFailsAfter,Option.isSome_iff_ne_none,areaIssue_none_iff,panel]
+  let issue := fun st => layout.areaIssue st widget key expected area
+  change RouteResult.Spec _ limit (controller.findRoute (layout.pointerInputs controls) limit
+    (fun st => (issue st).isSome)) at result
+  rw [← controller.findStateIssue_route] at result
   unfold findAreaIssue
   dsimp only
-  cases h : controller.findRoute (layout.pointerInputs controls) limit goal <;>
+  cases h : controller.findStateIssue issue (layout.pointerInputs controls) limit <;>
     rw [h] at result
-  · rename_i path
-    obtain ⟨_,out,run,bad⟩ := result.1
-    cases eq : layout.areaIssue out.state widget key expected area with
-    | none => exact (bad ((layout.areaIssue_none_iff ..).mp eq)).elim
-    | some reason =>
-      simp only [run,eq]
-      exact ⟨result,⟨out,rfl,rfl⟩,trivial⟩
-  all_goals
-    exact result
+  · obtain ⟨atState,reason⟩ := controller.findStateIssue_found _ _ _ h
+    rw [System.endpoint_eq,← System.replay] at atState
+    exact ⟨result,Option.map_eq_some_iff.mp atState,reason⟩
+  all_goals exact result
 
 end RegionPanel
 

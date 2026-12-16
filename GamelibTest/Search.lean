@@ -24,6 +24,14 @@ private def counter (limit : Nat) : Gamelib.System Nat Bool Nat :=
   ⟨0,fun s advance => if !advance then some ⟨s,[0]⟩
     else if s < limit then some ⟨s+1,[s+1]⟩ else none⟩
 
+private def over (s : Nat) := if s > 1 then some (s-1) else none
+#guard (counter 3).findStateIssue over [false,true] 1 == .cutoff
+#guard (counter 3).findStateIssue over [false,true] 2 == .found [true,true] 2 1
+#guard (counter 1).findStateIssue over [true] 3 == .unreachable
+#guard (counter 0).findStateIssue (fun s => some (s+3)) [] 0 == .found [] 0 3
+#guard (counter 3).findStateIssueBy over (fun s => if s == 1 then [] else [true]) 3 ==
+  .unreachable
+
 -- All directed graphs on three states. The same edges can be enforced in
 -- the local choice list or in the transition function of a fixed search.
 private def localSearch (n : Nat) :=
@@ -32,7 +40,11 @@ private def localSearch (n : Nat) :=
   let walk : Gamelib.System Nat Nat Empty := ⟨0,fun _ t => some ⟨t,[]⟩⟩
   let gated : Gamelib.System Nat Nat Empty :=
     ⟨0,fun s t => if t ∈ available s then some ⟨t,[]⟩ else none⟩
-  walk.findRouteBy available (n%4) (· == 2) == gated.findRoute states (n%4) (· == 2)
+  let issue := fun s : Nat => if s == 2 then some "full" else none
+  let report := walk.findStateIssueBy issue available (n%4)
+  let route := gated.findRoute states (n%4) (· == 2)
+  walk.findRouteBy available (n%4) (· == 2) == route &&
+    report.route == route && report == gated.findStateIssue issue states (n%4)
 
 #guard (List.range 2048).all localSearch
 #guard (counter 3).findRouteBy (fun s => if s == 1 then [] else [true]) 5 (· == 2) == .unreachable

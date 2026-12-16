@@ -1715,8 +1715,8 @@ def required (_ : Bool) := actions
 
 #guard blocked.panel.findPointerMismatch game required clicks 0 == .cutoff
 #guard blocked.panel.findPointerMismatch game required clicks 1 == .found [⟨(),(),(0,0)⟩]
-#guard ((blocked.panel.binding.controller game id).endpoint game.initial [⟨(),(),(0,0)⟩]).map
-  (blocked.panel.firstPointerMismatch game required clicks) == some (some (.unbound .collect))
+#guard blocked.panel.diagnosePointerMismatch game required clicks 1 ==
+  .found [⟨(),(),(0,0)⟩] true (.unbound .collect)
 
 def stale := layout false true
 #guard stale.panel.findPointerMismatch game (fun _ => []) (stale.pointerInputs [()]) 0 ==
@@ -1733,7 +1733,9 @@ Compute the representative inputs once per layout and control list. {name Gameli
 
 {name Gamelib.Panel.findPointerMismatch}`Panel.findPointerMismatch` counts only the accepted clicks needed to reach the screen. The blocked layout takes one click to unlock the chest. The stale button already sends a rejected action on the opening screen, so the shortest setup is empty.
 
-Replay the clicks and pass the endpoint to {name Gamelib.Panel.firstPointerMismatch}`Panel.firstPointerMismatch`. It reports rejected bindings in representative input order, even with an empty requirement list. If all bindings work, it checks required actions in list order and reports the first accepted action with no binding. Omit keyboard-only actions from the requirements.
+{name Gamelib.Panel.diagnosePointerMismatch}`Panel.diagnosePointerMismatch` returns the clicks, the reached screen and the issue together. Here the state is `true` because the chest is open. Collection is unavailable under the overlay.
+
+On a known screen, {name Gamelib.Panel.firstPointerMismatch}`Panel.firstPointerMismatch` reports rejected bindings in representative input order, even with an empty requirement list. If all bindings work, it checks required actions in list order and reports the first accepted action with no binding. Omit keyboard-only actions from the requirements.
 
 With a {ref "controls-sample-rectangular-controls-at-their-edges"}[representative input cover], {name Gamelib.Panel.PointerCover.findPointerMismatch_sound}`Panel.PointerCover.findPointerMismatch_sound` proves the shortest setup length or exclusion bound across all viewport coordinates for the listed controls.
 
