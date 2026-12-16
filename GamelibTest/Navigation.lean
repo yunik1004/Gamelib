@@ -1,5 +1,6 @@
 import Gamelib.Verification.Allocation
 import Gamelib.Verification.Flow
+import Gamelib.Verification.FlowRoute
 
 namespace GamelibTest.Navigation
 open Gamelib
@@ -111,4 +112,42 @@ private def flowMatchesWalks (mask start goal : Nat) : Bool :=
 example : (List.range 512).all (fun mask =>
     nodes.all fun start => nodes.all (flowMatchesWalks mask start)) = true := by
   native_decide
+private def traps : Transitions Nat String :=
+  [⟨0,"slow",1⟩, ⟨1,"back",0⟩, ⟨1,"drop",3⟩,
+   ⟨0,"jump",2⟩, ⟨0,"jump",0⟩, ⟨0,"fall",3⟩]
+
+#guard traps.actionsAt 0 == ["slow","jump","fall"]
+#guard traps.findRoute 0 0 (· == 0) == .found []
+#guard traps.findRoute 0 1 (· == 3) == .found ["fall"]
+#guard traps.findRoute 0 3 (· == 4) == .unreachable
+#guard traps.findStranded 0 [0] 0 == .cutoff
+#guard traps.findStranded 0 [0] 1 == .found ["jump"]
+#guard traps.findStranded 0 [0] 3 == .found ["jump"]
+#guard traps.findStranded 2 [0] 0 == .found []
+#guard traps.findStranded 0 [] 0 == .found []
+#guard shortcut.findStranded 0 [2] 0 == .unreachable
+#guard fork.findRoute 0 3 (· == 2) == .unreachable
+
+example : traps.Strands 0 [0] ["jump"] ∧
+    ∀ xs, traps.Strands 0 [0] xs → ["jump"].length ≤ xs.length := by
+  have h := traps.findStranded_sound (start := 0) (goals := [0]) (limit := 1)
+    (result := .found ["jump"]) (by native_decide)
+  exact ⟨h.1,h.2.2⟩
+
+-- Compare the first bad depth against unpruned walks, including an empty prefix.
+private def shortestTrap (mask start goal : Nat) : Bool :=
+  let net := graph mask
+  let edges : Transitions Nat Nat := nodes.flatMap fun u =>
+    (net.neighbors u).map fun v => ⟨u,v,v⟩
+  let stuck := fun u => !(List.range 3).any fun n => (walks net u n).contains goal
+  let first := (List.range 3).find? fun n => (walks net start n).any stuck
+  match edges.findStranded start [goal] 2, first with
+  | .found xs, some n => xs.length == n && (edges.follow start xs).any stuck
+  | .unreachable, none => true
+  | _, _ => false
+
+example : (List.range 512).all (fun mask =>
+    nodes.all fun start => nodes.all (shortestTrap mask start)) = true := by
+  native_decide
+
 end GamelibTest.Navigation

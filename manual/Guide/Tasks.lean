@@ -175,6 +175,12 @@ tag := "tasks-rules-and-verification"
   * {ref "planning-find-rooms-without-a-way-back"}[Prove that every reachable room has a route back]
   * {name}`Transitions.stranded_eq_nil_iff`, {name}`Transitions.stranded_eq_nil_iff_follow`
 *
+  * {ref "planning-shortest-trap"}[Reproduce a trap with the fewest inputs]
+  * {name}`Transitions.findStranded`, {name}`Transitions.Strands`, {name}`Transitions.findStranded_sound`
+*
+  * {ref "planning-shortest-trap"}[Find a shortest input sequence to a destination]
+  * {name}`Transitions.findRoute`, {name}`Transitions.findRoute_sound`
+*
   * {ref "planning-find-rooms-without-a-way-back"}[Replay a sequence of room transitions]
   * {name}`Transitions.follow`, {name}`Transitions.follow_append`, {name}`Transitions.path_iff_follow`
 *

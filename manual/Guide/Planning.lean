@@ -8,6 +8,7 @@ import Gamelib.Time.Agenda
 import Gamelib.Time.AgendaPlan
 import Gamelib.Verification.CostRoute
 import Gamelib.Verification.Flow
+import Gamelib.Verification.FlowRoute
 import Gamelib.Verification.LoopRoute
 import Gamelib.Verification.Orbit
 import Gamelib.Verification.Reachability
@@ -1027,6 +1028,39 @@ The tower cannot trap the player because no route reaches it. Removing the first
 {name Gamelib.Transitions.mem_unreachable}`Transitions.mem_unreachable` covers declared rooms. {name Gamelib.Transitions.mem_stranded}`Transitions.mem_stranded` also covers rooms that appear only in the transition table, the starting room or the goals. A goal has a zero-step route to itself. With no goals, every reachable room is stranded.
 
 Use {name Gamelib.Transitions.stranded_eq_nil_iff_follow}`Transitions.stranded_eq_nil_iff_follow` for recorded inputs. Every accepted trace in the repaired table admits a continuation to camp. A trace that ends at camp needs no further inputs.
+
+## Reproduce a trap with the fewest inputs
+%%%
+tag := "planning-shortest-trap"
+%%%
+
+A one-way lift leaves the lobby. The player can also enter a gallery and walk back through a hall. The gallery takes two moves to escape, while the lift has no return route.
+
+Import `Gamelib.Verification.FlowRoute`.
+
+```lean
+namespace PlanningExamples.Lift
+open Gamelib
+
+def mapRows : Transitions String String :=
+  [⟨"lobby", "walk", "gallery"⟩, ⟨"gallery", "turn", "hall"⟩,
+   ⟨"hall", "return", "lobby"⟩, ⟨"gallery", "descend", "pit"⟩,
+   ⟨"lobby", "lift", "pit"⟩]
+
+#guard mapRows.findStranded "lobby" ["lobby"] 0 == .cutoff
+#guard mapRows.findStranded "lobby" ["lobby"] 1 == .found ["lift"]
+#guard mapRows.follow "lobby" ["lift"] == some "pit"
+#guard mapRows.findStranded "pit" ["lobby"] 0 == .found []
+#guard mapRows.findRoute "gallery" 2 (· == "lobby") == .found ["turn", "return"]
+
+def repaired := mapRows ++ [Edge.mk "pit" "climb" "hall"]
+#guard repaired.findStranded "lobby" ["lobby"] 1 == .unreachable
+end PlanningExamples.Lift
+```
+
+{name Gamelib.Transitions.findStranded}`Transitions.findStranded` bounds the number of inputs to reach the trap. It considers escape paths of any finite length. The repaired pit remains safe even though climbing out and returning to the lobby takes two inputs. The search checks the start before consuming input and breaks ties in table order.
+
+{name Gamelib.Transitions.findStranded_sound}`Transitions.findStranded_sound` proves that a returned trace is shortest and admits no continuation to a goal. A cutoff rules out traces through the inclusive limit. An unreachable result rules them out at every depth. An invalid certificate gives no guarantee. Use {name Gamelib.Transitions.findRoute}`Transitions.findRoute` with a state predicate to search for a specific destination. Both searches require a hashable state type.
 
 # Check for an escape from every reachable state
 %%%
