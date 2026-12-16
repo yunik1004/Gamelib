@@ -35,7 +35,7 @@ tag := "tasks-rules-and-verification"
   * {name}`ReplayAudit.findStop`, {name}`StopFilter`
 *
   * {ref "verification-report-failures-after-the-first-error"}[Collect simultaneous and later errors in a replay]
-  * {name}`ReplayAudit.collect`, {name Gamelib.ReplayAudit.timeline}`timeline`, {name Gamelib.ReplayAudit.filterMap}`filterMap`
+  * {name}`ReplayAudit.collect`, {name}`ReplayAudit.ofLists`, {name}`ReplayAudit.filterEach`, {name Gamelib.ReplayAudit.timeline}`timeline`, {name Gamelib.ReplayAudit.filterMap}`filterMap`
 *
   * {ref "verification-search-several-checks-in-one-pass"}[Check several opening and transition rules in one search]
   * {name}`ReplayAudit.combine`
@@ -964,7 +964,7 @@ tag := "tasks-assets-and-constraints"
   * {name}`Assembly.audit`, {name}`VisualRule`
 *
   * {ref "assets-check-a-carried-item-across-game-states"}[Check attachment and appearance changes across game states]
-  * {name}`MountPlan.findIssue`, {name}`Assembly.auditChange`
+  * {name}`MountPlan.findIssue`, {name}`MountPlan.fullAudit`, {name}`Assembly.auditChange`
 *
   * {ref "assets-detect-duplicated-or-lost-attachments"}[Detect lost or duplicated attachments]
   * {name}`MountPlan.attachmentLedger`, {name}`MountPlan.ledger`

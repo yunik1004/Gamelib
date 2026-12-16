@@ -624,6 +624,10 @@ def checks := ReplayAudit.collect [sound,capacity]
 def overflow := checks.filterMap (fun errors => errors.find? (· == "full"))
 #guard overflow.findIssue pickup [()] 2 == .found [(),()]
 #guard overflow.inspect pickup [(),()] == .failed 1 1 () 2 [] "full"
+
+def counts := checks.filterEach fun msg => if msg == "full" then some 1 else none
+#guard counts.timeline pickup [(),(),()] ==
+  [.failed 1 1 () 2 [] [1],.rejected 2 2 ()]
 end VerificationExamples.ReportFailuresAfterTheFirstError
 ```
 
@@ -632,6 +636,8 @@ end VerificationExamples.ReportFailuresAfterTheFirstError
 `timeline` records opening errors, then every failed transition and the first rejection. It skips successful inputs. A rejection ends the recording because there is no next state. An empty timeline means the entire recording passed. `timeline_failed_iff` relates each reported transition to its input index, the state reached before it and the signals it emitted.
 
 `filterMap` skips errors mapped to `none`. In the example, the first pickup still advances the game. `filterMap_findIssue` proves that a found path is shortest among paths containing a selected error. Use `findStop` when earlier errors should disqualify the path.
+
+Use {name Gamelib.ReplayAudit.ofLists}`ReplayAudit.ofLists` when the opening and step checks already return lists. An empty list passes. {name Gamelib.ReplayAudit.filterEach}`ReplayAudit.filterEach` applies a selector to each entry and skips observations with no matches. It preserves order and duplicates. {name Gamelib.ReplayAudit.filterEach_findIssue}`ReplayAudit.filterEach_findIssue` covers any matching entry in the original timeline, including one after an unrelated failure at the same input.
 
 ## Reproduce an exact event sequence
 %%%

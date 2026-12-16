@@ -481,7 +481,7 @@ Start with the [task index](../manual/Guide/Tasks.lean) to find an API by the qu
 | [VariantCost](../Gamelib/Verification/VariantCost.lean) | Minimum-cost sequences of variants with required endings |
 | [VariantStrategy](../Gamelib/Verification/VariantStrategy.lean) | Opening variants and live responses to every playable branch |
 | [VariantPlan](../Gamelib/Verification/VariantPlan.lean) | Allowed variant sequences, surviving choices and shortest conflicting recordings |
-| [Mounts](../Gamelib/Verification/Mounts.lean) | State-specific assembly rules and shortest failing mount transitions |
+| [Mounts](../Gamelib/Verification/Mounts.lean) | State-specific assembly rules, complete reports and shortest failing mount transitions |
 | [MountWaivers](../Gamelib/Verification/MountWaivers.lean) | Shared exceptions across listed or reachable states and transition reports |
 | [Observation](../Gamelib/Verification/Observation.lean) | Shortest input failures with fixed or state-dependent attempts, preceding states and final responses, button availability and differences in states or events |
 | [Orbit](../Gamelib/Verification/Orbit.lean) | First repeat, stop reason and periodicity for deterministic transitions |
@@ -494,7 +494,7 @@ Start with the [task index](../manual/Guide/Tasks.lean) to find an API by the qu
 | [Relocation](../Gamelib/Verification/Relocation.lean) | Ordered subtree moves, grants, consumption, roster changes and item balances |
 | [Repair](../Gamelib/Verification/Repair.lean) | Required requests, weighted preferences and a proof of minimum cost |
 | [Replay](../Gamelib/Verification/Replay.lean) | Proofs that finite loop evaluation agrees with infinite runs at every time |
-| [ReplayAudit](../Gamelib/Verification/ReplayAudit.lean) | Opening conditions, typed transition errors and shortest combined failures |
+| [ReplayAudit](../Gamelib/Verification/ReplayAudit.lean) | Opening conditions, ordered lists of transition errors and shortest failures matching a selector |
 | [Residency](../Gamelib/Verification/Residency.lean) | Peak memory, cumulative usage, loading costs, transition conflicts and weighted preferences |
 | [Response](../Gamelib/Verification/Response.lean) | Online controller synthesis, safe state sets and inconclusive searches |
 | [Rig](../Gamelib/Verification/Rig.lean) | Skeleton, skin, animation clip and keyframe checks |

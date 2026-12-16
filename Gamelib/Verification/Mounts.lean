@@ -49,6 +49,30 @@ theorem replayAudit_valid :
     | next prev step => exact (valid _ prev _ _ step).2.1
   · exact fun h => ⟨h.1 _ .start,h.2⟩
 
+/-- Keep the complete opening audit and each accepted transition's full report.
+A failing snapshot blocks comparisons on that transition, as in `auditStep`. -/
+def fullAudit : ReplayAudit S A E (List (MountChangeIssue I K R C)) :=
+  ReplayAudit.ofLists (fun s => (p.audit s).map .before) p.auditStep
+
+/-- Keeping the first entry of each batch recovers the original replay audit. -/
+theorem fullAudit_head : p.fullAudit.filterMap List.head? = p.replayAudit := by
+  rw [fullAudit,ReplayAudit.ofLists_head]
+  simp [replayAudit]
+
+theorem fullAudit_valid : p.fullAudit.Valid game ↔ p.replayAudit.Valid game := by
+  rw [fullAudit,ReplayAudit.ofLists_valid]
+  simp [ReplayAudit.Valid,replayAudit]
+
+/-- The selected audit passes exactly when the opening and every reachable
+accepted transition have no matching entry in their complete reports. -/
+theorem fullAudit_filterEach_valid {F : Type} (select : MountChangeIssue I K R C → Option F) :
+    (p.fullAudit.filterEach select).Valid game ↔
+      (∀ d ∈ p.audit game.initial, select (.before d) = none) ∧
+      ∀ s, game.Reachable s → ∀ a out, game.step s a = some out →
+        ∀ d ∈ p.auditStep s a out, select d = none := by
+  rw [fullAudit,ReplayAudit.ofLists_filterEach,ReplayAudit.ofLists_valid]
+  simp [List.filterMap_eq_nil_iff]
+
 /-- Report the opening failure or the first failed accepted transition.
 A rejected input ends the replay. -/
 def diagnose (path : List A) : Option (MountChangeIssue I K R C) :=

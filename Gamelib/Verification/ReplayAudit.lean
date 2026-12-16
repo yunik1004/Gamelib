@@ -688,3 +688,60 @@ theorem firstSignal_valid {S A E : Type} (game : System S A E) :
   simp [Valid,firstSignal]
 
 end Gamelib.ReplayAudit
+
+namespace Gamelib.ReplayAudit
+variable {S A E D F : Type} (opening : S → List D) (check : S → A → Change S E → List D)
+
+/-- Keep every diagnostic at each observation in order, including duplicates.
+An empty list passes the check. -/
+def ofLists : ReplayAudit S A E (List D) where
+  initial s := batch (opening s)
+  step s a out := batch (check s a out)
+
+theorem ofLists_valid (game : System S A E) :
+    (ofLists opening check).Valid game ↔ opening game.initial = [] ∧
+      ∀ s, game.Reachable s → ∀ a out, game.step s a = some out → check s a out = [] := by
+  simp [Valid,ofLists,batch_none]
+
+theorem ofLists_head :
+    (ofLists opening check).filterMap List.head? =
+      {initial := fun s => (opening s).head?, step := fun s a out => (check s a out).head?} := by
+  have head (ds : List D) : (batch ds).bind List.head? = ds.head? := by
+    cases ds <;> rfl
+  simp [filterMap,ofLists,head]
+
+variable (audit : ReplayAudit S A E (List D)) (select : D → Option F)
+
+/-- Select individual diagnostics before deciding whether to stop at a batch.
+Skip batches with no matches and preserve the order of all retained entries. -/
+def filterEach : ReplayAudit S A E (List F) :=
+  audit.filterMap fun ds => batch (ds.filterMap select)
+
+theorem ofLists_filterEach :
+    (ofLists opening check).filterEach select =
+      ofLists (fun s => (opening s).filterMap select)
+        (fun s a out => (check s a out).filterMap select) := by
+  have eq (ds : List D) :
+      (batch ds).bind (fun xs => batch (xs.filterMap select)) = batch (ds.filterMap select) := by
+    cases ds <;> rfl
+  simp [ofLists,filterEach,filterMap,eq]
+
+/-- A shortest witness can select any entry, even after unrelated errors in
+the same batch or at an earlier input. -/
+theorem filterEach_findIssue (game : System S A E) [DecidableEq S] [Hashable S]
+    [DecidableEq A] (actions : List A) (limit : Nat) :
+    RouteResult.Spec (fun path => (∀ a ∈ path, a ∈ actions) ∧
+      ∃ report ∈ audit.timeline game path, ∃ ds, report.diagnostic = some ds ∧
+        ∃ d ∈ ds, (select d).isSome)
+      limit ((audit.filterEach select).findIssue game actions limit) := by
+  unfold filterEach
+  apply RouteResult.Spec.transfer (audit.filterMap_findIssue game _ actions limit)
+  intro path
+  apply and_congr_right
+  intro _
+  apply exists_congr
+  intro report
+  cases h : report.diagnostic <;>
+    simp [Option.isSome_iff_ne_none,batch_none,List.filterMap_eq_nil_iff]
+
+end Gamelib.ReplayAudit

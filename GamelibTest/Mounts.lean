@@ -57,6 +57,39 @@ private def swapped : Plan := {plan with
   [.comparison (.missingLeft (location 1) (location 0)),
    .comparison (.missingRight (location 1) (location 0))]
 
+-- The ID error occurs on every move. Only the second move changes tint.
+private def multiple : Plan := {plan with
+  changes := fun s _ out => [⟨location s,location out.state,
+    [.different .id,.same .color,.same .color]⟩]}
+private abbrev Problem := MountChangeIssue String String Rule VisualRelation
+private def tintChange : Problem → Option String
+  | .comparison (.rejected _ _ _ id (.same .color)) => some id
+  | _ => none
+private def tints := multiple.fullAudit.filterEach tintChange
+
+#guard (multiple.replayAudit.filterMap tintChange).findIssue game keys 3 == .unreachable
+#guard tints.findIssue game keys 1 == .cutoff
+#guard tints.findIssue game keys 2 == .found [false,true]
+#guard tints.timeline game [false,true,false] ==
+  [.failed 1 1 true 2 [true] ["lamp","lamp"],.rejected 2 2 false]
+#guard tints.timeline game [true,false] == [.rejected 0 0 true]
+
+private def badPose : Plan := {multiple with
+  rules := fun s => [⟨"body",[slot s],[.geometry "orb",.palette [3]],none⟩]}
+private def paletteOnly : Problem → Option String
+  | .before (.atPath _ _ (.rejected _ (.palette _))) => some "old"
+  | .after (.atPath _ _ (.rejected _ (.palette _))) => some "new"
+  | _ => none
+
+#guard (badPose.fullAudit.filterEach paletteOnly).findIssue game [] 0 == .found []
+#guard (badPose.fullAudit.filterEach paletteOnly).timeline game [false] ==
+  [.opening 0 ["old"],.failed 0 0 false 1 [] ["old","new"]]
+-- A rejected snapshot prevents comparisons even if the filter skips its errors.
+#guard (badPose.fullAudit.filterEach tintChange).findIssue game keys 3 == .unreachable
+#guard swapped.fullAudit.diagnose game [false] ==
+  some [.comparison (.missingLeft (location 1) (location 0)),
+        .comparison (.missingRight (location 1) (location 0))]
+
 private def cycle : Plan := {plan with
   parts := fun _ => [⟨⟨"body","",⟨"body","cloth",0⟩⟩,[⟨"left","body"⟩]⟩]}
 #guard cycle.findIssue game [] 0 == .found []
@@ -78,6 +111,13 @@ private def compare : Bool := Id.run do
         else if tint 2 == 3 || tint 1 == tint 2 then [false,true]
         else [false,false]
       if candidate.findIssue game keys 2 != .found expected then return false
+      if candidate.fullAudit.findIssue game keys 2 != .found expected then return false
+      let selected := candidate.fullAudit.filterEach tintChange
+      let changed : RouteResult Bool :=
+        if tint 0 != 3 && tint 1 != 3 && tint 0 != tint 1 then .found [false]
+        else if tint 1 != 3 && tint 2 != 3 && tint 1 != tint 2 then .found [false,false]
+        else .unreachable
+      if selected.findIssue game keys 2 != changed then return false
   return true
 
 #guard compare

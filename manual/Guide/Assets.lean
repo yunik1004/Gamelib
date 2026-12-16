@@ -1135,6 +1135,21 @@ def game : System Bool Unit Unit := ⟨false,fun s _ => some ⟨!s,[]⟩⟩
   some (.comparison (.rejected ⟨"body",["left"]⟩ ⟨"body",["right"]⟩
     "lamp" "lamp" (.same .color)))
 #guard (carry blue).findIssue game [()] 2 == .unreachable
+
+-- The destination pose uses the wrong geometry and a tint outside the palette.
+def faulty : Plan := {carry blue with
+  rules := fun right =>
+    if right then [⟨"body",["right"],[.geometry "beacon",.palette [ice]],some []⟩]
+    else (carry blue).rules false}
+
+def palette : MountChangeIssue String String Rule VisualRelation → Option String
+  | .after (.atPath _ _ (.rejected id (.palette _))) => some id
+  | _ => none
+
+#guard (faulty.replayAudit.filterMap palette).diagnose game [()] == none
+def tints := faulty.fullAudit.filterEach palette
+#guard tints.findIssue game [()] 1 == .found [()]
+#guard tints.inspect game [()] == .failed 0 false () true [] ["lamp"]
 end AssetsExamples.CheckACarriedItemAcrossGameStates
 ```
 
@@ -1145,6 +1160,10 @@ Use `auditStep` for all issues on a supplied transition. It calls `Assembly.audi
 `findIssue` checks the opening state at depth zero and searches accepted transitions in input order. `diagnose` returns the first issue on a path. Rejected inputs end the branch. A cutoff excludes issues through the limit. An invalid certificate gives no guarantee.
 
 `findIssue_spec` and `findIssue_last` prove that a shortest failing path either starts with an invalid assembly or ends on the reported transition. If the action list covers every enabled input, `findIssue_unreachable` proves all reachable snapshots and transitions satisfy their rules. It uses `System.findInputIssue_unreachable` to cover accepted transitions. The checks use declared asset data.
+
+In the faulty pose, the geometry error comes first. Filtering `replayAudit` sees only that error. {name Gamelib.MountPlan.fullAudit}`MountPlan.fullAudit` keeps the complete list at each observation, so the palette search finds the second error on the same handoff. {name Gamelib.MountPlan.fullAudit_head}`MountPlan.fullAudit_head` proves that taking the first error in each list recovers `replayAudit`.
+
+The opening list uses `.before`. Each accepted step checks both poses again, so a persistent fault can appear in consecutive reports. Filtering snapshot errors cannot enable comparisons that `auditStep` skipped. Use {ref "verification-report-failures-after-the-first-error"}[a timeline] to inspect all matching observations.
 
 ## Detect duplicated or lost attachments
 %%%

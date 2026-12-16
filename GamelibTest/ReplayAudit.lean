@@ -190,4 +190,18 @@ private def mixed : ReplayAudit Nat Bool Nat (List (String ⊕ Nat)) :=
 #guard (mixed.filterMap (fun _ => (none : Option Unit))).timeline game [true,false,true] ==
   [.rejected 2 3 true]
 
+private def batches : ReplayAudit Nat Bool Nat (List Nat) :=
+  ReplayAudit.ofLists (fun _ => [0,1,1]) fun s _ out =>
+    if s == 0 then [] else [0,out.state,1,out.state]
+private def pick (n : Nat) : Option Nat := if n == 0 then none else some (10*n)
+
+#guard (batches.filterEach pick).timeline game [false,true,false] ==
+  [.opening 0 [10,10],.failed 1 1 true 3 [1] [30,10,30],.rejected 2 3 false]
+#guard (batches.filterEach (fun _ => (none : Option Nat))).timeline game [false,true,false] ==
+  [.rejected 2 3 false]
+#guard (batches.filterEach (fun n => if n == 4 then some n else none)).findIssue game keys 2 ==
+  .found [true,true]
+#guard (mixed.filterEach (fun d => d.getLeft?)).timeline game [true,false,true] ==
+  [.failed 1 2 false 3 [2] ["late"],.rejected 2 3 true]
+
 end GamelibTest.ReplayAudit
