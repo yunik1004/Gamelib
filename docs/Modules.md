@@ -47,7 +47,7 @@ For tap charts, `import Gamelib.Interaction.TapPlan` loads all four modules unde
 
 ## Build the documentation
 
-The [API reference](../docbuild/lakefile.toml) and [manual](../manual/lakefile.toml) have separate Lake projects. Both use the local Gamelib checkout. Run each command from the repository root. The first build downloads the documentation tools and needs a C compiler.
+The [API reference](../docbuild/lakefile.toml) and [manual](../manual/lakefile.toml) have separate Lake projects. Both use the local gamelib checkout. Run each command from the repository root. The first build downloads the documentation tools and needs a C compiler.
 
 ### API reference
 

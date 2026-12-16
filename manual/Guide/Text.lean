@@ -1426,7 +1426,7 @@ Omit transparent pixels. Each patch multiplies the foreground opacity by its cov
 
 A valid mask contains at least one patch. Rectangles must have positive area, fit inside the caption box and share no pixels. Adjacent edges are allowed. `failures` returns `none` for invalid input. For a valid mask it returns the first failing pixel and ratio per failing patch, in patch order. An empty report means all covered pixels pass at that tick.
 
-`GlyphMask.accepts_iff` proves that the total and uninterrupted reading budgets count only ticks when every covered pixel passes. Invalid masks fail even with a zero budget. Supply a fresh mask when layout changes. Gamelib does not rasterize fonts or verify that the supplied mask matches the text.
+`GlyphMask.accepts_iff` proves that the total and uninterrupted reading budgets count only ticks when every covered pixel passes. Invalid masks fail even with a zero budget. Supply a fresh mask when layout changes. The library does not rasterize fonts or verify that the supplied mask matches the text.
 
 For large masks, order patches by horizontal strip. Within each strip, give patches the same top and height and list them from left to right. Start each new strip at or below the bottom edge of the previous strip. `GlyphMask.ordered` tests this condition by comparing neighbors. The overlap check falls back to comparing all pairs when the order test fails. Diagnostics preserve the supplied order in both cases.
 

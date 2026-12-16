@@ -341,7 +341,7 @@ import Gamelib.Verification.Tradeoffs
 import Gamelib.Verification.Witness
 
 /-!
-# Gamelib
+# gamelib
 
 Import `Gamelib` to use the full library or import a module directly.
 Game rules use ordinary Lean types. Pick identifiers and units for your game.

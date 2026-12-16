@@ -1,6 +1,6 @@
-# Gamelib regression tests
+# gamelib regression tests
 
-Run `lake test` from the Gamelib repository root to build the library and run the suite. Use `lake build` to build the library alone. Both commands treat Lean warnings as errors.
+Run `lake test` from the gamelib repository root to build the library and run the suite. Use `lake build` to build the library alone. Both commands treat Lean warnings as errors.
 
 The `GamelibTest.+` pattern in the [Lake configuration](../lakefile.toml) includes Lean files in subdirectories. Lake reuses cached builds for unchanged modules.
 
@@ -12,7 +12,7 @@ lake build GamelibTest.Navigation
 
 ## Test index
 
-Tests are grouped by the first Gamelib module they import. Integration tests import the full library.
+Tests are grouped by the first `Gamelib` module they import. Integration tests import the full library.
 
 [AI](#ai-tests) · [Core](#core-tests) · [Integration](#integration-tests) · [Interaction](#interaction-tests) · [Logic](#logic-tests) · [Physics](#physics-tests) · [Presentation](#presentation-tests) · [Simulation](#simulation-tests) · [Space](#space-tests) · [Tactic](#tactic-tests) · [Time](#time-tests) · [Verification](#verification-tests)
 

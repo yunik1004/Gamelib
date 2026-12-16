@@ -1,8 +1,8 @@
-# Working on Gamelib
+# Working on gamelib
 
 ## Package boundaries
 
-Keep `Gamelib` as the sole default Lake target. Put reusable definitions and proofs in `Gamelib/` and regression tests in `GamelibTest/`. Keep builds and tests self-contained.
+Use `gamelib` for the project and Lake package. Use `Gamelib` for the Lean library, imports and namespace. Keep `Gamelib` as the sole default Lake target. Put reusable definitions and proofs in `Gamelib/` and regression tests in `GamelibTest/`. Keep builds and tests self-contained.
 
 Add GitHub Actions workflows only at the user's request.
 

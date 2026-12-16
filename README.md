@@ -1,6 +1,6 @@
-# Gamelib
+# gamelib
 
-Gamelib is a Lean 4 library for modeling game rules, checking input traces and proving properties of game states.
+gamelib is a Lean 4 library for modeling game rules, checking input traces and proving properties of game states.
 
 ## Installation
 
@@ -9,7 +9,7 @@ Use [Lean 4.36.0](lean-toolchain). Add this dependency to your project's `lakefi
 ```toml
 [[require]]
 name = "gamelib"
-git = "https://github.com/yunik1004/Gamelib.git"
+git = "https://github.com/yunik1004/gamelib.git"
 rev = "main"
 ```
 

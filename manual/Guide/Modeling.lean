@@ -642,14 +642,14 @@ example (f : Motion.Frame) (p : Motion.Point) (rule : Check Motion.Point) :
 end ModelingExamples.SimplifyAProof
 ```
 
-Use `decide` for closed, decidable goals. The [simp set](https://github.com/yunik1004/Gamelib/blob/main/Gamelib/Tactic.lean) also includes inventory capacity, template edits, rate composition, solvency, growth and reconnection.
+Use `decide` for closed, decidable goals. The [simp set](https://github.com/yunik1004/gamelib/blob/main/Gamelib/Tactic.lean) also includes inventory capacity, template edits, rate composition, solvency, growth and reconnection.
 
 ## Check what a composition guarantees
 %%%
 tag := "modeling-check-what-a-composition-guarantees"
 %%%
 
-Use the [composition tests](https://github.com/yunik1004/Gamelib/blob/main/GamelibTest/Composition.lean) to compare these cases. Each test supplies the relevant state, inputs or measurements.
+Use the [composition tests](https://github.com/yunik1004/gamelib/blob/main/GamelibTest/Composition.lean) to compare these cases. Each test supplies the relevant state, inputs or measurements.
 
 :::table +header
 *

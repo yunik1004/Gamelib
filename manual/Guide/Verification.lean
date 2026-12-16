@@ -33,7 +33,7 @@ tag := "verification"
 tag := "verification-1-find-overlapping-rules"
 %%%
 
-The input 10 satisfies both `≤ 10` and `≥ 10`. In a [decision table](https://github.com/yunik1004/Gamelib/blob/main/Gamelib/Logic/Decision.lean), `explain` returns the first match, `low`. Use `audit` to find both matches, then change the first condition to `< 10`.
+The input 10 satisfies both `≤ 10` and `≥ 10`. In a [decision table](https://github.com/yunik1004/gamelib/blob/main/Gamelib/Logic/Decision.lean), `explain` returns the first match, `low`. Use `audit` to find both matches, then change the first condition to `< 10`.
 
 Import `Gamelib.Logic.Decision`.
 
@@ -106,7 +106,7 @@ For any `System`, use `findTransition` with a predicate on the prior state, inpu
 tag := "verification-check-every-natural-number"
 %%%
 
-For rules with constant outputs on half-open ranges, use [Band](https://github.com/yunik1004/Gamelib/blob/main/Gamelib/Logic/Bands.lean). Membership can change at a start or an exclusive stop. `Band.representative` proves that every input has the same matching labels as one of those boundaries or zero.
+For rules with constant outputs on half-open ranges, use [Band](https://github.com/yunik1004/gamelib/blob/main/Gamelib/Logic/Bands.lean). Membership can change at a start or an exclusive stop. `Band.representative` proves that every input has the same matching labels as one of those boundaries or zero.
 
 Import `Gamelib.Logic.Bands`.
 
@@ -304,7 +304,7 @@ With a budget of 16 coins, paying 15 to the level 30 player leaves both players 
 tag := "verification-2-find-the-first-violation-in-a-trace"
 %%%
 
-Add 1, 2 and 3 to a counter that may increase by at most 2 per step. [System.monitor](https://github.com/yunik1004/Gamelib/blob/main/Gamelib/Logic/Contract.lean) reports that the third input violates the `step` contract. The counter held 3 before that input.
+Add 1, 2 and 3 to a counter that may increase by at most 2 per step. [System.monitor](https://github.com/yunik1004/gamelib/blob/main/Gamelib/Logic/Contract.lean) reports that the third input violates the `step` contract. The counter held 3 before that input.
 
 Import `Gamelib.Logic.Contract`.
 
@@ -344,7 +344,7 @@ end VerificationExamples.FindTheFirstViolationInATrace
   * Names of the contracts it broke
 :::
 
-To prove a condition holds in every reachable state, use [System.invariant](https://github.com/yunik1004/Gamelib/blob/main/Gamelib/Simulation/Dynamics.lean). Prove the condition holds in the initial state. Then prove that every successful transition from a state satisfying the condition preserves it.
+To prove a condition holds in every reachable state, use [System.invariant](https://github.com/yunik1004/gamelib/blob/main/Gamelib/Simulation/Dynamics.lean). Prove the condition holds in the initial state. Then prove that every successful transition from a state satisfying the condition preserves it.
 
 ## Find a shortest contract violation
 %%%
@@ -1414,7 +1414,7 @@ Start `monitorFoldFrom` with the next input index, current state and summary. Th
 tag := "verification-3-prove-that-a-goal-remains-reachable"
 %%%
 
-Start a counter at 2. At each step, keep its value or subtract 1. To prove that a path leads to 0, use the counter itself as the [progress rank](https://github.com/yunik1004/Gamelib/blob/main/Gamelib/Verification/Progress.lean). The steps from 2 to 1 and from 1 to 0 each decrease the rank.
+Start a counter at 2. At each step, keep its value or subtract 1. To prove that a path leads to 0, use the counter itself as the [progress rank](https://github.com/yunik1004/gamelib/blob/main/Gamelib/Verification/Progress.lean). The steps from 2 to 1 and from 1 to 0 each decrease the rank.
 
 Import `Gamelib.Verification.Progress`.
 
@@ -1450,7 +1450,7 @@ tag := "verification-diagnose-a-failed-progress-check"
 %%%
 
 1. Check that `states` includes every successor of each listed state.
-2. For each state outside the goal, find a successor with a lower rank. A poor choice of rank can fail this check even when a path exists. Use [progressTo](https://github.com/yunik1004/Gamelib/blob/main/Gamelib/Verification/Allocation.lean) to compute ranks by following edges backward from the goal.
+2. For each state outside the goal, find a successor with a lower rank. A poor choice of rank can fail this check even when a path exists. Use [progressTo](https://github.com/yunik1004/gamelib/blob/main/Gamelib/Verification/Allocation.lean) to compute ranks by following edges backward from the goal.
 
 # Document model assumptions
 %%%

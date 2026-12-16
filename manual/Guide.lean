@@ -18,7 +18,7 @@ import Guide.Transitions
 
 open Verso.Genre Manual
 
-#doc (Manual) "Gamelib" =>
+#doc (Manual) "gamelib" =>
 
 Start with the {ref "tasks"}[task index] to find a rule, a solver or a proof.
 To run an example in a fresh Lean file, import the listed modules and copy the code block.
