@@ -533,6 +533,63 @@ theorem findInputIssue_sound [DecidableEq S] [Hashable S] [DecidableEq A]
   rw [← m.monitor_iff issue m.initial path,endpoint_eq]
   simp [replay,Option.map_eq_some_iff,show (m.monitorInputs issue).initial = some m.initial from rfl]
 
+section LocalAttempts
+variable (choices : S → List A)
+
+private def attempts : Option S → List A
+  | some s => choices s
+  | none => []
+
+-- The monitor has no choices after a fault, so its permitted paths cannot
+-- contain inputs after the first fault. A clean rejection stops both runs.
+private theorem monitor_permitted (s : S) (setup : List A) (a : A) :
+    (m.monitorInputs issue).Permitted (attempts choices) (some s) (setup ++ [a]) ↔
+      m.Permitted choices s (setup ++ [a]) ∧ m.firstInputIssue issue s setup = none := by
+  induction setup generalizing s with
+  | nil => simp [Permitted,attempts,firstInputIssue]
+  | cons b rest ih =>
+    simp only [List.cons_append,Permitted,firstInputIssue,attempts]
+    cases st : m.step s b with
+    | none =>
+      cases chk : issue s b none with
+      | none => simp [monitorInputs,st,chk]
+      | some d =>
+        cases rest <;> simp [monitorInputs,st,chk,Permitted,attempts]
+    | some c =>
+      cases chk : issue s b (some c) with
+      | none =>
+        have step : (m.monitorInputs issue).step (some s) b = some ⟨some c.state,[]⟩ := by
+          simp [monitorInputs,st,chk]
+        simp [step,ih,and_assoc]
+      | some d =>
+        cases rest <;> simp [monitorInputs,st,chk,Permitted,attempts]
+
+/-- Search inputs offered at each state. Include disallowed attempts in the
+choice list when checking how the game responds to them. A rejection ends the
+branch. The depth counts the failing attempt. -/
+def findInputIssueBy [DecidableEq S] [Hashable S] [DecidableEq A] (limit : Nat) : RouteResult A :=
+  (m.monitorInputs issue).findRouteBy (attempts choices) limit Option.isNone
+
+/-- The last attempt is the first fault, and every attempted input belongs to
+the list for its source state. Exclusion bounds concern only those paths. -/
+theorem findInputIssueBy_sound [DecidableEq S] [Hashable S] [DecidableEq A] (limit : Nat) :
+    RouteResult.Spec (fun path => m.Permitted choices m.initial path ∧
+      m.firstInputIssue issue m.initial path.dropLast = none ∧
+      (m.firstInputIssue issue m.initial path).isSome)
+      limit (m.findInputIssueBy issue choices limit) := by
+  apply RouteResult.Spec.transfer ((m.monitorInputs issue).findRouteBy_sound rfl)
+  intro path
+  unfold ReachesBy
+  rw [← m.monitor_iff issue m.initial path,endpoint_eq]
+  have start : (m.monitorInputs issue).initial = some m.initial := rfl
+  rw [← List.reverse_reverse path]
+  cases path.reverse with
+  | nil => simp [replay,start,runFrom]
+  | cons a setup =>
+    simp [List.reverse_cons,start,m.monitor_permitted,replay,Option.map_eq_some_iff,and_assoc]
+
+end LocalAttempts
+
 private theorem issue_prefix {s : S} {path : List A} {d : D}
     (hit : m.firstInputIssue issue s path = some d) :
     ∃ setup a rest out, path = setup ++ a :: rest ∧ m.runFrom s setup = some out ∧
@@ -578,13 +635,25 @@ theorem findInputIssue_last [DecidableEq S] [Hashable S] [DecidableEq A]
   subst rest
   exact ⟨setup,a,out,d,rfl,run,reason,diag⟩
 
-section InputDiagnosis
-variable [DecidableEq S] [Hashable S] [DecidableEq A] (actions : List A) (limit : Nat)
+/-- A clean prefix lets the final attempted input determine the diagnosis.
+An earlier rejection leaves no endpoint and prevents the final attempt. -/
+theorem firstInputIssue_append {s : S} {setup : List A}
+    (clean : m.firstInputIssue issue s setup = none) (a : A) :
+    m.firstInputIssue issue s (setup ++ [a]) =
+      (m.endpoint s setup).bind fun t => issue t a (m.step t a) := by
+  induction setup generalizing s with
+  | nil =>
+    simp [endpoint,firstInputIssue]
+    cases issue s a (m.step s a) <;> simp
+  | cons b rest ih =>
+    cases step : m.step s b with
+    | none =>
+      cases h : issue s b none <;> simp [firstInputIssue,endpoint,step,h] at clean ⊢
+    | some c =>
+      cases h : issue s b (some c) <;> simp [firstInputIssue,endpoint,step,h] at clean ⊢
+      exact ih clean
 
-/-- Search for a shortest faulty attempt and recover the state immediately before
-it. A rejected input is a failure only when the check returns a diagnostic. -/
-def diagnoseInputIssue : InputReport S A E D :=
-  match m.findInputIssue issue actions limit with
+private def inputReport : RouteResult A → InputReport S A E D
   | .found path =>
     let setup := path.dropLast
     match path.getLast?, m.endpoint m.initial setup with
@@ -601,6 +670,14 @@ def diagnoseInputIssue : InputReport S A E D :=
   | .cutoff => .cutoff
   | .invalidCertificate => .invalidCertificate
 
+section InputDiagnosis
+variable [DecidableEq S] [Hashable S] [DecidableEq A] (actions : List A) (limit : Nat)
+
+/-- Search for a shortest faulty attempt and recover the state immediately before
+it. A rejected input is a failure only when the check returns a diagnostic. -/
+def diagnoseInputIssue : InputReport S A E D :=
+  m.inputReport issue (m.findInputIssue issue actions limit)
+
 /-- The setup reaches the reported state without an earlier fault. The last
 attempt produces the reported response and the first diagnostic on the trace. -/
 def InputEvidence (setup : List A) (before : S) (a : A) (out : Option (Change S E)) (d : D) :
@@ -608,6 +685,35 @@ def InputEvidence (setup : List A) (before : S) (a : A) (out : Option (Change S 
   m.endpoint m.initial setup = some before ∧
     m.firstInputIssue issue m.initial setup = none ∧ m.step before a = out ∧
     issue before a out = some d ∧ m.firstInputIssue issue m.initial (setup ++ [a]) = some d
+
+omit [DecidableEq S] [Hashable S] [DecidableEq A] in
+private theorem inputReport_sound (result : RouteResult A)
+    (valid : ∀ path, result = .found path →
+      m.firstInputIssue issue m.initial path.dropLast = none ∧
+      (m.firstInputIssue issue m.initial path).isSome) :
+    let report := m.inputReport issue result
+    report.route = result ∧
+      match report with
+      | .rejected setup s a d => m.InputEvidence issue setup s a none d
+      | .failed setup s a t events d => m.InputEvidence issue setup s a (some ⟨t,events⟩) d
+      | _ => True := by
+  cases result with
+  | found path =>
+    obtain ⟨clean,hit⟩ := valid path rfl
+    rw [← List.reverse_reverse path] at clean hit ⊢
+    generalize path.reverse = xs at clean hit ⊢
+    cases xs with
+    | nil => simp [firstInputIssue] at hit
+    | cons a rest =>
+      simp only [List.reverse_cons,List.dropLast_concat] at clean hit ⊢
+      obtain ⟨d,first⟩ := Option.isSome_iff_exists.mp hit
+      have check := first
+      rw [m.firstInputIssue_append issue clean] at check
+      obtain ⟨s,reached,reason⟩ := Option.bind_eq_some_iff.mp check
+      cases step : m.step s a <;> rw [step] at reason <;>
+        simp [inputReport,List.getLast?_append,reached,step,reason,InputReport.route,
+          InputEvidence,first,clean]
+  | unreachable | cutoff | invalidCertificate => exact ⟨rfl,trivial⟩
 
 /-- The report preserves the original path or exclusion status. Both failure
 variants give exact evidence for the last attempt. -/
@@ -618,30 +724,46 @@ theorem diagnoseInputIssue_sound :
       | .rejected setup s a d => m.InputEvidence issue setup s a none d
       | .failed setup s a t events d => m.InputEvidence issue setup s a (some ⟨t,events⟩) d
       | _ => True := by
-  dsimp only [diagnoseInputIssue]
-  cases found : m.findInputIssue issue actions limit with
-  | found path =>
-    obtain ⟨setup,a,out,d,rfl,run,reason,first⟩ := m.findInputIssue_last issue found
-    have spec := m.findInputIssue_sound issue actions limit
-    rw [found] at spec
-    obtain ⟨⟨listed,_⟩,_,shortest⟩ := spec
-    have clear : m.firstInputIssue issue m.initial setup = none := by
-      cases h : m.firstInputIssue issue m.initial setup with
-      | none => rfl
-      | some earlier =>
-        have le := shortest setup ⟨fun b hb => listed b (List.mem_append_left _ hb),by simp [h]⟩
-        simp at le
-        omega
-    have reached : m.endpoint m.initial setup = some out.state := by
-      rw [endpoint_eq,← replay,run]
-      rfl
-    cases step : m.step out.state a <;> rw [step] at reason <;>
-      simp [List.getLast?_append,reached,step,reason,InputReport.route,InputEvidence,first,clear]
-  | unreachable | cutoff | invalidCertificate => exact ⟨rfl,trivial⟩
+  apply m.inputReport_sound
+  intro path found
+  obtain ⟨setup,a,_,_,rfl,_⟩ := m.findInputIssue_last issue found
+  have spec := m.findInputIssue_sound issue actions limit
+  rw [found] at spec
+  obtain ⟨⟨listed,hit⟩,_,shortest⟩ := spec
+  refine ⟨?_,hit⟩
+  rw [List.dropLast_concat]
+  cases h : m.firstInputIssue issue m.initial setup with
+  | none => rfl
+  | some earlier =>
+    have le := shortest setup ⟨fun b hb => listed b (List.mem_append_left _ hb),by simp [h]⟩
+    simp at le
+    omega
 
 theorem diagnoseInputIssue_route :
     (m.diagnoseInputIssue issue actions limit).route = m.findInputIssue issue actions limit :=
   (m.diagnoseInputIssue_sound issue actions limit).1
+
+/-- Recover the last attempted input and its actual response under state-dependent
+choices. Rejected attempts can carry diagnostics without emitting game signals. -/
+def diagnoseInputIssueBy (choices : S → List A) (depth : Nat) : InputReport S A E D :=
+  m.inputReport issue (m.findInputIssueBy issue choices depth)
+
+theorem diagnoseInputIssueBy_sound (choices : S → List A) (depth : Nat) :
+    let report := m.diagnoseInputIssueBy issue choices depth
+    report.route = m.findInputIssueBy issue choices depth ∧
+      match report with
+      | .rejected setup s a d => m.InputEvidence issue setup s a none d
+      | .failed setup s a t events d => m.InputEvidence issue setup s a (some ⟨t,events⟩) d
+      | _ => True := by
+  apply m.inputReport_sound
+  intro path found
+  have cert := m.findInputIssueBy_sound issue choices depth
+  rw [found] at cert
+  exact cert.1.2
+
+theorem diagnoseInputIssueBy_route (choices : S → List A) (depth : Nat) :
+    (m.diagnoseInputIssueBy issue choices depth).route = m.findInputIssueBy issue choices depth :=
+  (m.diagnoseInputIssueBy_sound issue choices depth).1
 
 end InputDiagnosis
 

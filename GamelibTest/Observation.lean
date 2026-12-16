@@ -108,6 +108,35 @@ private def issuesAgree (code mask : Nat) : Bool :=
 
 #guard (List.range 81).all fun code => (List.range 16).all (issuesAgree code)
 
+-- A shortest failure in a two-state game needs at most one setup input.
+-- Enumerate the legal setups and final attempts directly for each choice table.
+private def localAgreement (code mask offered : Nat) : Bool :=
+  let game := graph code
+  let choices := fun (s : Bool) => [true,false].filter fun a =>
+    offered.testBit (s.toNat * 2 + a.toNat)
+  let rule := fun (s a : Bool) (out : Option (Change Bool Bool)) =>
+    if mask.testBit (s.toNat * 2 + a.toNat) then some out.isSome else none
+  let candidates := ([] :: (choices false).map fun a => [a]).flatMap fun setup =>
+    match game.replay setup with
+    | none => []
+    | some c => (choices c.state).filterMap fun a => do
+      let out := game.step c.state a
+      let why ← rule c.state a out
+      let report : InputReport Bool Bool Bool Bool := match out with
+        | none => .rejected setup c.state a why
+        | some step => .failed setup c.state a step.state step.signals why
+      return (setup.length + 1,report)
+  let report := game.diagnoseInputIssueBy rule choices 2
+  report.route == game.findInputIssueBy rule choices 2 &&
+    match report.route with
+    | .unreachable => candidates.isEmpty
+    | .found path => candidates.head?.any (fun x => x.1 == path.length) &&
+        candidates.contains (path.length,report)
+    | _ => false
+
+example : ((List.range 81).all fun code => (List.range 16).all fun mask =>
+    (List.range 16).all (localAgreement code mask)) = true := by native_decide
+
 -- Enumerate the opening and each state reachable in one input. With two states
 -- this covers every reachable source, even for a partial button list.
 private def availabilityAgrees (code mask : Nat) (keys : List Bool) : Bool :=
@@ -187,6 +216,22 @@ private def missing (checkRejection : Bool) (shown key : Bool)
     ⟨⟨[(1,[true,false])]⟩,[⟨⟨0,0⟩,result.isSome,[1],⟨0,1,by decide⟩,⟨1,1,by decide⟩⟩]⟩
   if result.isNone && (!checkRejection || !shown || !key) then none
   else (plan.issues 1 ((result.map Change.signals).getD [])).head?
+
+private def buttons (shown : Bool) := if shown then [false,true] else [true]
+
+#guard menu.findInputIssueBy (missing true) buttons 1 == .cutoff
+-- Both second presses fail. The search examines close before repeat-open.
+#guard menu.diagnoseInputIssueBy (missing true) buttons 2 ==
+  .failed [true] true false false [] (.count 0 0)
+#guard menu.diagnoseInputIssueBy (missing true) (fun s => (buttons s).reverse) 2 ==
+  .rejected [true] true true (.count 0 0)
+#guard menu.diagnoseInputIssueBy (missing false) buttons 2 ==
+  .failed [true] true false false [] (.count 0 0)
+#guard menu.findInputIssueBy (missing true) (fun _ => []) 0 == .unreachable
+#guard menu.findInputIssueBy (missing true) (fun s => if s then [] else [true]) 2 ==
+  .unreachable
+#guard menu.findInputIssueBy (missing true) (fun _ => [false]) 3 == .unreachable
+#guard menu.findInputIssueBy (missing true) (fun _ => [true,true]) 2 == .found [true,true]
 
 #guard menu.findInputIssue (missing false) [true,false] 0 == .cutoff
 #guard menu.findInputIssue (missing false) [true,false] 1 == .cutoff

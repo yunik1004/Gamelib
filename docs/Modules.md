@@ -482,7 +482,7 @@ Start with the [task index](../manual/Guide/Tasks.lean) to find an API by the qu
 | [VariantPlan](../Gamelib/Verification/VariantPlan.lean) | Allowed variant sequences, surviving choices and shortest conflicting recordings |
 | [Mounts](../Gamelib/Verification/Mounts.lean) | State-specific assembly rules and shortest failing mount transitions |
 | [MountWaivers](../Gamelib/Verification/MountWaivers.lean) | Shared exceptions across listed or reachable states and transition reports |
-| [Observation](../Gamelib/Verification/Observation.lean) | Shortest input failures with preceding states and final responses, button availability and differences in states or events |
+| [Observation](../Gamelib/Verification/Observation.lean) | Shortest input failures with fixed or state-dependent attempts, preceding states and final responses, button availability and differences in states or events |
 | [Orbit](../Gamelib/Verification/Orbit.lean) | First repeat, stop reason and periodicity for deterministic transitions |
 | [Production](../Gamelib/Verification/Production.lean) | Minimal grants, shortest crafting plans, production cycles and inventory bounds |
 | [Progress](../Gamelib/Verification/Progress.lean) | Proofs of finite paths from reachable states to a goal |

@@ -462,6 +462,18 @@ def buttons : List Button := [.collect,.reset]
 #guard game.firstInputIssue (System.availabilityIssue locked) false [.collect,.reset] ==
   some (.unexpectedAcceptance .reset)
 
+def attempts (claimed : Bool) : List Button :=
+  if claimed then [.collect,.reset] else [.collect]
+
+#guard game.findInputIssueBy (System.availabilityIssue stale) attempts 1 == .cutoff
+#guard game.diagnoseInputIssueBy (System.availabilityIssue stale) attempts 2 ==
+  .rejected [.collect] true .collect (.unexpectedRejection .collect)
+#guard game.diagnoseInputIssueBy (System.availabilityIssue locked) attempts 2 ==
+  .failed [.collect] true .reset false [] (.unexpectedAcceptance .reset)
+
+def acceptedOnly (claimed : Bool) := buttons.filter (enabled claimed)
+#guard game.findInputIssueBy (System.availabilityIssue stale) acceptedOnly 2 == .unreachable
+
 example {s : Bool} (seen : game.Reachable s) (b : Button) :
     enabled s b = (game.step s b).isSome := by
   apply game.availability_eq enabled (actions := buttons) (limit := 2) _ _ seen
@@ -475,6 +487,10 @@ end VerificationExamples.RewardButtons
 {name Gamelib.System.availabilityIssue}`System.availabilityIssue` compares the enabled flag before the input with the game's response. The flag must come from the policy you want to check. Deriving it from the game step would make both sides agree by construction.
 
 {name Gamelib.System.availability_eq}`System.availability_eq` uses an exhaustive result and a coverage proof. The list must include every action that either side allows at a reachable state. Both sides disable preview throughout the game, so the proof can omit it. Dropping reset would hide the locked layout's error.
+
+{name Gamelib.System.findInputIssueBy}`System.findInputIssueBy` takes a list of attempts for each state. The example tries collection again after the first claim. Filtering the list to accepted actions hides the stale button. The resulting `.unreachable` applies only to that restricted search.
+
+{name Gamelib.System.diagnoseInputIssueBy}`System.diagnoseInputIssueBy` shows how the two layouts fail. The game rejects the second collection. It accepts reset despite the locked layout. The depth includes that last attempt. {name Gamelib.System.findInputIssueBy_sound}`System.findInputIssueBy_sound` proves that the search finds a shortest fault among the listed attempts. A rejection ends the branch even when the check allows it.
 
 For a custom diagnostic, {name Gamelib.System.findInputIssue_clear_after}`System.findInputIssue_clear_after` checks a listed attempt after an accepted sequence within the certified length. The final attempt counts toward the limit even if the game rejects it. {name Gamelib.System.findInputIssue_clear}`System.findInputIssue_clear` covers listed attempts at every reachable state when the search is exhaustive and includes all inputs the game accepts.
 
