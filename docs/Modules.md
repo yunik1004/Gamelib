@@ -300,7 +300,7 @@ Start with the [task index](../manual/Guide/Tasks.lean) to find an API by the qu
 | [ParticleBounds](../Gamelib/Presentation/ParticleBounds.lean) | Live particle bounds for one emitter and periodic copies |
 | [ParticlePeak](../Gamelib/Presentation/ParticlePeak.lean) | All-time peaks, earliest peaks in a window and interval bounds for looping effects |
 | [ParticleReport](../Gamelib/Presentation/ParticleReport.lean) | First particle budget excess with live counts, weighted costs and declaration indices |
-| [Placement](../Gamelib/Presentation/Placement.lean) | World poses, joint diagnostics and sampled contact between mounted points |
+| [Placement](../Gamelib/Presentation/Placement.lean) | World poses, joint diagnostics and sampled contact and segment proofs for sliding joints |
 | [Playback](../Gamelib/Presentation/Playback.lean) | Track changes, playback log audits and peak snapshots |
 | [RemoteView](../Gamelib/Presentation/RemoteView.lean) | Loading generations, live and cached results, offline fallback and duplicate callbacks |
 | [Representation](../Gamelib/Presentation/Representation.lean) | Assets, colors, visuals, audio, animation, cameras and layout |
@@ -366,7 +366,7 @@ Start with the [task index](../manual/Guide/Tasks.lean) to find an API by the qu
 | [Occlusion](../Gamelib/Space/Occlusion.lean) | Nearest camera origins that keep required subjects clear of screen overlays |
 | [Passage](../Gamelib/Space/Passage.lean) | Shortest routes for rectangular footprints with clearance checks along each move |
 | [PhasePlan](../Gamelib/Space/PhasePlan.lean) | Grid routes with waiting, periodic layouts and player-triggered changes |
-| [Rigid](../Gamelib/Space/Rigid.lean) | Rigid transforms, socket alignment, relative poses and distance preservation |
+| [Rigid](../Gamelib/Space/Rigid.lean) | Rigid transforms, socket alignment, relative poses, distance preservation and linear interpolation bounds |
 | [Rotation](../Gamelib/Space/Rotation.lean) | Rational quaternion rotations, composition, inversion and sign-aligned interpolation |
 | [Space3](../Gamelib/Space/Space3.lean) | 3D boxes, intersections, contact, penetration and attachment points |
 | [Traffic](../Gamelib/Space/Traffic.lean) | Linear obstacle motion, collision times and shortest safe routes |
@@ -593,6 +593,8 @@ Use one time unit for `Audio.loopFits` and supply an exclusive loop end. For a f
 Use `LinkRule` to constrain the number of sources and targets and check every linked target. Use `Assembly.mount` to bind a path to a checked payload after validating the entire assembly. See [link checks](../manual/Guide/Assets.lean).
 
 Use `MountContact` to constrain the gap between two model points under one root. `Assembly.firstContactIssue` reports the first failing sample in list order. The maximum gap includes equality. Separation reports use squared distance. Changing the root pose preserves the result. See the [crate example](../manual/Guide/Assets.lean).
+
+For fixed local orientations and linearly moving sockets and pivots, `Assembly.slideContact_iff` reduces the contact check to the two endpoints. Every `JointSlide` uses the same rational fraction between zero and one. A rotating joint can violate the gap between passing endpoints. See the [rail example](../manual/Guide/Assets.lean).
 
 Read asset files in your project and pass measurements to `Inspection`. The results apply only to the values you supply.
 

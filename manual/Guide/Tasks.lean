@@ -818,6 +818,9 @@ tag := "tasks-animation-and-particles"
   * Task
   * API
 *
+  * {ref "assets-slide-contact"}[Prove contact between keyframes for sliding joints]
+  * {name}`JointSlide`, {name}`Assembly.slideFrames`, {name}`Assembly.slideContact_iff`
+*
   * {ref "assets-hand-contact"}[Find the first frame where a hand leaves a handle]
   * {name}`MountContact`, {name}`Assembly.contactIssue`, {name}`Assembly.firstContactIssue`
 *

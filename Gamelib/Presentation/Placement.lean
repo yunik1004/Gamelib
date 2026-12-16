@@ -408,4 +408,118 @@ theorem firstContactIssue_first {frames : T → I → S → I → Option Joint3}
   exact (a.contactIssue_iff root c _ world).mp (Option.map_eq_none_iff.mp (passed v hv))
 
 end Assembly
+
+/-- A joint whose socket and pivot translate at fixed orientations.
+Omitted end positions keep the corresponding point stationary. -/
+structure JointSlide where
+  start : Joint3
+  socketEnd : Vector3 := start.socket.position
+  pivotEnd : Vector3 := start.pivot.position
+  deriving DecidableEq, Repr
+
+/-- Sample both translations at the same fraction. No clamping is applied. -/
+def JointSlide.sample (s : JointSlide) (t : Rat) : Joint3 :=
+  ⟨{s.start.socket with position := s.start.socket.position.lerp s.socketEnd t},
+   {s.start.pivot with position := s.start.pivot.position.lerp s.pivotEnd t}⟩
+
+namespace Assembly
+variable {I S D : Type} [DecidableEq I] [DecidableEq S]
+  (a : Assembly I S D) (root : I) (c : MountContact S)
+  (slides : I → S → I → Option JointSlide)
+
+/-- Sample every joint at a shared fraction of a segment. -/
+def slideFrames (t : Rat) (parent : I) (slot : S) (child : I) :=
+  (slides parent slot child).map (·.sample t)
+
+private def Blends (t : Rat) (p q r : Rigid3) : Prop :=
+  ∀ u v, r.point (u.lerp v t) = (p.point u).lerp (q.point v) t
+
+private theorem blends_slide (t : Rat) (p : Rigid3) (z : Vector3) :
+    Blends t {p with position := p.position.lerp z 0}
+      {p with position := p.position.lerp z 1} {p with position := p.position.lerp z t} := by
+  intro u v
+  simp only [Rigid3.point,Rotation3.rotate_lerp,Vector3.lerp_add]
+  rw [Vector3.lerp_zero,Vector3.lerp_one]
+
+private theorem Blends.attach {t : Rat} {p q r : Rigid3} (h : Blends t p q r)
+    (j : JointSlide) :
+    Blends t (p.attach (j.sample 0).socket (j.sample 0).pivot)
+      (q.attach (j.sample 1).socket (j.sample 1).pivot)
+      (r.attach (j.sample t).socket (j.sample t).pivot) := by
+  intro u v
+  have pivot := blends_slide t j.start.pivot j.pivotEnd
+    ((j.sample 0).pivot.inverse.point u) ((j.sample 1).pivot.inverse.point v)
+  change (j.sample t).pivot.point _ =
+    ((j.sample 0).pivot.point _).lerp ((j.sample 1).pivot.point _) t at pivot
+  rw [Rigid3.point_inverse,Rigid3.point_inverse] at pivot
+  rw [← pivot,Rigid3.attach_point]
+  have socket : Blends t (j.sample 0).socket (j.sample 1).socket (j.sample t).socket :=
+    blends_slide t j.start.socket j.socketEnd
+  rw [socket,h]
+  simp only [Rigid3.attach,Rigid3.compose_point]
+
+private theorem descend_slide {id : I} {p q r : Rigid3} {t : Rat} (h : Blends t p q r)
+    {path : List S} {x y : Asset I D} {u v : Rigid3}
+    (first : a.descend (slideFrames slides 0) id p path = .ok (x,u))
+    (last : a.descend (slideFrames slides 1) id q path = .ok (y,v)) :
+    ∃ w, a.descend (slideFrames slides t) id r path = .ok (x,w) ∧ Blends t u v w := by
+  induction path generalizing id p q r with
+  | nil =>
+    rw [descend] at first last ⊢
+    split at first <;> try contradiction
+    rename_i part found
+    rw [found] at last
+    cases first
+    cases last
+    exact ⟨r,rfl,h⟩
+  | cons slot rest ih =>
+    rw [descend] at first last ⊢
+    split at first <;> try contradiction
+    rename_i child link
+    rw [link] at last
+    cases joint : slides id slot child with
+    | none => simp [slideFrames,joint] at first
+    | some j =>
+      simp only [slideFrames,joint,Option.map_some] at first last ⊢
+      exact ih (h.attach j) first last
+
+private theorem point_slide {path : List S} {x y : Asset I D} {u v world : Rigid3}
+    (first : a.placeAt (slideFrames slides 0) root world path = .ok (x,u))
+    (last : a.placeAt (slideFrames slides 1) root world path = .ok (y,v))
+    (t : Rat) (point : Vector3) :
+    ∃ w, a.placeAt (slideFrames slides t) root world path = .ok (x,w) ∧
+      w.point point = (u.point point).lerp (v.point point) t := by
+  unfold placeAt at first last ⊢
+  split at first <;> try contradiction
+  rename_i valid
+  split at first <;> try contradiction
+  rename_i known
+  simp only [valid,known,ite_true] at last ⊢
+  have h : Blends t world world world := by
+    intro a b
+    rw [Rigid3.point,Rotation3.rotate_lerp,Rigid3.point,Rigid3.point,
+      Vector3.lerp_add,Vector3.lerp_self]
+  obtain ⟨w,ok,mix⟩ := a.descend_slide slides h first last
+  exact ⟨w,ok,by simpa only [Vector3.lerp_self] using mix point point⟩
+
+/-- For linear joint translations with fixed local rotations, testing the
+two endpoints is equivalent to contact at every rational fraction and root pose. -/
+theorem slideContact_iff [Hashable S] :
+    a.firstContactIssue root c (slideFrames slides) [0,1] = none ↔
+      ∀ t : Rat, 0 ≤ t → t ≤ 1 → ∀ world, a.MeetsContact root c (slideFrames slides t) world := by
+  rw [firstContactIssue_iff]
+  constructor
+  · intro ends t lo hi world
+    obtain ⟨limit,x,p,y,q,l,r,d⟩ := ends 0 (by simp) world
+    obtain ⟨_,x',p',y',q',l',r',d'⟩ := ends 1 (by simp) world
+    obtain ⟨u,left,hu⟩ := a.point_slide root slides l l' t c.leftPoint
+    obtain ⟨v,right,hv⟩ := a.point_slide root slides r r' t c.rightPoint
+    refine ⟨limit,x,u,y,v,left,right,?_⟩
+    rw [hu,hv,← Vector3.lerp_sub]
+    exact Vector3.lerp_normSq_le _ _ lo hi d d'
+  · intro all t mem
+    simp at mem
+    rcases mem with rfl | rfl <;> exact all _ (by decide) (by decide)
+
+end Assembly
 end Gamelib

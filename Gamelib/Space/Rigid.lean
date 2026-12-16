@@ -26,6 +26,57 @@ theorem offset (a b c : Vector3) : (a + c) - (b + c) = a - b := by
   simp only [Vector3.add_eq,Vector3.sub_eq,Vector3.mk.injEq]
   grind
 
+/-- Linear interpolation with a shared rational parameter. Values outside
+the unit interval extrapolate. -/
+def lerp (a b : Vector3) (t : Rat) : Vector3 :=
+  ⟨(1-t)*a.x+t*b.x,(1-t)*a.y+t*b.y,(1-t)*a.z+t*b.z⟩
+
+theorem lerp_zero (a b : Vector3) : a.lerp b 0 = a := by
+  cases a
+  simp only [lerp,mk.injEq]
+  grind
+
+theorem lerp_one (a b : Vector3) : a.lerp b 1 = b := by
+  cases b
+  simp only [lerp,mk.injEq]
+  grind
+
+theorem lerp_self (a : Vector3) (t : Rat) : a.lerp a t = a := by
+  cases a
+  simp only [lerp,mk.injEq]
+  grind
+
+theorem lerp_add (a b c d : Vector3) (t : Rat) :
+    (a+b).lerp (c+d) t = a.lerp c t + b.lerp d t := by
+  simp only [lerp,add_eq,mk.injEq]
+  grind
+
+theorem lerp_sub (a b c d : Vector3) (t : Rat) :
+    (a-b).lerp (c-d) t = a.lerp c t - b.lerp d t := by
+  simp only [lerp,sub_eq,mk.injEq]
+  grind
+
+/-- The squared length along a segment never exceeds a common endpoint bound. -/
+theorem lerp_normSq_le (a b : Vector3) {t bound : Rat} (lo : 0 ≤ t) (hi : t ≤ 1)
+    (left : a.normSq ≤ bound) (right : b.normSq ≤ bound) :
+    (a.lerp b t).normSq ≤ bound := by
+  have eq : (a.lerp b t).normSq =
+      (1-t)*a.normSq + t*b.normSq - t*(1-t)*(a-b).normSq := by
+    simp only [normSq,lerp,sub_eq]
+    grind
+  have sq (x : Rat) : 0 ≤ x*x := by
+    rcases (show 0 ≤ x ∨ x ≤ 0 from Rat.le_total) with h|h
+    · exact Rat.mul_nonneg h h
+    · have h' : 0 ≤ -x := by grind
+      have := Rat.mul_nonneg h' h'; grind
+  have pos : 0 ≤ (a-b).normSq := Rat.add_nonneg (Rat.add_nonneg (sq _) (sq _)) (sq _)
+  have rev : 0 ≤ 1-t := by grind
+  have := Rat.mul_nonneg (Rat.mul_nonneg lo rev) pos
+  have l := Rat.mul_le_mul_of_nonneg_left left rev
+  have r := Rat.mul_le_mul_of_nonneg_left right lo
+  rw [eq]
+  grind
+
 end Vector3
 
 namespace Rotation3
@@ -58,6 +109,12 @@ theorem identity_rotate (v : Vector3) : identity.rotate v = v := by
   rw [rotate,eq]
   simp only [identity,Quaternion.vector,Quaternion.scale,Quaternion.mul,
     Quaternion.conj,Quaternion.pure,Vector3.mk.injEq]
+  grind
+
+theorem rotate_lerp (r : Rotation3) (a b : Vector3) (t : Rat) :
+    r.rotate (a.lerp b t) = (r.rotate a).lerp (r.rotate b) t := by
+  simp only [rotate,Quaternion.vector,Quaternion.scale,Quaternion.mul,Quaternion.conj,
+    Quaternion.pure,Vector3.lerp,Vector3.mk.injEq]
   grind
 
 end Rotation3

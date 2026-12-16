@@ -109,4 +109,45 @@ private def checkGap (pose : Rigid3) (tick : Nat) (limit : Rat) : Bool := Id.run
 example : (transforms.all fun pose => (List.range 7).all fun tick =>
     [0,1/8,1,2,3,4,5,10].all (checkGap pose tick)) = true := by native_decide
 
+private def slides (parent slot child : String) : Option JointSlide := do
+  let start ← joint parent slot child
+  match slot with
+  | "left" => return {start, socketEnd := ⟨2,0,0⟩}
+  | "right" => return {start, socketEnd := ⟨-2,0,0⟩}
+  | _ => return {start, socketEnd := ⟨1,2,0⟩, pivotEnd := ⟨3/4,-1,2⟩}
+
+private def moving := Assembly.slideFrames slides
+
+example (t : Rat) (lo : 0 ≤ t) (hi : t ≤ 1) (pose : Rigid3) :
+    parts.MeetsContact "body" tips (moving t) pose := by
+  apply (parts.slideContact_iff "body" tips slides).mp _ t lo hi pose
+  rw [Assembly.firstContactIssue_eq]
+  decide +kernel
+
+#guard parts.contactIssue "body" {tips with maxGap := 0} (moving (1/2)) == none
+#guard parts.contactIssue "body" tips (moving (5/4)) == some (.separated 36)
+#guard parts.firstContactIssue "body" tips (Assembly.slideFrames (fun _ _ _ => none)) [0,1]
+  == some (0,.left (.missingJoint "body" "left" "arm"))
+
+-- The same endpoint argument fails for a rotating arm and a sliding target.
+private def turn (t : Rat) (_ slot _ : String) : Option Joint3 :=
+  if slot == "left" then
+    some {socket := {rotation := Rotation3.identity.mix {q := ⟨0,0,0,1⟩} t}}
+  else some {socket := {position := ⟨1-2*t,0,0⟩}}
+
+private def meet : MountContact String := ⟨["left"],⟨1,0,0⟩,["right"],⟨0,0,0⟩,0⟩
+#guard parts.firstContactIssue "body" meet turn [0,1] == none
+#guard parts.contactIssue "body" meet (turn (1/2)) == some (.separated 1)
+
+private def checkSlide (pose : Rigid3) (path : List String) (t : Rat) : Bool := Id.run do
+  let point := fun u => (parts.placeAt (moving u) "body" pose path).toOption.map
+    (fun x => x.2.point ⟨1/4,2,3⟩)
+  let some p := point 0 | return false
+  let some q := point 1 | return false
+  return point t == some (p.lerp q t)
+
+example : (transforms.all fun pose =>
+    [[],["left"],["right"],tips.left,tips.right].all fun path =>
+      (List.range 17).all fun n => checkSlide pose path (n/16)) = true := by native_decide
+
 end GamelibTest.Placement

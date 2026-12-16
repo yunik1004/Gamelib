@@ -2068,6 +2068,55 @@ end AssetsExamples.CarryCrate
 
 {name Gamelib.Assembly.firstContactIssue}`Assembly.firstContactIssue` prepares both paths once and checks samples in list order. {name Gamelib.Assembly.firstContactIssue_first}`firstContactIssue_first` proves every earlier sample passes for any root pose. This covers the supplied samples only. An empty list returns `none` even if a path is missing.
 
+## Prove contact between keyframes
+%%%
+tag := "assets-slide-contact"
+%%%
+
+A carriage slides across a rail. A marker follows the tip of the carriage along a straight line. Both translations use the same fraction of the segment.
+
+Import `Gamelib.Presentation.Placement`.
+
+```lean
+namespace AssetsExamples.Rail
+open Gamelib
+
+def parts : Assembly String String Unit :=
+  [⟨⟨"rail","",()⟩,[⟨"slider","carriage"⟩,⟨"guide","marker"⟩]⟩,
+   ⟨⟨"carriage","",()⟩,[]⟩,⟨⟨"marker","",()⟩,[]⟩]
+
+def slides : String → String → String → Option JointSlide
+  | "rail","slider","carriage" => some {
+      start := {socket := {}}, socketEnd := ⟨-2,0,0⟩ }
+  | "rail","guide","marker" => some {
+      start := {socket := {position := ⟨1,0,0⟩}}, socketEnd := ⟨-1,0,0⟩ }
+  | _,_,_ => none
+
+def tip : MountContact String :=
+  ⟨["slider"],⟨1,0,0⟩,["guide"],⟨0,0,0⟩,0⟩
+def frames := Assembly.slideFrames slides
+
+example (t : Rat) (lo : 0 ≤ t) (hi : t ≤ 1) (world : Rigid3) :
+    parts.MeetsContact "rail" tip (frames t) world := by
+  apply (parts.slideContact_iff "rail" tip slides).mp _ t lo hi world
+  rw [Assembly.firstContactIssue_eq]
+  decide +kernel
+
+-- Replace the sliding carriage with a rotating one.
+def turn (t : Rat) (parent slot child : String) : Option Joint3 :=
+  if slot == "slider" then
+    some {socket := {rotation := Rotation3.identity.mix {q := ⟨0,0,0,1⟩} t}}
+  else frames t parent slot child
+
+#guard parts.firstContactIssue "rail" tip turn [0,1] == none
+#guard parts.contactIssue "rail" tip (turn (1/2)) == some (.separated 1)
+end AssetsExamples.Rail
+```
+
+{name Gamelib.JointSlide}`JointSlide` keeps each local rotation fixed. Supply an end position for the socket, the pivot or both. Omitted positions stay fixed. {name Gamelib.Assembly.slideFrames}`Assembly.slideFrames` evaluates all joints at the same fraction. Values outside the unit interval extrapolate.
+
+{name Gamelib.Assembly.slideContact_iff}`Assembly.slideContact_iff` proves that passing both endpoint checks covers every rational fraction from zero through one, including nested mounts. The root may move and rotate freely. In the rotating example the tip follows an arc while the marker follows a straight line. Their endpoints coincide, but they are one unit apart halfway through the turn.
+
 # Budget overlapping particle effects
 %%%
 tag := "assets-budget-overlapping-particle-effects"
