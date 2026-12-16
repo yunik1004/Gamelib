@@ -836,3 +836,113 @@ theorem chance_one (initial : B) (carry draws target : Nat)
 end RewardPolicy
 
 end Gamelib.FirstHit.Streak
+
+namespace Gamelib.FirstHit
+variable {S : Type} (step : S → Distribution S) (goal : S → Bool)
+
+private def tickUntil (x : Nat × S) : Distribution (Nat × S) :=
+  if goal x.2 then .certain x else (step x.2).map (fun s => (x.1+1,s))
+
+variable [DecidableEq S]
+
+/-- Joint distribution of elapsed steps and state at first success or timeout.
+Check the start at time zero and the last state at the inclusive deadline.
+Apply `goal` to the returned state to distinguish a last-step win from a timeout. -/
+def runUntil (start : S) (deadline : Nat) :=
+  (Distribution.certain (0,start)).evolve (tickUntil step goal) deadline
+
+/-- Only a successful run can stop early. -/
+theorem runUntil_time (start : S) (deadline : Nat) {x : Nat × S}
+    (mem : x ∈ (runUntil step goal start deadline).entries.map Prod.fst) :
+    x.1 ≤ deadline ∧ (x.1 < deadline → goal x.2) := by
+  refine Distribution.evolve_preserves (Distribution.certain (0,start)) (tickUntil step goal)
+    (fun n y => y.1 ≤ n ∧ (y.1 < n → goal y.2)) ?_ ?_ deadline x mem
+  · simp [Distribution.certain]
+  · intro n y ih z hz
+    by_cases h : goal y.2
+    · simp [tickUntil,h,Distribution.certain] at hz
+      subst z
+      exact ⟨Nat.le_succ_of_le ih.1,fun _ => h⟩
+    · rw [tickUntil,ite_eq_right h] at hz
+      simp only [Distribution.map,List.map_map,List.mem_map,
+        Function.comp_def] at hz
+      obtain ⟨⟨s,w⟩,_,rfl⟩ := hz
+      have eq : y.1 = n := by grind
+      simp [eq]
+
+/-- Probability of ever meeting the goal through the deadline, including time zero. -/
+def reached (start : S) (deadline : Nat) : Rat :=
+  (runUntil step goal start deadline).probability (fun x => goal x.2)
+
+theorem reached_zero (start : S) :
+    reached step goal start 0 = if goal start then 1 else 0 := by
+  unfold reached runUntil Distribution.probability
+  rw [Distribution.expectation_evolve,Nat.repeat.eq_1,Distribution.expectation_certain]
+
+theorem reached_succ (start : S) (n : Nat) :
+    reached step goal start (n+1) =
+      if goal start then 1 else (step start).expectation (fun s => reached step goal s n) := by
+  let score := fun x : Nat × S => if goal x.2 then (1 : Rat) else 0
+  let back := fun f x => (tickUntil step goal x).expectation f
+  have aux (k : Nat) (i : Nat) (s : S) :
+      Nat.repeat back k score (i,s) = reached step goal s k ∧
+      (goal s → Nat.repeat back k score (i,s) = 1) := by
+    induction k generalizing i s with
+    | zero => simp [Nat.repeat.eq_1,score,reached_zero]
+    | succ k ih =>
+      have eq (j : Nat) : Nat.repeat back (k+1) score (j,s) =
+          if goal s then 1 else (step s).expectation (fun t => reached step goal t k) := by
+        rw [Nat.repeat.eq_2]
+        simp only [back,tickUntil]
+        split
+        · rename_i h
+          rw [Distribution.expectation_certain]
+          exact (ih j s).2 h
+        · rw [Distribution.expectation_map]
+          exact congrArg (step s).expectation (funext fun t => (ih (j+1) t).1)
+      rw [eq]
+      constructor
+      · unfold reached runUntil Distribution.probability
+        rw [Distribution.expectation_evolve,Distribution.expectation_certain]
+        exact (eq 0).symm
+      · intro h; simp [h]
+  rw [← (aux (n+1) 0 start).1,Nat.repeat.eq_2]
+  simp only [back,tickUntil]
+  split
+  · rename_i h
+    rw [Distribution.expectation_certain]
+    exact (aux n 0 start).2 h
+  · rw [Distribution.expectation_map]
+    exact congrArg (step start).expectation (funext fun t => (aux n 1 t).1)
+
+theorem reached_mono (start : S) {a b : Nat} (le : a ≤ b) :
+    reached step goal start a ≤ reached step goal start b := by
+  induction le with
+  | refl => exact Rat.le_refl
+  | @step n _ ih =>
+    apply Rat.le_trans ih
+    let d := runUntil step goal start n
+    change d.probability _ ≤ ((d.bind (tickUntil step goal)).compact).probability _
+    rw [Distribution.probability_compact,Distribution.probability_bind]
+    apply Distribution.expectation_mono
+    intro x _
+    dsimp only
+    split
+    · rename_i h
+      simp [tickUntil,h,Distribution.probability,Distribution.expectation_certain]
+    · exact (Distribution.probability_bounds _ _).1
+
+/-- Earliest deadline meeting a probability threshold, or `none` if the
+inclusive cap is too small. The goal may cease to hold after a visit. -/
+def minimumDeadline (start : S) (rate : Rat) (cap : Nat) :=
+  Threshold.findGrowing? (fun n => decide (rate ≤ reached step goal start n)) cap
+
+theorem minimumDeadline_spec (start : S) (rate : Rat) (cap : Nat) :
+    match minimumDeadline step goal start rate cap with
+    | none => ∀ n, n ≤ cap → ¬ rate ≤ reached step goal start n
+    | some n => rate ≤ reached step goal start n ∧ n ≤ cap ∧
+        ∀ k, rate ≤ reached step goal start k → n ≤ k :=
+  Threshold.findGrowing_spec _ (fun n => rate ≤ reached step goal start n) (by simp)
+    (fun ok le => Rat.le_trans ok (reached_mono step goal start le)) cap
+
+end Gamelib.FirstHit

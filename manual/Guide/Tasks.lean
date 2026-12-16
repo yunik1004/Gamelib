@@ -617,6 +617,9 @@ tag := "tasks-economy-and-strategy"
   * {ref "finite-merge-repeated-outcomes"}[Merge repeated outcomes and preserve probabilities]
   * {name}`Distribution.compact`, {name}`Distribution.probability_compact`
 *
+  * {ref "finite-stop-collection"}[Find the time and state at first success or timeout]
+  * {name}`FirstHit.runUntil`, {name}`FirstHit.reached`, {name}`FirstHit.minimumDeadline`
+*
   * {ref "finite-inventory-odds"}[Change drop rates after collecting an item]
   * {name}`FirstHit.Streak.RewardPolicy`, {name}`FirstHit.Streak.RewardPolicy.outcomes`, {name}`FirstHit.Streak.RewardPolicy.chance_one`
 *

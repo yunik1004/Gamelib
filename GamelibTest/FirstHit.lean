@@ -265,4 +265,40 @@ example : ((List.range 3).all fun limit => (List.range 4).all fun carry =>
     (List.range 6).all fun n => [[],[1]].all (verifyCollection limit carry n)) = true := by
   native_decide
 
+private def toggle (b : Bool) := Distribution.certain (!b)
+#guard (FirstHit.runUntil toggle id true 5).entries == [((0,true),1)]
+#guard (FirstHit.runUntil toggle id false 0).entries == [((0,false),1)]
+#guard (FirstHit.runUntil toggle id false 2).entries == [((1,true),1)]
+#guard FirstHit.minimumDeadline toggle id false 1 0 == none
+#guard FirstHit.minimumDeadline toggle id false 1 1 == some 1
+#guard FirstHit.minimumDeadline toggle id true 1 0 == some 0
+#guard FirstHit.minimumDeadline toggle id false 0 0 == some 0
+#guard FirstHit.minimumDeadline toggle id true (5/4) 5 == none
+
+private def retryGem (_ : Bool) : Distribution Bool := ⟨[(true,1),(false,3)],by decide⟩
+#guard (FirstHit.runUntil retryGem id false 2).probability (· == (2,true)) == 3/16
+#guard (FirstHit.runUntil retryGem id false 2).probability (· == (2,false)) == 9/16
+#guard (FirstHit.runUntil retryGem id false 2).expectation (fun x => x.1) == 7/4
+#guard FirstHit.minimumDeadline retryGem id false (7/16) 12 == some 2
+#guard FirstHit.minimumDeadline retryGem id false (1/2) 12 == some 3
+
+-- Generate full paths even after success. Locate the first matching state
+-- independently of the absorbing transition used by runUntil.
+private def checkStop (code mask : Nat) (start : Bool) (n : Nat) : Bool := Id.run do
+  let goal := fun (x : Bool) => mask.testBit x.toNat
+  let next := fun (x coin : Bool) => code.testBit (2*x.toNat + coin.toNat)
+  let step := fun x => (⟨[(next x false,1),(next x true,1)],by simp⟩ : Distribution Bool)
+  let paths := (List.range (2^n)).map fun bits =>
+    let states := (List.range n).scanl (fun x i => next x (bits.testBit i)) start
+    let i := min n (states.findIdx goal)
+    (i,states[i]!)
+  let result := FirstHit.runUntil step goal start n
+  for x in paths.eraseDups do
+    if result.probability (· == x) != (paths.count x : Rat) / paths.length then return false
+  return true
+
+example : ((List.range 16).all fun code => (List.range 4).all fun mask =>
+    [false,true].all fun start => (List.range 5).all (checkStop code mask start)) = true := by
+  native_decide
+
 end GamelibTest.FirstHit

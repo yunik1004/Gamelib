@@ -1,3 +1,4 @@
+import Gamelib.Core.FirstHit
 import Gamelib.Core.Linear
 import Gamelib.Core.Probability
 import Gamelib.Verification.Model
@@ -78,6 +79,18 @@ expand a branching tree. Use byStep to share values across paths. -/
 def within (goal : S → Bool) : Nat → S → Rat
   | 0, s => if goal s then 1 else 0
   | n+1, s => if goal s then 1 else (c.step s).expectation (within goal n)
+
+/-- Forward propagation of stopped states agrees with the backward deadline
+recurrence. Neither calculation needs a complete list of states. -/
+theorem within_eq_reached (goal : S → Bool) (n : Nat) (start : S) :
+    c.within goal n start = FirstHit.reached c.step goal start n := by
+  induction n generalizing start with
+  | zero => rw [within,FirstHit.reached_zero]
+  | succ n ih =>
+    rw [within,FirstHit.reached_succ]
+    split
+    · rfl
+    · exact congrArg (c.step start).expectation (funext ih)
 
 private def tabulate (f : S → Rat) := c.states.map fun s => (s,f s)
 

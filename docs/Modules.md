@@ -120,7 +120,7 @@ Start with the [task index](../manual/Guide/Tasks.lean) to find an API by the qu
 | [CompletionCost](../Gamelib/Core/CompletionCost.lean) | Independent reward schedules, completion costs and minimum budgets |
 | [ConditionalModifier](../Gamelib/Core/ConditionalModifier.lean) | Stat-dependent choices, transition tests and minimum reachable targets |
 | [Deck](../Gamelib/Core/Deck.lean) | Uniform match counts, ordered draws, ticket recovery and invalid logs |
-| [FirstHit](../Gamelib/Core/FirstHit.lean) | First success, reset schedules, carried misses, reward counts, inventory-dependent drops, deadlines, guarantees, minimum budgets and actual spending in weighted trials |
+| [FirstHit](../Gamelib/Core/FirstHit.lean) | First success times and states, reset schedules, carried misses, reward counts, inventory-dependent drops, deadlines, guarantees, minimum budgets and actual spending in weighted trials |
 | [FloorSum](../Gamelib/Core/FloorSum.lean) | Sum a sequence of integer quotients by Euclidean division |
 | [Foundation](../Gamelib/Core/Foundation.lean) | Distinct `Key` and `Quantity` types, closed intervals, properties, requirements and executable checks |
 | [Frontier](../Gamelib/Core/Frontier.lean) | Indexed selection of incomparable pairs with input order and tie guarantees |
@@ -562,6 +562,8 @@ For other state diagnostics, combine `PanelInput.choices` with `System.findState
 ### Economy and timing
 
 `Gamelib.Core.FirstHit` imports `Gamelib.Core.Threshold` for minimum draw counts. Use `FirstHit.Streak` for a schedule that resets after each reward and forces a hit on the draw after the last miss. See the [repeated reward example](../manual/Guide/Finite.lean). `FirstHit.draw` stops at the first hit or exhaustion. Use `FirstHit.Streak.rewards` to record each item, including misses, and `Guaranteed.check` to validate the weighted table used after the miss limit. The [inventory example](../manual/Guide/Finite.lean) distinguishes a guaranteed reward class from a specific item.
+
+Use `FirstHit.runUntil` to retain elapsed steps and the state at first success or timeout. The goal test includes step zero and the deadline. `FirstHit.minimumDeadline` searches through a supplied cap for the earliest step meeting a probability threshold. `Gamelib.Verification.Markov` imports `Gamelib.Core.FirstHit` for `Chain.within_eq_reached`, which relates the two deadline calculations.
 
 Use `FirstHit.Streak.RewardPolicy` when inventory changes the ordinary or guaranteed table. The miss limit stays fixed. `RewardPolicy.chance_one` bounds the draws needed for a hit count. Use `RewardPolicy.preserves` for collection rules such as receiving a particular item at most once.
 

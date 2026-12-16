@@ -745,6 +745,40 @@ end FiniteExamples.Collection
 
 {name Gamelib.FirstHit.Streak.RewardPolicy.chance_one}`RewardPolicy.chance_one` counts hits, including duplicates. To prove a rule about the collection itself, use {name Gamelib.FirstHit.Streak.RewardPolicy.preserves}`RewardPolicy.preserves` to check the starting inventory and every positive-weight item in each selected table.
 
+## Stop when a collection is complete
+%%%
+tag := "finite-stop-collection"
+%%%
+
+Each chest has a 1/2 chance to give the next missing gem. After a miss the next chest always gives it. The player stops after collecting two gems or opening four chests. How many chests does the player open on average?
+
+Import `Gamelib.Core.FirstHit`.
+
+```lean
+namespace FiniteExamples.StopChests
+open Gamelib FirstHit.Streak
+
+def chests : RewardPolicy id Nat where
+  limit := 1
+  ordinary _ _ := ⟨[(true,1),(false,1)],by decide⟩
+  forced _ := ⟨.certain true,by decide⟩
+  record count found := count + found.toNat
+
+def start : FirstHit.Streak × Nat := (⟨0,0⟩,0)
+def completeBag (x : FirstHit.Streak × Nat) := decide (x.2 ≥ 2)
+def result := FirstHit.runUntil chests.step completeBag start 4
+
+#guard result.expectation (fun x => x.1) == 3
+#guard result.probability (fun x => x.1 == 4 && completeBag x.2) == 1/4
+#guard FirstHit.minimumDeadline chests.step completeBag start (3/4) 4 == some 3
+#guard FirstHit.minimumDeadline chests.step completeBag start 1 3 == none
+end FiniteExamples.StopChests
+```
+
+{name Gamelib.FirstHit.runUntil}`FirstHit.runUntil` takes a weighted transition and a goal test. It returns elapsed steps and the state where each run stopped. The starting state counts as step zero. At the deadline, test the returned state to distinguish success from timeout. The mean includes time spent on unsuccessful runs.
+
+{name Gamelib.FirstHit.reached}`FirstHit.reached` counts a visit even if a later transition would consume the gems. {name Gamelib.FirstHit.minimumDeadline}`FirstHit.minimumDeadline` finds the first step where this probability reaches the requested rate. A result of `none` rules out every step through the supplied cap. {name Gamelib.Chain.within_eq_reached}`Chain.within_eq_reached` proves agreement with the Markov chain deadline calculation.
+
 ## Find the earliest attempt for a target probability
 %%%
 tag := "finite-find-the-earliest-attempt-for-a-target-probability"
