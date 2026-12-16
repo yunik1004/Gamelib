@@ -165,3 +165,99 @@ theorem diagnoseInputMismatch_clear
     (Nat.le_refl _) ⟨allowed,out,run,k,i,listed,bad⟩
 
 end Gamelib.Panel
+
+namespace Gamelib
+
+/-- Search keys in list order, then clicks in representative order. -/
+def PanelInput.choices {K P : Type} (keys : List K) (clicks : List (Input Unit P Point2)) :
+    List (PanelInput K P) :=
+  keys.map .key ++ clicks.map .click
+
+namespace Panel
+variable {I S K P A E : Type} {p : Panel I S P A} {game : System S A E}
+  {plan : FocusPlan I S K A} {clicks : List (Input Unit P Point2)} {controls : List P}
+
+/-- The full input domain includes every integer viewport position. -/
+def MixedAllowed (p : Panel I S P A) (keys : List K) (controls : List P) : PanelInput K P → Prop
+  | .key k => k ∈ keys
+  | .click i => i.control ∈ controls ∧ p.viewport.contains i.value
+
+variable [DecidableEq I] [DecidableEq K] {start : I} {ui : System (S × I) (PanelInput K P) E}
+
+/-- Preserving the hit widget and binding preserves mixed input replay,
+including modal checks and the focus restored by a click. -/
+theorem HitCover.mixed (cover : p.HitCover controls clicks)
+    (built : p.mixedController game plan start = .ok ui) (keys : List K) :
+    ui.InputCover (p.MixedAllowed keys controls) (PanelInput.choices keys clicks) := by
+  unfold mixedController at built
+  cases h : p.controller game plan start <;> rw [h] at built
+  · contradiction
+  cases built
+  constructor
+  · intro i mem
+    rcases List.mem_append.mp mem with key | click
+    · obtain ⟨k,hk,rfl⟩ := List.mem_map.mp key
+      exact hk
+    · obtain ⟨c,hc,rfl⟩ := List.mem_map.mp click
+      exact cover.1 c hc
+  · intro i allowed
+    cases i with
+    | key k =>
+      exact ⟨.key k,List.mem_append_left _ (List.mem_map.mpr ⟨k,allowed,rfl⟩),fun _ => rfl⟩
+    | click c =>
+      obtain ⟨j,mem,same⟩ := cover.2 c allowed.1 allowed.2
+      refine ⟨.click j,List.mem_append_right _ (List.mem_map.mpr ⟨j,mem,rfl⟩),?_⟩
+      intro x
+      change p.mixedStep game plan x (.click j) = p.mixedStep game plan x (.click c)
+      apply Option.ext
+      intro out
+      rw [mixedStep_click_iff,mixedStep_click_iff,(same x.1).1,(same x.1).2]
+
+variable [Hashable I] [BEq S] [Hashable S] [DecidableEq P] [DecidableEq A]
+  (pairs : S → I → List (K × Input Unit P Point2))
+
+/-- Search interleaved setups. Pass the panel's pointer representatives for
+viewport coverage. The final comparisons still use the exact listed pairs. -/
+def diagnoseMixedMismatch (p : Panel I S P A) (game : System S A E)
+    (plan : FocusPlan I S K A) (pairs : S → I → List (K × Input Unit P Point2))
+    (start : I) (keys : List K) (clicks : List (Input Unit P Point2)) (limit : Nat) :
+    Except (FocusIssue I) (RouteReport (S × I) (PanelInput K P) (InputMismatch I K P A)) := do
+  let ui ← p.mixedController game plan start
+  return ui.findStateIssue (p.firstInputMismatch game plan pairs)
+    (PanelInput.choices keys clicks) limit
+
+variable {keys : List K} {limit : Nat}
+  {report : RouteReport (S × I) (PanelInput K P) (InputMismatch I K P A)}
+
+private theorem mixed_report_eq
+    (built : p.mixedController game plan start = .ok ui)
+    (checked : p.diagnoseMixedMismatch game plan pairs start keys clicks limit = .ok report) :
+    ui.findStateIssue (p.firstInputMismatch game plan pairs)
+      (PanelInput.choices keys clicks) limit = report := by
+  unfold diagnoseMixedMismatch at checked
+  rw [built] at checked
+  exact Except.ok.inj checked
+
+theorem diagnoseMixedMismatch_found {path : List (PanelInput K P)} {x : S × I}
+    {issue : InputMismatch I K P A} (built : p.mixedController game plan start = .ok ui)
+    (found : p.diagnoseMixedMismatch game plan pairs start keys clicks limit =
+      .ok (.found path x issue)) :
+    ui.endpoint ui.initial path = some x ∧ p.firstInputMismatch game plan pairs x = some issue :=
+  ui.findStateIssue_found _ _ _ (mixed_report_eq pairs built found)
+
+/-- Shortest setups and exclusions cover all allowed mixtures of keys and
+in-bounds clicks, including clicks omitted by the representative list. -/
+theorem HitCover.diagnoseMixedMismatch_sound [LawfulBEq S]
+    (cover : p.HitCover controls clicks) (built : p.mixedController game plan start = .ok ui)
+    (checked : p.diagnoseMixedMismatch game plan pairs start keys clicks limit = .ok report) :
+    RouteResult.Spec (fun path => (∀ i ∈ path, p.MixedAllowed keys controls i) ∧
+      ∃ out, ui.replay path = some out ∧
+        ∃ k i, (k,i) ∈ pairs out.state.1 out.state.2 ∧
+          ¬ p.InputParity game plan out.state k i) limit report.route := by
+  rw [← mixed_report_eq pairs built checked]
+  apply RouteResult.Spec.transfer ((cover.mixed built keys).findStateIssue_sound _ _)
+  intro path
+  simp [Option.isSome_iff_ne_none,firstInputMismatch_eq_none]
+
+end Panel
+end Gamelib

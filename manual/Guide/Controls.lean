@@ -2690,12 +2690,25 @@ def audit (fixed : Bool) (inputs : List Event) :=
 #guard audit false [settings,.key "back"] == some (.found [settings] (true,2)
   ⟨"back",click 100,.error .rejected,.activate 2 false ()⟩)
 #guard audit true [settings,.key "back"] == some .unreachable
+
+-- Include all in-bounds click positions, with one representative per response.
+def full (fixed : Bool) :=
+  (panel.diagnoseMixedMismatch game (plan fixed) pairs 0 ["back"]
+    (panel.pointerInputs [()]) 2).toOption
+
+#guard full false == some (.found [.click ⟨(),(),(40,0)⟩] (true,2)
+  ⟨"back",click 100,.error .rejected,.activate 2 false ()⟩)
+#guard full true == some .unreachable
 end ControlsExamples.MixedDialog
 ```
 
 {name Gamelib.Panel.mixedController}`Panel.mixedController` checks the layout and starting focus. A click must reach an enabled top widget in the current scope. The restore function receives the clicked widget, which can differ from the previous focus. A blocked click, rejected action or unavailable restore target rejects the recording.
 
-The broken key tries to open the dialog again. The key alone cannot reach the dialog, so the first search reports `.unreachable`. Adding the settings click exposes the failure after one input. The search covers the listed inputs. Include each click position you need. Two widgets that send the same action can restore different focus targets.
+The broken key tries to open the dialog again. The key alone cannot reach the dialog, so the first search reports `.unreachable`. Adding the settings click exposes the failure after one input. This search covers the listed inputs.
+
+To search the entire viewport, pass `panel.pointerInputs` to {name Gamelib.Panel.diagnoseMixedMismatch}`Panel.diagnoseMixedMismatch`. The first representative for settings is (40, 0). The final comparison still uses the exact point (100, 15) from `pairs`. The search tries keys first, then representative clicks. Each setup input costs one step.
+
+Two widgets that send the same action can restore different focus targets. {name Gamelib.Panel.pointerInputs_hitCover}`Panel.pointerInputs_hitCover` guarantees that representatives preserve both the hit widget and the binding on every screen. For rectangular regions, use {name Gamelib.RegionPanel.pointerInputs_hitCover}`RegionPanel.pointerInputs_hitCover` with the {ref "controls-sample-rectangular-controls-at-their-edges"}[boundary samples]. {name Gamelib.Panel.HitCover.diagnoseMixedMismatch_sound}`Panel.HitCover.diagnoseMixedMismatch_sound` extends shortest paths and exclusion bounds to every allowed combination of keys and viewport clicks.
 
 {name Gamelib.Panel.mixedController_replay}`Panel.mixedController_replay` relates each accepted recording to a game replay with the same final game state and ordered signals. For a {ref "controls-input-parity"}[matching key and click], {name Gamelib.Panel.InputParity.replaceKey}`Panel.InputParity.replaceKey` also preserves the outcome of every subsequent input sequence.
 

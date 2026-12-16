@@ -149,13 +149,24 @@ theorem pointerInputs_mem (controls : List K) {i : Input Unit K Point2}
   apply (p.raw_mem controls i).mp
   simpa using (p.collect_spec (p.raw controls) (∅,[])).1 mem
 
-theorem pointerInputs_cover (controls : List K) (i : Input Unit K Point2)
-    (allowed : i.control ∈ controls) (inside : p.viewport.contains i.value) :
-    ∃ j ∈ p.pointerInputs controls, ∀ s, p.binding.resolve s j = p.binding.resolve s i := by
+/-- A click representative must preserve both the hit widget and the binding
+when focus restoration depends on which widget sent the action. -/
+def HitCover (controls : List K) (inputs : List (Input Unit K Point2)) : Prop :=
+  (∀ i ∈ inputs, i.control ∈ controls ∧ p.viewport.contains i.value) ∧
+  ∀ i : Input Unit K Point2, i.control ∈ controls → p.viewport.contains i.value →
+    ∃ j ∈ inputs, ∀ s, p.hit s j.value = p.hit s i.value ∧
+      p.binding.resolve s j = p.binding.resolve s i
+
+theorem pointerInputs_hitCover (controls : List K) :
+    p.HitCover controls (p.pointerInputs controls) := by
+  refine ⟨fun _ => p.pointerInputs_mem controls,?_⟩
+  intro i allowed inside
   obtain ⟨j,mem,eq⟩ := (p.collect_spec (p.raw controls) (∅,[])).2.2 i
     ((p.raw_mem ..).mpr ⟨allowed,inside⟩) (by simp)
   have m : j ∈ p.pointerInputs controls := by rwa [pointerInputs_eq,List.mem_reverse]
-  exact ⟨j,m,fun s => (p.sameResponse (p.pointerInputs_mem controls m).2 inside eq s).2⟩
+  refine ⟨j,m,fun s => ?_⟩
+  obtain ⟨top,binding⟩ := p.sameResponse (p.pointerInputs_mem controls m).2 inside eq s
+  exact ⟨by simp only [hit,top],binding⟩
 
 variable (game : System S A E) (controls : List K)
 
@@ -164,6 +175,20 @@ def PointerCover (inputs : List (Input Unit K Point2)) : Prop :=
   (∀ i ∈ inputs, i.control ∈ controls ∧ p.viewport.contains i.value) ∧
   ∀ i : Input Unit K Point2, i.control ∈ controls → p.viewport.contains i.value →
     ∃ j ∈ inputs, ∀ s, p.binding.resolve s j = p.binding.resolve s i
+
+omit [DecidableEq A] [Hashable A] in
+theorem HitCover.pointerCover {p : Panel I S K A} {controls : List K}
+    {inputs : List (Input Unit K Point2)} (cover : p.HitCover controls inputs) :
+    p.PointerCover controls inputs := by
+  refine ⟨cover.1,?_⟩
+  intro i key inside
+  obtain ⟨j,mem,same⟩ := cover.2 i key inside
+  exact ⟨j,mem,fun s => (same s).2⟩
+
+theorem pointerInputs_cover (controls : List K) (i : Input Unit K Point2)
+    (allowed : i.control ∈ controls) (inside : p.viewport.contains i.value) :
+    ∃ j ∈ p.pointerInputs controls, ∀ s, p.binding.resolve s j = p.binding.resolve s i :=
+  (p.pointerInputs_hitCover controls).pointerCover.2 i allowed inside
 
 theorem pointerInputs_complete : p.PointerCover controls (p.pointerInputs controls) :=
   ⟨fun _ => p.pointerInputs_mem controls,p.pointerInputs_cover controls⟩
@@ -252,27 +277,23 @@ section
 variable {p controls}
 
 omit [DecidableEq A] [Hashable A] in
+theorem PointerCover.inputCover {inputs : List (Input Unit K Point2)}
+    (cover : p.PointerCover controls inputs) :
+    (p.binding.controller game id).InputCover
+      (fun i => i.control ∈ controls ∧ p.viewport.contains i.value) inputs := by
+  refine ⟨cover.1,?_⟩
+  rintro i ⟨key,inside⟩
+  obtain ⟨j,mem,same⟩ := cover.2 i key inside
+  exact ⟨j,mem,fun s => by simp [Binding.controller,same]⟩
+
+omit [DecidableEq A] [Hashable A] in
 theorem PointerCover.replay {inputs : List (Input Unit K Point2)}
     (cover : p.PointerCover controls inputs) (path : List (Input Unit K Point2))
     (allowed : ∀ i ∈ path, i.control ∈ controls ∧ p.viewport.contains i.value) :
     ∃ other, (∀ j ∈ other, j ∈ inputs) ∧ other.length = path.length ∧
       ∀ s, (p.binding.controller game id).runFrom s other =
-        (p.binding.controller game id).runFrom s path := by
-  induction path with
-  | nil => exact ⟨[],by simp,rfl,fun _ => rfl⟩
-  | cons i path ih =>
-    obtain ⟨key,inside⟩ := allowed i (by simp)
-    obtain ⟨j,mem,same⟩ := cover.2 i key inside
-    obtain ⟨other,covered,len,eq⟩ := ih (fun x m => allowed x (by simp [m]))
-    refine ⟨j::other,?_,by simp [len],?_⟩
-    · intro x h
-      rcases List.mem_cons.mp h with rfl | m
-      · exact mem
-      · exact covered _ m
-    · intro s
-      have step : (p.binding.controller game id).step s j =
-          (p.binding.controller game id).step s i := by simp [Binding.controller,same]
-      simp only [System.runFrom,step,eq]
+        (p.binding.controller game id).runFrom s path :=
+  (cover.inputCover game).replay path allowed
 
 end
 
@@ -391,29 +412,8 @@ theorem PointerCover.route_sound {inputs : List (Input Unit K Point2)}
     RouteResult.Spec (fun path =>
       (∀ i ∈ path, i.control ∈ controls ∧ p.viewport.contains i.value) ∧
       ∃ out, (p.binding.controller game id).replay path = some out ∧ goal out.state)
-      limit ((p.binding.controller game id).findRoute inputs limit goal) := by
-  let bad := fun path => ∃ out, (p.binding.controller game id).replay path = some out ∧ goal out.state
-  have replace : ∀ path : List (Input Unit K Point2),
-      (∀ i ∈ path, i.control ∈ controls ∧ p.viewport.contains i.value) → bad path →
-      ∃ other, (∀ i ∈ other, i ∈ inputs) ∧ bad other ∧
-        other.length = path.length := by
-    rintro path allowed ⟨out,run,issue⟩
-    obtain ⟨other,mem,len,same⟩ := cover.replay game path allowed
-    exact ⟨other,mem,⟨out,by simpa only [System.replay,same] using run,issue⟩,len⟩
-  have spec := (p.binding.controller game id).findRoute_sound (actions := inputs) (limit := limit) (goal := goal) rfl
-  cases h : (p.binding.controller game id).findRoute inputs limit goal <;> rw [h] at spec
-  · obtain ⟨⟨mem,issue⟩,bound,shortest⟩ := spec
-    refine ⟨⟨fun i m => cover.1 i (mem i m),issue⟩,bound,?_⟩
-    rintro path ⟨keys,fail⟩
-    obtain ⟨other,subset,ok,len⟩ := replace path keys fail
-    exact len ▸ shortest other ⟨subset,ok⟩
-  · rintro path ⟨keys,fail⟩
-    obtain ⟨other,subset,ok,_⟩ := replace path keys fail
-    exact spec other ⟨subset,ok⟩
-  · rintro path ⟨keys,fail⟩
-    obtain ⟨other,subset,ok,len⟩ := replace path keys fail
-    exact len ▸ spec other ⟨subset,ok⟩
-  · trivial
+      limit ((p.binding.controller game id).findRoute inputs limit goal) :=
+  (cover.inputCover game).route_sound limit goal
 
 omit [Hashable A] in
 theorem PointerCover.sound {inputs : List (Input Unit K Point2)}
@@ -813,7 +813,7 @@ private def scanLayout : List (Input Unit K Point2) :=
     simp only [pointerInputs,candidates,scanLayout,List.isEmpty_cons,Bool.false_eq_true,
       ↓reduceIte,Rect.foldl_sampleAxes,List.foldl_flatMap,List.foldl_map]
 
-theorem pointerInputs_complete : layout.panel.PointerCover controls (layout.pointerInputs controls) := by
+theorem pointerInputs_hitCover : layout.panel.HitCover controls (layout.pointerInputs controls) := by
   have spec := layout.panel.collect_spec (layout.candidates controls) (∅,[])
   have subset : layout.pointerInputs controls ⊆ layout.candidates controls := by
     intro i h
@@ -832,8 +832,13 @@ theorem pointerInputs_complete : layout.panel.PointerCover controls (layout.poin
     List.mem_flatMap.mpr ⟨k,allowed,List.mem_map.mpr ⟨q,mem,rfl⟩⟩
   obtain ⟨j,hit,eq⟩ := spec.2.2 _ candidate (by simp)
   have kept : j ∈ layout.pointerInputs controls := List.mem_reverse.mpr hit
-  exact ⟨j,kept,fun s => (layout.panel.sameResponse (valid j kept).2 inside
-    (eq.trans (layout.profile_eq k same)) s).2⟩
+  refine ⟨j,kept,fun s => ?_⟩
+  obtain ⟨top,binding⟩ := layout.panel.sameResponse (valid j kept).2 inside
+    (eq.trans (layout.profile_eq k same)) s
+  exact ⟨by simp only [Panel.hit,top],binding⟩
+
+theorem pointerInputs_complete : layout.panel.PointerCover controls (layout.pointerInputs controls) :=
+  (layout.pointerInputs_hitCover controls).pointerCover
 
 variable [DecidableEq I] [DecidableEq S] [Hashable S] [DecidableEq K]
   (probes : S → List (ActionProbe I K A S E))

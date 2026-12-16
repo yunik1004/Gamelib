@@ -117,4 +117,55 @@ private def search (f : FocusPlan Nat Bool String Bool) (inputs : List Event) (d
 #guard search faulty [openBox] 1 == some (.found [openBox] (true,2)
   ⟨"close",atX 4,.error .rejected,.activate 2 false ()⟩)
 
+-- Both buttons send the same action. Only the second restores the focus
+-- that permits a key move to the third widget.
+private def row (width : Nat) : RegionPanel Nat Unit Unit Bool :=
+  ⟨⟨0,0,3*width,1⟩,[0,1,2].map fun i =>
+    {id := i,frame := ⟨i*width,0,width,1⟩,
+     fallback := fun _ => if i == 2 then none else some false}⟩
+private def forward : FocusPlan Nat Unit String Bool where
+  moves _ := [⟨1,"next",2⟩]
+  activate _ _ _ := some false
+private def verifyLast (width : Nat) (_ : Unit) (i : Nat) :=
+  if i == 2 then [("ok",atX (3*width-1))] else []
+private def checkRow (width : Nat) (clicks : List (Input Unit Unit Point2)) (limit : Nat) :=
+  ((row width).panel.diagnoseMixedMismatch game forward (verifyLast width) 0 ["next"]
+    clicks limit).toOption
+
+#guard checkRow 2 [atX 0] 3 == some .unreachable
+#guard checkRow 2 ((row 2).pointerInputs [()]) 1 == some .cutoff
+#guard checkRow 2 ((row 2).panel.pointerInputs [()]) 2 ==
+  some (.found [.click (atX 2),.key "next"] ((),2)
+    ⟨"ok",atX 5,.activate false 2,.unbound 2⟩)
+#guard checkRow 1000000 ((row 1000000).pointerInputs [()]) 2 ==
+  some (.found [.click (atX 1000000),.key "next"] ((),2)
+    ⟨"ok",atX 2999999,.activate false 2,.unbound 2⟩)
+#guard (row 2).panel.diagnoseMixedMismatch game forward (verifyLast 2) 3 [] [] 0
+  matches .error (.unavailable 3)
+
+example {ui : Gamelib.System (Unit × Nat) Event Nat}
+    (built : (row 2).panel.mixedController game forward 0 = .ok ui) :
+    ui.InputCover ((row 2).panel.MixedAllowed ["next"] [()])
+      (PanelInput.choices ["next"] ((row 2).pointerInputs [()])) :=
+  ((row 2).pointerInputs_hitCover [()]).mixed built ["next"]
+
+-- Compare every coordinate with both representative lists. Each mask
+-- switches individual pixels between a bound click and an inert region.
+private def compareSearch (mask : Nat) : Bool := Id.run do
+  let view : RegionPanel Nat Unit Unit Bool :=
+    {row 3 with widgets := (row 3).widgets.map fun w =>
+      {w with regions := (List.range 3).map fun j =>
+        let x := 3*w.id+j
+        (⟨x,0,1,1⟩,fun _ => if mask.testBit x then some false else none)}}
+  let searchAt := fun clicks depth =>
+    (view.panel.diagnoseMixedMismatch game forward (verifyLast 3) 0 ["next"] clicks depth).toOption
+  let full := (List.range 9).map atX
+  for depth in [:4] do
+    let expected := searchAt full depth
+    if searchAt (view.pointerInputs [()]) depth != expected then return false
+    if searchAt (view.panel.pointerInputs [()]) depth != expected then return false
+  return true
+
+example : (List.range 512).all compareSearch = true := by native_decide
+
 end GamelibTest.InputParity
