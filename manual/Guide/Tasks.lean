@@ -1390,6 +1390,9 @@ tag := "tasks-controls-and-focus"
   * {ref "controls-keep-focus-after-deleting-a-row"}[Keep a list position when a focused row disappears]
   * {name}`Panel.keepFocusIndex`, {name}`Panel.keepFocusIndex_replay`, {name}`System.runFrom_of_step`
 *
+  * {ref "controls-follow-controller-focus-across-screens"}[Find the shortest setup for a broken controller key and inspect its cause]
+  * {name}`Panel.diagnoseRequiredKeys`, {name}`Panel.firstKeyIssue`, {name}`Panel.diagnoseRequiredKeys_found`, {name}`Panel.diagnoseRequiredKeys_clear`
+*
   * {ref "controls-follow-controller-focus-across-screens"}[Check controller input across screens]
   * {name}`Panel.controller`, {name}`Panel.requiredKeys`
 *

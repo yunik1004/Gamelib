@@ -289,6 +289,36 @@ theorem requiredKeys_iff (keys : S → I → List K) (x : S × I) :
   intro k
   cases p.focusStep game plan x k <;> simp [Except.toOption]
 
+/-- Check the required keys in list order at a single focus position.
+Return the first failing key and the exact error from `focusStep`. -/
+def firstKeyIssue (keys : S → I → List K) (x : S × I) : Option (K × FocusIssue I) :=
+  (keys x.1 x.2).findSome? fun k =>
+    match p.focusStep game plan x k with
+    | .ok _ => none
+    | .error why => some (k,why)
+
+theorem firstKeyIssue_eq_none (keys : S → I → List K) (x : S × I) :
+    p.firstKeyIssue game plan keys x = none ↔ (p.requiredKeys game plan keys).test x := by
+  rw [firstKeyIssue,List.findSome?_eq_none_iff,requiredKeys_iff]
+  apply forall_congr'
+  intro k
+  cases p.focusStep game plan x k <;> simp
+
+/-- All earlier requirements on this screen succeed from the same focus.
+Checking a key does not change the starting position for later checks. -/
+theorem firstKeyIssue_spec {keys : S → I → List K} {x : S × I} {k : K} {why : FocusIssue I}
+    (hit : p.firstKeyIssue game plan keys x = some (k,why)) :
+    p.focusStep game plan x k = .error why ∧
+      ∃ prior rest, keys x.1 x.2 = prior ++ k :: rest ∧
+        ∀ b ∈ prior, ∃ out, p.focusStep game plan x b = .ok out := by
+  obtain ⟨prior,b,rest,eq,fail,passed⟩ := List.findSome?_eq_some_iff.mp hit
+  cases step : p.focusStep game plan x b <;> simp [step] at fail
+  obtain ⟨rfl,rfl⟩ := fail
+  refine ⟨step,prior,rest,eq,?_⟩
+  intro c mem
+  have ok := passed c mem
+  cases run : p.focusStep game plan x c <;> simp [run] at ok ⊢
+
 end Panel
 end Gamelib
 

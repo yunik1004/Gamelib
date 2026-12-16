@@ -2450,7 +2450,7 @@ tag := "controls-follow-controller-focus-across-screens"
 
 This menu keeps the background button visible while a dialog is open. The confirm key toggles the dialog. Opening it must move focus from widget 0 to widget 1. Closing it must restore focus to widget 0.
 
-Import `Gamelib.Interaction.Focus`.
+Import `Gamelib.Verification.Activation`.
 
 ```lean
 namespace ControlsExamples.FollowControllerFocusAcrossScreens
@@ -2484,6 +2484,17 @@ private def checkResult2 : Bool :=
     | .error (.lostFocus 0) => true
     | _ => false
 #guard checkResult2
+
+def confirm (_ : Bool) (_ : Nat) : List Unit := [()]
+def badClose := {keys with restore := fun _ _ _ _ => 1}
+
+#guard (menu.diagnoseRequiredKeys dialog stale 0 [] confirm 0).toOption ==
+  some (.found [] (false,0) ((),.lostFocus 0))
+#guard (menu.diagnoseRequiredKeys dialog badClose 0 [()] confirm 0).toOption == some .cutoff
+#guard (menu.diagnoseRequiredKeys dialog badClose 0 [()] confirm 1).toOption ==
+  some (.found [()] (true,1) ((),.lostFocus 1))
+#guard (menu.diagnoseRequiredKeys dialog keys 0 [()] confirm 2).toOption == some .unreachable
+#guard menu.diagnoseRequiredKeys dialog keys 1 [()] confirm 2 matches .error (.unavailable 1)
 end ControlsExamples.FollowControllerFocusAcrossScreens
 ```
 
@@ -2491,7 +2502,11 @@ Choose the key type independently of the pointer control type. The controller ch
 
 `Panel.controller_reachable` proves that each reachable controller state pairs a reachable game state with a visible, enabled widget inside the focus scope. `Panel.controller_replay` relates successful key sequences to game actions with the same final game state and ordered events.
 
-Rejected keys produce no transition. To find a broken control, supply `Panel.requiredKeys` to `System.violation` and search for the state just before the failing key. Call `focusStep` there to inspect the cause. A required key only needs to succeed. Use a contract to require a particular destination or event.
+{name Gamelib.Panel.diagnoseRequiredKeys}`Panel.diagnoseRequiredKeys` returns a shortest setup, the screen and focused widget it reaches, the failing key and the reason. The stale plan fails on the first press, so the setup is empty. The second plan opens the dialog correctly but leaves focus on hidden widget 1 when closing it. One setup press reaches that fault.
+
+The limit counts successful setup presses. The required keys are checked independently from the same position and may include keys outside the setup list. {name Gamelib.Panel.firstKeyIssue}`Panel.firstKeyIssue` checks a known position and returns the first failure in requirement order. Invalid panels and unavailable starting widgets return an outer error before the search runs.
+
+{name Gamelib.Panel.diagnoseRequiredKeys_clear}`Panel.diagnoseRequiredKeys_clear` proves that every required press succeeds after any accepted setup covered by the search result. A successful press can still trigger the wrong action. Use {name Gamelib.Panel.actionSequence}`Panel.actionSequence` to check a specific sequence of game actions.
 
 ## Keep focus after deleting a row
 %%%

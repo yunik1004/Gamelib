@@ -1,3 +1,4 @@
+import Gamelib.Verification.Activation
 import Gamelib.Interaction.Focus
 import Gamelib.Verification.Reachability
 import Gamelib.Verification.Search
@@ -86,6 +87,46 @@ private def required (_ : Bool) (i : Nat) : List Key :=
   | .ok ui =>
     (ui.violation [.right,.enter,.back] 4 [menu.requiredKeys game broken required]).map
       Trace.actions == some [.right]
+
+private def device : List Key := [.right,.enter,.back]
+#guard (menu.diagnoseRequiredKeys game plan 0 device required 3).toOption == some .unreachable
+#guard (menu.diagnoseRequiredKeys game broken 0 [.right] required 0).toOption == some .cutoff
+#guard (menu.diagnoseRequiredKeys game broken 0 [.right] required 1).toOption ==
+  some (.found [.right] (false,1) (.enter,.lostFocus 1))
+#guard (menu.diagnoseRequiredKeys game broken 0 [] required 2).toOption == some .unreachable
+#guard (menu.diagnoseRequiredKeys game plan 0 [] (fun _ _ => [.right,.back,.other]) 0).toOption ==
+  some (.found [] (false,0) (.back,.rejected))
+#guard (menu.diagnoseRequiredKeys game plan 0 [] (fun _ _ => [.other,.back]) 0).toOption ==
+  some (.found [] (false,0) (.other,.unbound))
+#guard (menu.diagnoseRequiredKeys game plan 0 device
+    (fun s i => if s then [.back,.right] else required s i) 2).toOption ==
+  some (.found [.right,.enter] (true,2) (.right,.blockedMove 0))
+#guard menu.diagnoseRequiredKeys game plan 2 [] required 0 matches .error (.unavailable 2)
+#guard ({menu with widgets := menu.widgets ++ menu.widgets}).diagnoseRequiredKeys
+  game plan 0 device required 0 matches .error .invalidPanel
+
+-- There are three reachable focus positions, so paths of length at most two
+-- cover every shortest setup. Compare every device subset and local key choice.
+private def compareKeyReports (config : FocusPlan Nat Bool Key Bool) : Bool := Id.run do
+  let .ok ui := menu.controller game config 0 | return false
+  for mask in [:8] do
+    let setup := device.zipIdx.filterMap fun (k,n) => if mask.testBit n then some k else none
+    let paths := [[]] ++ setup.map (fun a => [a]) ++
+      setup.flatMap fun a => setup.map fun b => [a,b]
+    for code in [:64] do
+      let needs := fun (_ : Bool) (i : Nat) => [(device ++ [.other])[code / 4^i % 4]?.getD .other]
+      let expected := paths.findSome? fun path => do
+        let out ← ui.replay path
+        let k ← (needs out.state.1 out.state.2).head?
+        match menu.focusStep game config out.state k with
+        | .error why => some (RouteReport.found path out.state (k,why))
+        | .ok _ => none
+      let actual := (menu.diagnoseRequiredKeys game config 0 setup needs 3).toOption
+      if actual != some (expected.getD .unreachable) then return false
+  return true
+
+#guard compareKeyReports plan
+#guard compareKeyReports broken
 
 private def layers : Panel Nat Nat Unit Key where
   viewport := ⟨0,0,60,30⟩

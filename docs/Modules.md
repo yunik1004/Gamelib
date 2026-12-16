@@ -161,7 +161,7 @@ Start with the [task index](../manual/Guide/Tasks.lean) to find an API by the qu
 | [DragRoute](../Gamelib/Interaction/DragRoute.lean) | Shortest paths to infeasible drag requirements and concrete pointer recordings |
 | [EditPreview](../Gamelib/Interaction/EditPreview.lean) | Timed draft previews, rollback, dialog IDs and save confirmation |
 | [EditSession](../Gamelib/Interaction/EditSession.lean) | Tabbed drafts, discard confirmation, pending writes, save acknowledgements and first-error diagnostics |
-| [Focus](../Gamelib/Interaction/Focus.lean) | Controller replay, modal focus scopes, required keys and focus restoration |
+| [Focus](../Gamelib/Interaction/Focus.lean) | Controller replay, modal focus scopes, first failing required key and focus restoration |
 | [FocusScroll](../Gamelib/Interaction/FocusScroll.lean) | Shortest focus replays that expose scroll failures and their causes |
 | [HeldReplay](../Gamelib/Interaction/HeldReplay.lean) | Fresh presses, rest exclusions and complete replay proofs for held inputs |
 | [Hold](../Gamelib/Interaction/Hold.lean) | Timed taps, holds, repeat schedules and cancellation across simultaneous keys |
@@ -437,7 +437,7 @@ Start with the [task index](../manual/Guide/Tasks.lean) to find an API by the qu
 
 | Module | Features |
 |---|---|
-| [Activation](../Gamelib/Verification/Activation.lean) | Shortest key sequences for game actions and device coverage across screens |
+| [Activation](../Gamelib/Verification/Activation.lean) | Shortest key sequences for game actions, failed focus requirements and device coverage across screens |
 | [Allocation](../Gamelib/Verification/Allocation.lean) | Conflict-free assignments, backward ranks and exact goal reachability in the last layer of a closed finite network |
 | [Ambiguity](../Gamelib/Verification/Ambiguity.lean) | Shortest indistinguishable input lists and uniqueness of successful recordings |
 | [AttemptPatch](../Gamelib/Verification/AttemptPatch.lean) | Shortest paths and exact probabilities for changed offers, seeded replay and save compatibility |
