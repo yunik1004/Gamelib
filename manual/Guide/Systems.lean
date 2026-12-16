@@ -192,6 +192,56 @@ end SystemsExamples.RetryAudit
 
 An `.unreachable` result covers the supplied inputs. If they include every enabled input at each reachable state, {name Gamelib.Checkpoint.findFailure_clear}`Checkpoint.findFailure_clear` proves that every reachable retry restores the saved fields and preserves the selected live fields. Neither `.cutoff` nor `.invalidCertificate` establishes that guarantee.
 
+## Prove a timer formula through a search limit
+%%%
+tag := "systems-checkpoint-record"
+%%%
+
+The timer grows on every step, so the search cannot visit every state. A cutoff at three inputs still lets us prove the timer formula for every accepted trace of length at most three, including the last retry.
+
+Import `Gamelib.Verification.Checkpoint`.
+
+```lean
+namespace SystemsExamples.RetryTimer
+open Gamelib
+
+def tick (t : Nat) (gate : Bool) := t + (if gate then 1 else 3)
+
+def course : Gamelib.System (Nat × Nat) Bool Unit where
+  initial := (0,0)
+  step s gate := some ⟨(s.1 + 1, tick s.2 gate),[]⟩
+
+def mode (_ : Nat × Nat) (gate : Bool) (_ : Change (Nat × Nat) Unit) : Checkpoint.Mode :=
+  if gate then .save else .retry
+
+def fixed : Checkpoint (Nat × Nat) Nat := .first
+
+#guard fixed.findFailure Prod.snd course mode [true,false] 3 == .cutoff
+
+example {path : List Bool} (short : path.length ≤ 3)
+    {out : Change ((Nat × Nat) × Nat) Unit}
+    (run : (fixed.system course mode).replay path = some out) :
+    out.state.1.2 = path.foldl tick 0 := by
+  apply fixed.findFailure_record Prod.snd course mode (actions := [true,false])
+    (limit := 3) _ _ tick _ run
+  · rw [show fixed.findFailure Prod.snd course mode [true,false] 3 = .cutoff by native_decide]
+    exact short
+  · intro a _
+    cases a <;> simp
+  · intro s a c _ step
+    simp [course] at step
+    subst c
+    rfl
+
+end SystemsExamples.RetryTimer
+```
+
+{name Gamelib.Checkpoint.findFailure_record}`Checkpoint.findFailure_record` combines two checks. Each accepted game step charges the specified time, and restoring a checkpoint preserves that charge. Every input in the trace must belong to the search list. Other inputs may exist in the game.
+
+{name Gamelib.RouteResult.ExcludesThrough}`RouteResult.ExcludesThrough` gives the usable length bound. An unreachable result covers all lengths. A shortest failure at length four covers lengths zero through three. A cutoff at three covers those same lengths. An invalid certificate supplies no bound.
+
+For a system without checkpoints, {name Gamelib.System.run_record}`System.run_record` lets you prove the update rule at each step using the preceding inputs and their endpoint.
+
 ## Save a time trial after the final lap
 %%%
 tag := "systems-save-a-time-trial-after-the-final-lap"

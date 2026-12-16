@@ -679,6 +679,9 @@ tag := "tasks-saves-and-sessions"
   * Task
   * API
 *
+  * {ref "systems-checkpoint-record"}[Prove the timer formula for every trace through a search limit]
+  * {name}`Checkpoint.findFailure_record`, {name}`RouteResult.ExcludesThrough`, {name}`RouteResult.Spec.excludes`, {name}`System.run_record`
+*
   * {ref "systems-checkpoint-diagnosis"}[Find a retry that refunds elapsed time]
   * {name}`Checkpoint.findFailure`, {name}`Checkpoint.diagnose`, {name}`Checkpoint.findFailure_clear`
 *

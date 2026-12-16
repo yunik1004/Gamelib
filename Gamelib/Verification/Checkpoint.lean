@@ -86,6 +86,39 @@ theorem findFailure_sound {actions : List A} {limit : Nat} {result : RouteResult
   (cp.audit read game mode).findStepIssues_sound (fun _ _ out => out.signals)
     (actions := actions) (limit := limit) h
 
+/-- Derive the final retained record from the inputs alone. The trace must use
+the searched actions. An unreachable result covers any length, a cutoff covers
+the inclusive limit and a shortest failure covers all shorter traces. -/
+theorem findFailure_record {actions path : List A} {limit : Nat}
+    (bound : (cp.findFailure read game mode actions limit).ExcludesThrough limit path.length)
+    (allowed : ∀ a ∈ path, a ∈ actions)
+    (update : R → A → R)
+    (advance : ∀ s a out, a ∈ actions → game.step s a = some out →
+      read out.state = update (read s) a)
+    {result : Change (S × D) E} (run : (cp.system game mode).replay path = some result) :
+    read result.state.1 = path.foldl update (read game.initial) := by
+  apply (cp.system game mode).run_record (fun y => read y.1) update run
+  intro prior a rest y c split setup step
+  obtain ⟨out,ok,rfl⟩ := (cp.step_eq_some game mode y a c).mp step
+  have paid := advance y.1 a out (allowed a (by simp [split])) ok
+  cases decision : mode y.1 a out with
+  | save | keep => exact paid
+  | retry =>
+    suffices cp.issues read y.2 out.state (cp.restore out.state y.2) = [] from
+      ((cp.issues_eq_nil_iff read _ _ _).mp this).2.trans paid
+    by_cases empty : cp.issues read y.2 out.state (cp.restore out.state y.2) = []
+    · exact empty
+    exfalso
+    have sound := cp.findFailure_sound read game mode (actions := actions) (limit := limit) rfl
+    apply sound.excludes bound (xs := prior ++ [a]) (by simp [split])
+    refine ⟨?_,_,cp.diagnose_retry read game mode setup ok decision,empty⟩
+    intro b hb
+    apply allowed
+    simp [split]
+    rcases List.mem_append.mp hb with left | right
+    · exact Or.inl left
+    · exact Or.inr (.inl (List.mem_singleton.mp right))
+
 /-- With all enabled inputs covered, an unreachable result certifies both projections
 on every retry from a reachable checkpoint state. -/
 theorem findFailure_clear {actions : List A} {limit : Nat}

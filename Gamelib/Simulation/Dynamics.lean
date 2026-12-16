@@ -206,6 +206,35 @@ theorem inspectLast_map {V W : Type} (base : V) (read : S → A → Change S E �
     | none => rfl
     | some s => cases h : m.step s a <;> simp [h]
 
+/-- Recover a record from the input sequence when every step along that sequence
+updates the record as specified. The step proof may use the entire preceding path. -/
+theorem run_record {R : Type} (read : S → R) (update : R → A → R)
+    {start : S} {path : List A} {out : Change S E}
+    (run : m.runFrom start path = some out)
+    (check : ∀ prior a rest s c, path = prior ++ a :: rest →
+      m.endpoint start prior = some s → m.step s a = some c →
+      read c.state = update (read s) a) :
+    read out.state = path.foldl update (read start) := by
+  have endState := m.endpoint_eq start path
+  rw [run,Option.map_some] at endState
+  clear run
+  induction path generalizing start with
+  | nil =>
+    simp [endpoint] at endState
+    rw [endState]
+    rfl
+  | cons a rest ih =>
+    cases step : m.step start a with
+    | none => simp [endpoint,step] at endState
+    | some next =>
+      have first := check [] a rest start next rfl rfl step
+      rw [List.foldl_cons,← first]
+      apply ih (start := next.state)
+      · intro prior b tail s c split setup ok
+        apply check (a :: prior) b tail s c (by simp [split]) _ ok
+        simpa [endpoint,step] using setup
+      · simpa [endpoint,step] using endState
+
 inductive Reachable : S → Prop where
   | start : Reachable m.initial
   | next {s : S} {a : A} {c : Change S E} :

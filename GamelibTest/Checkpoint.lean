@@ -85,4 +85,24 @@ private def broken : Gamelib.Checkpoint State Nat :=
 #guard ((broken.audit retained stage mode).replay [.gate,.retry,.move 0]).map Change.signals ==
   some [.saved 1 2,.retained (4,1) (0,2)]
 
+-- The same restore is correct for every retry-only trace and fails after a gate.
+example {path : List Input} (onlyRetry : ∀ a ∈ path, a ∈ [Input.retry])
+    {out : Change (State × Nat) Input}
+    (run : (broken.system stage mode).replay path = some out) :
+    retained out.state.1 = path.foldl (fun r _ => (r.1 + 3,r.2 - 1)) (0,2) := by
+  apply broken.findFailure_record retained stage mode (limit := 2) _ onlyRetry _ _ run
+  · rw [show broken.findFailure retained stage mode [.retry] 2 = .unreachable by native_decide]
+    trivial
+  · rintro ⟨p,t,l⟩ a c ha step
+    cases List.mem_singleton.mp ha
+    cases l <;> simp [stage] at step
+    subst c
+    rfl
+
+#guard decide ((RouteResult.found [Input.gate,.retry]).ExcludesThrough 2 1)
+#guard !decide ((RouteResult.found [Input.gate,.retry]).ExcludesThrough 2 2)
+#guard decide ((RouteResult.cutoff (A := Input)).ExcludesThrough 1 1)
+#guard !decide ((RouteResult.cutoff (A := Input)).ExcludesThrough 1 2)
+#guard !decide ((RouteResult.invalidCertificate (A := Input)).ExcludesThrough 1 0)
+
 end GamelibTest.Checkpoint

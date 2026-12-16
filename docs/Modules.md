@@ -329,7 +329,7 @@ Start with the [task index](../manual/Guide/Tasks.lean) to find an API by the qu
 | [ClockCues](../Gamelib/Simulation/ClockCues.lean) | Countdown, serial and parallel recharge, and bounded resource signals with composable forecasts |
 | [Checked](../Gamelib/Simulation/Checked.lean) | Typed refusals, conditional mode changes and replay policies |
 | [Recording](../Gamelib/Simulation/Recording.lean) | Timed gameplay inputs, emitted signals, state queries, branching and first failure positions |
-| [Dynamics](../Gamelib/Simulation/Dynamics.lean) | State transitions, replay, system composition, projections, event summaries, trace audits, final transition inspection and reachability |
+| [Dynamics](../Gamelib/Simulation/Dynamics.lean) | State transitions, replay, system composition, projections, event summaries, trace audits, records computed from inputs, final transition inspection and reachability |
 | [Equilibrium](../Gamelib/Simulation/Equilibrium.lean) | Best-response vertices for finite two-player games and payoff checks at equilibrium |
 | [Exchange](../Gamelib/Simulation/Exchange.lean) | Sequential exchanges, missing ingredients, minimum opening stock and participant submission checks |
 | [Milestone](../Gamelib/Simulation/Milestone.lean) | First rewards, re-entry and loss of access at action boundaries |
@@ -453,7 +453,7 @@ Start with the [task index](../manual/Guide/Tasks.lean) to find an API by the qu
 | [Balance](../Gamelib/Verification/Balance.lean) | Repeatable gains, startup costs, growth limits and payoff comparisons |
 | [Branch](../Gamelib/Verification/Branch.lean) | Peak transition scores, shortest traces to step issues and priority checks for reachable decision rows |
 | [CostRoute](../Gamelib/Verification/CostRoute.lean) | Dijkstra search, replay costs and checked lower bounds |
-| [Checkpoint](../Gamelib/Verification/Checkpoint.lean) | Shortest retry traces with incorrect saved or retained fields and proofs for covered inputs |
+| [Checkpoint](../Gamelib/Verification/Checkpoint.lean) | Shortest retry traces with incorrect saved or retained fields and retained records over searched inputs |
 | [Cover](../Gamelib/Verification/Cover.lean) | Rotated footprints, exact covers and inventory packing with optional spare cells |
 | [Cues](../Gamelib/Verification/Cues.lean) | Signal positions, feedback diagnostics, live cue windows and recording consistency across inputs |
 | [CueWindow](../Gamelib/Verification/CueWindow.lean) | Relative feedback deadlines, ID reuse and bounded window counts |
@@ -486,7 +486,7 @@ Start with the [task index](../manual/Guide/Tasks.lean) to find an API by the qu
 | [Orbit](../Gamelib/Verification/Orbit.lean) | First repeat, stop reason and periodicity for deterministic transitions |
 | [Production](../Gamelib/Verification/Production.lean) | Minimal grants, shortest crafting plans, production cycles and inventory bounds |
 | [Progress](../Gamelib/Verification/Progress.lean) | Proofs of finite paths from reachable states to a goal |
-| [Reachability](../Gamelib/Verification/Reachability.lean) | Shortest routes with fixed or state-dependent choices, maximum state values, depth certificates and unreachability proofs |
+| [Reachability](../Gamelib/Verification/Reachability.lean) | Shortest routes with fixed or state-dependent choices, maximum state values, depth certificates and witness exclusion by path length |
 | [RecipeCost](../Gamelib/Verification/RecipeCost.lean) | Sequential recipe costs, inclusive budgets and global cost bounds |
 | [Recovery](../Gamelib/Verification/Recovery.lean) | Closed traps, conditional recovery, minimum escape distances and recovery inputs |
 | [Recurrence](../Gamelib/Verification/Recurrence.lean) | Rank certificates that exclude infinite counterexamples |

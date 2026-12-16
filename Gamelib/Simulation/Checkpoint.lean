@@ -86,24 +86,10 @@ theorem run_record (read : S → R) (update : R → A → R)
     {x : S × D} {actions : List A} {result : Change (S × D) E}
     (run : (cp.system game mode).runFrom x actions = some result) :
     read result.state.1 = actions.foldl update (read x.1) := by
-  induction actions generalizing x result with
-  | nil =>
-    simp [System.runFrom] at run
-    subst result
-    rfl
-  | cons a rest ih =>
-    cases step : (cp.system game mode).step x a with
-    | none => simp [System.runFrom,step] at run
-    | some c =>
-      cases tail : (cp.system game mode).runFrom c.state rest with
-      | none => simp [System.runFrom,step,tail] at run
-      | some last =>
-        simp [System.runFrom,step,tail] at run
-        subst result
-        have h : read c.state.1 = update (read x.1) a := by
-          obtain ⟨out,ok,rfl⟩ := (cp.step_eq_some game mode x a c).mp step
-          cases mode x.1 a out <;> simp [apply,initial,keep,advance _ _ _ ok]
-        exact (ih tail).trans (congrArg (rest.foldl update) h)
+  apply (cp.system game mode).run_record (fun y => read y.1) update run
+  intro prior a rest y c _ _ step
+  obtain ⟨out,ok,rfl⟩ := (cp.step_eq_some game mode y a c).mp step
+  cases mode y.1 a out <;> simp [apply,initial,keep,advance _ _ _ ok]
 
 end Checkpoint
 end Gamelib

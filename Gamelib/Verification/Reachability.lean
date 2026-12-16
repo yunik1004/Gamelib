@@ -28,6 +28,29 @@ theorem RouteResult.Spec.transfer {A : Type} {p q : List A → Prop} {limit : Na
     (equiv : ∀ path, p path ↔ q path) : RouteResult.Spec q limit result := by
   rwa [← show p = q from funext fun path => propext (equiv path)]
 
+/-- A search rules out witnesses of length at most n. A shortest witness excludes
+strictly shorter paths. A cutoff includes the limit. A failed certificate proves nothing. -/
+def RouteResult.ExcludesThrough {A : Type} (result : RouteResult A) (limit n : Nat) : Prop :=
+  match result with
+  | .found path => n < path.length
+  | .unreachable => True
+  | .cutoff => n ≤ limit
+  | .invalidCertificate => False
+
+instance {A : Type} (result : RouteResult A) (limit n : Nat) :
+    Decidable (result.ExcludesThrough limit n) := by
+  cases result <;> unfold RouteResult.ExcludesThrough <;> infer_instance
+
+theorem RouteResult.Spec.excludes {A : Type} {p : List A → Prop} {limit n : Nat}
+    {result : RouteResult A} (h : RouteResult.Spec p limit result)
+    (bound : result.ExcludesThrough limit n) {xs : List A} (len : xs.length ≤ n) : ¬ p xs := by
+  intro hit
+  cases result with
+  | unreachable => exact h xs hit
+  | invalidCertificate => exact False.elim bound
+  | found path => exact Nat.not_lt_of_ge (Nat.le_trans (h.2.2 xs hit) len) bound
+  | cutoff => exact Nat.not_lt_of_ge (Nat.le_trans len bound) (h xs hit)
+
 /-- An exact maximum, a maximum through the input limit or a failed check. -/
 inductive PeakResult (V A : Type) where
   | exact (value : V) (path : List A)
