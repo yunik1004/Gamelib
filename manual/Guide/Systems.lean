@@ -23,6 +23,7 @@ import Gamelib.Presentation.Feedback
 import Gamelib.Presentation.Lifecycle
 import Gamelib.Presentation.Playback
 import Gamelib.Presentation.RemoteView
+import Gamelib.Simulation.Checkpoint
 import Gamelib.Simulation.Claims
 import Gamelib.Simulation.Milestone
 import Gamelib.Simulation.Outbox
@@ -95,6 +96,61 @@ tag := "systems-scope-and-cost"
 
 - `counterexample_sound` proves that replay reproduces the outcome and the predicate fails.
 - `safe_replay` proves that a clean search covers every successful replay within the bound over the given actions. Rejected actions lie outside that guarantee.
+
+## Restore a checkpoint without resetting the timer
+%%%
+tag := "systems-partial-checkpoint"
+%%%
+
+A runner reaches a gate on tick 2, advances one more step and falls. The retry costs three ticks. The runner returns to position 2 with six ticks on the clock.
+
+Import `Gamelib.Simulation.Checkpoint`.
+
+```lean
+namespace SystemsExamples.RetryClock
+open Gamelib
+
+inductive Input where
+  | advance | gate | fall
+
+def cost : Input → Nat
+  | .fall => 3
+  | _ => 1
+
+def course : Gamelib.System (Nat × Nat) Input Input where
+  initial := (0,0)
+  step s a := some ⟨(s.1 + 1, s.2 + cost a), [a]⟩
+
+def mode (_ : Nat × Nat) (a : Input) (_ : Change (Nat × Nat) Input) : Checkpoint.Mode :=
+  match a with
+  | .advance => .keep
+  | .gate => .save
+  | .fall => .retry
+
+def checkpoint : Checkpoint (Nat × Nat) Nat := .first
+def race := checkpoint.system course mode
+
+#guard (race.replay [.advance,.gate,.advance,.fall]).map Change.state == some ((2,6),2)
+#guard (race.replay [.advance,.fall]).map Change.state == some ((0,4),0)
+#guard (race.replay [.gate,.gate,.fall]).map Change.state != some ((2,2),2)
+
+example {xs : List Input} {out : Change ((Nat × Nat) × Nat) Input}
+    (h : race.replay xs = some out) :
+    out.state.1.2 = xs.foldl (fun t a => t + cost a) 0 := by
+  apply checkpoint.run_record course mode Prod.snd (fun t a => t + cost a)
+    (by intros; rfl) _ (x := race.initial) h
+  intro s a c step
+  simp [course] at step
+  subst c
+  rfl
+end SystemsExamples.RetryClock
+```
+
+{name Gamelib.Checkpoint.system}`Checkpoint.system` pairs the live state with the latest saved data. The opening position is the first checkpoint. A gate stores the position after the step. A fall restores the saved position into the state after the fall penalty. Rejected inputs cannot change the checkpoint. Accepted inputs keep the original signals.
+
+{name Gamelib.Checkpoint.first}`Checkpoint.first` saves the first component of a pair. For a custom state, supply a capture function and a restore function that takes the live state and saved data. Keep spent lives, claimed rewards or elapsed time outside the restored fields when the design requires them to persist.
+
+{name Gamelib.Checkpoint.run_record}`Checkpoint.run_record` proves the timer formula for every accepted input sequence. The proof needs two facts. Restoring a checkpoint leaves the timer untouched, and each accepted step adds the input cost. {name Gamelib.Checkpoint.saved_origin}`Checkpoint.saved_origin` characterizes where a reachable checkpoint can come from.
 
 ## Save a time trial after the final lap
 %%%

@@ -199,6 +199,7 @@ Tests are grouped by the first `Gamelib` module they import. Integration tests i
 | [AttemptReplay](AttemptReplay.lean) | 441 seeded policy runs against exact outcome probabilities, 2,304 resumptions compared with fresh runs and 768 saved trace checks, changing table widths, source failures, free draws and competing stop reasons |
 | [AttemptPlan](AttemptPlan.lean) | 256 policies with four balances, two attempts and five probability thresholds, nonmonotone success rates, state-dependent costs and outcomes against 16,384 ticket replays across 256 transition tables and four budgets, free retries and competing stop reasons |
 | [Bulletin](Bulletin.lean) | Hidden appointments, notice order, stale values, rejected inputs and public view reconstruction across 19,683 two-step runs |
+| [Checkpoint](Checkpoint.lean) | Gate replacement, early and repeated retries, spent lives, elapsed time, signals, saved starts and a counterexample to full rollback |
 | [Claims](Claims.lean) | Locked, blocked and duplicate claims, retained eligibility and 3,125 five-action inventory traces. Check 4,004 bundle and capacity pairs for rollback, signal order and repeat claims. |
 | [Equilibrium](Equilibrium.lean) | Unequal supports, three-way cycles and 4,096 binary-payoff games |
 | [Milestone](Milestone.lean) | First rewards, saved keys, re-entry, simultaneous changes, rejection and original events across 3,125 five-action traces |

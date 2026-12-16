@@ -679,6 +679,9 @@ tag := "tasks-saves-and-sessions"
   * Task
   * API
 *
+  * {ref "systems-partial-checkpoint"}[Restore a checkpoint without refunding retry costs]
+  * {name}`Checkpoint.first`, {name}`Checkpoint.system`, {name}`Checkpoint.run_record`, {name}`Checkpoint.saved_origin`
+*
   * {ref "systems-settle-relationship-changes-at-scene-boundaries"}[Combine relationship changes and suppress duplicate rewards]
   * {name}`Standing.settle`, {name}`Standing.system`, {name}`Standing.signal_keys`
 *

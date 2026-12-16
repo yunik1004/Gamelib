@@ -180,6 +180,7 @@ import Gamelib.Simulation.Dialogue
 import Gamelib.Simulation.Dynamics
 import Gamelib.Simulation.Recording
 import Gamelib.Simulation.Checked
+import Gamelib.Simulation.Checkpoint
 import Gamelib.Simulation.ClockCues
 import Gamelib.Simulation.Equilibrium
 import Gamelib.Simulation.Exchange
