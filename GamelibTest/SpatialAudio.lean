@@ -135,4 +135,39 @@ private def checkSegment (a b : Vector3) : Bool :=
 
 example : (points.all fun a => points.all (checkSegment a)) = true := by native_decide
 
+private def pan : StereoPan := {width := 4}
+#guard pan.splitGain 0 1 == ⟨1/2,1/2⟩
+#guard pan.splitGain 4 (3/5) == ⟨0,3/5⟩
+#guard pan.splitGain (-5) (3/5) == ⟨3/5,0⟩
+#guard pan.atPoint ⟨1,0,0⟩ {} ⟨3,0,0⟩ 1 == ⟨3/4,1/4⟩
+#guard (path.stereo scene "map" (Assembly.slideFrames (move 2 2 0) 0) {} [sheet] pan).toOption
+  == some ⟨5/48,5/16⟩
+#guard match path.stereo scene "map" (fun _ _ _ => none) {} [] pan with
+  | .error (.left (.missingJoint "map" "emit" "actor")) => true
+  | _ => false
+
+private def poses : List Rigid3 :=
+  [{},{position := ⟨-3,1/2,2⟩},{rotation := {q := ⟨1,1,0,0⟩}},
+   {position := ⟨1,2,3⟩,rotation := {q := ⟨1,2,3,4⟩}}]
+
+-- For successive quarter turns about Y, the listener's right axis is
+-- +X, -Z, -X, +Z. A shared world transform leaves the split unchanged.
+private def checkPan (v : Vector3) (world : Rigid3) (p : StereoPan) : Bool := Id.run do
+  let turns : List (Rotation3 × Rat) :=
+    [(.identity,v.x),({q := ⟨1,0,1,0⟩},-v.z),({q := ⟨0,0,1,0⟩},-v.x),
+     ({q := ⟨1,0,-1,0⟩},v.z)]
+  for (turn,x) in turns do
+    let frames := fun (_ slot _ : String) =>
+      if slot == "emit" then some ({socket := {position := ⟨v.x-1,v.y+1,v.z⟩}} : Joint3)
+      else some {socket := {rotation := turn}}
+    let gain := curve.atSq v.normSq
+    let right := if x ≥ p.width then gain else if x ≤ -p.width then 0
+      else gain/2 + gain*x/(2*p.width)
+    if (path.stereo scene "map" frames world [] p).toOption != some ⟨gain-right,right⟩ then
+      return false
+  return true
+
+example : (points.all fun v => poses.all fun world =>
+    [{width := 1},{width := 2},pan].all (checkPan v world)) = true := by native_decide
+
 end GamelibTest.SpatialAudio

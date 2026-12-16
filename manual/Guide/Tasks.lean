@@ -1774,6 +1774,9 @@ tag := "tasks-audio-channels-and-mixing"
   * {ref "audio-barriers"}[Muffle a sound behind a door and inspect path crossings]
   * {name}`AudioBarrier`, {name}`AudioBarrier.crossings`, {name}`SpatialAudio.through`, {name}`Box3.clipSegment`
 *
+  * {ref "audio-stereo-pan"}[Pan a sound as the listener turns]
+  * {name}`StereoPan`, {name}`StereoGain`, {name}`SpatialAudio.stereo`, {name}`SpatialAudio.stereo_total`
+*
   * {ref "audio-distance-window"}[Schedule a cue while a moving sound exceeds a level]
   * {name}`SpatialAudio.gainWindow`, {name}`SpatialAudio.gainWindow_iff`, {name}`Assembly.slideDistanceTicks`
 *

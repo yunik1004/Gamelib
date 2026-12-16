@@ -177,6 +177,97 @@ theorem transmission_reverse :
 
 end AudioBarrier
 
+/-- Linear amplitude multipliers for the two output channels. -/
+structure StereoGain where
+  left : Rat
+  right : Rat
+  deriving DecidableEq, Repr
+
+def StereoGain.total (g : StereoGain) := g.left + g.right
+
+/-- Constant-sum panning along the listener's local X axis. At a lateral
+distance of `width` or more, one channel carries the entire signal. -/
+structure StereoPan where
+  width : Rat
+  positive : 0 < width := by decide +kernel
+  deriving DecidableEq, Repr
+
+namespace StereoPan
+variable (pan : StereoPan)
+
+/-- Fraction routed to the right channel at a signed lateral offset. -/
+def rightShare (x : Rat) : Rat :=
+  max 0 (min 1 ((pan.width+x)/(pan.width+pan.width)))
+
+theorem share_bounds (x : Rat) : 0 ≤ pan.rightShare x ∧ pan.rightShare x ≤ 1 := by
+  simp only [rightShare,Rat.max_def,Rat.min_def]
+  grind
+
+theorem right_iff (x : Rat) : pan.rightShare x = 1 ↔ pan.width ≤ x := by
+  have pos : 0 < pan.width+pan.width := by have := pan.positive; grind
+  have eq := Rat.div_lt_iff (a := pan.width+x) (c := 1) pos
+  rw [Rat.one_mul] at eq
+  simp only [rightShare,Rat.max_def,Rat.min_def]
+  grind
+
+theorem mirror (x : Rat) : pan.rightShare (-x) = 1 - pan.rightShare x := by
+  let w := pan.width+pan.width
+  have pos : 0 < w := by unfold w; have := pan.positive; grind
+  have eq : (pan.width + -x)/w + (pan.width+x)/w = 1 := by
+    rw [Rat.div_def,Rat.div_def,← Rat.add_mul,show pan.width + -x + (pan.width+x) = w by
+      unfold w; grind,Rat.mul_inv_cancel _ (Rat.ne_of_gt pos)]
+  unfold w at eq
+  simp only [rightShare,Rat.max_def,Rat.min_def]
+  grind
+
+theorem left_iff (x : Rat) : pan.rightShare x = 0 ↔ x ≤ -pan.width := by
+  have := pan.right_iff (-x)
+  rw [mirror] at this
+  grind
+
+theorem monotone {x y : Rat} (le : x ≤ y) : pan.rightShare x ≤ pan.rightShare y := by
+  have pos : 0 < pan.width+pan.width := by have := pan.positive; grind
+  have := Rat.mul_le_mul_of_nonneg_right
+    (show pan.width+x ≤ pan.width+y by grind) (Rat.le_of_lt (Rat.inv_pos.mpr pos))
+  simp only [rightShare,Rat.max_def,Rat.min_def,Rat.div_def]
+  grind
+
+/-- Split a mono gain after distance attenuation and barrier transmission. -/
+def splitGain (x gain : Rat) : StereoGain :=
+  let r := pan.rightShare x
+  ⟨gain*(1-r),gain*r⟩
+
+theorem split_total (x gain : Rat) : (pan.splitGain x gain).total = gain := by
+  simp only [splitGain,StereoGain.total]
+  grind
+
+theorem split_nonneg (x gain : Rat) (lo : 0 ≤ gain) :
+    0 ≤ (pan.splitGain x gain).left ∧ 0 ≤ (pan.splitGain x gain).right := by
+  obtain ⟨l,h⟩ := pan.share_bounds x
+  exact ⟨Rat.mul_nonneg lo (by grind),Rat.mul_nonneg lo l⟩
+
+theorem split_mirror (x gain : Rat) :
+    pan.splitGain (-x) gain = ⟨(pan.splitGain x gain).right,(pan.splitGain x gain).left⟩ := by
+  simp only [splitGain,mirror,StereoGain.mk.injEq]
+  grind
+
+/-- The source is in world coordinates. The listening point is local to
+the listener pose. Positive local X points right. -/
+def atPoint (source : Vector3) (listener : Rigid3) (ear : Vector3) (gain : Rat) :=
+  pan.splitGain ((listener.inverse.point source).x-ear.x) gain
+
+theorem atPoint_rigid (move listener : Rigid3) (source ear : Vector3) (gain : Rat) :
+    pan.atPoint (move.point source) (move.compose listener) ear gain =
+      pan.atPoint source listener ear gain := by
+  have eq : (move.compose listener).inverse.point (move.point source) =
+      listener.inverse.point source := by
+    have h := (move.compose listener).inverse_point (listener.inverse.point source)
+    rw [Rigid3.compose_point,Rigid3.point_inverse] at h
+    exact h
+  rw [atPoint,eq,atPoint]
+
+end StereoPan
+
 /-- Source and listener paths start at a shared root. Points are local to
 the corresponding mounted model. -/
 structure SpatialAudio (S : Type) where
@@ -201,24 +292,56 @@ def sample (frames : I → S → I → Option Joint3) : Except (ContactIssue I S
   | .error err => .error err
   | .ok d => .ok (path.curve.atSq d.normSq)
 
-/-- Combined distance and barrier multiplier. Resolve both paths in the
-same world pose before clipping the direct segment against the walls. -/
-def through (frames : I → S → I → Option Joint3) (world : Rigid3)
-    (walls : List AudioBarrier) : Except (ContactIssue I S) Rat :=
+private def render {O : Type} (frames : I → S → I → Option Joint3) (world : Rigid3)
+    (walls : List AudioBarrier) (route : Vector3 → Rigid3 → Rat → O) : Except (ContactIssue I S) O :=
   match parts.placeAt frames root world path.source, parts.placeAt frames root world path.listener with
   | .error err, _ => .error (.left err)
   | _, .error err => .error (.right err)
   | .ok (_,p), .ok (_,q) =>
     let a := p.point path.sourcePoint
     let b := q.point path.listenerPoint
-    .ok (path.curve.between a b * AudioBarrier.transmissionGain walls a b)
+    .ok (route a q (path.curve.between a b * AudioBarrier.transmissionGain walls a b))
+
+/-- Combined distance and barrier multiplier. Resolve both paths in the
+same world pose before clipping the direct segment against the walls. -/
+def through (frames : I → S → I → Option Joint3) (world : Rigid3)
+    (walls : List AudioBarrier) : Except (ContactIssue I S) Rat :=
+  path.render parts root frames world walls (fun _ _ gain => gain)
+
+/-- Pan the attenuated signal using the resolved listener orientation.
+The channel sum equals `through`, including when a wall blocks the path. -/
+def stereo (frames : I → S → I → Option Joint3) (world : Rigid3)
+    (walls : List AudioBarrier) (pan : StereoPan) : Except (ContactIssue I S) StereoGain :=
+  path.render parts root frames world walls (fun a q => pan.atPoint a q path.listenerPoint)
+
+/-- Summing the channels recovers the mono gain. Placement errors are unchanged. -/
+theorem stereo_total (frames : I → S → I → Option Joint3) (world : Rigid3)
+    (walls : List AudioBarrier) (pan : StereoPan) :
+    (match path.stereo parts root frames world walls pan with
+     | .error e => Except.error e
+     | .ok g => .ok g.total) = path.through parts root frames world walls := by
+  unfold stereo through render
+  cases parts.placeAt frames root world path.source <;>
+    cases parts.placeAt frames root world path.listener <;>
+    simp [StereoPan.atPoint,StereoPan.split_total]
+
+theorem stereo_nonneg {frames : I → S → I → Option Joint3} {world : Rigid3}
+    {walls : List AudioBarrier} {pan : StereoPan} {gain : StereoGain}
+    (ok : path.stereo parts root frames world walls pan = .ok gain) :
+    0 ≤ gain.left ∧ 0 ≤ gain.right := by
+  unfold stereo render at ok
+  split at ok <;> try contradiction
+  rename_i x p y q _ _
+  cases ok
+  apply StereoPan.split_nonneg
+  exact Rat.mul_nonneg (path.curve.bounds _).1 (AudioBarrier.transmission_bounds walls _ _).1
 
 /-- Barriers cannot amplify the distance-only signal. -/
 theorem through_bounds {frames : I → S → I → Option Joint3} {world : Rigid3}
     {walls : List AudioBarrier} {gain : Rat}
     (ok : path.through parts root frames world walls = .ok gain) :
     0 ≤ gain ∧ ∃ dry, path.sample parts root frames = .ok dry ∧ gain ≤ dry := by
-  unfold through at ok
+  unfold through render at ok
   split at ok <;> try contradiction
   rename_i x p y q left right
   cases ok

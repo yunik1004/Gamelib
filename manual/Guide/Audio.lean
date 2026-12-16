@@ -1761,6 +1761,44 @@ end AudioExamples.Door
 
 {name Gamelib.AudioBarrier.crossings}`AudioBarrier.crossings` reports fractions along the segment from source to listener in input order. {name Gamelib.Box3.clipSegment}`Box3.clipSegment` includes both endpoints and all faces. A planar curtain or a single grazing contact can therefore reduce the gain. Use the same length unit for integer box corners and rational source and listener positions.
 
+## Pan a sound as the listener turns
+%%%
+tag := "audio-stereo-pan"
+%%%
+
+A bell hangs two units to the listener's right. A screen transmits half its gain. The pan reaches a single channel at four units, so the right channel receives three quarters of the transmitted gain. Turning the listener around swaps the channels.
+
+Import `Gamelib.Presentation.SpatialAudio`.
+
+```lean
+namespace AudioExamples.Turn
+open Gamelib
+
+def scene : Assembly String String Unit :=
+  [⟨⟨"room","",()⟩,[⟨"sound","bell"⟩,⟨"view","head"⟩]⟩,
+   ⟨⟨"bell","",()⟩,[]⟩,⟨⟨"head","",()⟩,[]⟩]
+
+def joints (turn : Rotation3) : String → String → String → Option Joint3
+  | "room","sound","bell" => some {socket := {position := ⟨2,0,0⟩}}
+  | "room","view","head" => some {socket := {rotation := turn}}
+  | _,_,_ => none
+
+def path : SpatialAudio String :=
+  {curve := {inner := 2, outer := 5}, source := ["sound"], listener := ["view"]}
+def screen : AudioBarrier :=
+  {bounds := ⟨⟨1,-1,-1⟩,⟨1,1,1⟩⟩, transmission := 1/2}
+def channels (turn : Rotation3) :=
+  (path.stereo scene "room" (joints turn) {} [screen] {width := 4}).toOption
+
+#guard channels .identity == some ⟨1/8,3/8⟩
+#guard channels {q := ⟨0,0,1,0⟩} == some ⟨3/8,1/8⟩
+end AudioExamples.Turn
+```
+
+{name Gamelib.StereoPan}`StereoPan` uses the source's lateral offset from the listening point along the listener's local X axis. Positive X points right. A centered source splits evenly. At or beyond the positive width, the entire signal goes right. Set the width in the same length unit as the model coordinates.
+
+{name Gamelib.SpatialAudio.stereo}`SpatialAudio.stereo` applies {ref "audio-barriers"}[distance and barrier attenuation] before panning. {name Gamelib.SpatialAudio.stereo_total}`stereo_total` proves the two linear gains sum to the mono multiplier. The model omits differences in arrival time. The sum of squared gains can vary with position.
+
 ## Schedule a cue while a moving sound exceeds a level
 %%%
 tag := "audio-distance-window"
