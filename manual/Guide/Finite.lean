@@ -704,6 +704,47 @@ A guaranteed gem does not guarantee a sapphire. {name Gamelib.FirstHit.Streak.Gu
 
 {name Gamelib.FirstHit.Streak.advanceRewards}`advanceRewards` continues from observed counters and inventory. The recorder cannot change the draw odds. {name Gamelib.FirstHit.Streak.rewards_probability}`rewards_probability` proves agreement with the {ref "finite-reset-after-each-hit"}[counter model] for every event on the counters. Use {name Gamelib.FirstHit.Streak.rewards_preserves}`rewards_preserves` to prove an inventory rule by checking the initial bag and one update.
 
+## Change drop rates after collecting an item
+%%%
+tag := "finite-inventory-odds"
+%%%
+
+A player collects a ruby first and a sapphire second. An ordinary chest gives the next gem with probability 1/2 before the ruby and 1/4 afterward. A miss gives dust. The next chest after dust always gives the next gem. Once the player owns both gems, further gem drops give sapphires.
+
+Import `Gamelib.Core.FirstHit`.
+
+```lean
+namespace FiniteExamples.Collection
+open Gamelib FirstHit.Streak
+
+def gem (item : String) := item == "ruby" || item == "sapphire"
+
+def chests : RewardPolicy gem (List String) where
+  limit := 1
+  ordinary bag _ :=
+    if "ruby" ∈ bag then ⟨[("sapphire",1),("dust",3)],by decide⟩
+    else ⟨[("ruby",1),("dust",1)],by decide⟩
+  forced bag :=
+    if "ruby" ∈ bag then ⟨.certain "sapphire",by decide⟩
+    else ⟨.certain "ruby",by decide⟩
+  record bag item := if gem item then bag.insert item else bag
+
+#guard (chests.outcomes [] 0 2).probability (fun x => x.2.length == 2) == 1/8
+#guard (chests.outcomes ["ruby"] 1 1).probability (fun x => "sapphire" ∈ x.2) == 1
+#guard (chests.outcomes [] 0 4).probability (fun x => x.2.length == 2) == 1
+
+example (n : Nat) :
+    (chests.outcomes [] 0 (2*n)).probability (fun x => n ≤ x.1.hits) = 1 := by
+  apply chests.chance_one
+  change n * (1+1) ≤ min 0 1 + 2*n
+  omega
+end FiniteExamples.Collection
+```
+
+{name Gamelib.FirstHit.Streak.RewardPolicy.outcomes}`RewardPolicy.outcomes` selects both tables from the inventory before the draw. The ordinary table also receives the current miss count. A zero limit skips ordinary draws.
+
+{name Gamelib.FirstHit.Streak.RewardPolicy.chance_one}`RewardPolicy.chance_one` counts hits, including duplicates. To prove a rule about the collection itself, use {name Gamelib.FirstHit.Streak.RewardPolicy.preserves}`RewardPolicy.preserves` to check the starting inventory and every positive-weight item in each selected table.
+
 ## Find the earliest attempt for a target probability
 %%%
 tag := "finite-find-the-earliest-attempt-for-a-target-probability"

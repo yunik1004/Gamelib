@@ -216,4 +216,53 @@ private def verifyItems (a b carry n : Nat) : Bool := Id.run do
 example : ((List.range 3).all fun a => (List.range 3).all fun b =>
     (List.range 3).all fun c => (List.range 6).all (verifyItems a b c)) = true := by native_decide
 
+-- A player receives gem 1 once, then gem 2. After gem 1 the first
+-- ordinary draw of each cycle always misses.
+private def collection (limit : Nat) : RewardPolicy gem (List Nat) where
+  limit := limit
+  ordinary bag i :=
+    if 1 ∈ bag then
+      if i.val == 0 then .certain 0 else ⟨[(0,1),(2,1)],by decide⟩
+    else ⟨[(0,1),(1,1)],by decide⟩
+  forced bag :=
+    if 1 ∈ bag then ⟨⟨[(0,0),(2,1)],by decide⟩,by decide⟩
+    else ⟨.certain 1,by decide⟩
+  record := keep
+
+#guard ((collection 0).outcomes [] 99 2).entries == [((⟨2,0⟩,[2,1]),1)]
+#guard ((collection 1).outcomes [] 0 2).probability (fun x => x.1.hits == 2) == 0
+#guard ((collection 2).outcomes [1] 1 1).probability (fun x => x.2 == [2,1]) == 1/2
+#guard ((collection 2).outcomes [1] 3 0).entries == [((⟨0,2⟩,[1]),1)]
+
+example (limit carry n : Nat) :
+    ∀ x ∈ ((collection limit).outcomes [] carry n).entries.map Prod.fst,
+      x.2.count 1 ≤ 1 := by
+  apply (collection limit).preserves [] carry n (fun _ _ bag => bag.count 1 ≤ 1)
+  · decide
+  · intro i s bag ih a w row pos
+    simp only [RewardPolicy.table,collection] at row
+    simp only [collection,keep,List.count_cons]
+    by_cases owned : 1 ∈ bag
+    · simp [owned,apply_ite] at row
+      split at row <;> simp_all [Distribution.certain] <;> grind
+    · simp [List.count_eq_zero_of_not_mem owned]
+      split <;> decide
+
+private def verifyCollection (limit carry n : Nat) (bag : List Nat) : Bool := Id.run do
+  let actual := (collection limit).outcomes bag carry n
+  let runs := (List.range (2^n)).map fun bits =>
+    (List.range n).foldl (fun (x : FirstHit.Streak × List Nat) j =>
+      let owned := x.2.contains 1
+      let success := x.1.misses == limit ||
+        (bits.testBit j && (!owned || x.1.misses > 0))
+      if success then (⟨x.1.hits+1,0⟩,(if owned then 2 else 1)::x.2)
+      else (⟨x.1.hits,x.1.misses+1⟩,0::x.2)) (⟨0,min carry limit⟩,bag)
+  for x in runs.eraseDups do
+    if actual.probability (· == x) != (runs.count x : Rat) / runs.length then return false
+  return true
+
+example : ((List.range 3).all fun limit => (List.range 4).all fun carry =>
+    (List.range 6).all fun n => [[],[1]].all (verifyCollection limit carry n)) = true := by
+  native_decide
+
 end GamelibTest.FirstHit

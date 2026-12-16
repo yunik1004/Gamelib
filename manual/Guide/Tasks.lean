@@ -617,6 +617,9 @@ tag := "tasks-economy-and-strategy"
   * {ref "finite-merge-repeated-outcomes"}[Merge repeated outcomes and preserve probabilities]
   * {name}`Distribution.compact`, {name}`Distribution.probability_compact`
 *
+  * {ref "finite-inventory-odds"}[Change drop rates after collecting an item]
+  * {name}`FirstHit.Streak.RewardPolicy`, {name}`FirstHit.Streak.RewardPolicy.outcomes`, {name}`FirstHit.Streak.RewardPolicy.chance_one`
+*
   * {ref "finite-record-guaranteed-drops"}[Track individual items and inventory after guaranteed draws]
   * {name}`FirstHit.Streak.Guaranteed.check`, {name}`FirstHit.Streak.rewards`, {name}`FirstHit.Streak.advanceRewards`
 *

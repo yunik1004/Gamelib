@@ -555,7 +555,7 @@ theorem outcomes_bounds (carry draws : Nat) {t : Streak}
 def chance (carry draws target : Nat) : Rat :=
   (outcomes hit tables carry draws).probability (fun s => target ≤ s.hits)
 
-private theorem certain_event (d : Distribution Streak) (event : Streak → Bool)
+private theorem certain_event {X : Type} (d : Distribution X) (event : X → Bool)
     (all : ∀ t ∈ d.entries.map Prod.fst, event t) : d.probability event = 1 := by
   have eq : d.matchingTickets event = (d.entries.map Prod.snd).sum := by
     unfold Distribution.matchingTickets
@@ -749,5 +749,90 @@ theorem rewards_preserves (initial : B) (carry draws : Nat)
     simp only [rewardStep,Distribution.map,List.map_map,List.mem_map,Function.comp_def] at hy
     obtain ⟨⟨a,_⟩,_,rfl⟩ := hy
     exact next n x.1 x.2 hx a
+
+/-- Choose ordinary and guaranteed tables from the current inventory.
+The miss limit stays fixed even when the inventory changes. -/
+structure RewardPolicy (hit : A → Bool) (B : Type) where
+  limit : Nat
+  ordinary : B → Fin limit → Distribution A
+  forced : B → Guaranteed hit
+  record : B → A → B
+
+namespace RewardPolicy
+variable {hit : A → Bool} (p : RewardPolicy hit B)
+
+/-- Select the table before updating the inventory. -/
+def table (s : Streak) (b : B) : Distribution A :=
+  if h : s.misses < p.limit then p.ordinary b ⟨s.misses,h⟩ else (p.forced b).table
+
+private theorem mass (xs : List (A × Nat)) :
+    ((xs.filter (fun e => 0 < e.2)).map Prod.snd).sum = (xs.map Prod.snd).sum := by
+  induction xs with
+  | nil => rfl
+  | cons e xs ih => obtain ⟨a,w⟩ := e; cases w <;> simp_all [List.filter]
+
+/-- Drop zero-weight rows so invariants only need to cover possible items. -/
+def step (x : Streak × B) : Distribution (Streak × B) :=
+  let d := p.table x.1 x.2
+  let live : Distribution A := ⟨d.entries.filter (fun e => 0 < e.2),by rw [mass]; exact d.positive⟩
+  live.map fun a =>
+    (if hit a then ⟨x.1.hits+1,0⟩ else ⟨x.1.hits,x.1.misses+1⟩,p.record x.2 a)
+
+
+/-- Count new hits from an initial inventory and a capped miss count. -/
+def outcomes (initial : B) (carry draws : Nat) :=
+  (Distribution.certain (Streak.mk 0 (min carry p.limit),initial)).evolve p.step draws
+
+/-- Check an invariant on the positive-weight rows of each selected table. -/
+theorem preserves (initial : B) (carry draws : Nat) (inv : Nat → Streak → B → Prop)
+    (base : inv 0 ⟨0,min carry p.limit⟩ initial)
+    (next : ∀ n s b, inv n s b → ∀ a w, (a,w) ∈ (p.table s b).entries → 0 < w →
+      inv (n+1) (if hit a then ⟨s.hits+1,0⟩ else ⟨s.hits,s.misses+1⟩) (p.record b a)) :
+    ∀ x ∈ (p.outcomes initial carry draws).entries.map Prod.fst, inv draws x.1 x.2 := by
+  refine Distribution.evolve_preserves (Distribution.certain (Streak.mk 0 (min carry p.limit),initial))
+    p.step (fun n x => inv n x.1 x.2) ?_ ?_ draws
+  · simp [Distribution.certain,base]
+  · intro n x hx y hy
+    simp only [step,Distribution.map,List.map_map,List.mem_map,Function.comp_def,
+      List.mem_filter,decide_eq_true_eq] at hy
+    obtain ⟨⟨a,w⟩,⟨mem,pos⟩,rfl⟩ := hy
+    exact next n x.1 x.2 hx a w mem pos
+
+/-- Changing the odds cannot postpone the forced draw. -/
+theorem outcomes_bounds (initial : B) (carry draws : Nat) {x : Streak × B}
+    (mem : x ∈ (p.outcomes initial carry draws).entries.map Prod.fst) :
+    x.1.hits ≤ draws ∧ x.1.misses ≤ p.limit ∧
+      min carry p.limit + draws ≤ x.1.hits * (p.limit+1) + x.1.misses := by
+  refine p.preserves initial carry draws (fun n s _ => s.hits ≤ n ∧ s.misses ≤ p.limit ∧
+    min carry p.limit + n ≤ s.hits * (p.limit+1) + s.misses) ?_ ?_ x mem
+  · simp [Nat.min_le_right]
+  · intro n s b ih a w row pos
+    split
+    · simp only [Nat.succ_mul]; omega
+    · have lt : s.misses < p.limit := by
+        apply Decidable.byContradiction
+        intro due
+        rw [table,dite_eq_right due] at row
+        have ok := List.all_eq_true.mp (p.forced b).valid (a,w) row
+        simp [Nat.ne_of_gt pos] at ok
+        contradiction
+      simp only
+      omega
+
+/-- A worst-case budget for any inventory-dependent tables. -/
+theorem chance_one (initial : B) (carry draws target : Nat)
+    (due : target * (p.limit+1) ≤ min carry p.limit + draws) :
+    (p.outcomes initial carry draws).probability (fun x => target ≤ x.1.hits) = 1 := by
+  apply certain_event
+  intro x mem
+  have h := p.outcomes_bounds initial carry draws mem
+  simp only [decide_eq_true_eq]
+  by_cases lt : x.1.hits < target
+  · have le := Nat.mul_le_mul_right (p.limit+1) lt
+    rw [Nat.succ_mul] at le
+    omega
+  · omega
+
+end RewardPolicy
 
 end Gamelib.FirstHit.Streak
