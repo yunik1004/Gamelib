@@ -173,7 +173,13 @@ tag := "tasks-rules-and-verification"
   * {name}`Transitions.audit`, {name}`Transitions.mem_unreachable`, {name}`Transitions.mem_stranded`
 *
   * {ref "planning-find-rooms-without-a-way-back"}[Prove that every reachable room has a route back]
-  * {name}`Transitions.stranded_eq_nil_iff`
+  * {name}`Transitions.stranded_eq_nil_iff`, {name}`Transitions.stranded_eq_nil_iff_follow`
+*
+  * {ref "planning-find-rooms-without-a-way-back"}[Replay a sequence of room transitions]
+  * {name}`Transitions.follow`, {name}`Transitions.follow_append`, {name}`Transitions.path_iff_follow`
+*
+  * {ref "planning-find-rooms-without-a-way-back"}[Identify duplicate actions and undeclared rooms]
+  * {name}`Transitions.mem_collisions`, {name}`Transitions.collisions_eq_nil_iff`, {name}`Transitions.mem_undeclared`
 *
   * {ref "finite-search-for-an-ltl-violation"}[Find an infinite run violating an LTL formula]
   * {name}`Model.countertrace`

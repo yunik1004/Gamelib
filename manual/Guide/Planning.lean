@@ -997,6 +997,8 @@ def report := doors.audit rooms "camp" ["camp"]
 #guard report.collisions == [("cave", "exit")]
 #guard report.stranded == ["cave"]
 #guard report.unreachable == ["tower"]
+#guard doors.follow "camp" ["enter", "exit"] == some "cave"
+#guard (doors.follow "camp" ["exit", "enter"]).isNone
 
 def fixed : Transitions String String :=
   [⟨"camp", "enter", "cave"⟩, ⟨"cave", "exit", "camp"⟩]
@@ -1006,14 +1008,25 @@ example (room : String) (path : PathTo fixed.effective.neighbors "camp" room) :
     PathTo fixed.effective.neighbors room "camp" := by
   have safe := (fixed.stranded_eq_nil_iff rooms "camp" ["camp"]).mp (by decide)
   simpa using safe room path
+
+example (inputs : List String) (room : String) (h : fixed.follow "camp" inputs = some room) :
+    ∃ more, fixed.follow "camp" (inputs ++ more) = some "camp" := by
+  have extend := (fixed.stranded_eq_nil_iff_follow rooms "camp" ["camp"]).mp (by decide)
+  simpa using extend inputs room h
 end PlanningExamples.CaveExit
 ```
 
-{name Gamelib.Transitions.audit}`Transitions.audit` follows the first matching row for each state and action. The tower cannot trap the player because no route reaches it. Removing the first exit row restores the route to camp.
+{name Gamelib.Transitions.audit}`Transitions.audit` follows the first matching row for each state and action. {name Gamelib.Transitions.follow}`Transitions.follow` replays the inputs in order. The first trace ends in the cave. The second starts with an exit from camp, where no exit row applies, so the whole trace fails.
+
+{name Gamelib.Transitions.mem_collisions}`Transitions.mem_collisions` counts repeated state and action pairs even when the destinations agree. {name Gamelib.Transitions.mem_undeclared}`Transitions.mem_undeclared` includes references from rows that never win.
+
+The tower cannot trap the player because no route reaches it. Removing the first exit row restores the route to camp.
 
 {name Gamelib.Transitions.stranded_eq_nil_iff}`Transitions.stranded_eq_nil_iff` converts the empty report field into a proof for every reachable room. The player can choose a route back. The theorem allows the player to stay away indefinitely if other actions permit it.
 
 {name Gamelib.Transitions.mem_unreachable}`Transitions.mem_unreachable` covers declared rooms. {name Gamelib.Transitions.mem_stranded}`Transitions.mem_stranded` also covers rooms that appear only in the transition table, the starting room or the goals. A goal has a zero-step route to itself. With no goals, every reachable room is stranded.
+
+Use {name Gamelib.Transitions.stranded_eq_nil_iff_follow}`Transitions.stranded_eq_nil_iff_follow` for recorded inputs. Every accepted trace in the repaired table admits a continuation to camp. A trace that ends at camp needs no further inputs.
 
 # Check for an escape from every reachable state
 %%%

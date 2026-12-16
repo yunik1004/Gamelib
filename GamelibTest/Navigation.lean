@@ -75,6 +75,29 @@ example : ¬ PathTo fork.effective.neighbors 1 3 := by
   have no := ((fork.mem_stranded [] 0 [3] 1).mp (by decide)).2
   exact fun p => no ⟨3, by simp, p⟩
 
+-- The duplicate key takes priority over a later route to the goal.
+#guard fork.follow 0 [] == some 0
+#guard fork.follow 0 [1,2,2] == some 1
+#guard (fork.follow 0 [1,3]).isNone
+#guard (fork.follow 0 [1,3,2]).isNone
+#guard fork.follow 2 [3] == some 3
+#guard (fork.audit [0,1] 0 [4]).undeclared == [4,2,3]
+#guard (fork.audit [0,1] 0 [4]).collisions == [(0,1)]
+
+private def repeated : Transitions Nat Nat := [⟨0,1,2⟩,⟨0,1,2⟩,⟨0,1,2⟩]
+#guard (repeated.audit [] 9 []).collisions == [(0,1)]
+#guard (repeated.audit [] 9 []).undeclared == [9,0,2]
+#guard !repeated.deterministic
+
+example : ¬ ∃ xs, fork.follow 0 xs = some 2 :=
+  fun h => ((fork.mem_unreachable nodes 0 [3] 2).mp (by decide)).2
+    ((fork.path_iff_follow 0 2).mpr h)
+
+example (xs : List Nat) (s : Nat) (h : shortcut.follow 0 xs = some s) :
+    ∃ ys, shortcut.follow 0 (xs ++ ys) = some 2 := by
+  have extend := (shortcut.stranded_eq_nil_iff_follow [] 0 [2]).mp (by decide)
+  simpa using extend xs s h
+
 private def flowMatchesWalks (mask start goal : Nat) : Bool :=
   let net := graph mask
   let edges : Transitions Nat Nat := nodes.flatMap fun u =>

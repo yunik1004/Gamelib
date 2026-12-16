@@ -23,6 +23,37 @@ theorem mem_effective (s t : S) :
       simp at ok
       exact ⟨e, ⟨List.mem_of_find?_eq_some h, by simp [ok.1]⟩, ok.2⟩
 
+/-- Replay actions in order. The first matching row wins. An unhandled action rejects the trace. -/
+def follow (s : S) (actions : List A) : Option S :=
+  actions.foldlM edges.step s
+
+theorem follow_append (s : S) (xs ys : List A) :
+    edges.follow s (xs ++ ys) = (edges.follow s xs).bind (fun t => edges.follow t ys) :=
+  List.foldlM_append
+
+/-- Every path in the effective network has an action sequence that realizes it. -/
+theorem path_iff_follow (s t : S) :
+    PathTo edges.effective.neighbors s t ↔ ∃ xs, edges.follow s xs = some t := by
+  constructor
+  · intro path
+    induction path with
+    | here => exact ⟨[],rfl⟩
+    | @step x y z h _ ih =>
+      obtain ⟨a,ha⟩ := (edges.mem_effective x y).mp h
+      obtain ⟨xs,hxs⟩ := ih
+      exact ⟨a :: xs,by simpa [follow,ha] using hxs⟩
+  · rintro ⟨xs,h⟩
+    induction xs generalizing s with
+    | nil =>
+      have eq : s = t := Option.some.inj h
+      subst t
+      exact .here _
+    | cons a xs ih =>
+      cases ha : edges.step s a with
+      | none => simp [follow,ha] at h
+      | some u =>
+        exact .step ((edges.mem_effective s u).mpr ⟨a,ha⟩) (ih u (by simpa [follow,ha] using h))
+
 structure Audit (S A : Type) where
   collisions : List (S × A)
   undeclared : List S
@@ -44,6 +75,27 @@ def audit (states : List S) (start : S) (goals : List S) : Audit S A :=
     stranded := nodes.filter fun s => !missed.contains s && !escapable.contains s }
 
 variable (states : List S) (start : S) (goals : List S)
+
+/-- A collision counts repeated rows even when their destinations agree. -/
+theorem mem_collisions (key : S × A) :
+    key ∈ (edges.audit states start goals).collisions ↔
+      1 < (edges.map fun e => (e.source,e.action)).count key := by
+  simp only [audit, List.mem_filter, List.mem_eraseDups, decide_eq_true_eq]
+  exact ⟨And.right,fun h => ⟨List.count_pos_iff.mp (Nat.lt_trans Nat.zero_lt_one h),h⟩⟩
+
+theorem collisions_eq_nil_iff :
+    (edges.audit states start goals).collisions = [] ↔ edges.deterministic = true := by
+  simp only [List.eq_nil_iff_forall_not_mem, mem_collisions, Nat.not_lt,
+    deterministic, decide_eq_true_eq, List.nodup_iff_count]
+
+/-- All references count, including destinations of shadowed rows and unreachable goals. -/
+theorem mem_undeclared (s : S) :
+    s ∈ (edges.audit states start goals).undeclared ↔
+      s ∉ states ∧ (s = start ∨ s ∈ goals ∨ ∃ e ∈ edges, s = e.source ∨ s = e.target) := by
+  simp only [audit, List.mem_filter, List.mem_eraseDups, List.mem_append,
+    List.mem_flatMap, List.mem_cons, List.not_mem_nil, or_false, Bool.not_eq_true',
+    ← Bool.not_eq_true, List.contains_iff_mem, or_assoc]
+  grind
 
 private abbrev scope :=
   (start :: goals ++ edges.flatMap (fun e => [e.source,e.target]) ++ states).eraseDups
@@ -108,5 +160,21 @@ theorem stranded_eq_nil_iff :
     intro s h
     obtain ⟨path,no⟩ := (edges.mem_stranded states start goals s).mp h
     exact no (escape s path)
+
+/-- Every accepted trace can be extended to reach a goal, allowing an empty extension. -/
+theorem stranded_eq_nil_iff_follow :
+    (edges.audit states start goals).stranded = [] ↔
+      ∀ xs s, edges.follow start xs = some s →
+        ∃ ys t, t ∈ goals ∧ edges.follow start (xs ++ ys) = some t := by
+  rw [stranded_eq_nil_iff]
+  constructor
+  · intro safe xs s h
+    obtain ⟨t,ht,path⟩ := safe s ((edges.path_iff_follow start s).mpr ⟨xs,h⟩)
+    obtain ⟨ys,hy⟩ := (edges.path_iff_follow s t).mp path
+    exact ⟨ys,t,ht,by simp [follow_append,h,hy]⟩
+  · intro extend s path
+    obtain ⟨xs,h⟩ := (edges.path_iff_follow start s).mp path
+    obtain ⟨ys,t,ht,hy⟩ := extend xs s h
+    exact ⟨t,ht,(edges.path_iff_follow s t).mpr ⟨ys,by simpa [follow_append,h] using hy⟩⟩
 
 end Gamelib.Transitions
