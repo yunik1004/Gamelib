@@ -2314,12 +2314,25 @@ def cycle := tabs.wrappedPlan (fun _ _ => true) [("next",.east)]
 #guard (cycle.moves false).step 0 "next" == some 2
 #guard (cycle.moves false).step 2 "next" == some 0
 #guard (tabs.focusPaths cycle false 0 ["next"] [0]).toOption.map List.length == some 2
+
+def directions : List (String × Analog.Heading) := [("next",.east),("prev",.west)]
+def pad := tabs.wrappedPlan (fun _ _ => true) directions fun _ i _ => some i
+
+example {E : Type} (game : System Bool Nat E) (ui : System (Bool × Nat) String E)
+    (built : tabs.controller game pad 0 = .ok ui) :
+    ui.runFrom (false,2) ["next","prev"] = some ⟨(false,2),[]⟩ := by
+  apply tabs.wrappedPlan_roundTrip (fun _ _ => true) false game directions
+    (fun _ i _ => some i) (fun _ i _ _ => i) built
+    (d := .east) (j := 0) (src := ⟨80,0,40,40⟩) (dst := ⟨0,0,40,40⟩)
+  all_goals decide
 end ControlsExamples.WrapFocus
 ```
 
 {name Gamelib.Panel.wrappedPlan}`Panel.wrappedPlan` follows exact center lines along rows, columns or 45-degree diagonals. Even a half-pixel offset moves a button off the line. Hidden, disabled and out-of-scope buttons drop out of the cycle. If only one center remains, the binding contributes no edge and the key can still activate the widget.
 
-The first declared widget wins a tie at the destination. {name Gamelib.Panel.wrappedTarget_reverse}`Panel.wrappedTarget_reverse` proves that the opposite heading returns to the source on the same screen when the source has a unique eligible center. Use one heading per key and distinct widget IDs when applying this result to controller input.
+The first declared widget wins a tie at the destination. {name Gamelib.Panel.wrappedTarget_reverse}`Panel.wrappedTarget_reverse` proves that the opposite heading returns to the source on the same screen when the source has a unique eligible center. The controller rejects duplicate widget IDs when it builds the input system.
+
+The second example binds both direction keys to activation as a fallback. {name Gamelib.Panel.wrappedPlan_step}`Panel.wrappedPlan_step` proves that a move with a destination takes priority. {name Gamelib.Panel.wrappedPlan_roundTrip}`Panel.wrappedPlan_roundTrip` proves that replaying both keys restores the original state and focus with no signals. The proof requires unique keys. If two headings share a key, an earlier binding can redirect the return move.
 
 ## Check opposite direction keys
 %%%

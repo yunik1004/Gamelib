@@ -136,4 +136,28 @@ private def checkGrid (mask : Nat) := Heading.compass.all fun d =>
 
 #guard (List.range 512).all checkGrid
 
+private def replay (p : Panel Nat Bool Unit Nat) (bindings : List (String × Heading))
+    (i : Nat) (keys : List String) :=
+  let pad := p.wrappedPlan (fun _ _ => true) bindings fun _ j _ => some j
+  match p.controller {game with initial := true} pad i with
+  | .error _ => none
+  | .ok ui => (ui.runFrom ui.initial keys).map fun (out : Change (Bool × Nat) Nat) => (out.state,out.signals)
+
+-- An isolated center activates on both presses. A move suppresses both signals.
+#guard Heading.compass.all fun d => (List.range 9).all fun i =>
+  let keys := [("go",d),("back",d.opposite)]
+  let signals := if (expectedStep 511 i d).isSome then [] else [i,i]
+  replay grid keys i ["go","back"] == some ((true,i),signals)
+
+private def pairKeys : List (String × Heading) := [("go",.east),("back",.west)]
+#guard replay menu pairKeys 4 ["go","back"] == some ((true,4),[])
+#guard replay menu [("go",.east),("back",.east),("back",.west)] 4 ["go","back"] ==
+  some ((true,1),[])
+
+-- A tie at the destination is harmless. A tie at the source can change the ID.
+private def stacked := {menu with widgets := [tile 0 0 8,tile 1 0 8,tile 2 4 8]}
+#guard replay stacked pairKeys 2 ["go","back"] == some ((true,2),[])
+#guard replay stacked pairKeys 1 ["go","back"] == some ((true,0),[])
+#guard replay {menu with widgets := [tile 0 0 8,tile 0 4 8]} pairKeys 0 [] == none
+
 end GamelibTest.SpatialFocus

@@ -267,5 +267,89 @@ def wrappedPlan (bindings : List (K × Heading)) (activate : S → I → K → O
   activate := activate
   restore := restore
 
+private theorem sameOfKey {X Y : Type} {xs : List X} {key : X → Y}
+    (nd : (xs.map key).Nodup) {x y : X} (hx : x ∈ xs) (hy : y ∈ xs)
+    (eq : key x = key y) : x = y := by
+  obtain ⟨i,hi,rfl⟩ := List.mem_iff_getElem.mp hx
+  obtain ⟨j,hj,rfl⟩ := List.mem_iff_getElem.mp hy
+  have hi' : i < (xs.map key).length := by simpa
+  have hj' : j < (xs.map key).length := by simpa
+  have same : (xs.map key)[i] = (xs.map key)[j] := by simpa
+  cases nd.getElem_inj.mp same
+  rfl
+
+variable [DecidableEq I] [DecidableEq K] {E : Type} (game : System S A E)
+  (bindings : List (K × Heading)) (activate : S → I → K → Option A)
+  (restore : S → I → A → S → I)
+
+/-- A bound geometric target takes priority over activation, leaves the game
+state unchanged and emits no signals. -/
+theorem wrappedPlan_step (ids : (p.widgets.map Widget.id).Nodup)
+    (keys : (bindings.map Prod.fst).Nodup)
+    {i j : I} {src dst : Rect} {k : K} {d : Heading}
+    (live : (i,src) ∈ p.focusFrames scope s) (bound : (k,d) ∈ bindings)
+    (hit : p.wrappedTarget scope s src d = some (j,dst)) :
+    p.focusStep game (p.wrappedPlan scope bindings activate restore) (s,i) k =
+      .ok ⟨(s,j),[]⟩ := by
+  have move : (p.wrappedMoves scope s bindings).step i k = some j := by
+    unfold Transitions.step
+    cases h : (p.wrappedMoves scope s bindings).find? (fun e => e.source == i && e.action == k) with
+    | none =>
+      have edge := (p.mem_wrappedMoves scope s bindings ⟨i,k,j⟩).mpr ⟨d,src,dst,bound,live,hit⟩
+      simpa using List.find?_eq_none.mp h _ edge
+    | some e =>
+      have chosen := List.find?_some h
+      simp only [Bool.and_eq_true,beq_iff_eq] at chosen
+      obtain ⟨rfl,rfl⟩ := chosen
+      obtain ⟨dir,r,t,b,mem,found⟩ :=
+        (p.mem_wrappedMoves scope s bindings e).mp (List.mem_of_find?_eq_some h)
+      have hd : dir = d := congrArg Prod.snd (sameOfKey keys b bound rfl)
+      obtain ⟨u,hu,iu,ru,_⟩ := (p.focusFrames_iff scope s _ _).mp mem
+      obtain ⟨v,hv,iv,rv,_⟩ := (p.focusFrames_iff scope s _ _).mp live
+      have hr : r = src := ru.symm.trans
+        ((congrArg Widget.frame (sameOfKey ids hu hv (iu.trans iv.symm))).trans rv)
+      rw [hd,hr,hit] at found
+      exact congrArg (fun x => some x.1) (Option.some.inj found.symm)
+  have available (x : I) (r : Rect) (mem : (x,r) ∈ p.focusFrames scope s) :
+      x ∈ p.focusScope (p.wrappedPlan scope bindings activate restore) s := by
+    obtain ⟨w,hw,id,_,vis,en,ok⟩ := (p.focusFrames_iff scope s x r).mp mem
+    exact (p.mem_focusScope _ _ _).mpr
+      ⟨List.mem_map.mpr ⟨w,by simp [shown,hw,vis,en],id⟩,ok⟩
+  have spec := p.wrappedTarget_spec scope s src d
+  rw [hit] at spec
+  have a := available i src live
+  have b := available j dst spec.1
+  have step : ((p.wrappedPlan scope bindings activate restore).moves s).step i k = some j := move
+  simp [focusStep,a,b,step]
+
+/-- Replaying opposite keys on a built controller restores the original focus
+and game state without emitting signals. Only the source needs a unique center. -/
+theorem wrappedPlan_roundTrip {start : I} {ui : System (S × I) K E}
+    (built : p.controller game (p.wrappedPlan scope bindings activate restore) start = .ok ui)
+    (keys : (bindings.map Prod.fst).Nodup)
+    {i j : I} {src dst : Rect} {k back : K} {d : Heading}
+    (live : (i,src) ∈ p.focusFrames scope s)
+    (unique : ∀ v ∈ p.focusFrames scope s, d.projection v.2 = d.projection src →
+      d.clockwise90.projection v.2 = d.clockwise90.projection src → v = (i,src))
+    (bound : (k,d) ∈ bindings) (reverse : (back,d.opposite) ∈ bindings)
+    (hit : p.wrappedTarget scope s src d = some (j,dst)) :
+    ui.runFrom (s,i) [k,back] = some ⟨(s,i),[]⟩ := by
+  unfold controller at built
+  split at built
+  · contradiction
+  rename_i valid
+  simp [Panel.valid] at valid
+  split at built
+  · cases built
+    have spec := p.wrappedTarget_spec scope s src d
+    rw [hit] at spec
+    have rev := p.wrappedTarget_reverse scope s (src := (i,src)) (dst := (j,dst))
+      (d := d) live unique hit
+    have first := p.wrappedPlan_step scope s game bindings activate restore valid.1 keys live bound hit
+    have last := p.wrappedPlan_step scope s game bindings activate restore valid.1 keys
+      (i := j) (src := dst) spec.1 reverse rev
+    simp [System.runFrom,first,last,Except.toOption]
+  · contradiction
+
 end Panel
 end Gamelib
