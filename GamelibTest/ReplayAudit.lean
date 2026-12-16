@@ -242,4 +242,40 @@ private def compareCounts (mask : Nat) : Bool := Id.run do
 
 example : (List.range (3^10)).all compareCounts = true := by native_decide
 
+private def locations : Nat → List (String × String)
+  | 0 => [("icon","left"),("label","top")]
+  | 1 => [("label","bottom"),("icon","right")]
+  | 2 => [("icon","right"),("icon","bag")]
+  | _ => []
+
+#guard IssueDelta.betweenBy Prod.fst (locations 1) (locations 2) ==
+  ⟨[("icon","bag")],[("label","bottom")]⟩
+#guard (ReplayAudit.changesBy Prod.fst locations).timeline game [false,false,false,true] ==
+  [.failed 1 1 false 2 [1] ⟨[("icon","bag")],[("label","bottom")]⟩,
+   .failed 2 2 false 3 [2] ⟨[],[("icon","right"),("icon","bag")]⟩,.rejected 3 3 true]
+#guard (ReplayAudit.regressionsBy Prod.fst locations).inspect game [false,false] ==
+  .failed 1 1 false 2 [1] [("icon","bag")]
+#guard (ReplayAudit.regressionsBy Prod.fst locations).findIssue game keys 1 == .found [true]
+#guard (ReplayAudit.changesBy Prod.fst locations).findIssue game [false] 1 == .cutoff
+#guard (ReplayAudit.regressionsBy Prod.fst locations).findIssue game [false] 2 ==
+  .found [false,false]
+#guard (ReplayAudit.regressionsBy Prod.fst locations).findIssue game [] 0 == .unreachable
+
+-- Compare retained records with an independent occurrence index per key.
+private def compareKeyed (mask : Nat) : Bool :=
+  let rows := fun offset => (List.range 6).map fun i => (mask.testBit (i+offset),i+offset)
+  let before := rows 0
+  let after := rows 6
+  let keep := fun (xs ys : List (Bool × Nat)) => xs.filter fun r =>
+    (ys.map Prod.fst).count r.1 ≤ ((xs.takeWhile (· != r)).map Prod.fst).count r.1
+  IssueDelta.betweenBy Prod.fst before after == ⟨keep after before,keep before after⟩
+
+example : (List.range 4096).all compareKeyed = true := by native_decide
+
+-- Diagnostic records themselves need no equality instance.
+private def details (s : Nat) : List (Nat × (Nat → Nat)) :=
+  [(s % 2,fun n => s+n)]
+#guard ((ReplayAudit.regressionsBy Prod.fst details).diagnose game [false]).map
+  (fun ds => ds.map fun d => d.2 7) == some [8]
+
 end GamelibTest.ReplayAudit

@@ -35,7 +35,7 @@ tag := "tasks-rules-and-verification"
   * {name}`ReplayAudit.findStop`, {name}`StopFilter`
 *
   * {ref "verification-snapshot-regressions"}[Find when a warning appears, disappears or returns]
-  * {name}`IssueDelta.between`, {name}`ReplayAudit.changes`, {name}`ReplayAudit.regressions`
+  * {name}`IssueDelta.between`, {name}`ReplayAudit.changes`, {name}`ReplayAudit.regressions`, {name}`ReplayAudit.changesBy`, {name}`ReplayAudit.regressionsBy`
 *
   * {ref "verification-report-failures-after-the-first-error"}[Collect simultaneous and later errors in a replay]
   * {name}`ReplayAudit.collect`, {name}`ReplayAudit.ofLists`, {name}`ReplayAudit.filterEach`, {name Gamelib.ReplayAudit.timeline}`timeline`, {name Gamelib.ReplayAudit.filterMap}`filterMap`

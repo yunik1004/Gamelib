@@ -671,6 +671,19 @@ def checkIcons : ReplayAudit Nat Unit String (List String) :=
 #guard checkIcons.findIssue screens [()] 2 == .cutoff
 #guard checkIcons.findIssue screens [()] 3 == .found [(),(),()]
 #guard checkIcons.inspect screens [(),(),()] == .failed 2 2 () 3 [] ["icon"]
+
+-- Ignore location changes when counting, but keep them in the report.
+def located (s : Nat) : List (String × String) :=
+  match s with
+  | 0 => [("icon","left")]
+  | 1 => [("icon","right")]
+  | _ => [("icon","right"),("icon","bag")]
+
+def byKind : ReplayAudit Nat Unit String (List (String × String)) :=
+  ReplayAudit.regressionsBy Prod.fst located
+
+#guard byKind.findIssue screens [()] 2 == .found [(),()]
+#guard byKind.inspect screens [(),()] == .failed 1 1 () 2 [] [("icon","bag")]
 end VerificationExamples.SnapshotChanges
 ```
 
@@ -679,6 +692,10 @@ end VerificationExamples.SnapshotChanges
 The timeline uses `.failed` for every change, including decreases. Input indices start at zero. {name Gamelib.ReplayAudit.regressions}`ReplayAudit.regressions` reports only increases relative to the preceding state. A rejected input ends the recording without a new snapshot. Use {ref "verification-report-failures-after-the-first-error"}[a full audit] to check the opening list itself.
 
 The search depth includes the input that increases a count. {name Gamelib.ReplayAudit.regressions_clear_after}`ReplayAudit.regressions_clear_after` rules out an increase on each accepted step within the certified bound. {name Gamelib.ReplayAudit.regressions_bound}`ReplayAudit.regressions_bound` bounds every reachable count by its opening value when the audit is valid for all reachable transitions.
+
+Use {name Gamelib.ReplayAudit.regressionsBy}`ReplayAudit.regressionsBy` to compare a stable key while keeping the original records. Here the first warning moves from left to right. The next input adds an icon warning in the bag. {name Gamelib.ReplayAudit.changesBy}`ReplayAudit.changesBy` also reports removals. Only the key needs decidable equality.
+
+For each key, {name Gamelib.IssueDelta.betweenBy}`IssueDelta.betweenBy` pairs occurrences in list order. If the old list has one icon warning and the new list has two, the report keeps the second new record. Reversing the destination list changes which location appears. Include the location in the key when it identifies a distinct problem. {name Gamelib.ReplayAudit.regressionsBy_findIssue}`ReplayAudit.regressionsBy_findIssue` proves the search chooses the same route as a search on the keys alone.
 
 ## Reproduce an exact event sequence
 %%%

@@ -522,6 +522,20 @@ def findInputIssue [DecidableEq S] [Hashable S] [DecidableEq A]
     (actions : List A) (limit : Nat) : RouteResult A :=
   (m.monitorInputs issue).findRoute actions limit Option.isNone
 
+/-- Changing diagnostic payloads preserves the exact search result, including
+tie order, when every attempted input has the same failure status. -/
+theorem findInputIssue_congr [DecidableEq S] [Hashable S] [DecidableEq A]
+    {F : Type} (other : S → A → Option (Change S E) → Option F)
+    (agree : ∀ s a, (issue s a (m.step s a)).isSome = (other s a (m.step s a)).isSome)
+    (actions : List A) (limit : Nat) :
+    m.findInputIssue issue actions limit = m.findInputIssue other actions limit := by
+  have same : m.monitorInputs issue = m.monitorInputs other := by
+    unfold monitorInputs
+    congr 1
+    funext x a
+    cases x <;> simp [agree]
+  simp only [findInputIssue,same]
+
 theorem findInputIssue_sound [DecidableEq S] [Hashable S] [DecidableEq A]
     (actions : List A) (limit : Nat) :
     RouteResult.Spec (fun path => (∀ a ∈ path, a ∈ actions) ∧

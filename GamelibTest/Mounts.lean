@@ -54,6 +54,21 @@ private def invalid : Plan := {plan with parts := fun s => lamp s 3}
 #guard (ReplayAudit.regressions plan.audit).findIssue game keys 2 == .unreachable
 #guard plan.findIssue game keys 2 == .found [false,false]
 
+private def assetIssue : MountIssue String String Rule → String ⊕ MountIssue String String Rule
+  | .atPath _ _ (.rejected id (.palette _)) => .inl id
+  | issue => .inr issue
+
+-- The same palette violation moves with the lamp. A second copy of the rule
+-- introduces one extra occurrence whose full diagnostic names the new hand.
+#guard (ReplayAudit.changesBy assetIssue invalid.audit).timeline game [false,true] == []
+private def repeated : Plan := {invalid with
+  rules := fun s =>
+    if s == 2 then plan.rules s ++ plan.rules s else plan.rules s}
+#guard (ReplayAudit.regressionsBy assetIssue repeated.audit).findIssue game keys 2 ==
+  .found [false,true]
+#guard (ReplayAudit.regressionsBy assetIssue repeated.audit).inspect game [false,true] ==
+  .failed 1 1 true 2 [true] [.atPath "body" ["right"] (.rejected "lamp" (.palette [1,2]))]
+
 private def broken : Plan := {plan with
   parts := fun s => if s == 1 then [] else plan.parts s}
 #guard broken.findIssue game keys 1 == .found [false]

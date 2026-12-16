@@ -905,3 +905,165 @@ theorem regressions_clear_after {actions path : List A} {limit : Nat}
 
 end ReplayAudit
 end Gamelib
+
+namespace Gamelib.IssueDelta
+variable {D K : Type} [DecidableEq K] (key : D → K)
+
+private def excessBy (xs ys : List D) :=
+  ys.foldl (fun rest y => rest.eraseP (fun x => key y == key x)) xs
+
+private theorem excessBy_map (xs ys : List D) :
+    (excessBy key xs ys).map key = excess (xs.map key) (ys.map key) := by
+  unfold excessBy excess
+  induction ys generalizing xs with
+  | nil => rfl
+  | cons y ys ih =>
+    simp only [List.foldl_cons,List.map_cons,ih,List.erase_eq_eraseP,List.eraseP_map]
+    rfl
+
+private theorem excessBy_sublist (xs ys : List D) : (excessBy key xs ys).Sublist xs := by
+  unfold excessBy
+  induction ys generalizing xs with
+  | nil => exact List.Sublist.refl _
+  | cons y ys ih => exact (ih _).trans List.eraseP_sublist
+
+/-- Cancel the earliest matching occurrence by key. Preserve the original
+records so reports can include locations and other fields outside the key. -/
+def betweenBy (before after : List D) : IssueDelta D :=
+  ⟨excessBy key after before,excessBy key before after⟩
+
+theorem betweenBy_order (before after : List D) :
+    (betweenBy key before after).added.Sublist after ∧
+      (betweenBy key before after).removed.Sublist before :=
+  ⟨excessBy_sublist _ _ _,excessBy_sublist _ _ _⟩
+
+/-- Projecting after cancellation gives exactly the same ordered keys as
+projecting both snapshots first. -/
+theorem betweenBy_map (before after : List D) :
+    let delta := betweenBy key before after
+    IssueDelta.mk (delta.added.map key) (delta.removed.map key) =
+      between (before.map key) (after.map key) := by
+  simp [betweenBy,between,excessBy_map]
+
+private theorem eraseKey (xs : List D) (y : D) (k : K) :
+    (xs.eraseP (fun x => key y == key x)).filter (fun x => key x == k) =
+      (xs.filter (fun x => key x == k)).drop (if key y == k then 1 else 0) := by
+  induction xs with
+  | nil => simp
+  | cons x xs ih =>
+    by_cases eq : key y = key x <;> by_cases hit : key x = k <;>
+      simp [List.eraseP_cons,eq,hit,ih] <;> grind
+
+private theorem excessBy_filter (xs ys : List D) (k : K) :
+    (excessBy key xs ys).filter (fun x => key x == k) =
+      (xs.filter (fun x => key x == k)).drop ((ys.map key).count k) := by
+  unfold excessBy
+  induction ys generalizing xs with
+  | nil => simp
+  | cons y ys ih =>
+    rw [List.foldl_cons,ih,eraseKey,List.drop_drop,List.map_cons,List.count_cons,Nat.add_comm]
+
+/-- For each key, retain the suffix of unmatched destination records. -/
+theorem betweenBy_added (before after : List D) (k : K) :
+    (betweenBy key before after).added.filter (fun x => key x == k) =
+      (after.filter (fun x => key x == k)).drop ((before.map key).count k) :=
+  excessBy_filter _ _ _ _
+
+theorem betweenBy_removed (before after : List D) (k : K) :
+    (betweenBy key before after).removed.filter (fun x => key x == k) =
+      (before.filter (fun x => key x == k)).drop ((after.map key).count k) :=
+  excessBy_filter _ _ _ _
+
+theorem betweenBy_added_nil (before after : List D) :
+    (betweenBy key before after).added = [] ↔
+      ∀ k, (after.map key).count k ≤ (before.map key).count k := by
+  rw [← added_nil,← betweenBy_map key before after]
+  simp
+
+theorem betweenBy_removed_nil (before after : List D) :
+    (betweenBy key before after).removed = [] ↔
+      ∀ k, (before.map key).count k ≤ (after.map key).count k :=
+  betweenBy_added_nil key after before
+
+end Gamelib.IssueDelta
+
+namespace Gamelib.ReplayAudit
+variable {S A E D K : Type} [DecidableEq K] (key : D → K) (issues : S → List D)
+  (game : System S A E)
+
+/-- Compare consecutive snapshots by key and report the original unmatched
+records. A change to a field outside the key alone produces no report. -/
+def changesBy : ReplayAudit S A E (IssueDelta D) where
+  step s _ out :=
+    let delta := IssueDelta.betweenBy key (issues s) (issues out.state)
+    if delta.added.isEmpty && delta.removed.isEmpty then none else some delta
+
+/-- Return destination records for keys whose counts increased. -/
+def regressionsBy : ReplayAudit S A E (List D) where
+  step s _ out := batch (IssueDelta.excessBy key (issues out.state) (issues s))
+
+theorem regressionsBy_step (s : S) (a : A) (out : Change S E) (ds : List D) :
+    (regressionsBy key issues).step s a out = some ds ↔
+      ds = (IssueDelta.betweenBy key (issues s) (issues out.state)).added ∧ ds ≠ [] := by
+  change batch (IssueDelta.betweenBy key (issues s) (issues out.state)).added = some ds ↔ _
+  cases (IssueDelta.betweenBy key (issues s) (issues out.state)).added <;>
+    simp [batch,eq_comm] <;> grind
+
+theorem changesBy_pass (s : S) (a : A) (out : Change S E) :
+    (changesBy key issues).step s a out = none ↔
+      (changes (fun t => (issues t).map key)).step s a out = none := by
+  simp [changesBy,changes,IssueDelta.report,IssueDelta.betweenBy_added_nil,
+    IssueDelta.betweenBy_removed_nil,IssueDelta.added_nil,IssueDelta.removed_nil]
+
+theorem regressionsBy_pass (s : S) (a : A) (out : Change S E) :
+    (regressionsBy key issues).step s a out = none ↔
+      (regressions (fun t => (issues t).map key)).step s a out = none := by
+  change batch (IssueDelta.betweenBy key (issues s) (issues out.state)).added = none ↔ _
+  simp [batch_none,IssueDelta.betweenBy_added_nil,regressions,IssueDelta.added_nil]
+
+theorem changesBy_valid :
+    (changesBy key issues).Valid game ↔
+      ∀ s, game.Reachable s → ∀ a out, game.step s a = some out →
+        ∀ k, ((issues s).map key).count k = ((issues out.state).map key).count k := by
+  rw [← changes_valid (fun t => (issues t).map key) game]
+  simp only [Valid,changesBy_pass]
+  simp [changesBy,changes]
+
+theorem regressionsBy_valid :
+    (regressionsBy key issues).Valid game ↔
+      ∀ s, game.Reachable s → ∀ a out, game.step s a = some out →
+        ∀ k, ((issues out.state).map key).count k ≤ ((issues s).map key).count k := by
+  rw [← regressions_valid (fun t => (issues t).map key) game]
+  simp only [Valid,regressionsBy_pass]
+  simp [regressionsBy,regressions]
+
+variable [DecidableEq S] [Hashable S] [DecidableEq A]
+
+/-- Audits that stop on the same inputs return the same route and cutoff
+status, even if they carry different kinds of evidence. -/
+theorem findIssue_congr {F : Type} (p : ReplayAudit S A E D) (q : ReplayAudit S A E F)
+    (opening : p.initial game.initial = none ↔ q.initial game.initial = none)
+    (agree : ∀ s a out, game.step s a = some out → (p.step s a out = none ↔ q.step s a out = none))
+    (actions : List A) (limit : Nat) :
+    p.findIssue game actions limit = q.findIssue game actions limit := by
+  cases h : p.initial game.initial <;> cases j : q.initial game.initial <;>
+    simp [findIssue,h,j] at opening ⊢
+  apply game.findInputIssue_congr
+  intro s a
+  cases step : game.step s a with
+  | none => rfl
+  | some out =>
+    apply Bool.eq_iff_iff.mpr
+    simp [issue,Option.isSome_iff_ne_none,agree s a out step]
+
+theorem changesBy_findIssue (actions : List A) (limit : Nat) :
+    (changesBy key issues).findIssue game actions limit =
+      (changes (fun s => (issues s).map key)).findIssue game actions limit :=
+  findIssue_congr game _ _ (iff_of_true rfl rfl) (fun s a out _ => changesBy_pass key issues s a out) actions limit
+
+theorem regressionsBy_findIssue (actions : List A) (limit : Nat) :
+    (regressionsBy key issues).findIssue game actions limit =
+      (regressions (fun s => (issues s).map key)).findIssue game actions limit :=
+  findIssue_congr game _ _ (iff_of_true rfl rfl) (fun s a out _ => regressionsBy_pass key issues s a out) actions limit
+
+end Gamelib.ReplayAudit

@@ -1155,6 +1155,18 @@ def tints := faulty.fullAudit.filterEach palette
 def startRight := {game with initial := true}
 #guard (ReplayAudit.regressions faulty.audit).findIssue startRight [()] 2 == .found [(),()]
 #guard (ReplayAudit.regressions (carry ice).audit).findIssue game [()] 2 == .unreachable
+
+abbrev Fault := MountIssue String String Rule
+
+def identityOf : Fault → (String × Rule) ⊕ Fault
+  | .atPath _ _ (.rejected id rule) => .inl (id,rule)
+  | other => .inr other
+
+def bothHands : Plan := {carry blue with
+  rules := fun right => [⟨"body",[hand right],[.palette [ice]],none⟩]}
+
+#guard (ReplayAudit.changes bothHands.audit).findIssue game [()] 1 == .found [()]
+#guard (ReplayAudit.changesBy identityOf bothHands.audit).timeline game [(),()] == []
 end AssetsExamples.CheckACarriedItemAcrossGameStates
 ```
 
@@ -1170,7 +1182,7 @@ In the faulty pose, the geometry error comes first. Filtering `replayAudit` sees
 
 The opening list uses `.before`. Each accepted step checks both poses again, so a persistent fault can appear in consecutive reports. Filtering snapshot errors cannot enable comparisons that `auditStep` skipped. Use {ref "verification-report-failures-after-the-first-error"}[a timeline] to inspect all matching observations.
 
-Pass `faulty.audit` to {ref "verification-snapshot-regressions"}[a regression check] to find the return of a snapshot error. The full error includes the mount path. To track a palette error across hands, project the error to the asset ID and rule before comparing counts. The ice tint passes both snapshots but violates a handoff rule. Use `fullAudit` for such comparisons.
+Pass `faulty.audit` to {ref "verification-snapshot-regressions"}[a regression check] to find the return of a snapshot error. The full error includes the mount path. In `bothHands` the lantern violates the same palette rule in either hand. {name Gamelib.ReplayAudit.changesBy}`ReplayAudit.changesBy` uses `identityOf` to compare rejected assets by ID and rule. Other failures keep their full identity. A new occurrence still carries its original mount path. The ice tint passes both snapshots but violates a handoff rule. Use `fullAudit` for such comparisons.
 
 ## Detect duplicated or lost attachments
 %%%
