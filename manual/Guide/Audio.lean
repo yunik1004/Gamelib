@@ -1840,6 +1840,39 @@ end AudioExamples.Ears
 
 {name Gamelib.SpatialAudio.arrivals}`SpatialAudio.arrivals` returns absolute ticks in left, right order. It uses the emission pose and the listener's local X axis. Both positions stay fixed during propagation. A silent path still has geometric arrival times. Use {ref "audio-stereo-pan"}[stereo gain] to decide how much signal reaches each channel.
 
+## Catch a moving listener between ticks
+%%%
+tag := "audio-moving-listener"
+%%%
+
+A pulse starts one unit to the right of a listener. The wave expands one unit per tick. The listener moves right three units per tick, enters the wave at 1/4 tick and leaves at 1/2 tick. Checking positions only at integer ticks misses the encounter.
+
+Import `Gamelib.Presentation.SpatialAudio`.
+
+```lean
+namespace AudioExamples.Moving
+open Gamelib
+
+def pulse : SoundTravel := {speed := 1, halfSpan := 1/2}
+def offset : Vector3 := ⟨1,0,0⟩
+
+#guard pulse.movingDelay offset ⟨3,0,0⟩ 10 == some (1,3/8)
+#guard pulse.movingDelay offset ⟨-1,0,0⟩ 10 == none
+#guard pulse.movingArrivals offset ⟨0,0,0⟩ 20 1 == (none,some 21)
+
+-- Squared separation minus squared wave radius.
+def gap : Quadratic := ⟨8,-6,1⟩
+#guard gap.value 0 > 0 && gap.value 1 > 0
+#guard gap.firstNonpositive 10 == some (1,3/8)
+end AudioExamples.Moving
+```
+
+{name Gamelib.SoundTravel.movingDelay}`SoundTravel.movingDelay` takes the initial offset from the listener to the emission point, the listener velocity in units per tick and an inclusive deadline in elapsed ticks. It returns the first tick by which contact occurred and a rational time in range. The witness 3/8 minimizes the squared gap through tick 1. Entry occurred earlier. A result of `none` rules out contact through the deadline.
+
+{name Gamelib.Quadratic.firstNonpositive}`Quadratic.firstNonpositive` uses binary search on integer deadlines. Each check minimizes the quadratic from time zero through that deadline. This also covers equal speeds, which cancel the quadratic term.
+
+{name Gamelib.SoundTravel.movingArrivals}`SoundTravel.movingArrivals` uses listener coordinates and returns absolute ticks for each ear independently. {name Gamelib.SpatialAudio.movingArrivals}`SpatialAudio.movingArrivals` resolves the emission pose and accepts world-space velocity. The listener translates at constant velocity with fixed orientation. The wave stays centered at the emission point. Zero velocity agrees with the {ref "audio-ear-arrivals"}[stationary calculation] through the supplied deadline.
+
 ## Schedule a cue while a moving sound exceeds a level
 %%%
 tag := "audio-distance-window"

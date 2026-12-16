@@ -133,6 +133,7 @@ Start with the [task index](../manual/Guide/Tasks.lean) to find an API by the qu
 | [Pareto](../Gamelib/Core/Pareto.lean) | Incomparable choices, tie handling and coverage under a preorder |
 | [Variation](../Gamelib/Core/Variation.lean) | Total variation distance, outcomes with increased probability and bounds across random draws |
 | [Probability](../Gamelib/Core/Probability.lean) | Conditional distributions, variance, independent draws, weighted composition and repeated transitions |
+| [Quadratic](../Gamelib/Core/Quadratic.lean) | Exact minimum times on closed intervals starting at zero and first integer deadlines with a nonpositive value |
 | [Resources](../Gamelib/Core/Resources.lean) | Resource spending, balance conservation, minimum reserves and distributions with integer weights |
 | [Scale](../Gamelib/Core/Scale.lean) | Rates with units, ramps, geometric growth, rounding, clamping, expected values and probabilities |
 | [Structure](../Gamelib/Core/Structure.lean) | Composition of entities, components and relations |
@@ -311,7 +312,7 @@ Start with the [task index](../manual/Guide/Tasks.lean) to find an API by the qu
 | [Selection.Counts](../Gamelib/Presentation/Selection/Counts.lean) | Whole-assembly checks, required counts and conflicting quotas |
 | [Selection.Preferences](../Gamelib/Presentation/Selection/Preferences.lean) | Slot preferences, named requests and minimum penalties for missed rules or quotas |
 | [Sequence](../Gamelib/Presentation/Sequence.lean) | Expansion and ordering of cues with relative timing |
-| [SpatialAudio](../Gamelib/Presentation/SpatialAudio.lean) | Mounted sources and listeners, distance gain, barriers, stereo panning, ear arrival times and gain windows |
+| [SpatialAudio](../Gamelib/Presentation/SpatialAudio.lean) | Mounted sources and listeners, distance gain, barriers, stereo panning, stationary and moving listener arrivals and gain windows |
 | [Template](../Gamelib/Presentation/Template.lean) | Channel-specific references, inherited edits and parameter sampling |
 | [Wrapping](../Gamelib/Presentation/Wrapping.lean) | Minimum line counts, token preservation and shared box widths |
 
@@ -596,6 +597,8 @@ Use `Audio.spatial` to scale clip gain by distance. `DistanceGain` interpolates 
 `SpatialAudio.stereo` splits the attenuated multiplier along the listener’s local X axis. Positive offsets pan right. The channels sum to the mono multiplier. Set `StereoPan.width` to the lateral distance at which a single channel receives the full signal. See the [listener rotation example](../manual/Guide/Audio.lean).
 
 `Gamelib.Presentation.SpatialAudio` uses `Gamelib.Core.Threshold` for `SoundTravel.delay`. Supply distance per tick and a nonnegative offset from the listening point to each ear. `SpatialAudio.arrivals` returns absolute ticks for the direct path with both poses fixed at emission, independently of attenuation. See the [chime example](../manual/Guide/Audio.lean).
+
+`Gamelib.Space.Rigid` and `Gamelib.Presentation.SpatialAudio` import `Gamelib.Core.Quadratic` for closest points and wave arrival times. `SoundTravel.movingDelay` returns an elapsed tick and a rational time in range. `SpatialAudio.movingArrivals` takes a world-space listener velocity and returns absolute ticks for each ear through an inclusive elapsed deadline. See the [moving listener example](../manual/Guide/Audio.lean).
 
 Use one time unit for `Audio.loopFits` and supply an exclusive loop end. For a full clip, `Animation.fits` requires a first key at zero and strictly increasing times below the duration. `Animation.pulses` counts entries into a pose condition in frame order. For `textFits`, choose a measurement function that matches the budget. `String.length` counts Unicode code points.
 

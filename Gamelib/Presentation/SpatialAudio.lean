@@ -1,3 +1,4 @@
+import Gamelib.Core.Quadratic
 import Gamelib.Core.Threshold
 import Gamelib.Presentation.Placement
 import Gamelib.Presentation.Representation
@@ -275,7 +276,7 @@ structure EarArrival where
   right : Nat
   deriving DecidableEq, Repr
 
-/-- Direct propagation at constant speed. Positions are fixed at emission.
+/-- Direct propagation at constant speed. The emission point stays fixed.
 The ears lie on either side of the listening point along local X. -/
 structure SoundTravel where
   speed : Rat
@@ -355,6 +356,80 @@ theorem left_first (offset : Vector3) (emitted : Nat) (side : offset.x ≤ 0) :
   simp only [Vector3.normSq]
   grind
 
+/-- Whether a listener has been reached at elapsed time `t`. The offset
+points from the initial listener position to the emission point. -/
+def InRange (offset velocity : Vector3) (t : Rat) : Prop :=
+  let d := offset - ⟨velocity.x*t,velocity.y*t,velocity.z*t⟩
+  d.normSq ≤ (sound.speed*t)*(sound.speed*t)
+
+private def gap (offset velocity : Vector3) : Quadratic :=
+  ⟨velocity.normSq - sound.speed*sound.speed,
+   -2*(offset.x*velocity.x + offset.y*velocity.y + offset.z*velocity.z),offset.normSq⟩
+
+private theorem gap_iff (offset velocity : Vector3) (t : Rat) :
+    (sound.gap offset velocity).value t ≤ 0 ↔ sound.InRange offset velocity t := by
+  simp only [gap,Quadratic.value,InRange,Vector3.normSq,Vector3.sub_eq]
+  grind
+
+/-- First elapsed tick by which a straight-moving listener encounters the
+wave, and a rational elapsed time in range. The witness may follow entry.
+A fast listener can pass through the wave between consecutive ticks. -/
+def movingDelay (offset velocity : Vector3) (cap : Nat) :=
+  (sound.gap offset velocity).firstNonpositive cap
+
+theorem movingDelay_spec (offset velocity : Vector3) (cap : Nat) :
+    let hit := fun (n : Nat) (t : Rat) => 0 ≤ t ∧ t ≤ n ∧ sound.InRange offset velocity t
+    match sound.movingDelay offset velocity cap with
+    | none => ¬ ∃ t, hit cap t
+    | some (n,t) => hit n t ∧ n ≤ cap ∧ ∀ k, (∃ s, hit k s) → n ≤ k := by
+  have spec := (sound.gap offset velocity).firstNonpositive_spec cap
+  simp only [gap_iff] at spec
+  unfold movingDelay
+  cases e : (sound.gap offset velocity).firstNonpositive cap with
+  | none => rw [e] at spec; exact spec cap (Nat.le_refl _)
+  | some pair => cases pair; rw [e] at spec; exact spec
+
+/-- A stationary listener gives the same delay as the unbounded search
+whenever the deadline permits that delay. -/
+theorem movingDelay_stationary (offset : Vector3) (cap : Nat) :
+    (sound.movingDelay offset ⟨0,0,0⟩ cap).map Prod.fst =
+      if sound.delay offset ≤ cap then some (sound.delay offset) else none := by
+  have eq (n : Nat) : (∃ t : Rat, 0 ≤ t ∧ t ≤ n ∧ sound.InRange offset ⟨0,0,0⟩ t) ↔
+      sound.delay offset ≤ n := by
+    rw [delay_le_iff]
+    have same (t : Rat) : sound.InRange offset ⟨0,0,0⟩ t ↔
+        offset.normSq ≤ (t*sound.speed)*(t*sound.speed) := by
+      simp only [InRange,Vector3.sub_eq,Vector3.normSq]
+      grind
+    constructor
+    · rintro ⟨t,lo,hi,hit⟩
+      have pos := Rat.le_of_lt sound.positive
+      have le := Rat.mul_le_mul_of_nonneg_right hi pos
+      apply Rat.le_trans ((same t).mp hit)
+      exact Rat.le_trans (Rat.mul_le_mul_of_nonneg_right le (Rat.mul_nonneg lo pos))
+        (Rat.mul_le_mul_of_nonneg_left le (Rat.mul_nonneg Rat.natCast_nonneg pos))
+    · exact fun h => ⟨n,Rat.natCast_nonneg,Rat.le_refl,(same _).mpr h⟩
+  have spec := sound.movingDelay_spec offset ⟨0,0,0⟩ cap
+  cases h : sound.movingDelay offset ⟨0,0,0⟩ cap with
+  | none =>
+    rw [h] at spec
+    rw [ite_eq_right (fun le => spec ((eq cap).mpr le))]
+    rfl
+  | some pair =>
+    obtain ⟨n,t⟩ := pair
+    rw [h] at spec
+    obtain ⟨hit,le,best⟩ := spec
+    have lower := (eq n).mp ⟨t,hit⟩
+    have upper := best (sound.delay offset) ((eq _).mpr (Nat.le_refl _))
+    simp [Nat.le_trans lower le,Nat.le_antisymm upper lower]
+
+/-- Absolute arrival ticks for ears moving at a shared velocity with fixed
+orientation. Each ear can independently miss the elapsed deadline. -/
+def movingArrivals (offset velocity : Vector3) (emitted cap : Nat) : Option Nat × Option Nat :=
+  let arrival := fun (x : Rat) =>
+    (sound.movingDelay ⟨x,offset.y,offset.z⟩ velocity cap).map fun result => emitted + result.1
+  (arrival (offset.x+sound.halfSpan),arrival (offset.x-sound.halfSpan))
+
 end SoundTravel
 
 /-- Source and listener paths start at a shared root. Points are local to
@@ -400,6 +475,16 @@ def arrivals (frames : I → S → I → Option Joint3) (world : Rigid3)
     (sound : SoundTravel) (emitted : Nat) : Except (ContactIssue I S) EarArrival :=
   path.atMounts parts root frames world fun a q =>
     sound.arrivals (q.inverse.point a - path.listenerPoint) emitted
+
+/-- Resolve the emission pose, then translate the listener at a constant
+world-space velocity. Return absolute ticks in left, right order.
+The cap measures elapsed ticks from emission. -/
+def movingArrivals (frames : I → S → I → Option Joint3) (world : Rigid3)
+    (sound : SoundTravel) (velocity : Vector3) (emitted cap : Nat) :
+    Except (ContactIssue I S) (Option Nat × Option Nat) :=
+  path.atMounts parts root frames world fun a q =>
+    sound.movingArrivals (q.inverse.point a - path.listenerPoint)
+      (q.rotation.inverse.rotate velocity) emitted cap
 
 /-- Moving the entire assembly preserves both arrival times. -/
 theorem arrivals_rebase {frames : I → S → I → Option Joint3} {world : Rigid3}

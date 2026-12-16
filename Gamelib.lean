@@ -21,6 +21,7 @@ import Gamelib.Core.BudgetIndex
 import Gamelib.Core.LinearLimit
 import Gamelib.Core.Slider
 import Gamelib.Core.Probability
+import Gamelib.Core.Quadratic
 import Gamelib.Core.Variation
 import Gamelib.Core.Resources
 import Gamelib.Core.Scale

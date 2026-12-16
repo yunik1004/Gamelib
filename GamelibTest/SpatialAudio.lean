@@ -208,4 +208,38 @@ example : ([({speed := 1/4} : SoundTravel),travel,{speed := 1,halfSpan := 1},
     {speed := 5/3,halfSpan := 1/3}].all fun s => coordinates.all fun x =>
     coordinates.all fun y => coordinates.all (checkTravel s x y)) = true := by native_decide
 
+private def pulse : SoundTravel := {speed := 1,halfSpan := 1/2}
+#guard pulse.movingDelay ⟨1,0,0⟩ ⟨3,0,0⟩ 1 == some (1,3/8)
+#guard pulse.movingDelay ⟨1,0,0⟩ ⟨-1,0,0⟩ 100 == none
+#guard pulse.movingDelay ⟨2,0,0⟩ ⟨1,0,0⟩ 1 == some (1,1)
+#guard pulse.movingDelay ⟨2,0,0⟩ ⟨-1/2,0,0⟩ 3 == none
+#guard pulse.movingDelay ⟨2,0,0⟩ ⟨-1/2,0,0⟩ 4 == some (4,4)
+#guard pulse.movingDelay ⟨10^40,0,0⟩ ⟨-1/2,0,0⟩ (10^41) == some (2*10^40,(2 : Rat)*10^40)
+#guard pulse.movingArrivals ⟨1,0,0⟩ ⟨0,0,0⟩ 20 1 == (none,some 21)
+#guard (SoundTravel.mk 4 0 (by decide) (by decide)).movingDelay
+  ⟨3,4,0⟩ ⟨5,0,0⟩ 2 == some (2,5/3)
+
+private def moving (world : Rigid3) (v : Vector3) :=
+  (path.movingArrivals scene "map" (Assembly.slideFrames (move 2 2 0) 0)
+    world travel v 20 10).toOption
+
+#guard moving {} ⟨1/2,0,0⟩ == some (some 23,some 22)
+#guard moving {rotation := {q := ⟨0,0,1,0⟩}} ⟨1/2,0,0⟩ == some (none,none)
+#guard moving {rotation := {q := ⟨0,0,1,0⟩}} ⟨-1/2,0,0⟩ == some (some 23,some 22)
+
+-- In one dimension, first contact occurs at separation divided by
+-- closing speed, even if the listener later outruns the wave.
+private def checkMoving (x v : Rat) (cap : Nat) : Bool := Id.run do
+  let closing := if x < 0 then 1-v else 1+v
+  let expected := if x == 0 then some 0 else if closing ≤ 0 then none else
+    let entry := ((if x < 0 then -x else x)/closing).ceil.toNat
+    if entry ≤ cap then some entry else none
+  let result := pulse.movingDelay ⟨x,0,0⟩ ⟨v,0,0⟩ cap
+  if result.map Prod.fst != expected then return false
+  let some (n,t) := result | return true
+  return 0 ≤ t && t ≤ n && -t ≤ x-v*t && x-v*t ≤ t
+
+example : (coordinates.all fun x => [-3,-1,-1/2,0,1/2,1,3].all fun v =>
+    (List.range 6).all (checkMoving x v)) = true := by native_decide
+
 end GamelibTest.SpatialAudio

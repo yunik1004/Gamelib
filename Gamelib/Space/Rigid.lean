@@ -1,4 +1,5 @@
 import Gamelib.Core.LinearLimit
+import Gamelib.Core.Quadratic
 import Gamelib.Space.Rotation
 
 namespace Gamelib
@@ -94,30 +95,22 @@ private theorem quadratic_min (d k : Rat) (hd : 0 ≤ d) :
     let u := if k ≤ 0 then 0 else if d ≤ k then 1 else k/d
     0 ≤ u ∧ u ≤ 1 ∧ ∀ t : Rat, 0 ≤ t → t ≤ 1 →
       d*u*u - 2*k*u ≤ d*t*t - 2*k*t := by
-  dsimp only
-  split
-  · rename_i h
-    refine ⟨by decide,by decide,fun t lo _ => ?_⟩
-    have := Rat.mul_nonneg (Rat.mul_nonneg hd lo) lo
-    have := Rat.mul_nonneg (show 0 ≤ -k by grind) lo
-    grind
-  split
-  · rename_i h
-    refine ⟨by decide,by decide,fun t _ hi => ?_⟩
-    have h1 : 0 ≤ 1-t := by grind
-    have := Rat.mul_nonneg hd (Rat.mul_nonneg h1 h1)
-    have := Rat.mul_nonneg (show 0 ≤ k-d by grind) h1
-    grind
-  have pos : 0 < d := by grind
-  have lo : 0 < k/d := by rw [Rat.lt_div_iff pos,Rat.zero_mul]; grind
-  have hi : k/d < 1 := by rw [Rat.div_lt_iff pos,Rat.one_mul]; grind
-  refine ⟨Rat.le_of_lt lo,Rat.le_of_lt hi,fun t _ _ => ?_⟩
-  have eq : k/d*d = k := Rat.div_mul_cancel (Rat.ne_of_gt pos)
-  have := Rat.mul_nonneg hd (square_nonneg (t-k/d))
-  suffices aux : ∀ u : Rat, u*d = k → 0 ≤ d*((t-u)*(t-u)) →
-      d*u*u - 2*k*u ≤ d*t*t - 2*k*t from aux _ eq this
-  intro u hu hn
-  subst k
+  let q : Quadratic := ⟨d,-2*k,0⟩
+  have time : q.minimumTime 1 = (if k ≤ 0 then 0 else if d ≤ k then 1 else k/d) := by
+    have ratio (pos : 0 < d) : -(-2*k)/(2*d) = k/d := by
+      have nz := Rat.ne_of_gt (show 0 < 2*d by grind)
+      have eq : -(-2*k) = k/d*(2*d) := by
+        rw [show k/d*(2*d) = 2*(k/d*d) by grind,Rat.div_mul_cancel (Rat.ne_of_gt pos)]
+        grind
+      rw [eq,Rat.mul_div_cancel nz]
+    simp only [q,Quadratic.minimumTime]
+    split <;> grind
+  have h := q.minimumTime_spec 1 (by decide)
+  dsimp only at h
+  rw [time] at h
+  refine ⟨h.1,h.2.1,fun t lo hi => ?_⟩
+  have := h.2.2 t lo hi
+  simp only [q,Quadratic.value] at this
   grind
 
 theorem closestFraction_spec (a b : Vector3) :

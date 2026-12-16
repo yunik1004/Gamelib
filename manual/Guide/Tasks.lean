@@ -1780,6 +1780,9 @@ tag := "tasks-audio-channels-and-mixing"
   * {ref "audio-ear-arrivals"}[Schedule the first arrival at each ear]
   * {name}`SoundTravel.delay`, {name}`SoundTravel.arrivals`, {name}`SpatialAudio.arrivals`
 *
+  * {ref "audio-moving-listener"}[Catch a moving listener between ticks]
+  * {name}`Quadratic.firstNonpositive`, {name}`SoundTravel.movingDelay`, {name}`SpatialAudio.movingArrivals`
+*
   * {ref "audio-distance-window"}[Schedule a cue while a moving sound exceeds a level]
   * {name}`SpatialAudio.gainWindow`, {name}`SpatialAudio.gainWindow_iff`, {name}`Assembly.slideDistanceTicks`
 *
