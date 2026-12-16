@@ -1777,6 +1777,9 @@ tag := "tasks-audio-channels-and-mixing"
   * {ref "audio-stereo-pan"}[Pan a sound as the listener turns]
   * {name}`StereoPan`, {name}`StereoGain`, {name}`SpatialAudio.stereo`, {name}`SpatialAudio.stereo_total`
 *
+  * {ref "audio-ear-arrivals"}[Schedule the first arrival at each ear]
+  * {name}`SoundTravel.delay`, {name}`SoundTravel.arrivals`, {name}`SpatialAudio.arrivals`
+*
   * {ref "audio-distance-window"}[Schedule a cue while a moving sound exceeds a level]
   * {name}`SpatialAudio.gainWindow`, {name}`SpatialAudio.gainWindow_iff`, {name}`Assembly.slideDistanceTicks`
 *

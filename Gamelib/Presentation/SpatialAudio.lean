@@ -1,3 +1,4 @@
+import Gamelib.Core.Threshold
 import Gamelib.Presentation.Placement
 import Gamelib.Presentation.Representation
 import Gamelib.Time.Schedule
@@ -268,6 +269,94 @@ theorem atPoint_rigid (move listener : Rigid3) (source ear : Vector3) (gain : Ra
 
 end StereoPan
 
+/-- Absolute arrival ticks at the left and right ears. -/
+structure EarArrival where
+  left : Nat
+  right : Nat
+  deriving DecidableEq, Repr
+
+/-- Direct propagation at constant speed. Positions are fixed at emission.
+The ears lie on either side of the listening point along local X. -/
+structure SoundTravel where
+  speed : Rat
+  halfSpan : Rat := 0
+  positive : 0 < speed := by decide +kernel
+  nonneg : 0 ≤ halfSpan := by decide +kernel
+  deriving DecidableEq, Repr
+
+namespace SoundTravel
+variable (sound : SoundTravel)
+
+private def reachSq (n : Nat) : Rat :=
+  let d := (n : Rat) * sound.speed
+  d*d
+
+private theorem reach_mono {i j : Nat} (le : i ≤ j) :
+    sound.reachSq i ≤ sound.reachSq j := by
+  have pos := Rat.le_of_lt sound.positive
+  have h := Rat.mul_le_mul_of_nonneg_right (Rat.natCast_le_natCast.mpr le) pos
+  exact Rat.le_trans (Rat.mul_le_mul_of_nonneg_right h (Rat.mul_nonneg Rat.natCast_nonneg pos))
+    (Rat.mul_le_mul_of_nonneg_left h (Rat.mul_nonneg Rat.natCast_nonneg pos))
+
+-- The larger of one and the squared distance bounds the distance itself.
+private def upper (d : Rat) := (max 1 d / sound.speed).ceil.toNat
+
+private theorem upper_reaches (d : Rat) : d ≤ sound.reachSq (sound.upper d) := by
+  have bound (n : Nat) : sound.upper d ≤ n ↔ max 1 d ≤ (n : Rat)*sound.speed := by
+    rw [upper,Int.toNat_le,Rat.ceil_le_iff,Rat.intCast_natCast,← Rat.not_lt,
+      Rat.lt_div_iff sound.positive,Rat.not_lt]
+  have h := (bound _).mp (Nat.le_refl (sound.upper d))
+  let x := (sound.upper d : Rat)*sound.speed
+  have one : 1 ≤ x := by unfold x; simp only [Rat.max_def] at h; grind
+  have le : d ≤ x := by unfold x; simp only [Rat.max_def] at h; grind
+  have mul := Rat.mul_le_mul_of_nonneg_right one (show 0 ≤ x by grind)
+  rw [Rat.one_mul] at mul
+  exact Rat.le_trans le mul
+
+/-- First elapsed tick whose travel distance covers the offset.
+A coincident source has zero delay. -/
+def delay (offset : Vector3) : Nat :=
+  Threshold.least (fun n => offset.normSq ≤ sound.reachSq n) (sound.upper offset.normSq)
+
+theorem delay_le_iff (offset : Vector3) (n : Nat) :
+    sound.delay offset ≤ n ↔
+      offset.normSq ≤ ((n : Rat)*sound.speed)*((n : Rat)*sound.speed) := by
+  have spec := Threshold.least_spec (fun k => decide (offset.normSq ≤ sound.reachSq k))
+    (fun k => offset.normSq ≤ sound.reachSq k) (by simp)
+    (fun ok le => Rat.le_trans ok (sound.reach_mono le)) _ (sound.upper_reaches offset.normSq)
+  exact ⟨fun le => Rat.le_trans spec.1 (sound.reach_mono le),spec.2 n⟩
+
+theorem delay_mono {a b : Vector3} (le : a.normSq ≤ b.normSq) :
+    sound.delay a ≤ sound.delay b :=
+  (sound.delay_le_iff a _).mpr
+    (Rat.le_trans le ((sound.delay_le_iff b _).mp (Nat.le_refl _)))
+
+/-- First arrival at each ear for a source offset expressed in listener
+coordinates. Positive X points right. -/
+def arrivals (offset : Vector3) (emitted : Nat) : EarArrival :=
+  ⟨emitted + sound.delay ⟨offset.x+sound.halfSpan,offset.y,offset.z⟩,
+   emitted + sound.delay ⟨offset.x-sound.halfSpan,offset.y,offset.z⟩⟩
+
+/-- The nearer ear receives the signal no later than the farther one.
+Rounding to whole ticks can give equal arrival times. -/
+theorem right_first (offset : Vector3) (emitted : Nat) (side : 0 ≤ offset.x) :
+    (sound.arrivals offset emitted).right ≤ (sound.arrivals offset emitted).left := by
+  apply Nat.add_le_add_left
+  apply sound.delay_mono
+  have := Rat.mul_nonneg side sound.nonneg
+  simp only [Vector3.normSq]
+  grind
+
+theorem left_first (offset : Vector3) (emitted : Nat) (side : offset.x ≤ 0) :
+    (sound.arrivals offset emitted).left ≤ (sound.arrivals offset emitted).right := by
+  apply Nat.add_le_add_left
+  apply sound.delay_mono
+  have := Rat.mul_nonneg (show 0 ≤ -offset.x by grind) sound.nonneg
+  simp only [Vector3.normSq]
+  grind
+
+end SoundTravel
+
 /-- Source and listener paths start at a shared root. Points are local to
 the corresponding mounted model. -/
 structure SpatialAudio (S : Type) where
@@ -292,15 +381,43 @@ def sample (frames : I → S → I → Option Joint3) : Except (ContactIssue I S
   | .error err => .error err
   | .ok d => .ok (path.curve.atSq d.normSq)
 
-private def render {O : Type} (frames : I → S → I → Option Joint3) (world : Rigid3)
-    (walls : List AudioBarrier) (route : Vector3 → Rigid3 → Rat → O) : Except (ContactIssue I S) O :=
+private def atMounts {O : Type} (frames : I → S → I → Option Joint3) (world : Rigid3)
+    (route : Vector3 → Rigid3 → O) : Except (ContactIssue I S) O :=
   match parts.placeAt frames root world path.source, parts.placeAt frames root world path.listener with
   | .error err, _ => .error (.left err)
   | _, .error err => .error (.right err)
-  | .ok (_,p), .ok (_,q) =>
-    let a := p.point path.sourcePoint
+  | .ok (_,p), .ok (_,q) => .ok (route (p.point path.sourcePoint) q)
+
+private def render {O : Type} (frames : I → S → I → Option Joint3) (world : Rigid3)
+    (walls : List AudioBarrier) (route : Vector3 → Rigid3 → Rat → O) : Except (ContactIssue I S) O :=
+  path.atMounts parts root frames world fun a q =>
     let b := q.point path.listenerPoint
-    .ok (route a q (path.curve.between a b * AudioBarrier.transmissionGain walls a b))
+    route a q (path.curve.between a b * AudioBarrier.transmissionGain walls a b)
+
+/-- Direct arrival ticks from a single pose at emission. Compute timing
+independently of gain, so silent paths still have geometric arrival times. -/
+def arrivals (frames : I → S → I → Option Joint3) (world : Rigid3)
+    (sound : SoundTravel) (emitted : Nat) : Except (ContactIssue I S) EarArrival :=
+  path.atMounts parts root frames world fun a q =>
+    sound.arrivals (q.inverse.point a - path.listenerPoint) emitted
+
+/-- Moving the entire assembly preserves both arrival times. -/
+theorem arrivals_rebase {frames : I → S → I → Option Joint3} {world : Rigid3}
+    {sound : SoundTravel} {emitted : Nat} {times : EarArrival}
+    (ok : path.arrivals parts root frames world sound emitted = .ok times) (target : Rigid3) :
+    path.arrivals parts root frames target sound emitted = .ok times := by
+  unfold arrivals atMounts at ok ⊢
+  split at ok <;> try contradiction
+  rename_i x p y q left right
+  cases ok
+  obtain ⟨p',l,hp⟩ := parts.placeAt_rebase root left target
+  obtain ⟨q',r,hq⟩ := parts.placeAt_rebase root right target
+  have eq : q'.inverse.point (p'.point path.sourcePoint) =
+      q.inverse.point (p.point path.sourcePoint) := by
+    have h := q'.inverse_point (q.inverse.point (p.point path.sourcePoint))
+    rw [hq,Rigid3.point_inverse,← hp] at h
+    exact h
+  simp only [l,r,eq]
 
 /-- Combined distance and barrier multiplier. Resolve both paths in the
 same world pose before clipping the direct segment against the walls. -/
@@ -320,7 +437,7 @@ theorem stereo_total (frames : I → S → I → Option Joint3) (world : Rigid3)
     (match path.stereo parts root frames world walls pan with
      | .error e => Except.error e
      | .ok g => .ok g.total) = path.through parts root frames world walls := by
-  unfold stereo through render
+  unfold stereo through render atMounts
   cases parts.placeAt frames root world path.source <;>
     cases parts.placeAt frames root world path.listener <;>
     simp [StereoPan.atPoint,StereoPan.split_total]
@@ -329,7 +446,7 @@ theorem stereo_nonneg {frames : I → S → I → Option Joint3} {world : Rigid3
     {walls : List AudioBarrier} {pan : StereoPan} {gain : StereoGain}
     (ok : path.stereo parts root frames world walls pan = .ok gain) :
     0 ≤ gain.left ∧ 0 ≤ gain.right := by
-  unfold stereo render at ok
+  unfold stereo render atMounts at ok
   split at ok <;> try contradiction
   rename_i x p y q _ _
   cases ok
@@ -341,7 +458,7 @@ theorem through_bounds {frames : I → S → I → Option Joint3} {world : Rigid
     {walls : List AudioBarrier} {gain : Rat}
     (ok : path.through parts root frames world walls = .ok gain) :
     0 ≤ gain ∧ ∃ dry, path.sample parts root frames = .ok dry ∧ gain ≤ dry := by
-  unfold through render at ok
+  unfold through render atMounts at ok
   split at ok <;> try contradiction
   rename_i x p y q left right
   cases ok

@@ -311,7 +311,7 @@ Start with the [task index](../manual/Guide/Tasks.lean) to find an API by the qu
 | [Selection.Counts](../Gamelib/Presentation/Selection/Counts.lean) | Whole-assembly checks, required counts and conflicting quotas |
 | [Selection.Preferences](../Gamelib/Presentation/Selection/Preferences.lean) | Slot preferences, named requests and minimum penalties for missed rules or quotas |
 | [Sequence](../Gamelib/Presentation/Sequence.lean) | Expansion and ordering of cues with relative timing |
-| [SpatialAudio](../Gamelib/Presentation/SpatialAudio.lean) | Mounted sources and listeners, distance gain, barriers, stereo panning and playback windows above a threshold |
+| [SpatialAudio](../Gamelib/Presentation/SpatialAudio.lean) | Mounted sources and listeners, distance gain, barriers, stereo panning, ear arrival times and gain windows |
 | [Template](../Gamelib/Presentation/Template.lean) | Channel-specific references, inherited edits and parameter sampling |
 | [Wrapping](../Gamelib/Presentation/Wrapping.lean) | Minimum line counts, token preservation and shared box widths |
 
@@ -594,6 +594,8 @@ Use `Audio.spatial` to scale clip gain by distance. `DistanceGain` interpolates 
 `Gamelib.Space.Rigid` imports `Gamelib.Core.LinearLimit` for `Box3.clipSegment`. `SpatialAudio.through` multiplies distance gain by the transmission of each world-space box that intersects the direct path. A single touching point counts. Repeated entries stack. See the [door example](../manual/Guide/Audio.lean).
 
 `SpatialAudio.stereo` splits the attenuated multiplier along the listener’s local X axis. Positive offsets pan right. The channels sum to the mono multiplier. Set `StereoPan.width` to the lateral distance at which a single channel receives the full signal. See the [listener rotation example](../manual/Guide/Audio.lean).
+
+`Gamelib.Presentation.SpatialAudio` uses `Gamelib.Core.Threshold` for `SoundTravel.delay`. Supply distance per tick and a nonnegative offset from the listening point to each ear. `SpatialAudio.arrivals` returns absolute ticks for the direct path with both poses fixed at emission, independently of attenuation. See the [chime example](../manual/Guide/Audio.lean).
 
 Use one time unit for `Audio.loopFits` and supply an exclusive loop end. For a full clip, `Animation.fits` requires a first key at zero and strictly increasing times below the duration. `Animation.pulses` counts entries into a pose condition in frame order. For `textFits`, choose a measurement function that matches the budget. `String.length` counts Unicode code points.
 

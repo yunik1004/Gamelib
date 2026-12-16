@@ -1799,6 +1799,47 @@ end AudioExamples.Turn
 
 {name Gamelib.SpatialAudio.stereo}`SpatialAudio.stereo` applies {ref "audio-barriers"}[distance and barrier attenuation] before panning. {name Gamelib.SpatialAudio.stereo_total}`stereo_total` proves the two linear gains sum to the mono multiplier. The model omits differences in arrival time. The sum of squared gains can vary with position.
 
+## Schedule sound arrivals at both ears
+%%%
+tag := "audio-ear-arrivals"
+%%%
+
+A chime sounds at tick 20, two units to the listener's right. Each ear sits half a unit from the listening point. The sound travels half a unit per tick. The right ear receives the signal three ticks later and the left ear five ticks later.
+
+Import `Gamelib.Presentation.SpatialAudio`.
+
+```lean
+namespace AudioExamples.Ears
+open Gamelib
+
+def sound : SoundTravel := {speed := 1/2, halfSpan := 1/2}
+#guard sound.delay ⟨0,0,0⟩ == 0
+#guard sound.delay ⟨1,1,0⟩ == 3
+#guard sound.arrivals ⟨2,0,0⟩ 20 == ⟨25,23⟩
+
+def room : Assembly String String Unit :=
+  [⟨⟨"room","",()⟩,[⟨"source","chime"⟩,⟨"view","head"⟩]⟩,
+   ⟨⟨"chime","",()⟩,[]⟩,⟨⟨"head","",()⟩,[]⟩]
+
+def frames (turn : Rotation3) : String → String → String → Option Joint3
+  | "room","source","chime" => some {socket := {position := ⟨2,0,0⟩}}
+  | "room","view","head" => some {socket := {rotation := turn}}
+  | _,_,_ => none
+
+def path : SpatialAudio String :=
+  {curve := {inner := 2, outer := 5}, source := ["source"], listener := ["view"]}
+def times (turn : Rotation3) :=
+  (path.arrivals room "room" (frames turn) {} sound 20).toOption
+
+#guard times .identity == some ⟨25,23⟩
+#guard times {q := ⟨0,0,1,0⟩} == some ⟨23,25⟩
+end AudioExamples.Ears
+```
+
+{name Gamelib.SoundTravel.delay}`SoundTravel.delay` returns the first elapsed tick when the wave covers the distance. {name Gamelib.SoundTravel.delay_le_iff}`delay_le_iff` compares squared distances, so an arrival exactly on a tick needs no extra tick. Use a positive speed in model units per tick. The default ear offset is zero.
+
+{name Gamelib.SpatialAudio.arrivals}`SpatialAudio.arrivals` returns absolute ticks in left, right order. It uses the emission pose and the listener's local X axis. Both positions stay fixed during propagation. A silent path still has geometric arrival times. Use {ref "audio-stereo-pan"}[stereo gain] to decide how much signal reaches each channel.
+
 ## Schedule a cue while a moving sound exceeds a level
 %%%
 tag := "audio-distance-window"

@@ -170,4 +170,42 @@ private def checkPan (v : Vector3) (world : Rigid3) (p : StereoPan) : Bool := Id
 example : (points.all fun v => poses.all fun world =>
     [{width := 1},{width := 2},pan].all (checkPan v world)) = true := by native_decide
 
+private def travel : SoundTravel := {speed := 1/2,halfSpan := 1/2}
+#guard travel.delay ⟨0,0,0⟩ == 0
+#guard travel.delay ⟨3,4,0⟩ == 10
+#guard travel.delay ⟨3,4,1/100⟩ == 11
+#guard travel.delay ⟨3/2,2,0⟩ == 5
+#guard travel.delay ⟨10^50,0,0⟩ == 2*10^50
+#guard travel.arrivals ⟨-1/2,0,0⟩ 10 == ⟨10,12⟩
+#guard travel.arrivals ⟨0,1,0⟩ 10 == ⟨13,13⟩
+
+private def heard (turn : Rotation3) (pose : Rigid3) :=
+  let frames := fun (_ slot _ : String) =>
+    if slot == "emit" then some ({socket := {position := ⟨1,1,0⟩}} : Joint3)
+    else some {socket := {rotation := turn}}
+  (path.arrivals scene "map" frames pose travel 20).toOption
+
+#guard poses.all fun pose => heard .identity pose == some ⟨25,23⟩ &&
+  heard {q := ⟨0,0,1,0⟩} pose == some ⟨23,25⟩
+#guard match path.arrivals scene "map" (fun _ _ _ => none) {} travel 0 with
+  | .error (.left (.missingJoint "map" "emit" "actor")) => true
+  | _ => false
+#guard (path.arrivals scene "map" (Assembly.slideFrames (move 10 10 0) 0) {} travel 0).toOption
+  == some ⟨21,19⟩
+
+-- Scan elapsed ticks for each ear independently. All offsets are within
+-- five units and the smallest speed is one quarter unit per tick.
+private def checkTravel (s : SoundTravel) (x y z : Rat) : Bool :=
+  let first := fun (ear : Rat) => (List.range 21).find? fun (tick : Nat) =>
+    let radius := (tick : Rat)*s.speed
+    (x-ear)*(x-ear) + y*y + z*z ≤ radius*radius
+  let times := s.arrivals ⟨x,y,z⟩ 37
+  (first (-s.halfSpan)).map (37+·) == some times.left &&
+    (first s.halfSpan).map (37+·) == some times.right
+
+private def coordinates : List Rat := [-2,-1/2,0,1/2,2]
+example : ([({speed := 1/4} : SoundTravel),travel,{speed := 1,halfSpan := 1},
+    {speed := 5/3,halfSpan := 1/3}].all fun s => coordinates.all fun x =>
+    coordinates.all fun y => coordinates.all (checkTravel s x y)) = true := by native_decide
+
 end GamelibTest.SpatialAudio
