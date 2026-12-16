@@ -189,4 +189,24 @@ private def sound : Presentation Bool Unit Channel Nat :=
 #guard sound.issues false () ⟨true,[.once theme]⟩ ==
   [.command ⟨0,some (.once music),some (.once theme)⟩]
 
+-- The same prepared checks handle both valid and invalid transitions.
+private def indexed := showScene.prepare
+#guard indexed.ready false () true
+#guard indexed.issues false () ⟨true,events⟩ == []
+#guard (indexed.contract "exit").test false () ⟨true,events⟩
+#guard !(indexed.contract "exit").test false () ⟨true,events.tail⟩
+#guard press.findStepIssues (indexed.playbackGaps needs) [()] 2 == .found [(),()]
+#guard press.inspectLast [] (indexed.plannedGaps needs) [()] == some [.particles]
+#guard (indexed.missingCues edges needs).map Prod.snd == [[.animation,.particles],[.particles]]
+#guard !broken.prepare.ready false () true
+#guard broken.prepare.issues false () ⟨true,events⟩ == broken.issues false () ⟨true,events⟩
+#guard broken.prepare.playbackGaps needs false () ⟨true,events⟩ == [.animation,.particles]
+#guard ({showScene with catalog := ⟨[]⟩} : Presentation Bool Unit Channel Nat).prepare.issues
+  true () ⟨true,[]⟩ == [.binding .before theme .missing,.binding .after theme .missing]
+
+example (p : Presentation Bool Unit Channel Nat) (label : String) :
+    p.prepare.contract label = p.contract label := by
+  rw [Presentation.prepare_eq]
+  rfl
+
 end GamelibTest.Lifecycle

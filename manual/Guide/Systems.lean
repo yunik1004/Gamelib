@@ -1704,6 +1704,44 @@ The command index starts at zero within the final step. A missing actual value m
 
 {name Gamelib.Presentation.issues}`Presentation.issues` also checks duplicate persistent tracks and invalid catalog bindings, even if the game follows the design exactly. {name Gamelib.Presentation.issues_eq_nil_iff}`Presentation.issues_eq_nil_iff` proves that the report is empty exactly when the presentation contract passes. To check channel coverage without requiring the same asset or order, use the {ref "systems-find-missing-feedback-channel"}[channel checks].
 
+## Reuse one catalog across transitions
+%%%
+tag := "systems-prepare-presentation"
+%%%
+
+A menu uses the same catalog for every button. Build the index once before searching for a missing sound. Two rows claim asset 9, so selecting the second button fails the binding check.
+
+Import `Gamelib.Presentation.Lifecycle`, `Gamelib.Verification.Branch`.
+
+```lean
+namespace SystemsExamples.MenuCatalog
+open Gamelib
+
+def menu : Presentation Unit Nat String Nat where
+  catalog := ⟨[(8, ["sound"]), (9, ["sound"]), (9, ["hud"])]⟩
+  active := fun _ => []
+  cues := fun _ button _ => [⟨"sound", button⟩]
+
+def checks := menu.prepare
+def game : Gamelib.System Unit Nat (Playback String Nat) :=
+  ⟨(), fun _ button => some ⟨(), [.once ⟨"sound", button⟩]⟩⟩
+
+#guard checks.ready () 8 ()
+#guard !checks.ready () 9 ()
+#guard game.findStepIssues checks.issues [8,9] 1 == .found [9]
+#guard game.inspectLast [] checks.issues [9] ==
+  some [.binding .cue ⟨"sound", 9⟩ .ambiguous]
+
+example : checks.issues = menu.issues := by
+  rw [checks, Presentation.prepare_eq]
+  rfl
+end SystemsExamples.MenuCatalog
+```
+
+{name Gamelib.Presentation.prepare}`Presentation.prepare` groups catalog rows by asset ID. Reuse the result for readiness, channel checks, contracts and issue reports. Rebuild it after changing the catalog, active tracks or cue rules. Direct checks scan the catalog and require only equality on IDs.
+
+{name Gamelib.Presentation.prepare_eq}`Presentation.prepare_eq` proves that the prepared and direct checks agree when the ID order is transitive and its equality agrees with Lean equality. The index keeps all rows for each ID. It does not cache the result of a transition.
+
 ## Check a complete feedback recording
 %%%
 tag := "systems-check-a-complete-feedback-recording"

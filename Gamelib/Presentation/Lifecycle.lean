@@ -4,6 +4,7 @@ import Gamelib.Logic.Contract
 import Gamelib.Space.Navigation
 import Gamelib.Presentation.Assembly
 import Gamelib.Presentation.Feedback
+import Gamelib.Presentation.CueIndex
 
 namespace Gamelib
 
@@ -22,15 +23,19 @@ structure Presentation (S A C I : Type) where
 namespace Catalog
 variable {C I : Type} [DecidableEq C] [DecidableEq I] (catalog : Catalog I C)
 
+private def missingWith (lookup : I → C → Option BindingIssue)
+    (required : List C) (tracks : List (Track C I)) : List C :=
+  required.eraseDups.filter fun ch =>
+    !tracks.any (fun x => x.channel == ch && (lookup x.asset ch).isNone)
+
 /-- Required channels without a uniquely bound cue, in first request order. -/
 def missingChannels (required : List C) (tracks : List (Track C I)) : List C :=
-  required.eraseDups.filter fun ch =>
-    !tracks.any (fun x => x.channel == ch && (catalog.issue x.asset ch).isNone)
+  missingWith catalog.issue required tracks
 
 theorem mem_missingChannels (required : List C) (tracks : List (Track C I)) (ch : C) :
     ch ∈ catalog.missingChannels required tracks ↔ ch ∈ required ∧
       ¬ ∃ x ∈ tracks, x.channel = ch ∧ catalog.issue x.asset ch = none := by
-  simp [missingChannels]
+  simp [missingChannels,missingWith]
 
 end Catalog
 
@@ -62,47 +67,6 @@ theorem explainLoad_summary (game : System S A (Playback C I)) (cost : Track C I
 def expected (s : S) (a : A) (t : S) : List (Playback C I) :=
   Playback.transition (p.active s) (p.active t) (p.cues s a t)
 
-def ready (s : S) (a : A) (t : S) : Bool :=
-  let before := p.active s
-  let after := p.active t
-  decide before.Nodup && decide after.Nodup &&
-    (before ++ after ++ p.cues s a t).all fun x => (p.catalog.issue x.asset x.channel).isNone
-
-/-- Check one-shot channels in the design for the transition that actually ran. -/
-def plannedGaps {E : Type} (required : Edge S A → List C) (s : S) (a : A)
-    (out : Change S E) : List C :=
-  p.catalog.missingChannels (required ⟨s,a,out.state⟩) (p.cues s a out.state)
-
-/-- Check one-shot commands emitted by this step. Starts and stops never count as cues. -/
-def playbackGaps (required : Edge S A → List C) (s : S) (a : A)
-    (out : Change S (Playback C I)) : List C :=
-  p.catalog.missingChannels (required ⟨s,a,out.state⟩) (out.signals.filterMap fun
-    | .once track => some track
-    | _ => none)
-
-/-- When the game emits the expected commands, its channel gaps match the design. -/
-theorem playbackGaps_eq_plannedGaps (required : Edge S A → List C) (s : S) (a : A)
-    (out : Change S (Playback C I)) (h : out.signals = p.expected s a out.state) :
-    p.playbackGaps required s a out = p.plannedGaps required s a out := by
-  have skip (xs : List (Track C I)) : xs.filterMap (fun _ => (none : Option (Track C I))) = [] := by simp
-  simp [playbackGaps, plannedGaps, h, expected, Playback.transition, List.filterMap_map,
-    Function.comp_def, skip]
-
-/-- Check the one-shot channels required by each declared transition, including unplayed edges. -/
-def missingCues (edges : Transitions S A) (required : Edge S A → List C) :=
-  edges.filterMap fun e =>
-    let planned := p.cues e.source e.action e.target
-    let missing := p.catalog.missingChannels (required e) planned
-    if missing.isEmpty then none else some (e,missing)
-
-def contract (label : String) : Contract S A (Playback C I) :=
-  ⟨label,fun s a out => p.ready s a out.state && out.signals == p.expected s a out.state⟩
-
-theorem contract_iff (label : String) (s : S) (a : A) (out : Change S (Playback C I)) :
-    (p.contract label).test s a out = true ↔
-      p.ready s a out.state = true ∧ out.signals = p.expected s a out.state := by
-  simp [contract]
-
 /-- Where the design refers to a track during a transition. -/
 inductive Stage where
   | before | after | cue
@@ -129,26 +93,116 @@ private theorem duplicate_eq_nil (stage : Stage) (tracks : List (Track C I)) :
     · simp [List.count_eq_zero.mpr mem]
   · exact fun h t _ => h t
 
+/-- Shared presentation checks. Prepare once per design when checking multiple steps. -/
+structure Checks (S A C I : Type) where
+  private mk ::
+  private active : S → List (Track C I)
+  private cues : S → A → S → List (Track C I)
+  private lookup : I → C → Option BindingIssue
+
+/-- Scan the original catalog on each lookup. -/
+def direct : Checks S A C I := ⟨p.active,p.cues,p.catalog.issue⟩
+
+/-- Index the catalog by asset ID. Keep duplicate entries for ambiguity diagnostics. -/
+def prepare [Ord I] : Checks S A C I := ⟨p.active,p.cues,p.catalog.prepare.issue⟩
+
+/-- All checks agree, including the order and multiplicity of issues. -/
+theorem prepare_eq [Ord I] [Std.TransOrd I] [Std.LawfulEqOrd I] :
+    p.prepare = p.direct := by
+  rw [prepare,Catalog.prepare_eq]
+  rfl
+
+namespace Checks
+variable (ctx : Checks S A C I)
+
+def ready (s : S) (a : A) (t : S) : Bool :=
+  let before := ctx.active s
+  let after := ctx.active t
+  decide before.Nodup && decide after.Nodup &&
+    (before ++ after ++ ctx.cues s a t).all fun x => (ctx.lookup x.asset x.channel).isNone
+
+/-- Check one-shot channels in the design for the transition that actually ran. -/
+def plannedGaps {E : Type} (required : Edge S A → List C) (s : S) (a : A)
+    (out : Change S E) : List C :=
+  Catalog.missingWith ctx.lookup (required ⟨s,a,out.state⟩) (ctx.cues s a out.state)
+
+/-- Check one-shot commands emitted by this step. Starts and stops never count as cues. -/
+def playbackGaps (required : Edge S A → List C) (s : S) (a : A)
+    (out : Change S (Playback C I)) : List C :=
+  Catalog.missingWith ctx.lookup (required ⟨s,a,out.state⟩) (out.signals.filterMap fun
+    | .once track => some track
+    | _ => none)
+
+/-- Check the one-shot channels required by each declared transition, including unplayed edges. -/
+def missingCues (edges : Transitions S A) (required : Edge S A → List C) :=
+  edges.filterMap fun e =>
+    let planned := ctx.cues e.source e.action e.target
+    let missing := Catalog.missingWith ctx.lookup (required e) planned
+    if missing.isEmpty then none else some (e,missing)
+
+def contract (label : String) : Contract S A (Playback C I) :=
+  ⟨label,fun s a out => ctx.ready s a out.state &&
+    out.signals == Playback.transition (ctx.active s) (ctx.active out.state) (ctx.cues s a out.state)⟩
+
 private def bindings (stage : Stage) (tracks : List (Track C I)) : List (Issue C I) :=
-  tracks.filterMap fun t => (p.catalog.issue t.asset t.channel).map (Issue.binding stage t)
+  tracks.filterMap fun t => (ctx.lookup t.asset t.channel).map (Issue.binding stage t)
 
 /-- Report the earliest track with multiple occurrences at each endpoint, then all invalid bindings in
 source, target and cue order. Finish with the first differing command, indexed from zero. -/
 def issues (s : S) (a : A) (out : Change S (Playback C I)) : List (Issue C I) :=
-  let before := p.active s
-  let after := p.active out.state
-  let cues := p.cues s a out.state
+  let before := ctx.active s
+  let after := ctx.active out.state
+  let cues := ctx.cues s a out.state
   let diff := TraceDiff.find (Playback.transition before after cues) out.signals
   duplicate .before before ++ duplicate .after after ++
-    p.bindings .before before ++ p.bindings .after after ++ p.bindings .cue cues ++
+    ctx.bindings .before before ++ ctx.bindings .after after ++ ctx.bindings .cue cues ++
     (diff.map Issue.command).toList
+
+end Checks
+
+def ready (s : S) (a : A) (t : S) : Bool := p.direct.ready s a t
+
+/-- Check one-shot channels in the design for the transition that actually ran. -/
+def plannedGaps {E : Type} (required : Edge S A → List C) (s : S) (a : A)
+    (out : Change S E) : List C :=
+  p.direct.plannedGaps required s a out
+
+/-- Check one-shot commands emitted by this step. Starts and stops never count as cues. -/
+def playbackGaps (required : Edge S A → List C) (s : S) (a : A)
+    (out : Change S (Playback C I)) : List C :=
+  p.direct.playbackGaps required s a out
+
+/-- When the game emits the expected commands, its channel gaps match the design. -/
+theorem playbackGaps_eq_plannedGaps (required : Edge S A → List C) (s : S) (a : A)
+    (out : Change S (Playback C I)) (h : out.signals = p.expected s a out.state) :
+    p.playbackGaps required s a out = p.plannedGaps required s a out := by
+  have skip (xs : List (Track C I)) : xs.filterMap (fun _ => (none : Option (Track C I))) = [] := by simp
+  simp [playbackGaps, plannedGaps, Checks.playbackGaps, Checks.plannedGaps, direct, h,
+    expected, Playback.transition, List.filterMap_map, Function.comp_def, skip]
+
+/-- Check required channels on every declared edge, including unreachable ones. -/
+def missingCues (edges : Transitions S A) (required : Edge S A → List C) :=
+  p.direct.missingCues edges required
+
+def contract (label : String) : Contract S A (Playback C I) :=
+  p.direct.contract label
+
+theorem contract_iff (label : String) (s : S) (a : A) (out : Change S (Playback C I)) :
+    (p.contract label).test s a out = true ↔
+      p.ready s a out.state = true ∧ out.signals = p.expected s a out.state := by
+  simp [contract,Checks.contract,ready,expected,direct]
+
+/-- Diagnose duplicate tracks, invalid bindings and the first differing command. -/
+def issues (s : S) (a : A) (out : Change S (Playback C I)) : List (Issue C I) :=
+  p.direct.issues s a out
 
 /-- The report is empty exactly when the presentation contract accepts this step. -/
 theorem issues_eq_nil_iff (label : String) (s : S) (a : A) (out : Change S (Playback C I)) :
     p.issues s a out = [] ↔ (p.contract label).test s a out = true := by
   rw [contract_iff]
-  simp [issues,duplicate_eq_nil,bindings,List.filterMap_eq_nil_iff,
-    TraceDiff.find_none_iff,ready,expected,List.all_append,and_assoc]
+  unfold ready Checks.ready direct
+  simp [issues,Checks.issues,direct,duplicate_eq_nil,Checks.bindings,List.filterMap_eq_nil_iff,
+    TraceDiff.find_none_iff,expected,List.all_append,and_assoc]
   intros
   exact eq_comm
 
@@ -156,7 +210,7 @@ theorem command_mem_issues (s : S) (a : A) (out : Change S (Playback C I))
     (diff : TraceDiff (Playback C I)) :
     Issue.command diff ∈ p.issues s a out ↔
       TraceDiff.find (p.expected s a out.state) out.signals = some diff := by
-  simp [issues,duplicate,bindings,expected,List.mem_filterMap]
+  simp [issues,Checks.issues,direct,duplicate,Checks.bindings,expected,List.mem_filterMap]
 
 /-- All earlier commands agree. A missing side means that command list ended. -/
 theorem command_spec {s : S} {a : A} {out : Change S (Playback C I)}
@@ -191,7 +245,8 @@ private theorem monitored {s : S} {active : List (Track C I)} {i : Nat}
       split at hit
       · rename_i pass
         obtain ⟨valid,eq⟩ := (p.contract_iff label s a c).mp (pass _ included)
-        simp only [ready,Bool.and_eq_true,decide_eq_true_eq] at valid
+        unfold ready Checks.ready direct at valid
+        simp only [Bool.and_eq_true,decide_eq_true_eq] at valid
         obtain ⟨mid,left,live⟩ := Playback.run_transition (p.cues s a c.state)
           same valid.1.1 valid.1.2
         unfold expected at eq

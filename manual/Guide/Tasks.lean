@@ -1848,6 +1848,9 @@ tag := "tasks-feedback-timing-and-playback"
   * {ref "systems-find-missing-feedback-channel"}[Find missing HUD, sound or effect cues on a playable transition]
   * {name}`Presentation.plannedGaps`, {name}`Presentation.playbackGaps`, {name}`Catalog.missingChannels`
 *
+  * {ref "systems-prepare-presentation"}[Reuse a catalog across many transition checks]
+  * {name}`Presentation.prepare`, {name}`Presentation.Checks`, {name}`Presentation.prepare_eq`
+*
   * {ref "systems-playback-command-difference"}[Locate the first incorrect playback command]
   * {name}`Presentation.issues`, {name}`Presentation.command_spec`, {name}`Presentation.issues_eq_nil_iff`
 *

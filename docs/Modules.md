@@ -283,7 +283,7 @@ Start with the [task index](../manual/Guide/Tasks.lean) to find an API by the qu
 | [Hierarchy.Paths](../Gamelib/Presentation/Hierarchy/Paths.lean) | Missing parents, path completion and optional branches under limits |
 | [Hierarchy.Rebuild](../Gamelib/Presentation/Hierarchy/Rebuild.lean) | Minimum cost of changing an existing assembly |
 | [Hierarchy.Repair](../Gamelib/Presentation/Hierarchy/Repair.lean) | Minimize preference penalties across layouts before pricing edits or other costs |
-| [Lifecycle](../Gamelib/Presentation/Lifecycle.lean) | Playback, catalog checks, one-shot channel gaps, transition contracts, first differing commands and mounted appearance |
+| [Lifecycle](../Gamelib/Presentation/Lifecycle.lean) | Playback, reusable catalog indexes, one-shot channel gaps, transition contracts, first differing commands and mounted appearance |
 | [TimerCue](../Gamelib/Presentation/TimerCue.lean) | Countdown threshold crossings, starting cues and simultaneous event order |
 | [Timer](../Gamelib/Presentation/Timer.lean) | Elapsed and remaining time, countdown changes across pauses and character counts |
 | [ProbabilityText](../Gamelib/Presentation/ProbabilityText.lean) | Reward label audits and exact character limits for fractions in translated text |
@@ -558,6 +558,8 @@ For consecutive turns, use adjacent windows such as `[0, 10)` and `[10, 20)`. At
 - `Quota.violations` reports zero-based starts of overlapping blocks of a fixed number of observations. Use `Quota.blocks` for disjoint blocks starting at index zero. A short trace has no complete block. `Timeline.debounce` sorts by time and keeps the first event per key. The next event qualifies at the exact cooldown boundary. Suppressed events leave the boundary unchanged.
 
 ### Feedback and presentation
+
+`Gamelib.Presentation.Lifecycle` imports `Gamelib.Presentation.CueIndex` for the asset index. Use `Presentation.prepare` once per design to share it across transitions. The direct checks still work without an order on asset IDs.
 
 For a closed recording, `CuePlan.issues` reports unfinished observation windows, invalid variants, count errors and unexpected outputs. See [presentation checks](../manual/Guide/Systems.lean).
 
