@@ -26,6 +26,28 @@ def top (ctx : C) (point : Point2) :=
     p.widgets.findRev? fun w => w.visible ctx && w.frame.contains point
   else none
 
+/-- A disabled front widget blocks widgets behind it. -/
+def hit (ctx : C) (point : Point2) : Option I := do
+  let w ← p.top ctx point
+  guard (w.enabled ctx)
+  return w.id
+
+/-- Every successful hit names a focus candidate, even on a clipped panel. -/
+theorem hit_mem_focusOrder (ctx : C) {pt : Point2} {id : I}
+    (found : p.hit ctx pt = some id) : id ∈ p.focusOrder ctx := by
+  unfold hit top at found
+  split at found
+  · rw [List.findRev?_eq_find?_reverse] at found
+    cases e : p.widgets.reverse.find? (fun w => w.visible ctx && w.frame.contains pt) with
+    | none => simp [e] at found
+    | some w =>
+      have mem := List.mem_of_find?_eq_some e
+      have both := List.find?_some e
+      have vis := (Bool.and_eq_true_iff.mp both).1
+      cases on : w.enabled ctx <;> simp [e,on,guard,failure,pure] at found
+      exact List.mem_map.mpr ⟨w,by simp [shown,vis,on,List.mem_reverse.mp mem],found⟩
+  · contradiction
+
 def forGesture (accept : I → Bool) : Panel I C K A :=
   { p with widgets := p.widgets.filter fun w => accept w.id }
 

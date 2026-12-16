@@ -164,4 +164,52 @@ private def hidden : Panel Nat Nat Unit Key :=
 #guard run [.right,.enter,.back] == some (0,[],1,[1,0])
 #guard run [.enter,.back] == some (0,[],0,[1,0])
 
+-- The same visible list position should survive a changed filter when its
+-- previous ID vanishes. An ID that remains available takes priority.
+private def listPanel : Panel Nat Nat Unit Nat where
+  viewport := ⟨0,0,60,60⟩
+  widgets := (List.range 6).map fun i =>
+    { id := i, frame := ⟨0,10*i,60,10⟩, handle := fun _ _ => none }
+
+private def filters : FocusPlan Nat Nat Nat Nat where
+  moves _ := []
+  activate _ _ mask := some mask
+  inScope mask id := mask.testBit id
+
+private def applyFilter : System Nat Nat Nat :=
+  ⟨63,fun before after => some ⟨after,[before,after]⟩⟩
+
+private def checkIndex (before after : Nat) :=
+  let rows := fun (mask : Nat) => (List.range 6).filter mask.testBit
+  let dst := rows after
+  (rows before).zipIdx.all fun (i,pos) =>
+    let expected := if after.testBit i then some i else (dst.drop pos).head?.or dst.getLast?
+    match listPanel.focusStep applyFilter (listPanel.keepFocusIndex filters) (before,i) after with
+    | .ok out => expected == some out.state.2 && out.state.1 == after && out.signals == [before,after]
+    | .error (.lostFocus id) => dst.isEmpty && id == i
+    | _ => false
+
+#guard (List.range 64).all fun before => (List.range 64).all (checkIndex before)
+
+#guard match menu.controller game (menu.keepFocusIndex broken) 0 with
+  | .ok ui => (ui.replay [.right,.enter,.back]).any fun out =>
+    out.state == (false,0) && out.signals == [1,2,3]
+  | _ => false
+#guard match menu.focusStep game (menu.keepFocusIndex broken) (true,2) .right with
+  | .error (.blockedMove 0) => true
+  | _ => false
+
+-- A valid saved caller overrides the plan. With a stale caller and a stale
+-- preferred ID, use the former position in the new dialog's scope.
+#guard match layers.modalStep dialogs (layers.keepFocusIndex nav) effect closing .back with
+  | .ok out => out.state == (⟨1,[1]⟩,3)
+  | _ => false
+#guard match (disabled [2]).modalStep dialogs ((disabled [2]).keepFocusIndex nav) effect
+    (⟨2,[0,1]⟩,5) .back with
+  | .ok out => out.state == (⟨1,[1]⟩,3) && out.signals == [1]
+  | _ => false
+#guard match layers.focusStep dialogs (layers.keepFocusIndex nav) (0,1) .enter with
+  | .ok out => out.state == (1,2)
+  | _ => false
+
 end GamelibTest.Focus

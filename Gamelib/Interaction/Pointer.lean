@@ -85,6 +85,35 @@ private theorem pointerInputs_eq (controls : List K) :
     p.pointerInputs controls = ((p.raw controls).foldl p.collect (∅,[])).2.reverse := by
   simp only [pointerInputs,raw,List.foldl_flatMap,List.foldl_map]
 
+private def scanRange {α : Type} (n : Nat) (step : α → Nat → α) (init : α) :=
+  n.fold (fun i _ acc => step acc i) init
+
+private theorem scanRange_eq {α : Type} (n : Nat) (step : α → Nat → α) (init : α) :
+    scanRange n step init = (List.range n).foldl step init := by
+  unfold scanRange
+  induction n with
+  | zero => rfl
+  | succ n ih => simp [Nat.fold_succ,List.range_succ,ih]
+
+private def scanViewport (controls : List K) : List (Input Unit K Point2) :=
+  if p.viewport.width = 0 then [] else
+  let result := controls.foldl (fun acc k =>
+    scanRange p.viewport.height (fun row y => scanRange p.viewport.width (fun col x =>
+      p.collect col ⟨(),k,p.viewport.offset (x,y)⟩) row) acc) ((∅,[]) : Samples K A)
+  result.2.reverse
+
+@[csimp] private theorem pointerInputs_fast : @pointerInputs = @scanViewport := by
+  funext I S K A p eq hash controls
+  unfold scanViewport
+  split
+  · rename_i empty
+    rw [pointerInputs_eq]
+    have noRows {α : Type} (xs : List α) :
+        (xs.flatMap fun _ => ([] : List (Click K))) = [] := by
+      induction xs <;> simp_all
+    simp [raw,empty,noRows]
+  · simp only [pointerInputs,scanRange_eq]
+
 private theorem collect_spec (xs : List (Click K)) (acc : Samples K A) :
     let result := (xs.foldl p.collect acc).2
     result ⊆ xs ++ acc.2 ∧ acc.2 ⊆ result ∧
@@ -414,6 +443,22 @@ independent of screen resolution for a fixed number of rectangles. -/
 def pointerInputs : List (Input Unit K Point2) :=
   ((layout.candidates controls).foldl layout.panel.collect (∅,[])).2.reverse
 
+private def scanLayout : List (Input Unit K Point2) :=
+  if controls.isEmpty then [] else
+  let axes := layout.viewport.sampleAxes layout.edges
+  let panel := layout.panel
+  let result := controls.foldl (fun acc k =>
+    axes.foldl (fun row pt => panel.collect row ⟨(),k,pt⟩) acc) ((∅,[]) : Panel.Samples K A)
+  result.2.reverse
+
+@[csimp] private theorem pointerInputs_fast : @pointerInputs = @scanLayout := by
+  funext I S K A layout eq hash controls
+  cases controls with
+  | nil => rfl
+  | cons k ks =>
+    simp only [pointerInputs,candidates,scanLayout,List.isEmpty_cons,Bool.false_eq_true,
+      ↓reduceIte,Rect.foldl_sampleAxes,List.foldl_flatMap,List.foldl_map]
+
 theorem pointerInputs_complete : layout.panel.PointerCover controls (layout.pointerInputs controls) := by
   have spec := layout.panel.collect_spec (layout.candidates controls) (∅,[])
   have subset : layout.pointerInputs controls ⊆ layout.candidates controls := by
@@ -438,6 +483,42 @@ theorem pointerInputs_complete : layout.panel.PointerCover controls (layout.poin
 
 variable [DecidableEq I] [DecidableEq S] [Hashable S] [DecidableEq K]
   (probes : S → List (ActionProbe I K A S E))
+
+/-- Find a shortest pointer replay to any focus candidate without enough
+exposed area. Invalid layouts and zero dimensions return no search result. -/
+def findPointerGap (size : Point2) (limit : Nat) :
+    Option (RouteResult (Input Unit K Point2)) := do
+  let test ← layout.panel.pointerGapTest size
+  return (layout.panel.binding.controller game id).findRoute
+    (layout.pointerInputs controls) limit fun s => (test s).isSome
+
+theorem findPointerGap_sound (size : Point2) (limit : Nat) :
+    match layout.findPointerGap game controls size limit with
+    | none => ¬ (layout.panel.valid ∧ 0 < size.1 ∧ 0 < size.2)
+    | some result =>
+      layout.panel.valid ∧ 0 < size.1 ∧ 0 < size.2 ∧
+      RouteResult.Spec (fun path =>
+        (∀ i ∈ path, i.control ∈ controls ∧ layout.viewport.contains i.value) ∧
+        ∃ out, (layout.panel.binding.controller game id).replay path = some out ∧
+          ∃ widget ∈ layout.panel.focusOrder out.state, ∀ r,
+            ¬ layout.viewport.Patch size
+              (fun pt => decide (layout.panel.hit out.state pt = some widget)) r)
+        limit result := by
+  unfold findPointerGap
+  cases ready : layout.panel.pointerGapTest size with
+  | none => exact (layout.panel.pointerGapTest_none_iff size).mp ready
+  | some test =>
+    have valid : layout.panel.valid ∧ 0 < size.1 ∧ 0 < size.2 := by
+      apply Decidable.byContradiction
+      intro invalid
+      have := (layout.panel.pointerGapTest_none_iff size).mpr invalid
+      simp [ready] at this
+    refine ⟨valid.1,valid.2.1,valid.2.2,?_⟩
+    apply RouteResult.Spec.transfer ((layout.pointerInputs_complete controls).route_sound
+      game limit (fun s => (test s).isSome))
+    intro path
+    simp only [layout.panel.pointerGapTest_iff size ready]
+    rfl
 
 /-- Find a shortest failing replay across all viewport positions. -/
 def findPointerIssue (limit : Nat) :=

@@ -64,4 +64,109 @@ private def compareGaps (axis : StackAxis) (n : Nat) :=
 
 #guard [StackAxis.horizontal,.vertical].all fun a => (List.range 11616).all (compareGaps a)
 
+private abbrev Notice := Booking Unit Nat
+private def notice (id start : Nat) : Notice := ⟨(),id,⟨start,start+2,by omega⟩⟩
+private def hud (mask : Nat) : TimedLayout Unit Nat Bool :=
+  { safe := ⟨0,0,4,2⟩
+    options := fun b => [false,true].filter fun c => mask.testBit (2*b.task+c.toNat)
+    frame := fun b c => ⟨if c then 2 else b.task%2,0,2,2⟩ }
+
+private def a := notice 0 0
+private def b := notice 1 1
+private def c := notice 2 2
+#guard (hud 63).collision? (a,true) (b,false) == some (1,2,0)
+#guard (hud 63).collision? (a,false) (b,true) == none
+#guard (hud 63).collision? (a,false) (c,false) == none
+#guard (hud 63).check [a,b,c] [false,true,false]
+#guard !(hud 63).check [a,b] [true,false]
+#guard !(hud 63).check [a] []
+#guard !(hud 63).check [] [true]
+#guard (hud 63).check [] []
+#guard ((hud 63).place [a,a,a]).isNone
+#guard ((hud 6).conflict [a,b]).map (·.map Booking.task) == some [0,1]
+#guard ((hud 63).conflict [a,b,c]).isNone
+
+private def edge (r : Rect) : TimedLayout Unit Nat Bool :=
+  {hud 63 with frame := fun _ _ => r}
+#guard ((edge ⟨3,0,2,1⟩).place [a]).isNone
+#guard ((edge ⟨0,0,0,2⟩).place [a]).isNone
+#guard ((edge ⟨0,2,4,0⟩).place [a]).isNone
+#guard (edge ⟨0,0,4,2⟩).check [a] [false]
+#guard (hud 63).collision? (notice 0 (10^30),true) (notice 1 (10^30+1),false) ==
+  some (10^30+1,2,0)
+
+private def pixelsFit (mask : Nat) (xs : List Notice) (slots : List Bool) :=
+  let ps := xs.zip slots
+  (ps.all fun (item,side) => mask.testBit (2*item.task+side.toNat)) &&
+    (List.range 4).all fun t => (List.range 4).all fun x => (List.range 2).all fun y =>
+      (ps.countP fun (item,side) =>
+        item.slot.active t && ((hud mask).frame item side).contains (x,y)) ≤ 1
+
+private def compareTimed (mask code : Nat) :=
+  let xs := (List.range 3).map fun i => notice i (code / (3^i) % 3)
+  let layout := hud mask
+  let cases := (List.range 8).map fun bits => (List.range 3).map bits.testBit
+  (cases.all fun cs => layout.check xs cs == pixelsFit mask xs cs) &&
+    match layout.place xs with
+    | none => !(cases.any (pixelsFit mask xs))
+    | some ps => ps.map (·.1.task) == [0,1,2] && pixelsFit mask xs (ps.map Prod.snd)
+
+#guard (List.range 64).all fun mask => (List.range 27).all (compareTimed mask)
+
+private def pass (reverse lower : Bool) : PixelPath where
+  first := ⟨0,(if reverse then 4 else 0,lower.toNat)⟩
+  rest := [⟨4,(if reverse then 0 else 4,lower.toNat)⟩]
+
+private def moving : MovingLayout Unit Nat Bool where
+  safe := ⟨0,0,5,2⟩
+  options b := if b.task == 0 then [false] else [false,true]
+  path b lower := pass (b.task != 0) lower
+  frame _ _ p := ⟨p.1,p.2,1,1⟩
+
+private def left : Notice := ⟨(),0,Window.mk 0 5⟩
+private def right : Notice := ⟨(),1,Window.mk 0 5⟩
+private def spans (ws : List Window) := ws.map fun w => (w.start,w.stop)
+#guard spans (moving.collisionRuns (left,false) (right,false)) == [(2,3)]
+#guard !moving.check [left,right] [false,false]
+#guard moving.check [left,right] [false,true]
+#guard !moving.check [left,right] [false]
+#guard (moving.place [left,right]).map (·.map Prod.snd) == some [false,true]
+#guard (({moving with safe := ⟨0,0,5,1⟩}).conflict [left,right]).map List.length == some 2
+#guard (moving.collisionRuns (a,false) (right,false)).isEmpty
+#guard (moving.collisionRuns (left,false) (notice 1 5,false)).isEmpty
+#guard spans (({moving with safe := ⟨1,0,3,1⟩}).unsafeRuns (left,false)) == [(0,1),(4,5)]
+#guard (({moving with safe := ⟨1,0,3,1⟩}).unsafeRuns (notice 0 1,false)).isEmpty
+#guard (moving.unsafeRuns (notice 1 (10^30),true)).isEmpty
+
+#guard moving.collision? (left,false) (right,false) == some (2,2,0)
+#guard (moving.collision? (a,false) (right,false)).isNone
+#guard (moving.collision? (left,false) (right,true)).isNone
+#guard (moving.firstUnsafe? (left,false)).isNone
+#guard ({moving with safe := ⟨0,0,4,2⟩}).firstUnsafe? (left,false) == some 4
+#guard ({moving with safe := ⟨0,0,4,2⟩}).firstUnsafe? (notice 0 (10^30),false) == some (10^30)
+
+private def wide := {moving with frame := fun _ _ p => Rect.mk p.1 p.2 5 3}
+-- The top-left shared pixel moves left after the initial collision.
+#guard wide.collision? (left,true) (right,false) == some (0,4,1)
+#guard wide.collision? (notice 0 2,true) (right,false) == some (2,2,1)
+#guard wide.collision? (right,false) (notice 0 2,true) == some (2,2,1)
+
+private def motionCheck (n : Nat) :=
+  let xs := [notice 0 (n%5),notice 1 (n/5%5),notice 2 (n/25%5)]
+  let layout := {moving with safe := Rect.mk 0 0 (4+n/125%2) (1+n/250%2)}
+  let slots := (List.range 4).map fun i => [false,i.testBit 0,i.testBit 1]
+  let direct := fun cs : List Bool =>
+    let ps := xs.zip cs
+    (List.range 6).all fun t =>
+      let active := ps.filter (·.1.slot.active t)
+      active.all (fun p => layout.safe.fits (layout.frameAt p t)) &&
+        (List.range 5).all fun x => (List.range 2).all fun y =>
+          (active.countP fun p => (layout.frameAt p t).contains (x,y)) ≤ 1
+  (slots.all fun cs => layout.check xs cs == direct cs) &&
+    match layout.place xs with
+    | none => !(slots.any direct)
+    | some ps => slots.contains (ps.map Prod.snd) && direct (ps.map Prod.snd)
+
+#guard (List.range 500).all motionCheck
+
 end GamelibTest.Layout

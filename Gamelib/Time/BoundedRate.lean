@@ -76,7 +76,7 @@ theorem evolve_add (start a b : Nat) :
       (s.evolve owner bookings rate start a).evolve owner bookings rate (start+a) b := by
   simp only [evolve_eq,← List.range'_append,Nat.one_mul,List.foldl_append]
 
-private def waitFor (x : p.Level) (r : Rat) : Threshold → Option Nat
+def waitFor (x : p.Level) (r : Rat) : Threshold → Option Nat
   | .atLeast v =>
     if v ≤ p.minimum then some 0
     else if p.maximum < v then none
@@ -86,7 +86,7 @@ private def waitFor (x : p.Level) (r : Rat) : Threshold → Option Nat
     else if v < p.minimum then none
     else Capacity.delay? (-r) (x.val-v)
 
-private theorem waitFor_spec (x : p.Level) (r : Rat) (q : Threshold) :
+theorem waitFor_spec (x : p.Level) (r : Rat) (q : Threshold) :
     Capacity.FirstAt (fun d => q.met (x.advance r d).val) (x.waitFor r q) := by
   cases q with
   | atLeast v =>

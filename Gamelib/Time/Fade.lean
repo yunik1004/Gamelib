@@ -346,6 +346,39 @@ theorem levelFor_iff (f : Fade) (w : Window) (volume threshold : Rat) (tick : Na
     rw [ite_eq_right pos,ite_eq_right pos]
     split <;> grind
 
+theorem scaledGain_mono (f : Fade) (w : Window) {a b : Rat} (le : a ≤ b) (t : Nat) :
+    f.scaledGain w a t ≤ f.scaledGain w b t := by
+  unfold scaledGain
+  have gain := (f.gain_bounds w t).1
+  by_cases pos : 0 < a
+  · rw [ite_eq_left pos,ite_eq_left (show 0 < b by grind)]
+    exact Rat.mul_le_mul_of_nonneg_left le gain
+  rw [ite_eq_right pos]
+  split
+  · exact Rat.mul_nonneg gain (by grind)
+  · exact Rat.le_refl
+
+/-- Count played ticks at or above an inclusive output threshold. -/
+def outputTicks (f : Fade) (w : Window) (volume threshold : Rat) (played : Nat) :=
+  f.gainTicks w (levelFor volume threshold) played
+
+theorem outputTicks_mono (f : Fade) (w : Window) {a b : Rat} (le : a ≤ b)
+    (threshold : Rat) (played : Nat) :
+    f.outputTicks w a threshold played ≤ f.outputTicks w b threshold played := by
+  let start := fun v => w.start + f.riseTicks w (levelFor v threshold)
+  let count := fun v => f.outputTicks w v threshold played
+  have incl (t : Nat) (lo : start a ≤ t) (hi : t < start a + count a) :
+      start b ≤ t ∧ t < start b + count b := by
+    obtain ⟨on,before,enough⟩ := (f.gainTicks_iff w _ played t).mp ⟨lo,hi⟩
+    exact (f.gainTicks_iff w _ played t).mpr ⟨on,before,(f.levelFor_iff w b threshold t).mpr
+      (Rat.le_trans ((f.levelFor_iff w a threshold t).mp enough) (f.scaledGain_mono w le t))⟩
+  change count a ≤ count b
+  by_cases pos : 0 < count a
+  · have := incl (start a) (by omega) (by omega)
+    have := incl (start a + count a - 1) (by omega) (by omega)
+    omega
+  omega
+
 end Fade
 
 /-- Sample only surviving voices. A silent tick still occupies the voice. -/

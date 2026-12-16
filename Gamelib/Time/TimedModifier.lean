@@ -831,42 +831,15 @@ theorem uptime_eq (stop : Nat) :
     change (if ok (value plan base t) then 1 else 0) + _ = _
     split <;> simp [Nat.add_comm]
 
-private def failure (xs : List (TimedEffect K (List Modifier))) : Nat :=
-  if ok (evaluate base xs) then 0 else 1
-
 /-- Check the entire timeline, including the base value after the last expiry. -/
 def firstFailure? : Option Nat :=
-  let t := Capacity.peakTimeBy () plan (failure base ok)
-  if ok (value plan base t) then none else some t
+  Capacity.firstFailure? () plan (fun xs => ok (evaluate base xs))
 
 theorem firstFailure_spec :
     match firstFailure? plan base ok with
     | none => ∀ t, ok (value plan base t) = true
-    | some t => ok (value plan base t) = false ∧ ∀ u < t, ok (value plan base u) = true := by
-  let t := Capacity.peakTimeBy () plan (failure base ok)
-  have peak (u : Nat) :
-      (if ok (value plan base u) then 0 else 1 : Nat) ≤
-        (if ok (value plan base t) then 0 else 1 : Nat) ∧
-      ((if ok (value plan base u) then 0 else 1 : Nat) =
-        (if ok (value plan base t) then 0 else 1 : Nat) → t ≤ u) :=
-    Capacity.peakBy_spec () plan (failure base ok) u
-  unfold firstFailure?
-  change match (if ok (value plan base t) then none else some t) with
-    | none => ∀ u, ok (value plan base u) = true
-    | some u => ok (value plan base u) = false ∧ ∀ v < u, ok (value plan base v) = true
-  cases h : ok (value plan base t) with
-  | true =>
-    simp only [ite_true]
-    intro u
-    have := (peak u).1
-    simpa [h] using this
-  | false =>
-    simp only [Bool.false_eq_true,ite_false,h,true_and]
-    intro u lt
-    have := (peak u).2
-    cases hu : ok (value plan base u)
-    · exact False.elim (Nat.not_le.mpr lt (this (by simp [h,hu])))
-    · rfl
+    | some t => ok (value plan base t) = false ∧ ∀ u < t, ok (value plan base u) = true :=
+  Capacity.firstFailure_spec () plan (fun xs => ok (evaluate base xs))
 
 end Stats
 end TimedEffect

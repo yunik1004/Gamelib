@@ -121,6 +121,53 @@ def advance (d : Nat) : Queue period :=
     obtain ⟨a,b⟩ := List.mem_filter.mp m
     exact ⟨of_decide_eq_true b,Nat.le_trans (q.due x a).2 (by omega)⟩⟩
 
+private theorem drain_add (a b busy : Nat) (xs : List Batch) (le : a ≤ b) :
+    drain b (drain a busy xs).1 (drain a busy xs).2 = drain b busy xs := by
+  induction xs generalizing busy with
+  | nil => rfl
+  | cons x xs ih =>
+    rw [drain]
+    split
+    · rfl
+    · rename_i h
+      conv => rhs; rw [drain,ite_eq_right (by omega)]
+      exact ih _
+
+private theorem trim_add (a b : Nat) :
+    (q.advance a).trim (q.now+a+b) = q.trim (q.now+a+b) := by
+  let t := q.now + a
+  let u := t + b
+  have le : t ≤ u := Nat.le_add_right _ _
+  change (q.advance a).trim u = q.trim u
+  have front := drain_add t u q.busy q.front le
+  cases h : drain t q.busy q.front with
+  | mk n xs =>
+    rw [h] at front
+    simp only at front
+    cases xs with
+    | cons x xs =>
+      simp [advance,trim,show q.now+a = t from rfl,h,front]
+    | nil =>
+      have empty : drain u q.busy q.front = (n,[]) := front.symm
+      have rear := drain_add t u n q.rear.reverse le
+      cases k : drain t n q.rear.reverse with
+      | mk m ys =>
+        rw [k] at rear
+        simp only at rear
+        simp only [advance,trim,show q.now+a = t from rfl,h,empty,List.isEmpty_nil,
+          ite_true,k,rear,List.reverse_nil]
+        cases drain u n q.rear.reverse with
+        | mk p zs => cases zs <;> rfl
+
+/-- Splitting elapsed time preserves the complete queue, including the two lists. -/
+theorem advance_add (a b : Nat) :
+    (q.advance a).advance b = q.advance (a+b) := by
+  have eq := q.trim_add a b
+  rw [Nat.add_assoc] at eq
+  generalize h : q.advance a = next at *
+  have now : next.now = q.now+a := by subst next; rfl
+  simp only [advance,now,Nat.add_assoc,eq]
+
 theorem busy_advance (d : Nat) :
     (q.advance d).busy = total (pendingAt (q.now+d) (q.front ++ q.rear.reverse)) := by
   have h := q.trim_spec (q.now+d)
@@ -128,18 +175,7 @@ theorem busy_advance (d : Nat) :
 
 theorem busy_add (a b : Nat) :
     ((q.advance a).advance b).busy = (q.advance (a+b)).busy := by
-  rw [busy_advance,busy_advance]
-  have h : (q.advance a).front ++ (q.advance a).rear.reverse =
-      pendingAt (q.now+a) (q.front ++ q.rear.reverse) := (q.trim_spec _).2
-  rw [h,show (q.advance a).now = q.now+a from rfl,Nat.add_assoc]
-  congr 1
-  unfold pendingAt
-  rw [List.filter_filter]
-  apply List.filter_congr
-  intro x _
-  apply Bool.eq_iff_iff.mpr
-  simp only [Bool.and_eq_true,decide_eq_true_eq]
-  omega
+  rw [advance_add]
 
 theorem busy_push (n : Nat) (pos : 0 < period) (d : Nat) :
     ((q.push n pos).advance d).busy =
@@ -195,6 +231,10 @@ variable {pool : Recharge} (s : Parallel pool)
 
 def advance (elapsed : Nat) : Parallel pool :=
   ⟨s.queue.advance elapsed,Nat.le_trans (s.queue.busy_le elapsed) s.bounded⟩
+
+theorem advance_add (a b : Nat) :
+    (s.advance a).advance b = s.advance (a+b) := by
+  simp only [advance,Queue.advance_add]
 
 def available := pool.capacity - s.queue.busy
 

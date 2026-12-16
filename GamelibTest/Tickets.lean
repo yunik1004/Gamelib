@@ -41,4 +41,34 @@ example : (let w := List.range 4
     w.all fun a => w.all fun b => w.all fun c => w.all fun d =>
       (List.range 8).all (check a b c d)) = true := by native_decide
 
+private def splitHuge : Distribution Bool :=
+  ⟨[(false,10^80-1),(true,0),(false,1),(true,10^70),(false,0)],by decide +kernel⟩
+private def shorter : Distribution Bool :=
+  ⟨[(false,10^80),(true,10^70-1)],by decide +kernel⟩
+
+#guard huge.firstTicketChange splitHuge == none
+#guard huge.firstReplayFailure shorter == some (10^80+10^70-1)
+#guard shorter.firstReplayFailure huge == none
+#guard shorter.firstTicketChange huge == some (10^80+10^70-1)
+#guard huge.firstTicketWhere shorter (fun a b => a.isNone && b.isNone) == some (10^80+10^70)
+#guard huge.firstTicketWhere chest (fun a b => a == some false && b == some "map") == some 3
+
+private def samples : List (Distribution Nat) :=
+  (List.range 3).flatMap fun a => (List.range 3).flatMap fun b =>
+    (List.range 3).flatMap fun c => (List.range 3).filterMap fun d =>
+      if h : 0 < a+b+c+d then some ⟨[(0,a),(1,b),(0,c),(2,d)],by simp; omega⟩ else none
+
+private def compareExpanded (x y : Distribution Nat) : Bool :=
+  let expand := fun (d : Distribution Nat) => d.entries.flatMap fun (k,w) => List.replicate w k
+  let xs := expand x
+  let ys := expand y
+  let tickets := List.range (max xs.length ys.length + 1)
+  x.firstTicketChange y == tickets.find? (fun t => xs[t]? != ys[t]?) &&
+    x.firstReplayFailure y == tickets.find? (fun t => xs[t]?.isSome && xs[t]? != ys[t]?) &&
+    x.firstTicketWhere y (fun a b => a == some 1 && b == some 0) ==
+      tickets.find? (fun t => xs[t]? == some 1 && ys[t]? == some 0)
+
+#guard samples.length == 80
+#guard samples.all fun x => samples.all (compareExpanded x)
+
 end GamelibTest.Tickets

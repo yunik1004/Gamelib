@@ -40,6 +40,19 @@ theorem translate_spec (rows : List (Caption K)) :
         rw [tail] at ih ⊢
         exact ⟨List.forall_mem_cons.mpr ⟨⟨s,h⟩,ih.1⟩,by simp [h,ih.2,Except.toOption]⟩
 
+/-- Removing source rows preserves successful substitutions in order. -/
+theorem translate_sublist {xs ys : List (Caption K)} {out : List (Caption String)}
+    (sub : xs.Sublist ys) (ok : translate text values locale ys = .ok out) :
+    ∃ kept, translate text values locale xs = .ok kept ∧ kept.Sublist out := by
+  have full := translate_spec text values locale ys
+  rw [ok] at full
+  have part := translate_spec text values locale xs
+  cases e : translate text values locale xs <;> rw [e] at part
+  · obtain ⟨_,hit⟩ := full.1 _ (sub.subset part.1)
+    rw [part.2] at hit
+    contradiction
+  · exact ⟨_,rfl,by rw [part.2,full.2]; exact sub.map _⟩
+
 /-- One timing check suffices for every successful translation of the same schedule. -/
 theorem translate_audit_ok {I T : Type} [DecidableEq I] {rows : List (Caption K)}
     {out : List (Caption String)} (hit : translate text values locale rows = .ok out)

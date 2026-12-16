@@ -799,6 +799,48 @@ theorem peakBy_spec (score : List T → Nat) (t : Nat) :
   have h := best_spec (fun v => score (activeAt owner bookings v)) 0 _ u mem
   exact ⟨h.1,fun same => Nat.le_trans (h.2 same) le⟩
 
+section Audit
+variable (ok : List T → Bool)
+
+private def failure (xs : List T) : Nat :=
+  if ok xs then 0 else 1
+
+/-- Check the entire timeline, including idle ticks before and after bookings. -/
+def firstFailure? : Option Nat :=
+  let t := peakTimeBy owner bookings (failure ok)
+  if ok (activeAt owner bookings t) then none else some t
+
+theorem firstFailure_spec :
+    match firstFailure? owner bookings ok with
+    | none => ∀ t, ok (activeAt owner bookings t) = true
+    | some t => ok (activeAt owner bookings t) = false ∧ ∀ u < t, ok (activeAt owner bookings u) = true := by
+  let t := peakTimeBy owner bookings (failure ok)
+  have peak (u : Nat) :
+      (if ok (activeAt owner bookings u) then 0 else 1 : Nat) ≤
+        (if ok (activeAt owner bookings t) then 0 else 1 : Nat) ∧
+      ((if ok (activeAt owner bookings u) then 0 else 1 : Nat) =
+        (if ok (activeAt owner bookings t) then 0 else 1 : Nat) → t ≤ u) :=
+    peakBy_spec owner bookings (failure ok) u
+  unfold firstFailure?
+  change match (if ok (activeAt owner bookings t) then none else some t) with
+    | none => ∀ u, ok (activeAt owner bookings u) = true
+    | some u => ok (activeAt owner bookings u) = false ∧ ∀ v < u, ok (activeAt owner bookings v) = true
+  cases h : ok (activeAt owner bookings t) with
+  | true =>
+    simp only [ite_true]
+    intro u
+    have := (peak u).1
+    simpa [h] using this
+  | false =>
+    simp only [Bool.false_eq_true,ite_false,h,true_and]
+    intro u lt
+    have := (peak u).2
+    cases hu : ok (activeAt owner bookings u)
+    · exact False.elim (Nat.not_le.mpr lt (this (by simp [h,hu])))
+    · rfl
+
+end Audit
+
 /-- Repeated references to the same task share one allocation. -/
 def sharedLoad [DecidableEq T] (tasks : List T) := c.load tasks.eraseDups
 
@@ -856,6 +898,41 @@ theorem peak_spec (t : Nat) :
   unfold peak peakTime
   rw [profile_eq]
   exact ⟨h.1,fun same => Nat.le_trans (h.2 same) le⟩
+
+/-- Peak weighted demand inside a half-open window, including tasks already
+active at its start. Sample the start and the changes inside the window. -/
+def peakDuring (w : Window) : Nat :=
+  let inside := (c.profile owner bookings).filter fun row => w.active row.1
+  (c.loadAt owner bookings w.start :: inside.map Prod.snd).max (by simp)
+
+theorem peakDuring_le_iff (w : Window) (bound : Nat) :
+    c.peakDuring owner bookings w ≤ bound ↔
+      ∀ t, w.active t → c.loadAt owner bookings t ≤ bound := by
+  unfold peakDuring
+  rw [List.max_le_iff]
+  constructor
+  · intro ok t active
+    have start := (show w.start ≤ t ∧ t < w.stop by simpa [Window.active] using active)
+    obtain ⟨u,mem,le,stable⟩ := boundaryRepresentative (w.start :: boundaries owner bookings) t
+      ⟨w.start,by simp,start.1⟩
+    have eq := activeAt_stable owner bookings (t := t) (u := u)
+      (fun n h => stable n (List.mem_cons_of_mem _ h))
+    have first := (stable w.start (by simp)).mp start.1
+    unfold loadAt
+    rw [eq]
+    apply ok
+    rcases List.mem_cons.mp mem with rfl | cut
+    · exact List.mem_cons_self
+    · apply List.mem_cons_of_mem
+      refine List.mem_map.mpr ⟨(u,c.loadAt owner bookings u),List.mem_filter.mpr ⟨?_,?_⟩,rfl⟩
+      · exact (c.mem_profile owner bookings _ _).mpr ⟨cut,rfl⟩
+      · simp [Window.active,first,Nat.lt_of_le_of_lt le start.2]
+  · intro ok n mem
+    rcases List.mem_cons.mp mem with rfl | changed
+    · exact ok _ (by simp [Window.active,w.ordered])
+    obtain ⟨⟨t,k⟩,hit,rfl⟩ := List.mem_map.mp changed
+    obtain ⟨row,active⟩ := List.mem_filter.mp hit
+    exact ((c.mem_profile owner bookings t k).mp row).2 ▸ ok t active
 
 theorem peak_le_iff : c.peak owner bookings ≤ c.limit ↔ c.overloads owner bookings = [] := by
   rw [overloads_iff]

@@ -125,6 +125,19 @@ theorem withFeedback_run (s : S) (memory : M) (path : List A) :
         simp [c,step] at original
         simp [c,step,runFrom,original]
 
+/-- A game with feedback consumes every action from the controller.
+The controller reaches exactly its standalone endpoint, including failure. -/
+theorem pipe_withFeedback_endpoint {U B : Type} (controller : System U B A)
+    (u : U) (s : S) (memory : M) (path : List B) :
+    ((controller.pipe (game.withFeedback initial react)).endpoint
+      (u,s,memory) path).map Prod.fst = controller.endpoint u path := by
+  rw [endpoint_eq,endpoint_eq,pipe_runFrom]
+  cases controller.runFrom u path with
+  | none => rfl
+  | some out =>
+    obtain ⟨_,run,_⟩ := game.withFeedback_run initial react s memory out.signals
+    simp [run]
+
 /-- Feedback memory neither adds nor removes reachable game states. -/
 theorem withFeedback_reachable (s : S) :
     (∃ memory, (game.withFeedback initial react).Reachable (s,memory)) ↔ game.Reachable s := by

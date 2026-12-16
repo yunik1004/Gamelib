@@ -146,7 +146,7 @@ private theorem by_tick (xs ys : Timeline Nat E)
         specialize eq n
         by_cases h : x.atTime = n <;> simpa [h] using eq)
 
-private theorem at_tick (xs : Timeline Nat E) (n : Nat) :
+theorem sort_at_tick (xs : Timeline Nat E) (n : Nat) :
     (xs.mergeSort noLater).filter (·.atTime == n) = xs.filter (·.atTime == n) := by
   rw [filter_sort]
   apply List.mergeSort_of_pairwise
@@ -179,7 +179,7 @@ theorem sort_flatMap {F : Type} (f : Timed Nat E → Timeline Nat F)
       · rename_i h
         rw [List.filter_eq_nil_iff.mpr (fun y m => by rw [same x y m]; exact h)]
         rfl
-  rw [at_tick,pick,pick,at_tick]
+  rw [sort_at_tick,pick,pick,sort_at_tick]
 
 theorem sort_split (t : Nat) (xs : Timeline Nat E) :
     xs.mergeSort noLater =
@@ -239,6 +239,93 @@ theorem merge_cut {t : Nat} {xs ys us vs : Timeline Nat E}
       split
       · exact congrArg (List.cons x) (ih rest right)
       · exact congrArg (List.cons y) (next (List.forall_mem_cons.mp right).2)
+
+theorem ordered_ext (xs ys : Timeline Nat E)
+    (left : xs.Pairwise fun a b => a.atTime ≤ b.atTime)
+    (right : ys.Pairwise fun a b => a.atTime ≤ b.atTime)
+    (same : ∀ t, xs.filter (·.atTime == t) = ys.filter (·.atTime == t)) :
+    xs = ys := by
+  induction xs generalizing ys with
+  | nil =>
+    cases ys with
+    | nil => rfl
+    | cons y ys => have := same y.atTime; simp at this
+  | cons x xs ih =>
+    cases ys with
+    | nil => have := same x.atTime; simp at this
+    | cons y ys =>
+      obtain ⟨lo,ls⟩ := List.pairwise_cons.mp left
+      obtain ⟨hi,rs⟩ := List.pairwise_cons.mp right
+      have eq : x = y := by
+        have mx : x ∈ (x :: xs).filter (·.atTime == x.atTime) := by simp
+        have my : y ∈ (y :: ys).filter (·.atTime == y.atTime) := by simp
+        rw [same] at mx
+        rw [← same] at my
+        simp at mx my
+        have atX := same x.atTime
+        by_cases h : y.atTime = x.atTime
+        · simp [h] at atX
+          exact atX.1
+        grind
+      subst y
+      congr 1
+      apply ih _ ls rs
+      intro t
+      specialize same t
+      simp only [List.filter_cons] at same
+      split at same <;> simpa using same
+
+variable (xs : Timeline Nat E)
+
+/-- Deliver events after the previous observation through the current one. -/
+def between (previous current : Nat) :=
+  xs.filter fun x => previous < x.atTime && x.atTime ≤ current
+
+theorem between_append (ordered : xs.Pairwise fun a b => a.atTime ≤ b.atTime)
+    (a b c : Nat) (ab : a ≤ b) (bc : b ≤ c) :
+    between xs a c = between xs a b ++ between xs b c := by
+  have sorted : (between xs a c).mergeSort noLater = between xs a c :=
+    List.mergeSort_of_pairwise ((ordered.filter _).imp (by simp [noLater]))
+  have split := sort_split b (between xs a c)
+  rw [← filter_sort,← filter_sort,sorted] at split
+  rw [split]
+  unfold between
+  rw [List.filter_filter,List.filter_filter]
+  congr 1 <;> apply List.filter_congr <;> intros <;> apply Bool.eq_iff_iff.mpr <;>
+    simp <;> omega
+
+/-- Consume the due prefix of a chronological queue and retain the future tail. -/
+def drain (through : Nat) : Timeline Nat E × Timeline Nat E :=
+  let due := fun x : Timed Nat E => decide (x.atTime ≤ through)
+  (xs.takeWhile due,xs.dropWhile due)
+
+theorem drain_spec (ordered : xs.Pairwise fun a b => a.atTime ≤ b.atTime) (through : Nat) :
+    drain xs through =
+      (xs.filter (fun x => x.atTime ≤ through),xs.filter (fun x => through < x.atTime)) := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih =>
+    obtain ⟨head,tail⟩ := List.pairwise_cons.mp ordered
+    by_cases ok : x.atTime ≤ through
+    · have eq := Prod.mk.inj (ih tail)
+      simp [drain,ok,Nat.not_lt_of_ge ok,eq]
+    · have later : ∀ y ∈ xs, through < y.atTime :=
+        fun y mem => Nat.lt_of_lt_of_le (Nat.lt_of_not_ge ok) (head y mem)
+      have empty : xs.filter (fun y => y.atTime ≤ through) = [] :=
+        List.filter_eq_nil_iff.mpr fun y mem => by simp [Nat.not_le.mpr (later y mem)]
+      have full : xs.filter (fun y => through < y.atTime) = xs :=
+        List.filter_eq_self.mpr fun y mem => decide_eq_true (later y mem)
+      simp [drain,ok,Nat.lt_of_not_ge ok,empty,full]
+
+theorem drain_next (ordered : xs.Pairwise fun a b => a.atTime ≤ b.atTime)
+    (a b : Nat) (le : a ≤ b) :
+    drain (drain xs a).2 b = (between xs a b,(drain xs b).2) := by
+  rw [drain_spec xs ordered a,drain_spec xs ordered b]
+  dsimp only
+  rw [drain_spec _ (ordered.filter _) b,List.filter_filter,List.filter_filter]
+  unfold between
+  congr 1 <;> apply List.filter_congr <;> intros <;> apply Bool.eq_iff_iff.mpr <;>
+    simp <;> omega
 
 end Timed
 end Gamelib

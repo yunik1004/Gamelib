@@ -1,5 +1,6 @@
 import Gamelib.Presentation.Captions
 import Gamelib.Time.Fade
+import Gamelib.Time.VoiceLimits
 
 namespace Gamelib.Caption
 open VoicePool
@@ -141,6 +142,19 @@ The volume is constant throughout one booking. -/
 def auditMix :=
   assess rows fade (target volume threshold) required lead linger need
     (traceDurations bus bookings trace)
+
+/-- Check all pool sizes for the same volume, fade and caption requirements.
+The admission policy and the per-booking inputs stay fixed across sizes. -/
+def mixLimits (rule : Allocation T) : Limits :=
+  rule.limits bus bookings fun ds =>
+    (assess rows fade (target volume threshold) required lead linger need ds).ok
+
+theorem mixLimits_passes (rule : Allocation T) (k : Nat) :
+    (mixLimits rows bus bookings fade required lead linger need volume threshold rule).passes k =
+      (auditMix rows bus bookings fade required lead linger need volume threshold
+        (rule.frames (prepare bus bookings) k)).ok :=
+  rule.limits_passes bus bookings
+    (fun ds => (assess rows fade (target volume threshold) required lead linger need ds).ok) k
 
 theorem mixShortfall_iff (s : Shortfall) :
     s ∈ (auditMix rows bus bookings fade required lead linger need volume threshold trace).shortfalls ↔

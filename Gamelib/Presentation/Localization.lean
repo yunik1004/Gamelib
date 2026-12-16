@@ -48,6 +48,24 @@ theorem format_le (parts : List (TextPart V)) (value : V → String) (measure : 
       simp only [format,List.map_cons,String.join_cons,extent,List.sum_cons]
       exact Nat.le_trans (append _ _) (Nat.add_le_add bounded.1 (ih bounded.2))
 
+/-- Exact slot lengths give the exact character count of the assembled label. -/
+theorem format_length_eq (parts : List (TextPart V)) (value : V → String) (size : V → Nat)
+    (exactSize : ∀ v ∈ slots parts, (value v).length = size v) :
+    (format parts value).length = extent parts String.length size := by
+  induction parts with
+  | nil => rfl
+  | cons part parts ih =>
+    cases part with
+    | literal text =>
+      simp only [format,List.map_cons,String.join_cons,String.length_append,extent,List.sum_cons]
+      exact congrArg (text.length + ·) (ih exactSize)
+    | slot v =>
+      change ∀ i ∈ v :: slots parts, (value i).length = size i at exactSize
+      rw [List.forall_mem_cons] at exactSize
+      simp only [format,List.map_cons,String.join_cons,String.length_append,extent,List.sum_cons]
+      rw [exactSize.1]
+      exact congrArg (size v + ·) (ih exactSize.2)
+
 theorem format_length_le (parts : List (TextPart V)) (value : V → String) (cap : V → Nat)
     (bounded : ∀ v ∈ slots parts, (value v).length ≤ cap v) :
     (format parts value).length ≤ extent parts String.length cap :=

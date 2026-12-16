@@ -324,6 +324,49 @@ with the earliest plan at that allowance. -/
 def minimumHold? : Option (Nat × Plan) :=
   Threshold.findWith? (request.bufferedPlan? cut duration cycles lo hi) hi
 
+/-- Minimize the wait for a planner with an additional condition on the
+request and cut. The condition must be independent of the wait allowance. -/
+theorem minimumHoldFor_spec (accept : Plan → Prop) (run : Nat → Option Plan)
+    (correct : ∀ n, match run n with
+      | none => ∀ p, ¬ (accept p ∧ request.Buffered cut duration cycles lo hi n p)
+      | some p => (accept p ∧ request.Buffered cut duration cycles lo hi n p) ∧
+          ∀ q, (accept q ∧ request.Buffered cut duration cycles lo hi n q) →
+            p.cut ≤ q.cut ∧ (p.cut = q.cut → p.request ≤ q.request)) :
+    let valid := fun n p => accept p ∧ request.Buffered cut duration cycles lo hi n p
+    match Threshold.findWith? run hi with
+    | none => ∀ n p, ¬ valid n p
+    | some (n,p) => valid n p ∧ ∀ k q, valid k q →
+        n ≤ k ∧ (n = k → p.cut ≤ q.cut ∧ (p.cut = q.cut → p.request ≤ q.request)) := by
+  let valid := fun n p => accept p ∧ request.Buffered cut duration cycles lo hi n p
+  let P := fun n => ∃ p, valid n p
+  have check : ∀ n, (run n).isSome ↔ P n := by
+    intro n
+    have h := correct n
+    cases eq : run n <;> rw [eq] at h
+    · exact iff_of_false (by simp) (fun ⟨p,ok⟩ => h p ok)
+    · exact iff_of_true rfl ⟨_,h.1⟩
+  have relax {a b p} (ok : valid a p) (le : a ≤ b ∨ hi ≤ b) : valid b p := by
+    obtain ⟨eligible,ready⟩ := ok
+    refine ⟨eligible,?_⟩
+    rw [buffered_iff] at ready ⊢
+    obtain ⟨low,high,on,pass,start,early,late⟩ := ready
+    exact ⟨low,high,on,pass,start,early,by omega⟩
+  have spec := Threshold.findWith_spec P run check (by
+    rintro a b ⟨p,ok⟩ le
+    exact ⟨p,relax ok (.inl le)⟩) hi
+  cases eq : Threshold.findWith? run hi with
+  | none =>
+    rw [eq] at spec
+    exact fun _ p ok => spec hi (Nat.le_refl _) ⟨p,relax ok (.inr (Nat.le_refl _))⟩
+  | some pair =>
+    obtain ⟨n,p⟩ := pair
+    rw [eq] at spec
+    obtain ⟨hit,_,_,least⟩ := spec
+    have result := correct n
+    rw [hit] at result
+    exact ⟨result.1,fun k q ok =>
+      ⟨least k ⟨q,ok⟩,fun same => result.2 q (same.symm ▸ ok)⟩⟩
+
 theorem minimumHold_spec :
     match request.minimumHold? cut duration cycles lo hi with
     | none => ∀ hold p, ¬ request.Buffered cut duration cycles lo hi hold p
@@ -331,38 +374,10 @@ theorem minimumHold_spec :
         ∀ other q, request.Buffered cut duration cycles lo hi other q →
           hold ≤ other ∧ (hold = other →
             p.cut ≤ q.cut ∧ (p.cut = q.cut → p.request ≤ q.request)) := by
-  let P := fun n => ∃ p, request.Buffered cut duration cycles lo hi n p
-  have check : ∀ n, (request.bufferedPlan? cut duration cycles lo hi n).isSome ↔ P n := by
-    intro n
-    have h := request.bufferedPlan_spec cut duration cycles lo hi n
-    cases eq : request.bufferedPlan? cut duration cycles lo hi n <;> rw [eq] at h
-    · exact iff_of_false (by simp) (fun ⟨p,ok⟩ => h p ok)
-    · exact iff_of_true rfl ⟨_,h.1⟩
-  have spec := Threshold.findWith_spec P _ check (by
-    rintro a b ⟨p,ok⟩ le
-    refine ⟨p,?_⟩
-    rw [buffered_iff] at ok ⊢
-    obtain ⟨low,high,on,pass,ready,early,late⟩ := ok
-    exact ⟨low,high,on,pass,ready,early,by omega⟩) hi
-  unfold minimumHold?
-  cases eq : Threshold.findWith? (request.bufferedPlan? cut duration cycles lo hi) hi with
-  | none =>
-    rw [eq] at spec
-    intro hold p ok
-    apply spec hi (Nat.le_refl _)
-    refine ⟨p,?_⟩
-    rw [buffered_iff] at ok ⊢
-    obtain ⟨low,high,on,pass,ready,early,late⟩ := ok
-    exact ⟨low,high,on,pass,ready,early,by omega⟩
-  | some pair =>
-    obtain ⟨n,p⟩ := pair
-    rw [eq] at spec
-    obtain ⟨hit,_,_,least⟩ := spec
-    have result := request.bufferedPlan_spec cut duration cycles lo hi n
-    rw [hit] at result
-    refine ⟨result.1,?_⟩
-    intro other q ok
-    exact ⟨least other ⟨q,ok⟩,fun same => result.2 q (same.symm ▸ ok)⟩
+  have correct := request.bufferedPlan_spec cut duration cycles lo hi
+  simpa only [minimumHold?,true_and] using
+    request.minimumHoldFor_spec cut duration cycles lo hi (fun _ => True)
+      (request.bufferedPlan? cut duration cycles lo hi) (by simpa only [true_and] using correct)
 
 /-- Wait after preparation completes. For a valid buffered plan the completion
 time never exceeds the cut. -/
@@ -379,6 +394,15 @@ theorem Buffered.waitAfter {hold : Nat} {p : Plan}
   unfold Plan.waitAfter
   omega
 
+/-- A feasible plan remains feasible when its allowance equals the wait
+after the shortest preparation. -/
+theorem Buffered.tighten {hold : Nat} {p : Plan}
+    (valid : request.Buffered cut duration cycles lo hi hold p) :
+    request.Buffered cut duration cycles lo hi (p.waitAfter duration.first) p := by
+  rw [buffered_iff] at valid ⊢
+  obtain ⟨low,high,on,pass,ready,early,_⟩ := valid
+  exact ⟨low,high,on,pass,ready,early,by unfold Plan.waitAfter; omega⟩
+
 end
 
 /-- The shortest possible preparation uses the entire minimum allowance. -/
@@ -390,10 +414,7 @@ theorem minimumHold_exact {hold : Nat} {p : Plan}
   obtain ⟨valid,least⟩ := spec
   apply Nat.le_antisymm (valid.waitAfter (elapsed := duration.first)
     ⟨Nat.le_refl _,duration.ordered⟩).2
-  apply (least _ p _).1
-  rw [buffered_iff] at valid ⊢
-  obtain ⟨low,high,on,pass,ready,early,_⟩ := valid
-  exact ⟨low,high,on,pass,ready,early,by unfold Plan.waitAfter; omega⟩
+  exact (least _ p valid.tighten).1
 
 end VariablePreparation
 

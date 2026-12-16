@@ -48,14 +48,11 @@ private def radius (o : Offset) := max o.lag.first.natAbs o.lag.last.natAbs
 private def ceiling (trace : Timeline Nat (Cue E C I)) (offsets : List Offset) :=
   largest (trace.map Timed.atTime) + largest (offsets.map radius)
 
-private theorem ceiling_suffices {trace : Timeline Nat (Cue E C I)} (offsets : List Offset)
-    (ok : plan.CanSync trace []) :
-    plan.CanSync trace (offsets.map (Offset.widen (ceiling trace offsets))) := by
-  obtain ⟨owners,accepted⟩ := (plan.canSync_nil trace).mp ok
-  have len : owners.length = trace.length := by
-    simpa [matching] using Matching.eligible_length
-      (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp accepted).1).2
-  refine ⟨owners,Bool.and_eq_true_iff.mpr ⟨accepted,decide_eq_true ?_⟩⟩
+omit [DecidableEq E] [DecidableEq C] [DecidableEq I] in
+private theorem ceiling_pairs (trace : Timeline Nat (Cue E C I)) (offsets : List Offset)
+    (owners : List Nat) (len : owners.length = trace.length) :
+    owners.zipIdx.Pairwise (fun a b =>
+      offsetCheck trace (offsets.map (Offset.widen (ceiling trace offsets))) a b) := by
   rw [List.pairwise_iff_getElem]
   intro i j hi hj _
   have li : i < trace.length := by simpa [len] using hi
@@ -70,6 +67,16 @@ private theorem ceiling_suffices {trace : Timeline Nat (Cue E C I)} (offsets : L
     by_cases g : (owners[j] == o.source && owners[i] == o.target) <;>
     simp only [Offset.allows,Offset.widen,Offset.extend,Interval.contains,ceiling,f,g,↓reduceIte] <;>
     first | rfl | (apply decide_eq_true; omega)
+
+private theorem ceiling_suffices {trace : Timeline Nat (Cue E C I)} (offsets : List Offset)
+    (ok : plan.CanSync trace []) :
+    plan.CanSync trace (offsets.map (Offset.widen (ceiling trace offsets))) := by
+  obtain ⟨owners,accepted⟩ := (plan.canSync_nil trace).mp ok
+  have len : owners.length = trace.length := by
+    simpa [matching] using Matching.eligible_length
+      (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp accepted).1).2
+  refine ⟨owners,Bool.and_eq_true_iff.mpr ⟨accepted,decide_eq_true ?_⟩⟩
+  exact ceiling_pairs trace offsets owners len
 
 private def findSlack (through : Nat) (trace : Timeline Nat (Cue E C I))
     (offsets : List Offset) (expand : Nat → List Offset) (limit : Nat) : Option (Nat × List Nat) :=
@@ -259,5 +266,165 @@ theorem assignAtMinimumSlackWithin_required {through : Nat} {trace : Timeline Na
   exact (iff (fun b => (b.offset.required trace owners).early)
     (fun b => (b.offset.required trace owners).late) valid).mpr
       (fun _ _ => ⟨Nat.le_refl _,Nat.le_refl _⟩)
+
+private theorem explain_extend {R : Type} {through : Nat}
+    {trace : Timeline Nat (Cue (Option E) C I)} {items : List R}
+    (base : R → Offset) (e l e' l' : R → Nat)
+    (ok : ∃ xs, plan.ExplainsWith through trace (items.map fun r => (base r).extend (e r) (l r)) xs)
+    (le : ∀ r ∈ items, e r ≤ e' r ∧ l r ≤ l' r) :
+    ∃ xs, plan.ExplainsWith through trace (items.map fun r => (base r).extend (e' r) (l' r)) xs := by
+  obtain ⟨xs,valid,indices,pairs⟩ := ok
+  refine ⟨xs,valid,?_,pairs.imp ?_⟩
+  · simp only [List.forall_mem_map] at indices ⊢
+    exact indices
+  intro a b yes
+  cases items with
+  | nil => exact yes
+  | cons r rs =>
+    change offsetCheck trace ((r :: rs).map fun t => (base t).extend (e t) (l t)) a b = true at yes
+    change offsetCheck trace ((r :: rs).map fun t => (base t).extend (e' t) (l' t)) a b = true
+    unfold offsetCheck at yes ⊢
+    dsimp only at yes ⊢
+    split at yes <;> simp_all only [List.all_eq_true,List.mem_map,Bool.false_eq_true]
+    rintro _ ⟨o,m,rfl⟩
+    exact (base o).allows_mono (le o m).1 (le o m).2 _ _ _ _ (yes _ ⟨o,m,rfl⟩)
+
+private def findCauseSlack (through : Nat) (trace : Timeline Nat (Cue (Option E) C I))
+    (expand : Nat → List Offset) (limit : Nat) :=
+  Threshold.findWith? (fun n => plan.explainWith? through trace (expand n)) limit
+
+private theorem findCauseSlack_spec (through : Nat) (trace : Timeline Nat (Cue (Option E) C I))
+    (expand : Nat → List Offset) (limit : Nat)
+    (mono : ∀ {a b}, (∃ xs, plan.ExplainsWith through trace (expand a) xs) → a ≤ b →
+      ∃ xs, plan.ExplainsWith through trace (expand b) xs) :
+    match plan.findCauseSlack through trace expand limit with
+    | none => ¬ ∃ xs, plan.ExplainsWith through trace (expand limit) xs
+    | some (n,xs) => plan.ExplainsWith through trace (expand n) xs ∧
+      ∀ k, (∃ ys, plan.ExplainsWith through trace (expand k) ys) ↔ n ≤ k := by
+  let run := fun n => plan.explainWith? through trace (expand n)
+  have spec := Threshold.findWith_spec _ run
+    (fun n => plan.explainWith_iff through trace (expand n)) mono limit
+  unfold findCauseSlack
+  cases h : Threshold.findWith? run limit with
+  | none =>
+    rw [h] at spec
+    exact spec _ (Nat.le_refl _)
+  | some pair =>
+    obtain ⟨n,xs⟩ := pair
+    rw [h] at spec
+    have ok := plan.explainWith_spec through trace (expand n)
+    unfold run at spec
+    rw [spec.1] at ok
+    exact ⟨ok,fun k => ⟨spec.2.2.2 k,mono spec.2.1⟩⟩
+
+/-- Minimize the largest extension while respecting each early and late cap.
+Return the allowance and a complete assignment in output order. -/
+def minimumCauseSlackWithin (through : Nat) (trace : Timeline Nat (Cue (Option E) C I))
+    (bs : List OffsetBudget) :=
+  plan.findCauseSlack through trace (fun n => bs.map (OffsetBudget.apply n)) (maxBudget bs)
+
+theorem minimumCauseSlackWithin_spec (through : Nat) (trace : Timeline Nat (Cue (Option E) C I))
+    (bs : List OffsetBudget) :
+    match plan.minimumCauseSlackWithin through trace bs with
+    | none => ¬ ∃ xs, plan.ExplainsWith through trace (bs.map OffsetBudget.full) xs
+    | some (n,xs) => plan.ExplainsWith through trace (bs.map (OffsetBudget.apply n)) xs ∧
+      ∀ k, (∃ ys, plan.ExplainsWith through trace (bs.map (OffsetBudget.apply k)) ys) ↔ n ≤ k := by
+  have spec := plan.findCauseSlack_spec through trace (fun n => bs.map (OffsetBudget.apply n))
+    (maxBudget bs) (by
+      intro n k ok le
+      exact plan.explain_extend (items := bs) OffsetBudget.offset
+        (fun b => min n b.early) (fun b => min n b.late)
+        (fun b => min k b.early) (fun b => min k b.late) ok (by intros; constructor <;> omega))
+  simpa only [minimumCauseSlackWithin,apply_maxBudget] using spec
+
+/-- Find the least symmetric widening over every possible cause assignment.
+Absolute response windows and known cause IDs remain fixed. -/
+def minimumCauseSlack (through : Nat) (trace : Timeline Nat (Cue (Option E) C I))
+    (offsets : List Offset) :=
+  plan.findCauseSlack through trace (fun n => offsets.map (Offset.widen n)) (ceiling trace offsets)
+
+theorem minimumCauseSlack_spec (through : Nat) (trace : Timeline Nat (Cue (Option E) C I))
+    (offsets : List Offset) :
+    match plan.minimumCauseSlack through trace offsets with
+    | none => ¬ ((∀ o ∈ offsets, o.valid plan.rules.length) ∧ ∃ xs, plan.Explains through trace xs)
+    | some (n,xs) => plan.ExplainsWith through trace (offsets.map (Offset.widen n)) xs ∧
+      ∀ k, (∃ ys, plan.ExplainsWith through trace (offsets.map (Offset.widen k)) ys) ↔ n ≤ k := by
+  have spec := plan.findCauseSlack_spec through trace (fun n => offsets.map (Offset.widen n))
+    (ceiling trace offsets) (by
+      intro n k ok le
+      exact plan.explain_extend (items := offsets) id (fun _ => n) (fun _ => n)
+        (fun _ => k) (fun _ => k) ok (fun _ _ => ⟨le,le⟩))
+  unfold minimumCauseSlack
+  cases h : plan.findCauseSlack through trace _ _ with
+  | none =>
+    rw [h] at spec
+    rintro ⟨indices,xs,valid⟩
+    apply spec
+    refine ⟨xs,valid,?_,?_⟩
+    · simp only [List.forall_mem_map]; exact indices
+    · have len : (xs.map Prod.snd).length = trace.length := by
+        simp [valid.2.1.length_eq]
+      have pairs := ceiling_pairs trace offsets (xs.map Prod.snd) len
+      cases offsets with
+      | nil => exact List.pairwise_iff_getElem.mpr (by intros; rfl)
+      | cons => exact pairs
+  | some pair =>
+    obtain ⟨_,_⟩ := pair
+    rw [h] at spec
+    exact spec
+
+/-- Trim each endpoint independently after finding the least common allowance. -/
+theorem minimumCauseSlack_required {through : Nat} {trace : Timeline Nat (Cue (Option E) C I)}
+    {offsets : List Offset} {n : Nat} {xs : List (E × Nat)}
+    (hit : plan.minimumCauseSlack through trace offsets = some (n,xs)) :
+    plan.ExplainsWith through trace ((causeAdjustments trace offsets xs).map OffsetBudget.full) xs ∧
+    ∀ change ∈ causeAdjustments trace offsets xs, change.early ≤ n ∧ change.late ≤ n := by
+  have spec := plan.minimumCauseSlack_spec through trace offsets
+  rw [hit] at spec
+  have valid := spec.1.2.1
+  rw [List.forall_mem_map] at valid
+  refine ⟨plan.explains_adjusted spec.1.1 offsets valid,?_⟩
+  rw [causeAdjustments,List.forall_mem_map]
+  exact (plan.explain_extensions_iff spec.1.1 offsets id (fun _ => n) (fun _ => n) valid).mp spec.1
+
+theorem minimumCauseSlackWithin_required {through : Nat}
+    {trace : Timeline Nat (Cue (Option E) C I)} {bs : List OffsetBudget} {n : Nat}
+    {xs : List (E × Nat)} (hit : plan.minimumCauseSlackWithin through trace bs = some (n,xs)) :
+    plan.ExplainsWith through trace
+      ((causeAdjustments trace (bs.map OffsetBudget.offset) xs).map OffsetBudget.full) xs ∧
+    ∀ b ∈ bs, (b.offset.required trace (xs.map Prod.snd)).early ≤ min n b.early ∧
+      (b.offset.required trace (xs.map Prod.snd)).late ≤ min n b.late := by
+  have spec := plan.minimumCauseSlackWithin_spec through trace bs
+  rw [hit] at spec
+  have valid := spec.1.2.1
+  rw [List.forall_mem_map] at valid
+  refine ⟨plan.explains_adjusted spec.1.1 _ (List.forall_mem_map.mpr valid),?_⟩
+  exact (plan.explain_extensions_iff spec.1.1 bs OffsetBudget.offset
+    (fun b => min n b.early) (fun b => min n b.late) valid).mp spec.1
+
+/-- A positive minimum always has an endpoint that needs the full allowance. -/
+theorem minimumCauseSlack_tight {through : Nat} {trace : Timeline Nat (Cue (Option E) C I)}
+    {offsets : List Offset} {n : Nat} {xs : List (E × Nat)}
+    (hit : plan.minimumCauseSlack through trace offsets = some (n,xs)) (positive : 0 < n) :
+    ∃ change ∈ causeAdjustments trace offsets xs, change.early = n ∨ change.late = n := by
+  have spec := plan.minimumCauseSlack_spec through trace offsets
+  rw [hit] at spec
+  have valid := spec.1.2.1
+  rw [List.forall_mem_map] at valid
+  apply Classical.byContradiction
+  intro miss
+  have smaller : n ≤ n-1 := by
+    apply (spec.2 (n-1)).mp
+    refine ⟨xs,(plan.explain_extensions_iff spec.1.1 offsets id
+      (fun _ => n-1) (fun _ => n-1) valid).mpr ?_⟩
+    intro o mem
+    have member : o.required trace (xs.map Prod.snd) ∈ causeAdjustments trace offsets xs :=
+      List.mem_map_of_mem (f := fun v => v.required trace (xs.map Prod.snd)) mem
+    have le := (plan.minimumCauseSlack_required hit).2 _ member
+    have early := Nat.lt_of_le_of_ne le.1 (fun h => miss ⟨_,member,.inl h⟩)
+    have late := Nat.lt_of_le_of_ne le.2 (fun h => miss ⟨_,member,.inr h⟩)
+    simp only [id_eq]
+    omega
+  omega
 
 end Gamelib.CuePlan

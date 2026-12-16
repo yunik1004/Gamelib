@@ -218,4 +218,28 @@ example (c : PlaybackClock) (p : PausePlan) (xs : List (MarkerTrack Unit Nat))
     (p.apply c).events (MarkerTrack.events xs) (a+1) (b+1) = [] :=
   p.events_hold c _ (MarkerTrack.events_inside xs) a b le h
 
+private def region : Window := ⟨2,4,by decide⟩
+#guard region.loopEvents source 0 5 ==
+  [⟨0,4⟩,⟨2,7⟩,⟨2,3⟩,⟨2,7⟩,⟨3,5⟩,⟨4,7⟩,⟨4,3⟩,⟨4,7⟩]
+#guard region.loopEvents source (10^12) (10^12+1) ==
+  [⟨10^12,7⟩,⟨10^12,3⟩,⟨10^12,7⟩]
+#guard region.loopEvents [⟨4,1⟩,⟨5,2⟩] 0 (10^12) == []
+#guard (PlaybackRate.mk 3 1).events (region.loopEvents source) 1 2 ==
+  [⟨1,7⟩,⟨1,3⟩,⟨1,7⟩,⟨1,5⟩]
+
+-- Sample each tick independently, including empty and reversed queries.
+#guard (List.range 5).all fun first =>
+  (List.range 5).all fun extra =>
+    let w : Window := ⟨first,first+extra+1,by omega⟩
+    (List.range 16).all fun a =>
+      (List.range 16).all fun b =>
+        let expected := (List.range' a (b-a)).flatMap fun t =>
+          (source.filter (·.atTime == w.loopTick t)).map fun m => Timed.mk t m.event
+        w.loopEvents source a b == expected
+
+example (c : PlaybackClock) (p : PausePlan) (a b : Nat) (le : a ≤ b)
+    (h : ∀ t, a ≤ t → t < b → p.paused t) :
+    (p.apply c).events (region.loopEvents source) (a+1) (b+1) = [] :=
+  p.events_hold c _ (region.loopEvents_inside source) a b le h
+
 end GamelibTest.Markers

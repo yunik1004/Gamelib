@@ -113,21 +113,16 @@ theorem required_le_iff (o : Offset) (trace : Timeline Nat (Cue E C I)) (owners 
 
 end Offset
 
-/-- For fixed owners, meeting every calculated endpoint change is necessary and
-sufficient for the assignment to pass the relative timing checks. -/
-theorem accepts_extensions_iff {A : Type} (trace : Timeline Nat (Cue E C I))
-    (owners : List Nat) (accepted : (plan.matching trace).accepts owners)
+omit [DecidableEq E] [DecidableEq C] [DecidableEq I] in
+private theorem pairs_extensions_iff {A : Type} (trace : Timeline Nat (Cue E C I))
+    (owners : List Nat) (len : owners.length = trace.length)
     (items : List A) (base : A → Offset) (early late : A → Nat)
     (valid : ∀ a ∈ items, (base a).source ≠ (base a).target) :
-    (plan.matching trace).acceptsPairs (offsetCheck trace
-      (items.map fun a => (base a).extend (early a) (late a))) owners ↔
+    owners.zipIdx.Pairwise (fun x y => offsetCheck trace
+      (items.map fun a => (base a).extend (early a) (late a)) x y) ↔
       ∀ a ∈ items, ((base a).required trace owners).early ≤ early a ∧
         ((base a).required trace owners).late ≤ late a := by
-  have len : owners.length = trace.length := by
-    simpa [matching] using Matching.eligible_length
-      (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp accepted).1).2
-  simp only [Matching.acceptsPairs,accepted,Bool.true_and,decide_eq_true_eq,
-    List.pairwise_iff_getElem,List.length_zipIdx,List.getElem_zipIdx,Nat.zero_add,
+  simp only [List.pairwise_iff_getElem,List.length_zipIdx,List.getElem_zipIdx,Nat.zero_add,
     Offset.required_le_iff _ trace owners len]
   constructor
   · intro pairs a ha i j hi hj s t
@@ -159,6 +154,60 @@ theorem accepts_extensions_iff {A : Type} (trace : Timeline Nat (Cue E C I))
       simp [Offset.extend] at h
       exact decide_eq_true (works a ha j i hj hi h.1 h.2)
     · rfl
+
+/-- For fixed owners, meeting every calculated endpoint change is necessary and
+sufficient for the assignment to pass the relative timing checks. -/
+theorem accepts_extensions_iff {A : Type} (trace : Timeline Nat (Cue E C I))
+    (owners : List Nat) (accepted : (plan.matching trace).accepts owners)
+    (items : List A) (base : A → Offset) (early late : A → Nat)
+    (valid : ∀ a ∈ items, (base a).source ≠ (base a).target) :
+    (plan.matching trace).acceptsPairs (offsetCheck trace
+      (items.map fun a => (base a).extend (early a) (late a))) owners ↔
+      ∀ a ∈ items, ((base a).required trace owners).early ≤ early a ∧
+        ((base a).required trace owners).late ≤ late a := by
+  have len : owners.length = trace.length := by
+    simpa [matching] using Matching.eligible_length
+      (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp accepted).1).2
+  simp only [Matching.acceptsPairs,accepted,Bool.true_and,decide_eq_true_eq]
+  exact pairs_extensions_iff trace owners len items base early late valid
+
+/-- Relative timing for a fixed assignment of partially labeled outputs. -/
+theorem explain_extensions_iff {A : Type} {through : Nat}
+    {trace : Timeline Nat (Cue (Option E) C I)} {xs : List (E × Nat)}
+    (accepted : plan.Explains through trace xs)
+    (items : List A) (base : A → Offset) (early late : A → Nat)
+    (valid : ∀ a ∈ items, (base a).valid plan.rules.length) :
+    plan.ExplainsWith through trace (items.map fun a => (base a).extend (early a) (late a)) xs ↔
+      ∀ a ∈ items, ((base a).required trace (xs.map Prod.snd)).early ≤ early a ∧
+        ((base a).required trace (xs.map Prod.snd)).late ≤ late a := by
+  cases items with
+  | nil => simp [explainsWith_nil,accepted]
+  | cons a rest =>
+    have len : (xs.map Prod.snd).length = trace.length := by simp [accepted.2.1.length_eq]
+    have different : ∀ b ∈ a :: rest, (base b).source ≠ (base b).target := by
+      intro b mem
+      have ok := valid b mem
+      simp [Offset.valid] at ok
+      exact ok.2
+    rw [ExplainsWith,List.forall_mem_map]
+    exact ⟨fun h => (pairs_extensions_iff trace _ len _ base early late different).mp h.2.2,
+      fun h => ⟨accepted,valid,(pairs_extensions_iff trace _ len _ base early late different).mpr h⟩⟩
+
+/-- One change per original offset. Keep zero changes and duplicate offsets. -/
+def causeAdjustments (trace : Timeline Nat (Cue (Option E) C I))
+    (offsets : List Offset) (xs : List (E × Nat)) :=
+  let owners := xs.map Prod.snd
+  offsets.map fun o => o.required trace owners
+
+theorem explains_adjusted {through : Nat} {trace : Timeline Nat (Cue (Option E) C I)}
+    {xs : List (E × Nat)} (accepted : plan.Explains through trace xs) (offsets : List Offset)
+    (valid : ∀ o ∈ offsets, o.valid plan.rules.length) :
+    plan.ExplainsWith through trace ((causeAdjustments trace offsets xs).map OffsetBudget.full) xs := by
+  simp only [causeAdjustments,List.map_map,Function.comp_def]
+  exact (plan.explain_extensions_iff accepted offsets id
+    (fun o => (o.required trace (xs.map Prod.snd)).early)
+    (fun o => (o.required trace (xs.map Prod.snd)).late) valid).mpr
+      (fun _ _ => ⟨Nat.le_refl _,Nat.le_refl _⟩)
 
 /-- Extend one offset while keeping the other constraints and the assignment fixed. -/
 theorem accepts_extension_iff (trace : Timeline Nat (Cue E C I)) (owners : List Nat)

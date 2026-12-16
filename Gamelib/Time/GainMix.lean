@@ -1,3 +1,4 @@
+import Gamelib.Core.Slider
 import Gamelib.Core.Threshold
 import Gamelib.Time.Fade
 
@@ -40,7 +41,7 @@ private theorem falling (stop d t : Nat) (len : d ≤ stop) (on : t < stop) :
   simp only [Rat.div_def]
   grind
 
-private theorem ramps (f : Fade) (w : Window) (t : Nat) (a : w.start ≤ t) (b : t < w.stop) :
+theorem ramps (f : Fade) (w : Window) (t : Nat) (a : w.start ≤ t) (b : t < w.stop) :
     f.gain w t = min (progress (min f.rise (w.stop-w.start)) (t-w.start))
       (progress (min f.fall (w.stop-w.start)) (w.stop-t)) := by
   rw [gain,ite_eq_left (by simp [Window.active,a,b])]
@@ -194,6 +195,13 @@ private def sample (p : Voice T × Nat) (t : Nat) :=
 
 /-- Sum of nonnegative linear gains, with each voice cut at its actual end. -/
 def total (tick : Nat) := (ds.map fun p => sample fade volume p tick).sum
+
+theorem total_cons (p : Voice T × Nat) (t : Nat) :
+    total (p :: ds) fade volume t =
+      (if p.1.slot.start ≤ t ∧ t < min p.1.slot.stop (p.1.slot.start+p.2) then
+        (fade p.1).scaledGain p.1.slot (volume p.1) t else 0) + total ds fade volume t := by
+  simp only [total,List.map_cons,List.sum_cons]
+  congr 1
 
 private def edges := ds.flatMap fun p => [p.1.slot.start,stop p]
 
@@ -354,30 +362,34 @@ theorem fit_spec (w : Window) (limit : Rat) :
     rw [total_scale _ _ _ _ (show 0 ≤ x by grind),Rat.mul_comm]
     exact (Rat.div_lt_iff pos).mp bigger
 
-private def through (start n : Nat) : Window := ⟨start,start+n+1,by omega⟩
-
-/-- Locate the first strict excess, even when the gain later falls and rises again. -/
-def firstExcess (w : Window) (limit : Rat) : Option Nat :=
-  let over := fun n => decide (limit < peak ds fade volume (through w.start n))
+/-- Find the first strict excess for a gain curve that is concave between cuts. -/
+def firstAbove (f : Nat → Rat) (cuts : List Nat) (w : Window) (limit : Rat) : Option Nat :=
+  let over := fun n => decide (limit < f (search f w.start (w.start+n) cuts))
   (Threshold.find? over (w.stop - w.start - 1)).map (w.start + ·)
 
-theorem firstExcess_spec (w : Window) (limit : Rat) :
-    match firstExcess ds fade volume w limit with
-    | none => ∀ t, w.active t → total ds fade volume t ≤ limit
-    | some t => w.active t ∧ limit < total ds fade volume t ∧
-        ∀ u, w.active u → u < t → total ds fade volume u ≤ limit := by
-  let P := fun n => ∃ t, w.start ≤ t ∧ t ≤ w.start+n ∧ limit < total ds fade volume t
-  let over := fun n => decide (limit < peak ds fade volume (through w.start n))
+theorem firstAbove_spec (f : Nat → Rat) (cuts : List Nat)
+    (concave : ∀ t, t+1 ∉ cuts → t+2 ∉ cuts → f t + f (t+2) ≤ f (t+1) + f (t+1))
+    (w : Window) (limit : Rat) :
+    match firstAbove f cuts w limit with
+    | none => ∀ t, w.active t → f t ≤ limit
+    | some t => w.active t ∧ limit < f t ∧ ∀ u, w.active u → u < t → f u ≤ limit := by
+  let top := fun n => f (search f w.start (w.start+n) cuts)
+  have top_iff (n) : top n ≤ limit ↔ ∀ t, w.start ≤ t → t ≤ w.start+n → f t ≤ limit := by
+    obtain ⟨lo,hi,best⟩ := search_spec f w.start (w.start+n) cuts (by omega)
+      (fun t _ _ => concave t)
+    exact ⟨fun h t a b => Rat.le_trans (best t a b).1 h,fun h => h _ lo hi⟩
+  let P := fun n => ∃ t, w.start ≤ t ∧ t ≤ w.start+n ∧ limit < f t
+  let over := fun n => decide (limit < top n)
   have check (n) : over n ↔ P n := by
-    simp only [over,decide_eq_true_eq,← Rat.not_le,peak_le_iff]
-    simp only [through,Window.active,Bool.and_eq_true,P]
+    simp only [over,decide_eq_true_eq,← Rat.not_le,top_iff]
+    unfold P
     grind
   have mono : ∀ {a b}, P a → a ≤ b → P b := by
     rintro a b ⟨t,lo,hi,bad⟩ ab
     exact ⟨t,lo,by omega,bad⟩
   have spec := Threshold.find_spec over P check mono (w.stop - w.start - 1)
   have ordered := w.ordered
-  unfold firstExcess
+  unfold firstAbove
   dsimp only
   cases h : Threshold.find? over (w.stop-w.start-1) with
   | none =>
@@ -400,6 +412,17 @@ theorem firstExcess_spec (w : Window) (limit : Rat) :
     have := minimal (u-w.start) ⟨u,on.1,by omega,excess⟩
     omega
 
+/-- Locate the first strict excess, even when the gain later falls and rises again. -/
+def firstExcess (w : Window) (limit : Rat) : Option Nat :=
+  firstAbove (total ds fade volume) (edges ds) w limit
+
+theorem firstExcess_spec (w : Window) (limit : Rat) :
+    match firstExcess ds fade volume w limit with
+    | none => ∀ t, w.active t → total ds fade volume t ≤ limit
+    | some t => w.active t ∧ limit < total ds fade volume t ∧
+        ∀ u, w.active u → u < t → total ds fade volume u ≤ limit :=
+  firstAbove_spec _ _ (curve ds fade volume) w limit
+
 /-- Raising per-voice volumes cannot lower the gain sum on a fixed playback trace. -/
 theorem total_mono {other : Voice T → Rat} (le : ∀ v, volume v ≤ other v) (t : Nat) :
     total ds fade volume t ≤ total ds fade other t := by
@@ -407,17 +430,9 @@ theorem total_mono {other : Voice T → Rat} (le : ∀ v, volume v ≤ other v) 
   | nil => exact Rat.le_refl
   | cons p ps ih =>
     have head : sample fade volume p t ≤ sample fade other p t := by
-      unfold sample Fade.scaledGain
+      unfold sample
       split
-      · have bound := le p.1
-        have gain := ((fade p.1).gain_bounds p.1.slot t).1
-        by_cases pos : 0 < volume p.1
-        · rw [ite_eq_left pos,ite_eq_left (show 0 < other p.1 by grind)]
-          exact Rat.mul_le_mul_of_nonneg_left bound gain
-        rw [ite_eq_right pos]
-        split
-        · exact Rat.mul_nonneg gain (by grind)
-        · exact Rat.le_refl
+      · exact (fade p.1).scaledGain_mono _ (le p.1) t
       · exact Rat.le_refl
     simp only [total,List.map_cons,List.sum_cons] at ih ⊢
     grind
@@ -430,6 +445,12 @@ def sliderVolume (setting : Nat) (v : Voice T) :=
   if fixed v then volume v
   else if steps = 0 then 0
   else max 0 (volume v) * ((min setting steps : Nat) / (steps : Rat))
+
+theorem sliderVolume_unit (setting : Nat) (v : Voice T) :
+    sliderVolume volume fixed steps setting v =
+      if fixed v then volume v else max 0 (volume v) * (Slider.unit steps).value setting := by
+  rw [Slider.value_unit,sliderVolume]
+  by_cases zero : steps = 0 <;> simp [zero,Rat.mul_zero]
 
 theorem sliderVolume_zero :
     sliderVolume volume fixed steps 0 = fun v => if fixed v then volume v else 0 := by
@@ -493,6 +514,89 @@ theorem fitSlider_spec (w : Window) (limit : Rat) :
       ((peak_le_iff ds fade (adjusted 0) w limit).mp ok))
     refine ⟨(peakTick_spec ds fade (adjusted 0) w).1,fun n => ?_⟩
     exact Std.lt_of_lt_of_le bad (mono (Nat.zero_le n) _)
+
+/-- A closed interval or a witness explaining why no setting works. -/
+inductive SliderRange where
+  | range (low high : Nat)
+  | overBudget (tick : Nat)
+  | tooQuiet (high index : Nat) (nextExcess : Option Nat)
+  deriving Repr, DecidableEq
+
+variable (threshold : Voice T → Rat) (need : Voice T → Nat)
+
+/-- Count over the full played occurrence, independently of the peak query window. -/
+def qualifying (setting : Nat) (p : Voice T × Nat) :=
+  (fade p.1).outputTicks p.1.slot (sliderVolume volume fixed steps setting p.1)
+    (threshold p.1) p.2
+
+def Enough (setting : Nat) : Prop :=
+  ∀ p ∈ ds, need p.1 ≤ qualifying fade volume fixed steps threshold setting p
+
+/-- Find all settings that respect the gain budget and every duration requirement. -/
+def sliderRange (w : Window) (limit : Rat) : SliderRange :=
+  let count := qualifying fade volume fixed steps threshold
+  match fitSlider ds fade volume fixed steps w limit with
+  | .error t => .overBudget t
+  | .ok high =>
+    match ds.find? (fun p => decide (count high p < need p.1)) with
+    | some p => .tooQuiet high p.1.index (if high < steps then
+        some (peakTick ds fade (sliderVolume volume fixed steps (high+1)) w) else none)
+    | none => .range (Threshold.least (fun k =>
+        ds.all fun p => decide (need p.1 ≤ count k p)) high) high
+
+theorem sliderRange_spec (w : Window) (limit : Rat) :
+    let output := fun n => total ds fade (sliderVolume volume fixed steps n)
+    let safe := fun n => ∀ t, w.active t → output n t ≤ limit
+    let enough := Enough ds fade volume fixed steps threshold need
+    match sliderRange ds fade volume fixed steps threshold need w limit with
+    | .range lo hi => lo ≤ hi ∧ hi ≤ steps ∧ ∀ k, k ≤ steps →
+        ((safe k ∧ enough k) ↔ lo ≤ k ∧ k ≤ hi)
+    | .overBudget t => w.active t ∧ ∀ n, limit < output n t
+    | .tooQuiet hi index next => hi ≤ steps ∧ (∀ k, k ≤ steps → (safe k ↔ k ≤ hi)) ∧
+        (∃ p ∈ ds, p.1.index = index ∧ ∀ k, k ≤ hi →
+          qualifying fade volume fixed steps threshold k p < need p.1) ∧
+        match next with
+        | none => hi = steps
+        | some t => hi < steps ∧ w.active t ∧ limit < output (hi+1) t := by
+  let count := qualifying fade volume fixed steps threshold
+  have mono {a b : Nat} (le : a ≤ b) (p) : count a p ≤ count b p :=
+    (fade p.1).outputTicks_mono _ (sliderVolume_mono volume fixed steps le p.1) _ _
+  have spec := fitSlider_spec ds fade volume fixed steps w limit
+  unfold sliderRange
+  dsimp only
+  cases h : fitSlider ds fade volume fixed steps w limit with
+  | error t => rw [h] at spec; exact spec
+  | ok hi =>
+    rw [h] at spec
+    obtain ⟨bound,best⟩ := spec
+    dsimp only
+    cases found : ds.find? (fun p => decide (count hi p < need p.1)) with
+    | some p =>
+      have fail := List.find?_some found
+      have bad : count hi p < need p.1 := of_decide_eq_true fail
+      refine ⟨bound,best,⟨p,List.mem_of_find?_eq_some found,rfl,fun k le =>
+        Nat.lt_of_le_of_lt (mono le p) bad⟩,?_⟩
+      by_cases lt : hi < steps
+      · rw [ite_eq_left lt]
+        let adjusted := sliderVolume volume fixed steps (hi+1)
+        refine ⟨lt,(peakTick_spec ds fade adjusted w).1,Rat.not_le.mp fun ok => ?_⟩
+        have := (best (hi+1) lt).mp ((peak_le_iff ds fade adjusted w limit).mp ok)
+        omega
+      · rw [ite_eq_right lt]
+        exact Nat.le_antisymm bound (Nat.le_of_not_lt lt)
+    | none =>
+      let enough := Enough ds fade volume fixed steps threshold need
+      let test := fun k => ds.all fun p => decide (need p.1 ≤ count k p)
+      have check (k) : test k ↔ enough k := by simp [test,enough,Enough,count]
+      have up {a b : Nat} (ok : enough a) (le : a ≤ b) : enough b :=
+        fun p mem => Nat.le_trans (ok p mem) (mono le p)
+      have ok : enough hi := by
+        intro p mem
+        exact Nat.le_of_not_lt fun bad => List.find?_eq_none.mp found p mem (decide_eq_true bad)
+      obtain ⟨good,least⟩ := Threshold.least_spec test enough check up hi ok
+      exact ⟨least hi ok,bound,fun k le =>
+        ⟨fun h => ⟨least k h.2,(best k le).mp h.1⟩,
+         fun h => ⟨(best k le).mpr h.2,up good h.1⟩⟩⟩
 
 end GainMix
 end Gamelib

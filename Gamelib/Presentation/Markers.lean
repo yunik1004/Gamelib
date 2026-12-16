@@ -147,25 +147,26 @@ theorem events_ordered (markers : Timeline (Fin l.clip.duration) E) (start stop 
     (l.events markers start stop).Pairwise (fun a b => a.atTime ≤ b.atTime) :=
   Timed.sort_ordered _
 
-theorem events_at (markers : Timeline (Fin l.clip.duration) E) (start stop t : Nat) :
-    (l.events markers start stop).filter (·.atTime == t) =
+private theorem sorted_at {M : Type} (markers : Timeline M E)
+    (emitOne : Timed M E → Timeline Nat E) (start stop t : Nat) (hit : M → Bool)
+    (spec : ∀ m, (emitOne m).filter (·.atTime == t) =
+      if start ≤ t ∧ t < stop ∧ hit m.atTime then [⟨t,m.event⟩] else []) :
+    ((markers.flatMap emitOne).mergeSort Timed.noLater).filter (·.atTime == t) =
       if start ≤ t ∧ t < stop then
-        (markers.filter fun m => l.localTick t == some m.atTime).map fun m => ⟨t,m.event⟩
+        (markers.filter fun m => hit m.atTime).map fun m => ⟨t,m.event⟩
       else [] := by
-  unfold events
   rw [Timed.filter_sort,List.filter_flatMap]
-  simp only [emit_at]
+  simp only [spec]
   have eq :
-      (markers.flatMap fun m => if start ≤ t ∧ t < stop ∧ l.localTick t = some m.atTime
+      (markers.flatMap fun m => if start ≤ t ∧ t < stop ∧ hit m.atTime
         then [Timed.mk t m.event] else []) =
         if start ≤ t ∧ t < stop then
-          (markers.filter fun m => l.localTick t == some m.atTime).map fun m => ⟨t,m.event⟩
+          (markers.filter fun m => hit m.atTime).map fun m => ⟨t,m.event⟩
         else [] := by
     induction markers with
     | nil => simp
     | cons m ms ih =>
       rw [List.flatMap_cons,ih,List.filter_cons]
-      simp only [beq_iff_eq]
       split <;> split <;> simp_all <;> grind
   rw [eq]
   split
@@ -174,40 +175,14 @@ theorem events_at (markers : Timeline (Fin l.clip.duration) E) (start stop t : N
     exact List.pairwise_of_forall_mem_list fun _ _ _ _ => by simp [Timed.noLater]
   · simp
 
-private theorem ordered_ext (xs ys : Timeline Nat E)
-    (left : xs.Pairwise fun a b => a.atTime ≤ b.atTime)
-    (right : ys.Pairwise fun a b => a.atTime ≤ b.atTime)
-    (same : ∀ t, xs.filter (·.atTime == t) = ys.filter (·.atTime == t)) :
-    xs = ys := by
-  induction xs generalizing ys with
-  | nil =>
-    cases ys with
-    | nil => rfl
-    | cons y ys => have := same y.atTime; simp at this
-  | cons x xs ih =>
-    cases ys with
-    | nil => have := same x.atTime; simp at this
-    | cons y ys =>
-      obtain ⟨lo,ls⟩ := List.pairwise_cons.mp left
-      obtain ⟨hi,rs⟩ := List.pairwise_cons.mp right
-      have eq : x = y := by
-        have mx : x ∈ (x :: xs).filter (·.atTime == x.atTime) := by simp
-        have my : y ∈ (y :: ys).filter (·.atTime == y.atTime) := by simp
-        rw [same] at mx
-        rw [← same] at my
-        simp at mx my
-        have atX := same x.atTime
-        by_cases h : y.atTime = x.atTime
-        · simp [h] at atX
-          exact atX.1
-        grind
-      subst y
-      congr 1
-      apply ih _ ls rs
-      intro t
-      specialize same t
-      simp only [List.filter_cons] at same
-      split at same <;> simpa using same
+theorem events_at (markers : Timeline (Fin l.clip.duration) E) (start stop t : Nat) :
+    (l.events markers start stop).filter (·.atTime == t) =
+      if start ≤ t ∧ t < stop then
+        (markers.filter fun m => l.localTick t == some m.atTime).map fun m => ⟨t,m.event⟩
+      else [] := by
+  apply sorted_at markers (l.emit start stop) start stop t (fun k => l.localTick t == some k)
+  intro m
+  simp only [emit_at,beq_iff_eq]
 
 theorem events_inside (markers : Timeline (Fin l.clip.duration) E) (start stop : Nat)
     (x : Timed Nat E) (m : x ∈ l.events markers start stop) :
@@ -222,7 +197,7 @@ theorem events_inside (markers : Timeline (Fin l.clip.duration) E) (start stop :
 theorem events_append (markers : Timeline (Fin l.clip.duration) E) (a b c : Nat)
     (ab : a ≤ b) (bc : b ≤ c) :
     l.events markers a b ++ l.events markers b c = l.events markers a c := by
-  refine ordered_ext _ _ (List.pairwise_append.mpr ⟨l.events_ordered ..,
+  refine Timed.ordered_ext _ _ (List.pairwise_append.mpr ⟨l.events_ordered ..,
     l.events_ordered ..,?_⟩) (l.events_ordered ..) ?_
   · intro x mx y my
     exact Nat.le_trans (Nat.le_of_lt (l.events_inside _ _ _ _ mx).2) (l.events_inside _ _ _ _ my).1
@@ -527,7 +502,7 @@ theorem events_inside (xs : List (MarkerTrack J E)) (start stop : Nat) (x : Time
 theorem events_append (xs : List (MarkerTrack J E)) (a b c : Nat)
     (ab : a ≤ b) (bc : b ≤ c) :
     events xs a b ++ events xs b c = events xs a c := by
-  refine Layer.ordered_ext _ _ (List.pairwise_append.mpr ⟨events_ordered ..,
+  refine Timed.ordered_ext _ _ (List.pairwise_append.mpr ⟨events_ordered ..,
     events_ordered ..,?_⟩) (events_ordered ..) ?_
   · intro x mx y my
     exact Nat.le_trans (Nat.le_of_lt (events_inside _ _ _ _ mx).2) (events_inside _ _ _ _ my).1
@@ -540,3 +515,174 @@ theorem events_append (xs : List (MarkerTrack J E)) (a b c : Nat)
 
 end MarkerTrack
 end Gamelib.Animation
+
+namespace Gamelib.Window
+open Animation.Layer
+variable {E : Type} (w : Window)
+
+private def repeats (k : Nat) : Cycle :=
+  ⟨k,w.stop - w.start,Nat.sub_pos_of_lt w.ordered⟩
+
+private theorem repeat_iff {k : Nat} (lo : w.start ≤ k) (hi : k < w.stop) (t : Nat) :
+    (∃ i, t = (w.repeats k).due i) ↔ w.loopTick t = k := by
+  simp only [repeats,Cycle.due,loopTick]
+  constructor
+  · rintro ⟨i,rfl⟩
+    rw [ite_eq_right (by omega),show k + i * (w.stop - w.start) - w.start =
+      k - w.start + i * (w.stop - w.start) by omega,Nat.add_mul_mod_self_right,
+      Nat.mod_eq_of_lt (by omega)]
+    omega
+  · intro h
+    split at h
+    · omega
+    refine ⟨(t-w.start)/(w.stop-w.start),?_⟩
+    have eq := Nat.mod_add_div (t-w.start) (w.stop-w.start)
+    rw [Nat.mul_comm (w.stop-w.start)] at eq
+    omega
+
+private def emitLoop (a b : Nat) (m : Timed Nat E) : Timeline Nat E :=
+  if m.atTime < w.start then
+    if a ≤ m.atTime ∧ m.atTime < b then [m] else []
+  else if h : m.atTime < w.stop ∧ a < b then
+    let c := w.repeats m.atTime
+    (c.indices ⟨a,b,h.2⟩).map fun i => ⟨c.due i,m.event⟩
+  else []
+
+private theorem emitLoop_at (a b t : Nat) (m : Timed Nat E) :
+    (w.emitLoop a b m).filter (·.atTime == t) =
+      if a ≤ t ∧ t < b ∧ w.loopTick t = m.atTime then [⟨t,m.event⟩] else [] := by
+  classical
+  unfold emitLoop
+  split
+  · have eq : w.loopTick t = m.atTime ↔ m.atTime = t := by
+      unfold loopTick
+      split <;> omega
+    simp only [eq]
+    cases m
+    split <;> simp_all <;> grind
+  split
+  · rename_i lo h
+    rw [List.filter_map]
+    simp only [Function.comp_def,filter_due]
+    split
+    · rename_i yes
+      obtain ⟨on,i,hit⟩ := yes
+      have phase := (w.repeat_iff (Nat.le_of_not_gt lo) h.1 t).mp ⟨i,hit⟩
+      simp [active] at on
+      rw [ite_eq_left ⟨on.1,on.2,phase⟩,before_due _ _ _ hit]
+      simp [← hit]
+    · rename_i no
+      rw [ite_eq_right (by
+        rintro ⟨left,right,phase⟩
+        exact no ⟨by simp [active,left,right],
+          (w.repeat_iff (Nat.le_of_not_gt lo) h.1 t).mpr phase⟩)]
+      rfl
+  · have := w.loopTick_lt t
+    rw [ite_eq_right (by omega)]
+    rfl
+
+/-- Read unwrapped local ticks in [a,b). Intro markers fire once. Markers
+at or beyond the exclusive loop end never fire. Ties retain input order. -/
+def loopEvents (markers : Timeline Nat E) (a b : Nat) : Timeline Nat E :=
+  (markers.flatMap (w.emitLoop a b)).mergeSort Timed.noLater
+
+/-- Count occurrences of one local marker in elapsed ticks [a,b) without listing repeats. -/
+def loopCount (k a b : Nat) : Nat :=
+  if k < w.start then
+    if a ≤ k ∧ k < b then 1 else 0
+  else if k < w.stop ∧ a < b then
+    (w.repeats k).before b - (w.repeats k).before a
+  else 0
+
+theorem loopEvents_length (markers : Timeline Nat E) (a b : Nat) :
+    (w.loopEvents markers a b).length =
+      (markers.map fun m => w.loopCount m.atTime a b).sum := by
+  rw [loopEvents, List.length_mergeSort, List.length_flatMap]
+  apply congrArg List.sum
+  apply List.map_congr_left
+  intro m _
+  unfold emitLoop loopCount
+  split <;> split <;> simp [Cycle.indices]
+
+theorem loopEvents_ordered (markers : Timeline Nat E) (a b : Nat) :
+    (w.loopEvents markers a b).Pairwise (fun x y => x.atTime ≤ y.atTime) :=
+  Timed.sort_ordered _
+
+theorem loopEvents_at (markers : Timeline Nat E) (a b t : Nat) :
+    (w.loopEvents markers a b).filter (·.atTime == t) =
+      if a ≤ t ∧ t < b then
+        (markers.filter fun m => w.loopTick t == m.atTime).map fun m => ⟨t,m.event⟩
+      else [] := by
+  apply sorted_at markers (w.emitLoop a b) a b t (fun k => w.loopTick t == k)
+  intro m
+  simp only [emitLoop_at,beq_iff_eq]
+
+theorem loopEvents_inside (markers : Timeline Nat E) (start stop : Nat)
+    (x : Timed Nat E) (m : x ∈ w.loopEvents markers start stop) :
+    start ≤ x.atTime ∧ x.atTime < stop := by
+  have atX : x ∈ (w.loopEvents markers start stop).filter (·.atTime == x.atTime) := by simp [m]
+  rw [loopEvents_at] at atX
+  split at atX
+  · assumption
+  · contradiction
+
+/-- Adjacent playback updates neither lose nor repeat boundary markers. -/
+theorem loopEvents_append (markers : Timeline Nat E) (a b c : Nat)
+    (ab : a ≤ b) (bc : b ≤ c) :
+    w.loopEvents markers a b ++ w.loopEvents markers b c = w.loopEvents markers a c := by
+  refine Timed.ordered_ext _ _ (List.pairwise_append.mpr ⟨w.loopEvents_ordered ..,
+    w.loopEvents_ordered ..,?_⟩) (w.loopEvents_ordered ..) ?_
+  · intro x mx y my
+    exact Nat.le_trans (Nat.le_of_lt (w.loopEvents_inside _ _ _ _ mx).2) (w.loopEvents_inside _ _ _ _ my).1
+  · intro t
+    rw [List.filter_append,loopEvents_at,loopEvents_at,loopEvents_at]
+    split <;> split <;> split <;> simp <;> omega
+
+/-- An additive measurement can visit each marker separately, without merging repeats. -/
+theorem loopEvents_sum (markers : Timeline Nat E) (a b : Nat) (f : Nat → E → Nat) :
+    ((w.loopEvents markers a b).map fun x => f x.atTime x.event).sum =
+    (markers.map fun m =>
+      ((w.loopEvents [m] a b).map fun x => f x.atTime m.event).sum).sum := by
+  have unsort (ms : Timeline Nat E) (g : Timed Nat E → Nat) :
+      ((w.loopEvents ms a b).map g).sum =
+        ((ms.flatMap (w.emitLoop a b)).map g).sum :=
+    ((List.mergeSort_perm _ Timed.noLater).map g).sum_nat
+  rw [unsort]
+  induction markers with
+  | nil => rfl
+  | cons m ms ih =>
+    simp only [List.flatMap_cons, List.map_append, List.sum_append, List.map_cons,
+      List.sum_cons, ih]
+    rw [unsort]
+    simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil]
+    apply congrArg (· + _)
+    apply congrArg List.sum
+    apply List.map_congr_left
+    intro x mem
+    unfold emitLoop at mem
+    split at mem <;> split at mem <;> simp at mem
+    · subst x
+      rfl
+    · obtain ⟨_,_,rfl⟩ := mem
+      rfl
+
+/-- Reduce one marker's total to an intro cue or a periodic sequence. -/
+theorem loopEvents_single_sum (m : Timed Nat E) (t : Nat) (f : Nat → Nat) :
+    ((w.loopEvents [m] 0 (t+1)).map fun x => f x.atTime).sum =
+      if m.atTime < w.start then
+        if m.atTime ≤ t then f m.atTime else 0
+      else if m.atTime < w.stop then
+        let c : Cycle := ⟨m.atTime,w.stop-w.start,Nat.sub_pos_of_lt w.ordered⟩
+        ((List.range (c.before (t+1))).map fun i => f (c.due i)).sum
+      else 0 := by
+  unfold loopEvents
+  rw [((List.mergeSort_perm _ Timed.noLater).map (fun x => f x.atTime)).sum_nat]
+  simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil, emitLoop]
+  by_cases introCue : m.atTime < w.start
+  · by_cases due : m.atTime ≤ t <;> simp [introCue, Nat.lt_succ_iff, due]
+  · by_cases inside : m.atTime < w.stop
+    · have zero (c : Cycle) : c.before 0 = 0 := rfl
+      simp [introCue, inside, Cycle.indices, zero, List.range_eq_range', Function.comp_def, repeats]
+    · simp [introCue, inside]
+
+end Gamelib.Window

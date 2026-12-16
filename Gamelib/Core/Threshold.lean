@@ -170,6 +170,55 @@ theorem findWith_eq (limit : Nat) :
     · have hi : run limit = none := by simpa using ok
       simp [hi]
 
+private theorem narrow_boundary (lo hi : Nat) (le : lo ≤ hi) (pos : 0 < lo)
+    (miss : ¬ test (lo-1)) (hit : test hi) :
+    let n := narrow test lo hi
+    lo ≤ n ∧ n ≤ hi ∧ test n ∧ ¬ test (n-1) := by
+  rw [narrow]
+  split
+  · dsimp only
+    split
+    · rename_i yes
+      obtain ⟨a,b,c,d⟩ := narrow_boundary lo ((lo+hi)/2) (by omega) pos miss yes
+      exact ⟨a,by omega,c,d⟩
+    · rename_i no
+      obtain ⟨a,b,c,d⟩ := narrow_boundary ((lo+hi)/2+1) hi (by omega) (by omega)
+        (by simpa using no) hit
+      exact ⟨by omega,b,c,d⟩
+  · have eq : lo = hi := by omega
+    subst lo
+    exact ⟨le,le,hit,miss⟩
+termination_by hi-lo
+decreasing_by all_goals omega
+
+/-- Even without monotonicity, a hit is at zero or immediately follows a miss.
+A negative result rules out the cap itself. Earlier hits may exist. -/
+theorem findWith_boundary (limit : Nat) :
+    match findWith? run limit with
+    | none => run limit = none
+    | some (n,x) => run n = some x ∧ n ≤ limit ∧ (n = 0 ∨ run (n-1) = none) := by
+  unfold findWith?
+  cases zero : run 0 with
+  | some x => exact ⟨zero,Nat.zero_le _,.inl rfl⟩
+  | none =>
+    by_cases eq : limit = 0
+    · subst limit; simpa using zero
+    rw [ite_eq_right eq]
+    cases hit : run limit with
+    | none => rfl
+    | some x =>
+      have spec := narrow_boundary (fun k => (run k).isSome) 1 limit (by omega)
+        (by decide) (by simp [zero]) (by simp [hit])
+      obtain ⟨_,bound,ok,prev⟩ := spec
+      obtain ⟨y,found⟩ := Option.isSome_iff_exists.mp ok
+      have result := narrowWith_eq run 1 limit x hit
+      dsimp only at result
+      rw [found] at result
+      simp only [Option.map_some]
+      simp only [Option.map_some,Option.some.injEq] at result
+      rw [result]
+      exact ⟨found,bound,.inr (by simpa using prev)⟩
+
 theorem findWith_spec (check : ∀ n, (run n).isSome ↔ P n)
     (mono : ∀ {a b}, P a → a ≤ b → P b) (limit : Nat) :
     match findWith? run limit with
@@ -234,6 +283,47 @@ theorem greatest_spec (check : ∀ n, test n ↔ P n)
     have := first (limit - k) (by rwa [show limit - (limit - k) = k by omega])
     dsimp only
     omega
+
+/-- All inputs through limit that give exactly target under a nondecreasing map. -/
+def equalRange? (f : Nat → Nat) (limit target : Nat) : Option (Nat × Nat) := do
+  let lo ← find? (fun n => target ≤ f n) limit
+  let hi ← greatest? (fun n => f n ≤ target) limit
+  if lo ≤ hi then some (lo,hi) else none
+
+theorem equalRange_spec (f : Nat → Nat) (mono : ∀ {a b}, a ≤ b → f a ≤ f b)
+    (limit target : Nat) :
+    match equalRange? f limit target with
+    | none => ∀ n, n ≤ limit → f n ≠ target
+    | some (lo,hi) => lo ≤ hi ∧ ∀ n, lo ≤ n ∧ n ≤ hi ↔ n ≤ limit ∧ f n = target := by
+  have low := find_spec (fun n => decide (target ≤ f n)) (fun n => target ≤ f n)
+    (fun _ => decide_eq_true_iff) (fun h le => Nat.le_trans h (mono le)) limit
+  have high := greatest_spec (fun n => decide (f n ≤ target)) (fun n => f n ≤ target)
+    (fun _ => decide_eq_true_iff) (fun h le => Nat.le_trans (mono le) h) limit
+  unfold equalRange?
+  cases a : find? (fun n => target ≤ f n) limit with
+  | none =>
+    rw [a] at low
+    exact fun n le eq => low n le (by omega)
+  | some lo =>
+    rw [a] at low
+    cases b : greatest? (fun n => f n ≤ target) limit with
+    | none =>
+      rw [b] at high
+      exact fun n le eq => high n le (by omega)
+    | some hi =>
+      rw [b] at high
+      have back (n) (le : n ≤ limit) (eq : f n = target) : lo ≤ n ∧ n ≤ hi :=
+        ⟨low.2.2 _ (by omega),high.2.2 _ le (by omega)⟩
+      by_cases ok : lo ≤ hi
+      · simp only [Bind.bind,Option.bind,ite_eq_left ok]
+        refine ⟨ok,fun n => ⟨?_,fun h => back n h.1 h.2⟩⟩
+        rintro ⟨left,right⟩
+        exact ⟨Nat.le_trans right high.2.1,Nat.le_antisymm
+          (Nat.le_trans (mono right) high.1) (Nat.le_trans low.1 (mono left))⟩
+      · simp only [Bind.bind,Option.bind,ite_eq_right ok]
+        intro n le eq
+        have := back n le eq
+        omega
 
 private def interval? (lo hi : Nat) :=
   (find? (fun i => test (min (lo+i) hi)) (hi-lo)).map (lo + ·)
@@ -565,4 +655,54 @@ theorem minimalPairsFrom_spec (minY maxX maxY : Nat) :
     omega
 
 end Pairs
+/-- Binary search a finite set of candidates for the greatest passing value.
+The test must be downward closed on the candidates. The list may be unsorted and contain duplicates. -/
+def greatestAmong? (xs : List Nat) : Option Nat :=
+  let ys := xs.mergeSort (· ≤ ·)
+  (greatest? (fun i => ys[i]?.any test) (ys.length-1)).bind fun i => ys[i]?
+
+theorem greatestAmong_spec (check : ∀ n, test n ↔ P n)
+    (xs : List Nat) (down : ∀ {a b}, a ∈ xs → b ∈ xs → P b → a ≤ b → P a) :
+    match greatestAmong? test xs with
+    | none => ∀ n ∈ xs, ¬ P n
+    | some n => n ∈ xs ∧ P n ∧ ∀ k ∈ xs, P k → k ≤ n := by
+  let ys := xs.mergeSort (· ≤ ·)
+  have order : ys.Pairwise (· ≤ ·) :=
+    (List.pairwise_mergeSort (le := fun a b : Nat => decide (a ≤ b))
+      (by simp; intros; omega) (by simp; intros; omega) xs).imp (by simp)
+  have le {i j : Nat} (hi : i < ys.length) (hj : j < ys.length) (h : i ≤ j) : ys[i] ≤ ys[j] := by
+    rcases Nat.eq_or_lt_of_le h with rfl | lt
+    · exact Nat.le_refl _
+    exact List.pairwise_iff_getElem.mp order _ _ hi hj lt
+  let ok := fun i => ∃ h : i < ys.length, P ys[i]
+  have valid (i : Nat) : ys[i]?.any test ↔ ok i := by
+    by_cases hi : i < ys.length
+    · simp [ok,hi,check]
+    simp [ok,hi]
+  have mem (x) : x ∈ ys ↔ x ∈ xs := by simp [ys]
+  have mono {i j : Nat} (pass : ok j) (ij : i ≤ j) : ok i := by
+    obtain ⟨hj,h⟩ := pass
+    have hi : i < ys.length := by omega
+    exact ⟨hi,down ((mem _).mp (List.getElem_mem hi))
+      ((mem _).mp (List.getElem_mem hj)) h (le hi hj ij)⟩
+  have spec := greatest_spec _ ok valid mono (ys.length-1)
+  unfold greatestAmong?
+  dsimp only
+  cases hit : greatest? (fun i => ys[i]?.any test) (ys.length-1) with
+  | none =>
+    rw [hit] at spec
+    intro x hx pass
+    obtain ⟨i,hi,rfl⟩ := List.mem_iff_getElem.mp ((mem x).mpr hx)
+    exact spec i (by omega) ⟨hi,pass⟩
+  | some i =>
+    rw [hit] at spec
+    obtain ⟨⟨hi,pass⟩,_,last⟩ := spec
+    simp only [Option.bind_some]
+    unfold ys at hi
+    rw [List.getElem?_eq_getElem hi]
+    refine ⟨(mem _).mp (List.getElem_mem _),pass,?_⟩
+    intro x hx px
+    obtain ⟨j,hj,rfl⟩ := List.mem_iff_getElem.mp ((mem x).mpr hx)
+    exact le hj hi (last j (by omega) ⟨hj,px⟩)
+
 end Gamelib.Threshold

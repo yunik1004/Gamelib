@@ -1,28 +1,40 @@
 import Gamelib.AI.Planning
 import Gamelib.AI.Routine
 import Gamelib.Core.Charge
+import Gamelib.Core.Compensation
 import Gamelib.Core.Checked
 import Gamelib.Core.Deck
 import Gamelib.Core.FirstHit
 import Gamelib.Core.CompletionCost
+import Gamelib.Core.FloorSum
 import Gamelib.Core.Foundation
 import Gamelib.Core.Grouping
 import Gamelib.Core.History
 import Gamelib.Core.Linear
+import Gamelib.Core.Lineup
 import Gamelib.Core.Modifier
 import Gamelib.Core.ConditionalModifier
 import Gamelib.Core.ModifierFrontier
 import Gamelib.Core.Pareto
 import Gamelib.Core.Frontier
 import Gamelib.Core.BudgetIndex
+import Gamelib.Core.LinearLimit
+import Gamelib.Core.Slider
 import Gamelib.Core.Probability
+import Gamelib.Core.Variation
 import Gamelib.Core.Resources
 import Gamelib.Core.Scale
 import Gamelib.Core.Circular
 import Gamelib.Core.Structure
+import Gamelib.Core.SublistCost
 import Gamelib.Core.Threshold
 import Gamelib.Core.Tickets
+import Gamelib.Core.TicketSource
+import Gamelib.Core.TicketSource.Wide
 import Gamelib.Interaction.Access
+import Gamelib.Interaction.DragDrop
+import Gamelib.Interaction.DragArea
+import Gamelib.Interaction.DragRoute
 import Gamelib.Interaction.Pointer
 import Gamelib.Interaction.PointerArea
 import Gamelib.Interaction.Basic
@@ -35,8 +47,10 @@ import Gamelib.Interaction.TimingAudit
 import Gamelib.Interaction.HeldReplay
 import Gamelib.Interaction.Rhythm
 import Gamelib.Interaction.Hold
+import Gamelib.Interaction.HoldConfirm
 import Gamelib.Interaction.HoldTuning
 import Gamelib.Interaction.Analog
+import Gamelib.Interaction.SpatialFocus
 import Gamelib.Interaction.Stick
 import Gamelib.Interaction.StickTuning
 import Gamelib.Interaction.DoubleTap
@@ -51,6 +65,7 @@ import Gamelib.Interaction.Focus
 import Gamelib.Interaction.FocusScroll
 import Gamelib.Interaction.Interface
 import Gamelib.Interaction.Layout
+import Gamelib.Interaction.Loop
 import Gamelib.Interaction.Pagination
 import Gamelib.Interaction.Scroll
 import Gamelib.Interaction.ScrollClear
@@ -65,6 +80,7 @@ import Gamelib.Interaction.Rebinding
 import Gamelib.Interaction.Remap
 import Gamelib.Interaction.SRGB
 import Gamelib.Logic.Bands
+import Gamelib.Logic.BandImpact
 import Gamelib.Logic.Basic
 import Gamelib.Logic.Contract
 import Gamelib.Logic.Decision
@@ -90,24 +106,41 @@ import Gamelib.Physics.Sweep
 import Gamelib.Physics.TickMotion
 import Gamelib.Physics.Trajectory
 import Gamelib.Presentation.Assembly
+import Gamelib.Presentation.Particles
+import Gamelib.Presentation.ParticleBudget
+import Gamelib.Presentation.ParticlePlayback
+import Gamelib.Presentation.ParticleBounds
+import Gamelib.Presentation.ParticlePeak
+import Gamelib.Presentation.ParticleReport
 import Gamelib.Presentation.Placement
 import Gamelib.Presentation.Attribution
 import Gamelib.Presentation.Attribution.Adjustment
 import Gamelib.Presentation.Attribution.Basic
 import Gamelib.Presentation.Attribution.Cost
 import Gamelib.Presentation.Attribution.Diagnosis
+import Gamelib.Presentation.Attribution.Labeled
 import Gamelib.Presentation.Attribution.Offsets
 import Gamelib.Presentation.Attribution.Slack
+import Gamelib.Presentation.CaptionAlpha
 import Gamelib.Presentation.CaptionDucking
 import Gamelib.Presentation.CaptionFade
 import Gamelib.Presentation.CaptionGain
+import Gamelib.Presentation.CaptionLayers
 import Gamelib.Presentation.CaptionLocale
+import Gamelib.Presentation.CaptionLocaleRepair
+import Gamelib.Presentation.CaptionMotion
 import Gamelib.Presentation.CaptionPanel
+import Gamelib.Presentation.CaptionRepair
 import Gamelib.Presentation.CaptionSchedule
 import Gamelib.Presentation.CaptionSync
 import Gamelib.Presentation.CaptionTiming
 import Gamelib.Presentation.Captions
 import Gamelib.Presentation.Feedback
+import Gamelib.Presentation.CueIndex
+import Gamelib.Presentation.CueCompletion
+import Gamelib.Presentation.CueConflict
+import Gamelib.Presentation.CuePool
+import Gamelib.Presentation.CuePricing
 import Gamelib.Presentation.Animation
 import Gamelib.Presentation.Markers
 import Gamelib.Presentation.Hierarchy
@@ -119,7 +152,14 @@ import Gamelib.Presentation.Hierarchy.Diagnosis
 import Gamelib.Presentation.Hierarchy.Rebuild
 import Gamelib.Presentation.Hierarchy.Repair
 import Gamelib.Presentation.Lifecycle
+import Gamelib.Presentation.Counter
+import Gamelib.Presentation.ProbabilityText
+import Gamelib.Presentation.Timer
+import Gamelib.Presentation.TimerCue
+import Gamelib.Presentation.LiveTimer
 import Gamelib.Presentation.Localization
+import Gamelib.Presentation.LoopMix
+import Gamelib.Presentation.LoopPlayback
 import Gamelib.Presentation.Playback
 import Gamelib.Presentation.RemoteView
 import Gamelib.Presentation.Representation
@@ -138,6 +178,9 @@ import Gamelib.Simulation.Bulletin
 import Gamelib.Simulation.Claims
 import Gamelib.Simulation.Dialogue
 import Gamelib.Simulation.Dynamics
+import Gamelib.Simulation.Recording
+import Gamelib.Simulation.Checked
+import Gamelib.Simulation.ClockCues
 import Gamelib.Simulation.Equilibrium
 import Gamelib.Simulation.Exchange
 import Gamelib.Simulation.Milestone
@@ -152,6 +195,7 @@ import Gamelib.Simulation.Session
 import Gamelib.Simulation.AttemptMenu
 import Gamelib.Simulation.AttemptEfficiency
 import Gamelib.Simulation.AttemptPlan
+import Gamelib.Simulation.AttemptReplay
 import Gamelib.Simulation.SlotBag
 import Gamelib.Simulation.SlotCraft
 import Gamelib.Simulation.StackBag
@@ -163,7 +207,12 @@ import Gamelib.Space.Framing
 import Gamelib.Space.Occlusion
 import Gamelib.Space.Zoom
 import Gamelib.Space.Interpolation
+import Gamelib.Space.PixelPath
+import Gamelib.Space.PixelSlide
 import Gamelib.Space.CameraRoute
+import Gamelib.Space.CameraShake
+import Gamelib.Space.ShakeTransition
+import Gamelib.Space.ShakeReview
 import Gamelib.Space.Clearance
 import Gamelib.Space.Navigation
 import Gamelib.Space.Passage
@@ -190,6 +239,9 @@ import Gamelib.Time.PlaybackRate
 import Gamelib.Time.PausePlan
 import Gamelib.Time.Fade
 import Gamelib.Time.GainMix
+import Gamelib.Time.LiveMix
+import Gamelib.Time.LoadIndex
+import Gamelib.Time.MixBalance
 import Gamelib.Time.Ducking
 import Gamelib.Time.Coverage
 import Gamelib.Time.Runs
@@ -210,15 +262,20 @@ import Gamelib.Time.TrackPeak
 import Gamelib.Time.Transition
 import Gamelib.Time.TrialClock
 import Gamelib.Time.Schedule
+import Gamelib.Time.SnapshotLog
+import Gamelib.Time.Partition
+import Gamelib.Time.Settings
 import Gamelib.Time.Agenda
 import Gamelib.Time.AgendaPlan
 import Gamelib.Time.Segments
 import Gamelib.Time.Spacetime
 import Gamelib.Time.VoicePlan
 import Gamelib.Time.Voices
+import Gamelib.Time.VoiceLimits
 import Gamelib.Time.VoiceStealing
 import Gamelib.Verification.Allocation
 import Gamelib.Verification.Assignment
+import Gamelib.Verification.AttemptPatch
 import Gamelib.Verification.Assignment.Basic
 import Gamelib.Verification.Assignment.Constraints
 import Gamelib.Verification.Assignment.Limits
@@ -236,9 +293,11 @@ import Gamelib.Verification.CueWindow
 import Gamelib.Verification.Dialogue
 import Gamelib.Verification.DialogueEndings
 import Gamelib.Verification.DialogueText
+import Gamelib.Verification.Disclosure
 import Gamelib.Verification.Economy
 import Gamelib.Verification.Flow
 import Gamelib.Verification.Generation
+import Gamelib.Verification.Inquiry
 import Gamelib.Verification.Inspection
 import Gamelib.Verification.Ledger
 import Gamelib.Verification.LoopRoute
@@ -248,6 +307,10 @@ import Gamelib.Verification.Matching
 import Gamelib.Verification.Migration
 import Gamelib.Verification.Modal
 import Gamelib.Verification.Mounts
+import Gamelib.Verification.VariantPlan
+import Gamelib.Verification.VariantStrategy
+import Gamelib.Verification.VariantCost
+import Gamelib.Verification.VariantBudget
 import Gamelib.Verification.MountWaivers
 import Gamelib.Verification.Activation
 import Gamelib.Verification.Model
@@ -276,3 +339,15 @@ import Gamelib.Verification.Stream
 import Gamelib.Verification.Temporal
 import Gamelib.Verification.Tradeoffs
 import Gamelib.Verification.Witness
+
+/-!
+# Gamelib
+
+Import `Gamelib` to use the full library or import a module directly.
+Game rules use ordinary Lean types. Pick identifiers and units for your game.
+
+For a timed ability, start with `Gamelib.Recharge`. Record its inputs with
+`Gamelib.System.Recording`, read charge returns with
+`Gamelib.System.Recording.readCues` and check the resulting HUD or audio
+responses with `Gamelib.CuePlan.accepts`.
+-/

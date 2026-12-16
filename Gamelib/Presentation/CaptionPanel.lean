@@ -55,6 +55,19 @@ def Fits (width : Nat) : Prop :=
   ∃ layout, (∀ r ∈ rows, LineWrap.Valid (p.accepts width) (p.tokens r.content) (layout r)) ∧
     ∀ t, demand rows layout t ≤ p.limit
 
+/-- Removing rows preserves reading time, wrapping and the line limit. -/
+theorem Fits.sublist {p : Panel C T} {xs ys : List (Caption C)} {width : Nat}
+    (ok : p.Fits ys width) (sub : xs.Sublist ys) : p.Fits xs width := by
+  obtain ⟨time,layout,wrap,load⟩ := ok
+  refine ⟨fun r m => time r (sub.subset m),layout,fun r m => wrap r (sub.subset m),fun t => ?_⟩
+  apply Nat.le_trans _ (load t)
+  have sums {as bs : List Nat} (s : as.Sublist bs) : as.sum ≤ bs.sum := by
+    induction s with
+    | slnil => exact Nat.le_refl _
+    | cons _ _ ih => simp only [List.sum_cons]; omega
+    | cons_cons _ _ ih => simp only [List.sum_cons]; omega
+  exact sums ((sub.filter (fun r => r.slot.active t)).map (fun r => (layout r).length))
+
 /-- The line count in the capacity profile equals the demand from active rows. -/
 theorem load_eq (width t : Nat) :
     p.capacity.load (Capacity.activeAt () (p.schedule rows width) t) =

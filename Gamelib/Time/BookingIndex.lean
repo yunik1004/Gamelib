@@ -1,5 +1,5 @@
 import Gamelib.Time.Schedule
-import Std.Data.HashSet
+import Gamelib.Core.Grouping
 
 namespace Gamelib
 
@@ -61,33 +61,14 @@ theorem lookup_build (t : Nat) :
       (bookings.filter fun b => b.owner == owner && b.slot.active t).map Booking.task := by
   simp [build,read_tree,List.filter_filter,Bool.and_comm]
 
-private def gather (seen : Std.HashSet Nat) (out : List Nat) : List Nat → List Nat
-  | [] => out.reverse
-  | n :: ns =>
-    if n ∈ seen then gather seen out ns else gather (seen.insert n) (n :: out) ns
-
-private theorem gather_eq (ns out : List Nat) (seen : Std.HashSet Nat)
-    (ok : ∀ n, n ∈ seen ↔ n ∈ out) :
-    gather seen out ns = List.eraseDupsBy.loop (· == ·) ns out := by
-  induction ns generalizing seen out with
-  | nil => rfl
-  | cons n ns ih =>
-    rw [gather,List.eraseDupsBy.loop]
-    have eq : out.any (n == ·) = true ↔ n ∈ seen := by simp [ok]
-    cases h : out.any (n == ·)
-    · rw [ite_eq_right (by simp [h] at eq; exact eq)]
-      exact ih _ _ (by simp [ok]; grind)
-    · rw [ite_eq_left (eq.mp h)]
-      exact ih _ _ ok
-
 /-- Distinct endpoints in first occurrence order, including stops. -/
 def boundaries :=
-  gather ∅ [] ((bookings.filter (·.owner == owner)).flatMap fun b => [b.slot.start,b.slot.stop])
+  distinctFirst ((bookings.filter (·.owner == owner)).flatMap fun b => [b.slot.start,b.slot.stop])
 
 theorem boundaries_eq :
     boundaries owner bookings =
       ((bookings.filter (·.owner == owner)).flatMap fun b => [b.slot.start,b.slot.stop]).eraseDups :=
-  gather_eq _ [] ∅ (by simp)
+  distinctFirst_eq _
 
 end BookingIndex
 end Gamelib

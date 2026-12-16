@@ -139,4 +139,26 @@ theorem diagnose_evidence {rows : List (K × V)} {issue : Issue K V}
     (bad : diagnose expected rows = some issue) : Evidence expected rows issue := by
   simpa using scan_evidence expected rows [] expected (by simp [Matches]) (by simp) bad
 
+/-- A list of distinct expected keys can be checked in any row order. -/
+theorem diagnose_ofList_iff (reference rows : List (K × V))
+    (unique : (reference.map Prod.fst).Nodup) :
+    diagnose (Std.HashMap.ofList reference) rows = none ↔ rows.Perm reference := by
+  have keys : reference.Pairwise (fun a b => (a.1 == b.1) = false) := by
+    simpa [List.Nodup,List.pairwise_map] using unique
+  have nd : reference.Nodup := keys.imp (by intro a b h e; subst b; simp at h)
+  have perm : (Std.HashMap.ofList reference).toList.Perm reference := by
+    apply (List.perm_ext_iff_of_nodup (distinct _) nd).mpr
+    rintro ⟨k,v⟩
+    rw [Std.HashMap.mem_toList_iff_getElem?_eq_some]
+    constructor
+    · intro hit
+      have mem := Std.HashMap.mem_iff_isSome_getElem?.mpr (Option.isSome_iff_exists.mpr ⟨v,hit⟩)
+      obtain ⟨⟨x,w⟩,row,rfl⟩ := List.mem_map.mp (List.contains_iff_mem.mp (Std.HashMap.mem_ofList.mp mem))
+      rw [Std.HashMap.getElem?_ofList_of_mem (by simp) keys row] at hit
+      cases hit
+      exact row
+    · exact Std.HashMap.getElem?_ofList_of_mem (by simp) keys
+  rw [diagnose_iff]
+  exact ⟨fun h => h.trans perm,fun h => h.trans perm.symm⟩
+
 end Gamelib.TableAudit

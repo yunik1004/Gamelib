@@ -1,5 +1,5 @@
 import Gamelib.Interaction.TapPlan
-import Gamelib.Interaction.Rhythm
+import Gamelib.Interaction.Rhythm.Cues
 
 namespace GamelibTest.TapPlan
 open Gamelib
@@ -131,12 +131,13 @@ private def checkHold (i : Nat) : Bool :=
       [⟨x,0,true⟩,⟨x+h,0,false⟩,⟨y,0,true⟩,⟨y+h,0,false⟩]
     x+h+r ≤ y && x+g ≤ y && (InputCue.judge cs trace 8).results.all (·.1 == .hit)
   let brute := [a,a+1].any fun t => [b,b+1].any (feasible t)
-  match InputCue.planHeld rule cs with
-  | some [x,y] =>
+  let firstFits := [a,a+1].any fun t => t+h < s || s < t
+  match InputCue.planHeldChecked rule cs with
+  | .ok [x,y] =>
     let trace := InputCue.heldTrace rule [x,y]
     brute && feasible x.atTime y.atTime && (InputCue.judge cs trace 8).results.all (·.1 == .hit)
-  | some _ => false
-  | none => !brute
+  | .ok _ => false
+  | .error i => !brute && i == (if firstFits then 2 else 1)
 
 #guard (List.range 3456).all checkHold
 

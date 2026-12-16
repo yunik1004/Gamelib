@@ -148,4 +148,29 @@ private def dynamic : ReplayAudit Nat Bool Signal (CueSessionIssue Nat String) :
       if (program.inspectChange empty recorded triggers trace).isNone != expected then return false
   return true
 
+private def raw : Timeline Nat (Option Bool) :=
+  [⟨2,some true⟩,⟨2,none⟩,⟨2,some false⟩,⟨2,some true⟩]
+
+private def fromRaw := program.planSignals id raw 20
+
+#guard CueProgram.occurrences id raw 20 == [press 2 20,⟨2,22,false⟩,press 2 23]
+#guard (List.range 5).all fun i =>
+  CueProgram.occurrences id (raw.take i) 20 ++ CueProgram.occurrences id (raw.drop i) (20+i)
+    == CueProgram.occurrences id raw 20
+
+#guard let trace := [ring 2 23,ring 4 23,ring 3 21]
+  fromRaw.locate trace (fromRaw.issues 4 trace) ==
+    [(.count 0 0,some 20),(.count 1 2,some 23),(.unexpected 2,some 21)]
+
+#guard (fromRaw.locate [ring 3 99]
+    [.variant 1 "icon" .wrongChannel,.noVariants 0,.unfinished 0 4,.future 0,
+      .binding 0 .missing,.count 2 0,.unexpected 1]).map Prod.snd ==
+    [some 23,some 20,some 20,some 99,some 99,none,none]
+
+#guard let signals := List.replicate 50000 (Timed.mk 1 true)
+  let generated := program.planSignals some signals
+  let issues := (List.range 50000).reverse.map fun i => CueIssue.count i 0
+  generated.locate [] issues ==
+    (List.range 50000).reverse.map fun i => (.count i 0,some i)
+
 end GamelibTest.Cues

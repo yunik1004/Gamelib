@@ -245,6 +245,20 @@ def audit : Decision.Audit Nat := (table rows).audit (boundaries rows)
 def partitioned : Bool :=
   (boundaries rows).all fun n => ((table rows).labels n).length == 1
 
+private theorem accepts_stable (r : Band O) (mem : r ∈ rows) (x y : Nat)
+    (stable : ∀ n ∈ boundaries rows, n ≤ x ↔ n ≤ y) :
+    r.accepts x = r.accepts y := by
+  have start := stable r.first (by
+    apply List.mem_eraseDups.mpr
+    exact List.mem_cons_of_mem _ (List.mem_flatMap.mpr ⟨r,mem,by simp⟩))
+  cases h : r.stop with
+  | none => simp [accepts,h,start]
+  | some n =>
+    have stop := stable n (by
+      apply List.mem_eraseDups.mpr
+      exact List.mem_cons_of_mem _ (List.mem_flatMap.mpr ⟨r,mem,by simp [h]⟩))
+    simp [accepts,h,start,stop]
+
 theorem representative (x : Nat) : ∃ y ∈ boundaries rows,
     (table rows).labels x = (table rows).labels y := by
   obtain ⟨y,mem,_,stable⟩ := boundaryRepresentative (boundaries rows) x
@@ -255,16 +269,7 @@ theorem representative (x : Nat) : ∃ y ∈ boundaries rows,
   apply List.filter_congr
   intro r hr
   obtain ⟨b,hb,rfl⟩ := List.mem_map.mp hr
-  have start := stable b.first (by
-    apply List.mem_eraseDups.mpr
-    exact List.mem_cons_of_mem _ (List.mem_flatMap.mpr ⟨b,hb,by simp⟩))
-  cases h : b.stop with
-  | none => simp [onValue, accepts, h, start]
-  | some n =>
-    have stop := stable n (by
-      apply List.mem_eraseDups.mpr
-      exact List.mem_cons_of_mem _ (List.mem_flatMap.mpr ⟨b,hb,by simp [h]⟩))
-    simp [onValue, accepts, h, start, stop]
+  exact accepts_stable rows b hb x y stable
 
 /-- A finite check certifies exact coverage of every natural number, including the unbounded tail. -/
 theorem partitioned_iff : partitioned rows = true ↔
@@ -279,6 +284,282 @@ theorem partitioned_iff : partitioned rows = true ↔
 
 def resolve (proof : partitioned rows = true) : Nat → O :=
   (table rows).resolve ((partitioned_iff rows).mp proof)
+
+section Steps
+
+variable (key : O → Nat)
+
+private def stepRows (lo : Nat) (current : Option O) : List O → List (Band (Option O))
+  | [] => [⟨toString lo,lo,none,current⟩]
+  | x::xs =>
+    let tail := stepRows (key x) (some x) xs
+    if lo < key x then ⟨toString lo,lo,some (key x),current⟩ :: tail else tail
+
+/-- Turn choices in ascending threshold order into labeled ranges. Each range
+starts at its label. The initial gap, if any, has output none. At equal
+thresholds the last choice wins. -/
+def fromThresholds (choices : List O) := stepRows key 0 none choices
+
+private theorem stepRows_spec (choices : List O)
+    (sorted : choices.Pairwise (fun a b => key a ≤ key b))
+    (lo : Nat) (current : Option O) (lower : ∀ x ∈ choices, lo ≤ key x) (n : Nat) :
+    let d := table (stepRows key lo current choices)
+    (d.labels n).length = (if lo ≤ n then 1 else 0) ∧
+    (lo ≤ n → d.run n = some ((choices.reverse.find? (fun x => key x ≤ n)).or current)) := by
+  induction choices generalizing lo current with
+  | nil =>
+    by_cases h : lo ≤ n <;>
+      simp [stepRows,table,Decision.labels,Decision.run,Decision.explain,onValue,accepts,h]
+  | cons x xs ih =>
+    obtain ⟨head,tail⟩ := List.pairwise_cons.mp sorted
+    have le := lower x (by simp)
+    obtain ⟨len,run⟩ := ih tail (key x) (some x) head
+    rw [stepRows]
+    dsimp only
+    rw [List.reverse_cons,List.find?_append]
+    by_cases active : key x ≤ n
+    · have hit := run active
+      have before : lo ≤ n := Nat.le_trans le active
+      have rhs : ((xs.reverse.find? (fun y => key y ≤ n)).or
+          ([x].find? (fun y => key y ≤ n))).or current =
+          (xs.reverse.find? (fun y => key y ≤ n)).or (some x) := by
+        cases xs.reverse.find? (fun y => key y ≤ n) <;> simp [active,Option.or]
+      rw [rhs]
+      simp only [active,ite_true] at len
+      split
+      · simp only [table,List.map_cons] at hit len ⊢
+        rw [Decision.skip _ _ _ (by simp [onValue,accepts,active])]
+        refine ⟨?_,fun _ => hit⟩
+        simp only [Decision.labels,List.filter_cons] at len ⊢
+        rw [ite_eq_right (by simp [onValue,accepts,active]),len]
+      · exact ⟨by simpa [before] using len,fun _ => hit⟩
+    · have miss : xs.reverse.find? (fun y => key y ≤ n) = none := by
+        apply List.find?_eq_none.mpr
+        intro y hy
+        have := head y (List.mem_reverse.mp hy)
+        simp; omega
+      simp only [active,ite_false] at len
+      by_cases before : lo ≤ n
+      · rw [ite_eq_left (show lo < key x by omega)]
+        simp only [table,List.map_cons] at len ⊢
+        rw [Decision.first _ _ _ (by simp [onValue,accepts,before,active])]
+        constructor
+        · simp only [Decision.labels,List.filter_cons] at len ⊢
+          rw [ite_eq_left (by simp [onValue,accepts,before,active]),List.map_cons,List.length_cons,len,ite_eq_left before]
+        · simp [onValue,active,miss,Option.or]
+      · split
+        · simp only [table,List.map_cons,Decision.labels] at len ⊢
+          simp only [List.filter_cons]
+          rw [ite_eq_right (by simp [onValue,accepts,before]),len]
+          exact ⟨rfl,fun h => False.elim (before h)⟩
+        · exact ⟨by simpa [before] using len,fun h => False.elim (before h)⟩
+
+theorem fromThresholds_partitioned (choices : List O)
+    (sorted : choices.Pairwise (fun a b => key a ≤ key b)) :
+    partitioned (fromThresholds key choices) := by
+  apply (partitioned_iff _).mpr
+  intro n
+  simpa [fromThresholds] using
+    (stepRows_spec key choices sorted 0 none (fun _ _ => Nat.zero_le _) n).1
+
+theorem resolve_fromThresholds (choices : List O)
+    (sorted : choices.Pairwise (fun a b => key a ≤ key b)) (n : Nat) :
+    resolve (fromThresholds key choices) (fromThresholds_partitioned key choices sorted) n =
+      choices.reverse.find? (fun x => key x ≤ n) := by
+  unfold resolve
+  apply (Decision.resolve_eq _ _ _ _).mpr
+  have h := (stepRows_spec key choices sorted 0 none (fun _ _ => Nat.zero_le _) n).2 (Nat.zero_le _)
+  simpa [fromThresholds] using h
+
+end Steps
+
+/-- Keep the range and label when projecting a rule's output for comparison. -/
+def mapOutput {A : Type} (f : O → A) (row : Band O) : Band A :=
+  ⟨row.label,row.first,row.stop,f row.output⟩
+
+theorem run_mapOutput {A : Type} (f : O → A) (n : Nat) :
+    (table (rows.map (mapOutput f))).run n = ((table rows).run n).map f := by
+  induction rows with
+  | nil => rfl
+  | cons r rs ih =>
+    simp only [table,List.map_cons] at ih ⊢
+    cases h : r.accepts n with
+    | true =>
+      rw [Decision.first _ _ _ h,Decision.first _ _ _ h]
+      rfl
+    | false =>
+      rw [Decision.skip _ _ _ h,Decision.skip _ _ _ h]
+      exact ih
+
+section Differences
+
+private theorem run_stable (x y : Nat)
+    (stable : ∀ n ∈ boundaries rows, n ≤ x ↔ n ≤ y) :
+    (table rows).run x = (table rows).run y := by
+  have same : ∀ r ∈ rows, r.accepts x = r.accepts y :=
+    fun r mem => accepts_stable rows r mem x y stable
+  clear stable
+  induction rows with
+  | nil => rfl
+  | cons r rs ih =>
+    obtain ⟨head,tail⟩ := List.forall_mem_cons.mp same
+    simp only [table,List.map_cons] at ih ⊢
+    cases h : r.accepts y with
+    | true =>
+      rw [Decision.first _ _ _ (head.trans h),Decision.first _ _ _ h]
+      rfl
+    | false =>
+      rw [Decision.skip _ _ _ (head.trans h),Decision.skip _ _ _ h]
+      exact ih tail
+
+section Spans
+variable {A : Type} (value : Nat → Option A)
+
+private def emit (first : Nat) (stop : Option Nat) : List (Band A) :=
+  (value first).toList.map fun x => ⟨toString first,first,stop,x⟩
+
+private def spans (first : Nat) : List Nat → List (Band A)
+  | [] => emit value first none
+  | n::ns =>
+    if first < n then emit value first (some n) ++ spans n ns else spans first ns
+
+private theorem constant_until (lo hi : Nat) (le : lo ≤ hi)
+    (stable : ∀ n, lo < n → n ≤ hi → value (n-1) = value n) : value lo = value hi := by
+  induction hi with
+  | zero => rw [show lo = 0 by omega]
+  | succ hi ih =>
+    by_cases h : lo = hi+1
+    · rw [h]
+    exact (ih (by omega) (fun n a b => stable n a (by omega))).trans
+      (stable (hi+1) (by omega) (Nat.le_refl _))
+
+private theorem spans_spec (cuts : List Nat) (sorted : cuts.Pairwise (· ≤ ·))
+    (lo : Nat) (cover : ∀ n, lo < n → value (n-1) ≠ value n → n ∈ cuts) (x : Nat) :
+    ((spans value lo cuts).filter (·.accepts x)).map Band.output =
+      if lo ≤ x then (value x).toList else [] := by
+  induction cuts generalizing lo with
+  | nil =>
+    have eq (le : lo ≤ x) := constant_until value lo x le (fun n a _ =>
+      Classical.byContradiction fun ne => List.not_mem_nil (cover n a ne))
+    by_cases le : lo ≤ x
+    · cases hx : value x <;> simp [hx,spans,emit,eq le,accepts,le]
+    · simp [spans,emit,accepts,le]
+  | cons n ns ih =>
+    obtain ⟨head,tail⟩ := List.pairwise_cons.mp sorted
+    have rest (k) (le : n ≤ k) (a : lo ≤ k) :
+        ∀ i, k < i → value (i-1) ≠ value i → i ∈ ns := by
+      intro i lt ne
+      exact (List.mem_cons.mp (cover i (by omega) ne)).resolve_left (by omega)
+    rw [spans]
+    split
+    · rename_i lt
+      rw [List.filter_append,List.map_append,ih tail n (rest n (Nat.le_refl _) (by omega))]
+      by_cases later : n ≤ x
+      · simp [emit,accepts,later,Nat.le_trans (Nat.le_of_lt lt) later]
+      by_cases early : lo ≤ x
+      · have eq := constant_until value lo x early fun i a b => by
+          apply Classical.byContradiction
+          intro ne
+          rcases List.mem_cons.mp (cover i a ne) with rfl | m
+          · omega
+          have := head i m
+          omega
+        cases hx : value x <;> simp [hx,emit,accepts,early,later,eq]
+      · simp [emit,accepts,early,later]
+    · exact ih tail lo (rest lo (by omega) (Nat.le_refl _))
+
+private theorem spans_endpoints (cuts : List Nat) (lo : Nat)
+    (start : lo = 0 ∨ value (lo-1) ≠ value lo)
+    (changes : ∀ n ∈ cuts, value (n-1) ≠ value n)
+    (r : Band A) (mem : r ∈ spans value lo cuts) :
+    r.accepts r.first ∧ (r.first = 0 ∨ value (r.first-1) ≠ value r.first) ∧
+      ∀ n ∈ r.stop, value (n-1) ≠ value n := by
+  induction cuts generalizing lo with
+  | nil =>
+    simp only [spans,emit,List.mem_map] at mem
+    obtain ⟨x,_,rfl⟩ := mem
+    exact ⟨by simp [accepts],start,by simp⟩
+  | cons n rest ih =>
+    obtain ⟨h,tail⟩ := List.forall_mem_cons.mp changes
+    rw [spans] at mem
+    split at mem
+    · rename_i lt
+      rcases List.mem_append.mp mem with m | m
+      · obtain ⟨x,_,rfl⟩ := List.mem_map.mp m
+        exact ⟨by simp [accepts,lt],start,by simpa using h⟩
+      exact ih n (.inr h) tail m
+    · exact ih lo start tail mem
+
+end Spans
+
+variable [DecidableEq O] (after : List (Band O))
+
+/-- Compare the first matching outputs. A missing match differs from any output. -/
+def differenceAt (n : Nat) : Option (Option O × Option O) :=
+  let old := (table rows).run n
+  let new := (table after).run n
+  if old = new then none else some (old,new)
+
+private def cuts :=
+  ((boundaries rows ++ boundaries after).eraseDups.filter fun n =>
+    differenceAt rows after (n-1) ≠ differenceAt rows after n).mergeSort (· ≤ ·)
+
+/-- Maximal ranges where the selected outputs differ, including unbounded tails. -/
+def diff : List (Band (Option O × Option O)) :=
+  spans (differenceAt rows after) 0 (cuts rows after)
+
+theorem diff_spec (n : Nat) :
+    ((diff rows after).filter (·.accepts n)).map Band.output =
+      (differenceAt rows after n).toList := by
+  have order : (cuts rows after).Pairwise (· ≤ ·) :=
+    (List.pairwise_mergeSort (le := fun a b : Nat => decide (a ≤ b))
+      (by simp; intros; omega) (by simp; intros; omega) _).imp (by simp)
+  have cover (i : Nat) (pos : 0 < i) (ne : differenceAt rows after (i-1) ≠ differenceAt rows after i) :
+      i ∈ cuts rows after := by
+    simp only [cuts,List.mem_mergeSort,List.mem_filter,List.mem_eraseDups,List.mem_append,
+      decide_eq_true_eq]
+    refine ⟨?_,ne⟩
+    apply Classical.byContradiction
+    intro miss
+    have stable (rs : List (Band O)) (absent : i ∉ boundaries rs) :
+        (table rs).run (i-1) = (table rs).run i := by
+      apply run_stable
+      intro k mem
+      have : k ≠ i := fun e => absent (e ▸ mem)
+      omega
+    exact ne (by simp [differenceAt,stable rows (fun m => miss (.inl m)),
+      stable after (fun m => miss (.inr m))])
+  exact (spans_spec _ _ order 0 cover n).trans (ite_eq_left (Nat.zero_le n))
+
+/-- No returned range is empty. Each finite edge marks a change in the
+before/after pair, including transitions to and from agreement. -/
+theorem diff_endpoints (r : Band (Option O × Option O)) (mem : r ∈ diff rows after) :
+    let value := differenceAt rows after
+    r.accepts r.first ∧ (r.first = 0 ∨ value (r.first-1) ≠ value r.first) ∧
+      ∀ n ∈ r.stop, value (n-1) ≠ value n := by
+  apply spans_endpoints _ _ 0 (.inl rfl) _ r mem
+  intro n hn
+  simp only [cuts,List.mem_mergeSort,List.mem_filter,decide_eq_true_eq] at hn
+  exact hn.2
+
+theorem diff_empty :
+    diff rows after = [] ↔ ∀ n, (table rows).run n = (table after).run n := by
+  constructor
+  · intro empty n
+    have h := diff_spec rows after n
+    by_cases eq : (table rows).run n = (table after).run n
+    · exact eq
+    simp [empty,differenceAt,eq] at h
+  · intro same
+    apply List.eq_nil_iff_forall_not_mem.mpr
+    intro r mem
+    have present := (diff_endpoints rows after r mem).1
+    have h := diff_spec rows after r.first
+    have m : r.output ∈ (differenceAt rows after r.first).toList :=
+      h ▸ List.mem_map_of_mem (List.mem_filter.mpr ⟨mem,present⟩)
+    simp [differenceAt,same] at m
+
+end Differences
 
 end Band
 end Gamelib

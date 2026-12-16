@@ -1,6 +1,6 @@
 import Gamelib.Time.CycleIntersection
 import Gamelib.Time.Pulse
-import Std.Data.HashSet
+import Gamelib.Core.Grouping
 import Gamelib.Core.Threshold
 import Gamelib.Time.TrackBookings
 
@@ -344,36 +344,8 @@ private def rounds :=
   let ends := mix.keys.map fun k => (mix.cycle k).first + mix.duration k
   (0 :: ends).max (by simp) / mix.period + 1
 
-private def collect (seen : Std.HashSet Nat) (out : List Nat) : List Nat → List Nat
-  | [] => out.reverse
-  | x :: xs =>
-    if x ∈ seen then collect seen out xs
-    else collect (seen.insert x) (x :: out) xs
-
-private theorem mem_collect (seen : Std.HashSet Nat) (out xs : List Nat) (n : Nat) :
-    n ∈ collect seen out xs ↔ n ∈ out ∨ (n ∈ xs ∧ n ∉ seen) := by
-  induction xs generalizing seen out with
-  | nil => simp [collect]
-  | cons x xs ih =>
-    rw [collect]
-    split <;> simp only [ih,List.mem_cons,Std.HashSet.mem_insert] <;> grind
-
-private theorem collect_length (seen : Std.HashSet Nat) (out xs : List Nat) :
-    (collect seen out xs).length ≤ out.length + xs.length := by
-  induction xs generalizing seen out with
-  | nil => simp [collect]
-  | cons x xs ih =>
-    rw [collect,List.length_cons]
-    split
-    · exact Nat.le_trans (ih seen out) (by omega)
-    · have h := ih (seen.insert x) (x :: out)
-      rw [List.length_cons] at h
-      omega
-
-private def distinct (xs : List Nat) := collect ∅ [] xs
-
-private theorem mem_distinct {x : Nat} {xs : List Nat} : x ∈ distinct xs ↔ x ∈ xs := by
-  simp [distinct,mem_collect]
+private theorem mem_distinct {x : Nat} {xs : List Nat} : x ∈ distinctFirst xs ↔ x ∈ xs := by
+  simp [distinctFirst_eq]
 
 private def phases := 0 :: mix.keys.flatMap fun k => (mix.cycle k).phases mix.period
 
@@ -383,12 +355,12 @@ private theorem phases_length : mix.phases.length = mix.startCount + 1 := by
 /-- Check tick zero and the distinct start phases after the initial buildup. -/
 def peakCandidates :=
   let base := mix.period * mix.rounds
-  0 :: (distinct mix.phases).map (· + base)
+  0 :: (distinctFirst mix.phases).map (· + base)
 
 theorem peakCandidates_length_le : mix.peakCandidates.length ≤ mix.startCount + 2 := by
-  have h := collect_length ∅ [] mix.phases
-  simp only [List.length_nil,Nat.zero_add,mix.phases_length] at h
-  simp only [peakCandidates,List.length_cons,List.length_map,distinct]
+  have h := distinctFirst_length mix.phases
+  simp only [mix.phases_length] at h
+  simp only [peakCandidates,List.length_cons,List.length_map]
   omega
 
 /-- Sum of the separate track peaks. It can exceed the actual peak. -/
@@ -765,14 +737,14 @@ def firstDemand (target : Nat) : Option Nat :=
   else if target = mix.upperBound ∧ mix.usePulses then
     Cycle.Pulse.firstCommon mix.peakPulses
   else if mix.useSubsets then mix.subsetFirst target
-  else ((distinct mix.phases).filterMap (mix.firstAt target)).min?
+  else ((distinctFirst mix.phases).filterMap (mix.firstAt target)).min?
 
 theorem firstDemand_spec (target : Nat) :
     match mix.firstDemand target with
     | none => ∀ t, mix.demand t < target
     | some t => target ≤ mix.demand t ∧
         ∀ u, target ≤ mix.demand u → t ≤ u := by
-  let hits := (distinct mix.phases).filterMap
+  let hits := (distinctFirst mix.phases).filterMap
     (mix.firstAt target)
   have covers (u : Nat) (ok : target ≤ mix.demand u) :
       ∃ t ∈ hits, t ≤ u := by

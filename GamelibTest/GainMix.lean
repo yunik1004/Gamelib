@@ -114,4 +114,49 @@ def sliderCheck (frames : List (Frame Nat)) (fixed : Voice Nat → Bool)
       [0,1,4,7].all fun steps => ([-1,0,1/2,1,5/4,2,5/2,4] : List Rat).all
         (sliderCheck trace (fun v => mask.testBit v.index) steps)
 
+def required (v : Voice Nat) := if v.index == 2 then 3 else 0
+def bounds (steps : Nat) (level cap : Rat) :=
+  sliderRange layered flat original keep steps (fun _ => level) required allTicks cap
+
+#guard bounds 10 (3/20) (6/5) == .range 3 4
+#guard bounds 10 (1/5) (6/5) == .range 4 4
+#guard bounds 10 (1/4) (6/5) == .tooQuiet 4 2 (some 6)
+#guard bounds 10 1 2 == .tooQuiet 10 2 none
+#guard bounds 10 0 (9/10) == .overBudget 6
+#guard bounds 0 0 1 == .range 0 0
+#guard bounds 0 1 1 == .tooQuiet 0 2 none
+#guard bounds (10^12) (3/20) (6/5) == .range 300000000000 400000000000
+#guard sliderRange [] flat original keep 10 vol required allTicks 0 == .range 0 10
+#guard sliderRange layered flat original keep 10 (fun _ => 1/2) required
+  ⟨10,12,by decide⟩ 0 == .range 10 10
+
+def rangeCheck (frames : List (Frame Nat)) (fixed : Voice Nat → Bool)
+    (mask : Nat) (level limit : Rat) : Bool :=
+  let mix := traceDurations () clips frames
+  let ticks := List.range 12
+  let settings := List.range 5
+  let gain := fun (k t : Nat) (v : Voice Nat) =>
+    (curve v).scaledGain v.slot (original v) t * (if fixed v then 1 else (k : Rat)/4)
+  let sum := fun k t => ((snapshot frames t).map (gain k t)).sum
+  let count := fun (k i : Nat) => ticks.countP fun t =>
+    (snapshot frames t).any fun v => v.index == i && level ≤ gain k t v
+  let safe := settings.filter fun k => ticks.all fun t => sum k t ≤ limit
+  let minimum := fun i => if mask.testBit i then i+1 else 0
+  let valid := safe.filter fun k => (List.range 3).all fun i => minimum i ≤ count k i
+  let need := fun v : Voice Nat => minimum v.index
+  match sliderRange mix curve original fixed 4 (fun _ => level) need allTicks limit with
+  | .range lo hi => lo ≤ hi && valid == List.range' lo (hi+1-lo)
+  | .overBudget t => t < 12 && settings.all fun k => limit < sum k t
+  | .tooQuiet hi i next => valid.isEmpty && safe.getLast? == some hi && i < 3 &&
+      count hi i < minimum i && match next with
+        | none => hi == 4
+        | some t => hi < 4 && t < 12 && limit < sum (hi+1) t
+
+#guard (List.range 4).all fun n =>
+  let steal : Stealing Nat := ⟨n,fun _ v => some v.task⟩
+  [steal.frames (prepare () clips),(VoicePool.mk n id).frames () clips].all fun trace =>
+    [keep,fun _ => false].all fun fixed => (List.range 8).all fun mask =>
+      ([-1,0,1/4,1] : List Rat).all fun level =>
+        ([0,1,5/4,4] : List Rat).all (rangeCheck trace fixed mask level)
+
 end GainMixTest

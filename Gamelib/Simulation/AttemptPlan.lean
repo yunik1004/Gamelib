@@ -202,6 +202,66 @@ ends it with insufficient, without spending or advancing the attempt count. -/
 def stopReason (budget limit : Nat) (r : Record S) : Option Stop :=
   reasonWith policy.goal (policy.select budget limit) budget limit r
 
+/-- The weighted transition used by `outcomes`. Terminal states remain fixed.
+The caller supplies the horizon through the number of transitions. -/
+def transition (budget limit : Nat) (r : Record S) : Distribution (Record S) :=
+  advanceWith policy.goal (policy.select budget limit) (some budget) r
+
+/-- Return the next affordable attempt or the reason the policy stops. -/
+def offer (budget limit : Nat) (r : Record S) : Except Stop (FirstHit.Attempt S) :=
+  if policy.goal r.state then .error .success
+  else if limit ≤ r.attempts then .error .limit
+  else match policy.select budget limit r with
+    | none => .error .exhausted
+    | some step =>
+      if r.spent + step.cost ≤ budget then .ok step else .error (.insufficient step.cost)
+
+theorem offer_error_iff (budget limit : Nat) (r : Record S) (stop : Stop) :
+    policy.offer budget limit r = .error stop ↔ policy.stopReason budget limit r = some stop := by
+  unfold offer stopReason reasonWith
+  split
+  · simp
+  split
+  · simp
+  cases policy.select budget limit r <;> simp
+  grind
+
+theorem offer_ok {budget limit : Nat} {r : Record S} {step : FirstHit.Attempt S}
+    (ok : policy.offer budget limit r = .ok step) :
+    policy.stopReason budget limit r = none ∧ r.spent + step.cost ≤ budget ∧
+    r.attempts < limit ∧ policy.transition budget limit r =
+      step.table.map (fun s => ⟨s,r.spent+step.cost,r.attempts+1⟩) := by
+  unfold offer at ok
+  split at ok
+  · contradiction
+  rename_i miss
+  split at ok
+  · contradiction
+  rename_i left
+  split at ok
+  · contradiction
+  rename_i chosen
+  split at ok
+  · rename_i paid
+    cases ok
+    simp [stopReason,reasonWith,transition,advanceWith,miss,left,chosen,paid,Option.all]
+    omega
+  · contradiction
+
+theorem transition_stopped {budget limit : Nat} {r : Record S} {stop : Stop}
+    (left : r.attempts < limit) (done : policy.offer budget limit r = .error stop) :
+    policy.transition budget limit r = .certain r := by
+  unfold transition advanceWith
+  unfold offer at done
+  by_cases hit : policy.goal r.state
+  · simp [hit]
+  cases choice : policy.select budget limit r with
+  | none => simp [hit]
+  | some step =>
+    by_cases paid : r.spent + step.cost ≤ budget
+    · simp [hit,choice,paid,Nat.not_le.mpr left] at done
+    · simp [hit,paid,Option.all]
+
 variable [DecidableEq S] (start : S)
 
 /-- Reconsider the next draw after every result. -/

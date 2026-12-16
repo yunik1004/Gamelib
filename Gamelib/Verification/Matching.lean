@@ -76,6 +76,30 @@ def shortage (bins : List Nat) :=
 def overload (bins : List Nat) :=
   m.subset bins && (bins.map m.maximum).sum < m.choices.countP (fun row => row.all bins.contains)
 
+/-- Original item indices whose eligible bins satisfy a predicate. -/
+def itemsWhere (test : List Nat → Bool) :=
+  (m.choices.zipIdx.filter fun x => test x.1).map Prod.snd
+
+theorem itemsWhere_length (test : List Nat → Bool) :
+    (m.itemsWhere test).length = m.choices.countP test := by
+  conv => rhs; rw [← List.zipIdx_map_fst 0 m.choices,List.countP_map,List.countP_eq_length_filter]
+  rw [itemsWhere,List.length_map]
+  rfl
+
+theorem mem_itemsWhere (test : List Nat → Bool) (i : Nat) :
+    i ∈ m.itemsWhere test ↔ ∃ row, m.choices[i]? = some row ∧ test row := by
+  simp [itemsWhere,List.mem_zipIdx_iff_getElem?]
+
+theorem shortage_bound {bins : List Nat} (h : m.shortage bins) :
+    (m.itemsWhere (fun row => row.any bins.contains)).length < (bins.map m.minimum).sum := by
+  rw [itemsWhere_length]
+  exact of_decide_eq_true (Bool.and_eq_true_iff.mp h).2
+
+theorem overload_bound {bins : List Nat} (h : m.overload bins) :
+    (bins.map m.maximum).sum < (m.itemsWhere (fun row => row.all bins.contains)).length := by
+  rw [itemsWhere_length]
+  exact of_decide_eq_true (Bool.and_eq_true_iff.mp h).2
+
 private theorem tally (bins owners : List Nat) (nd : bins.Nodup) :
     (bins.map fun i => owners.count i).sum = owners.countP bins.contains := by
   induction bins with

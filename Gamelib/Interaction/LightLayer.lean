@@ -136,55 +136,227 @@ theorem bounds_contains (layers : List LightLayer) (scene : Rat) (w : Window)
     intro x hx
     exact ih _ _ (applyRange_contains w t on hx l)
 
-private def pieces (ls : List LightLayer) (scene cap : Rat) (w : Window) : List Window :=
+-- Intersect an increasing and a decreasing test so a whole window can be
+-- accepted or discarded from its bounds alone.
+private def classify (ls : List LightLayer) (scene : Rat) (up down : Rat → Bool) (w : Window) :=
   let b := bounds ls scene w
-  if cap < b.low then [w]
-  else if b.high ≤ cap then []
-  else if h : w.start+1 < w.stop then
-    let m := (w.start+w.stop)/2
-    pieces ls scene cap ⟨w.start,m,by omega⟩ ++ pieces ls scene cap ⟨m,w.stop,by omega⟩
-  else if cap < composite ls scene w.start then [w] else []
-termination_by w.stop - w.start
-decreasing_by all_goals omega
+  if up b.low && down b.high then some true
+  else if !up b.high || !down b.low then some false
+  else none
 
-private theorem pieces_iff (ls : List LightLayer) (scene cap : Rat) (w : Window) (t : Nat) :
-    (∃ v ∈ pieces ls scene cap w, v.active t) ↔ w.active t ∧ cap < composite ls scene t := by
-  rw [pieces]
-  dsimp only
-  split
-  · simp only [List.mem_singleton,exists_eq_left]
-    refine ⟨fun on => ⟨on,?_⟩,And.left⟩
-    have := (bounds_contains ls scene w t on).1
-    grind
-  split
-  · simp only [List.not_mem_nil,false_and,exists_false,false_iff]
-    rintro ⟨on,gt⟩
-    have := (bounds_contains ls scene w t on).2
-    grind
-  split
-  · simp only [List.mem_append,or_and_right,exists_or]
-    rw [pieces_iff,pieces_iff]
-    simp only [Window.active,Bool.and_eq_true,decide_eq_true_eq]
-    grind
-  · have eq (on : w.active t) : t = w.start := by simp [Window.active] at on; omega
-    split
-    · simp only [List.mem_singleton,exists_eq_left]
-      exact ⟨fun on => ⟨on,by rw [eq on]; assumption⟩,And.left⟩
-    · simp only [List.not_mem_nil,false_and,exists_false,false_iff]
-      rintro ⟨on,gt⟩
-      rw [eq on] at gt
-      contradiction
-termination_by w.stop - w.start
-decreasing_by all_goals omega
+private def pieces (ls : List LightLayer) (scene : Rat) (up down : Rat → Bool) :=
+  Window.sampleRuns (fun t => let x := composite ls scene t; up x && down x)
+    (classify ls scene up down)
+
+private theorem pieces_iff (ls : List LightLayer) (scene : Rat) (up down : Rat → Bool)
+    (inc : ∀ {x y}, x ≤ y → up x → up y) (dec : ∀ {x y}, x ≤ y → down y → down x)
+    (w : Window) (t : Nat) :
+    (∃ v ∈ pieces ls scene up down w, v.active t) ↔
+      w.active t ∧ up (composite ls scene t) ∧ down (composite ls scene t) := by
+  unfold pieces
+  rw [(Window.sampleRuns_spec _ _ _ w).2 t]
+  · simp
+  · intro v b h u on
+    obtain ⟨lo,hi⟩ := bounds_contains ls scene v u on
+    simp only [classify] at h
+    split at h
+    · rename_i hit
+      obtain ⟨a,d⟩ := Bool.and_eq_true_iff.mp hit
+      simp [inc lo a,dec hi d,← Option.some.inj h]
+    · split at h
+      · rename_i miss
+        rw [← Option.some.inj h]
+        simp only [Bool.or_eq_true,Bool.not_eq_true'] at miss
+        apply Bool.eq_false_iff.mpr
+        intro both
+        obtain ⟨a,d⟩ := Bool.and_eq_true_iff.mp both
+        simp [inc hi a,dec lo d] at miss
+      · contradiction
 
 /-- Maximal runs strictly above the threshold within the observation window. -/
 def above (layers : List LightLayer) (scene cap : Rat) (w : Window) :=
-  Window.runs (pieces layers scene cap w)
+  pieces layers scene (fun x => cap < x) (fun _ => true) w
 
 theorem above_iff (layers : List LightLayer) (scene cap : Rat) (w : Window) (t : Nat) :
     (∃ v ∈ above layers scene cap w, v.active t) ↔
-      w.active t ∧ cap < composite layers scene t :=
-  ((Window.runs_spec _).2 t).trans (pieces_iff layers scene cap w t)
+      w.active t ∧ cap < composite layers scene t := by
+  rw [above,pieces_iff]
+  · simp
+  · simp; intros; grind
+  · simp
+
+/-- Ticks when constant opaque ink fails over the composited scene.
+Invalid luminances or a minimum below one flag the entire window. -/
+def lowContrast (layers : List LightLayer) (scene ink minimum : Rat) (w : Window) :=
+  if 0 ≤ scene ∧ scene ≤ 1 ∧ 0 ≤ ink ∧ ink ≤ 1 ∧ 1 ≤ minimum then
+    if minimum = 1 then []
+    else pieces layers scene
+      (fun y => ink + 1/20 < minimum * (y + 1/20))
+      (fun y => y + 1/20 < minimum * (ink + 1/20)) w
+  else [w]
+
+theorem lowContrast_iff (layers : List LightLayer) (scene ink minimum : Rat) (w : Window) (t : Nat) :
+    (∃ v ∈ lowContrast layers scene ink minimum w, v.active t) ↔
+      w.active t ∧ ¬ (0 ≤ scene ∧ scene ≤ 1 ∧ 0 ≤ ink ∧ ink ≤ 1 ∧ 1 ≤ minimum ∧
+        minimum ≤ Contrast.ratio ink (composite layers scene t)) := by
+  unfold lowContrast
+  split
+  · rename_i valid
+    obtain ⟨a,b,c,d,e⟩ := valid
+    have lo := (composite_valid layers scene t ⟨a,b⟩).1
+    rw [Contrast.ratio_ge_either c lo e]
+    split
+    · rename_i eq; simp [eq,Rat.one_mul]; grind
+    rw [pieces_iff]
+    · simp only [decide_eq_true_eq]
+      grind
+    · intro x y le ok
+      have := Rat.mul_le_mul_of_nonneg_left (c := minimum)
+        (show x + 1/20 ≤ y + 1/20 by grind) (by grind)
+      simp only [decide_eq_true_eq] at *
+      grind
+    · simp; intros; grind
+  · simp; grind
+
+section
+variable (layers : List LightLayer) (scene ink minimum : Rat) (w : Window)
+
+theorem lowContrast_separated :
+    (lowContrast layers scene ink minimum w).Pairwise (fun a b => a.stop < b.start) := by
+  unfold lowContrast
+  split
+  · split
+    · simp
+    · exact (Window.runs_spec _).1
+  · simp
+
+variable (valid : 0 ≤ scene ∧ scene ≤ 1 ∧ 0 ≤ ink ∧ ink ≤ 1 ∧ 1 ≤ minimum)
+include valid
+
+theorem lowContrastTicks_eq :
+    Window.totalTicks (lowContrast layers scene ink minimum w) =
+      ((List.range' w.start (w.stop-w.start)).filter fun t =>
+        Contrast.ratio ink (composite layers scene t) < minimum).length := by
+  apply Window.totalTicks_eq _ (lowContrast_separated ..)
+  intro t
+  obtain ⟨a,b,c,d,e⟩ := valid
+  simp [lowContrast_iff,a,b,c,d,e,Rat.not_le]
+
+theorem lowContrastContinuous_iff (need : Nat) :
+    Window.continuous (lowContrast layers scene ink minimum w) need ↔
+      ∃ start, ∀ t, start ≤ t → t < start+need →
+        w.active t ∧ Contrast.ratio ink (composite layers scene t) < minimum := by
+  obtain ⟨a,b,c,d,e⟩ := valid
+  rw [Window.continuous_iff _ (lowContrast_separated ..)]
+  simp [lowContrast_iff,a,b,c,d,e,Rat.not_le]
+
+end
+
+/-- Contrast of a fading foreground against the layers beneath it at a single tick.
+Outside its slot the foreground has zero opacity. -/
+def ratioAt (ink : LightLayer) (background : List LightLayer) (base : Rat) (t : Nat) :=
+  let y := composite background base t
+  Contrast.ratio (Contrast.blend ink.shade (ink.fade.gain ink.slot t * ink.opacity) y) y
+
+private def classifyContrast (ink : LightLayer) (background : List LightLayer)
+    (base target : Rat) (view : Window) : Option Bool :=
+  let bg := bounds background base view
+  match compareBounds (applyRange view bg ink) bg target with
+  | .pass => some false
+  | .uncertain => none
+  | .fail | .invalid => some true
+
+private theorem classifyContrast_sound (ink : LightLayer) (background : List LightLayer)
+    (base target : Rat) (valid : 0 ≤ base ∧ base ≤ 1) (pos : 1 ≤ target) :
+    ∀ w b, ink.classifyContrast background base target w = some b →
+    ∀ t, w.active t → decide (ink.ratioAt background base t < target) = b := by
+  intro w b h t on
+  have bg := bounds_contains background base w t on
+  have fg := applyRange_contains w t on bg ink
+  have nonneg := (composite_valid (background ++ [ink]) base t valid).1
+  simp only [composite,List.foldl_append,List.foldl_cons,List.foldl_nil] at nonneg
+  change 0 ≤ Contrast.blend ink.shade (ink.fade.gain ink.slot t * ink.opacity)
+    (composite background base t) at nonneg
+  have ok := compareBounds_spec target nonneg
+    (composite_valid background base t valid).1 fg bg
+  simp only [classifyContrast] at h
+  unfold ratioAt
+  cases eq : compareBounds (applyRange w (bounds background base w) ink)
+      (bounds background base w) target <;> rw [eq] at h ok <;> simp at h ok <;> grind
+
+/-- Maximal runs below the contrast target. Invalid inputs flag the whole window. -/
+def fadingGaps (ink : LightLayer) (background : List LightLayer) (base target : Rat)
+    (view : Window) :=
+  if 0 ≤ base ∧ base ≤ 1 ∧ 1 ≤ target then
+    Window.sampleRuns (fun t => ink.ratioAt background base t < target)
+      (ink.classifyContrast background base target) view
+  else [view]
+
+theorem fadingGaps_spec (ink : LightLayer) (background : List LightLayer) (base target : Rat)
+    (view : Window) :
+    let gaps := ink.fadingGaps background base target view
+    gaps.Pairwise (fun a b => a.stop < b.start) ∧
+      ∀ t, (∃ v ∈ gaps, v.active t) ↔ view.active t ∧
+        ¬ (0 ≤ base ∧ base ≤ 1 ∧ 1 ≤ target ∧ target ≤ ink.ratioAt background base t) := by
+  dsimp only [fadingGaps]
+  split
+  · rename_i valid
+    obtain ⟨lo,hi,pos⟩ := valid
+    simp only [lo,hi,pos,true_and,Rat.not_le]
+    have sound := ink.classifyContrast_sound background base target ⟨lo,hi⟩ pos
+    simpa only [decide_eq_true_eq] using Window.sampleRuns_spec _ _ sound view
+  · simp; grind
+
+/-- Maximal runs meeting the contrast target. Invalid inputs yield no runs. -/
+def readableRuns (ink : LightLayer) (background : List LightLayer) (base target : Rat)
+    (view : Window) :=
+  if 0 ≤ base ∧ base ≤ 1 ∧ 1 ≤ target then
+    Window.sampleRuns (fun t => target ≤ ink.ratioAt background base t)
+      (fun w => (ink.classifyContrast background base target w).map (!·)) view
+  else []
+
+theorem readableRuns_spec (ink : LightLayer) (background : List LightLayer) (base target : Rat)
+    (view : Window) :
+    let runs := ink.readableRuns background base target view
+    runs.Pairwise (fun a b => a.stop < b.start) ∧
+      ∀ t, (∃ v ∈ runs, v.active t) ↔ view.active t ∧
+        0 ≤ base ∧ base ≤ 1 ∧ 1 ≤ target ∧ target ≤ ink.ratioAt background base t := by
+  dsimp only [readableRuns]
+  split
+  · rename_i valid
+    obtain ⟨lo,hi,pos⟩ := valid
+    have sound : ∀ w b, (ink.classifyContrast background base target w).map (!·) = some b →
+        ∀ t, w.active t → decide (target ≤ ink.ratioAt background base t) = b := by
+      intro w b h t on
+      obtain ⟨v,hv,rfl⟩ := Option.map_eq_some_iff.mp h
+      rw [← ink.classifyContrast_sound background base target ⟨lo,hi⟩ pos w v hv t on]
+      apply Bool.eq_iff_iff.mpr
+      simp [Rat.not_lt]
+    simpa only [lo,hi,pos,true_and,decide_eq_true_eq] using Window.sampleRuns_spec _ _ sound view
+  · simp; grind
+
+variable (ink : LightLayer) (background : List LightLayer) (base target : Rat) (view : Window)
+variable (valid : 0 ≤ base ∧ base ≤ 1 ∧ 1 ≤ target)
+include valid
+
+theorem fadingGapTicks_eq :
+    Window.totalTicks (ink.fadingGaps background base target view) =
+      ((List.range' view.start (view.stop-view.start)).filter fun t =>
+        ink.ratioAt background base t < target).length := by
+  obtain ⟨sep,mem⟩ := ink.fadingGaps_spec background base target view
+  apply Window.totalTicks_eq _ sep
+  obtain ⟨lo,hi,pos⟩ := valid
+  intro t
+  simp [mem,lo,hi,pos,Rat.not_le]
+
+theorem fadingGapContinuous_iff (need : Nat) :
+    Window.continuous (ink.fadingGaps background base target view) need ↔
+      ∃ start, ∀ t, start ≤ t → t < start+need →
+        view.active t ∧ ink.ratioAt background base t < target := by
+  obtain ⟨sep,mem⟩ := ink.fadingGaps_spec background base target view
+  obtain ⟨lo,hi,pos⟩ := valid
+  rw [Window.continuous_iff _ sep]
+  simp [mem,lo,hi,pos,Rat.not_le]
 
 end LightLayer
 end Gamelib

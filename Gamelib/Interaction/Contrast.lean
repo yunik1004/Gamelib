@@ -56,6 +56,18 @@ theorem ratio_ge_iff {a b r : Rat} (ha : 0 ≤ a) (hb : 0 ≤ b) :
   unfold ratio
   split <;> exact div_bound (by grind)
 
+theorem ratio_ge_either {x y r : Rat} (hx : 0 ≤ x) (hy : 0 ≤ y) (pos : 1 ≤ r) :
+    r ≤ Contrast.ratio x y ↔ r * (y + 1/20) ≤ x + 1/20 ∨ r * (x + 1/20) ≤ y + 1/20 := by
+  rw [Contrast.ratio_ge_iff hx hy]
+  have mono (a b : Rat) (le : a ≤ b) :=
+    Rat.mul_le_mul_of_nonneg_left (c := r) (show a + 1/20 ≤ b + 1/20 by grind) (by grind)
+  split
+  · rename_i h
+    have := mono _ _ h
+    grind
+  · have := mono y x (by grind)
+    grind
+
 theorem worst_mem (ok : c.valid) : c.low ≤ c.worst ∧ c.worst ≤ c.high := by
   simp [valid] at ok
   unfold worst

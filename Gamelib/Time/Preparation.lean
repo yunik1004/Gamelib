@@ -368,6 +368,31 @@ theorem plan_spec :
       List.mem_append] at mem ⊢
     exact .inl mem
 
+/-- Cut ticks with at least one feasible request. Apply a clock or a delay
+constraint to this rule before choosing the request. -/
+def cutRule : TransitionRule :=
+  if Capacity.peakBy owner scene pool.sharedLoad ≤ pool.limit then
+    all [use.playRule owner scene pool cut,
+      (use.startRule owner scene pool request duration).withStorage
+        (pool.roomFor owner scene use.waiting) duration hold]
+  else during []
+
+theorem cutRule_iff (t : Nat) :
+    (use.cutRule owner scene pool request cut duration hold).test t ↔
+      ∃ r, use.Fits owner scene pool request cut duration [] t t hold ⟨r,t⟩ := by
+  unfold cutRule
+  split
+  · rename_i base
+    have same := fun p => use.fits_iff owner scene pool request cut duration [] t t hold p
+      ((pool.sharedPeak_le_iff owner scene).mp base)
+    simp only [all_iff,List.forall_mem_cons,withStorage_iff,
+      same,stored_iff,Ready,Nat.le_refl,true_and,List.not_mem_nil,false_implies,implies_true]
+    grind
+  · rename_i over
+    have spec := use.plan_spec owner scene pool request cut duration [] t t hold
+    rw [plan?,ite_eq_right over] at spec
+    exact iff_of_false (by simp [during]) (fun ⟨r,h⟩ => spec ⟨r,t⟩ h)
+
 variable (cost : K → Nat)
 
 /-- Worst shared load across all completion times of a ready plan. -/
@@ -501,6 +526,46 @@ def minimumLimit? : Option (Nat × Plan) := do
     use.plan? owner scene ⟨n,cost⟩ request cut duration cycles lo hi hold)
     (use.requiredLimit owner scene duration cost seed)
 
+/-- A feasible plan bounds the binary search. The budgeted planner must
+choose the earliest cut and request among plans within each limit. -/
+theorem minimumLimitFor_spec (valid : Plan → Prop) (seed : Plan) (ok : valid seed)
+    (run : Nat → Option Plan)
+    (correct : ∀ n, match run n with
+      | none => ∀ p, ¬ (valid p ∧ use.requiredLimit owner scene duration cost p ≤ n)
+      | some p => (valid p ∧ use.requiredLimit owner scene duration cost p ≤ n) ∧
+          ∀ q, (valid q ∧ use.requiredLimit owner scene duration cost q ≤ n) →
+            p.cut ≤ q.cut ∧ (p.cut = q.cut → p.request ≤ q.request)) :
+    let need := use.requiredLimit owner scene duration cost
+    match Threshold.findWith? run (need seed) with
+    | none => False
+    | some (n,p) => valid p ∧ need p = n ∧
+        ∀ q, valid q → n ≤ need q ∧ (n = need q →
+          p.cut ≤ q.cut ∧ (p.cut = q.cut → p.request ≤ q.request)) := by
+  let need := use.requiredLimit owner scene duration cost
+  let P := fun n => ∃ p, valid p ∧ need p ≤ n
+  have check (n) : (run n).isSome ↔ P n := by
+    have h := correct n
+    cases eq : run n <;> rw [eq] at h
+    · exact iff_of_false (by simp) (fun ⟨p,v⟩ => h p v)
+    · exact iff_of_true rfl ⟨_,h.1⟩
+  have spec := Threshold.findWith_spec P run check (by
+    rintro a b ⟨p,v,le⟩ h
+    exact ⟨p,v,Nat.le_trans le h⟩) (need seed)
+  dsimp only
+  cases hit : Threshold.findWith? run (need seed) with
+  | none =>
+    rw [hit] at spec
+    exact spec _ (Nat.le_refl _) ⟨seed,ok,Nat.le_refl _⟩
+  | some pair =>
+    obtain ⟨n,p⟩ := pair
+    rw [hit] at spec
+    obtain ⟨found,_,_,least⟩ := spec
+    have result := correct n
+    rw [found] at result
+    obtain ⟨v,le⟩ := result.1
+    exact ⟨v,Nat.le_antisymm le (least _ ⟨p,v,Nat.le_refl _⟩),fun q vq =>
+      ⟨least _ ⟨q,vq,Nat.le_refl _⟩,fun e => result.2 q ⟨vq,Nat.le_of_eq e.symm⟩⟩⟩
+
 theorem minimumLimit_spec :
     match use.minimumLimit? owner scene request cut duration cycles lo hi hold cost with
     | none => ∀ p, ¬ request.Buffered cut duration cycles lo hi hold p
@@ -510,43 +575,26 @@ theorem minimumLimit_spec :
           n ≤ use.requiredLimit owner scene duration cost q ∧
           (n = use.requiredLimit owner scene duration cost q →
             p.cut ≤ q.cut ∧ (p.cut = q.cut → p.request ≤ q.request)) := by
-  let valid := request.Buffered cut duration cycles lo hi hold
-  let need := use.requiredLimit owner scene duration cost
-  let run := fun n => use.plan? owner scene ⟨n,cost⟩ request cut duration cycles lo hi hold
-  let P := fun n => ∃ p, valid p ∧ need p ≤ n
-  have fits (n p) : use.Fits owner scene ⟨n,cost⟩ request cut duration cycles lo hi hold p ↔
-      valid p ∧ need p ≤ n :=
-        use.fits_iff_requiredLimit owner scene ⟨n,cost⟩ request cut duration cycles lo hi hold p
-  have check (n) : (run n).isSome ↔ P n := by
-    have h := use.plan_spec owner scene ⟨n,cost⟩ request cut duration cycles lo hi hold
-    change (match run n with | none => _ | some _ => _) at h
-    cases eq : run n <;> rw [eq] at h
-    · exact iff_of_false (by simp) (fun ⟨p,ok⟩ => h p ((fits n p).mpr ok))
-    · exact iff_of_true rfl ⟨_,(fits n _).mp h.1⟩
   have timing := request.bufferedPlan_spec cut duration cycles lo hi hold
   unfold minimumLimit?
   cases eq : request.bufferedPlan? cut duration cycles lo hi hold <;> rw [eq] at timing
   · exact timing
   rename_i seed
   simp only [bind,Option.bind]
-  have spec := Threshold.findWith_spec P run check (by
-    rintro a b ⟨p,v,le⟩ h
-    exact ⟨p,v,Nat.le_trans le h⟩) (need seed)
-  cases hit : Threshold.findWith? run (need seed) with
-  | none =>
-    rw [hit] at spec
-    exact (spec _ (Nat.le_refl _) ⟨seed,timing.1,Nat.le_refl _⟩).elim
+  let run := fun n => use.plan? owner scene ⟨n,cost⟩ request cut duration cycles lo hi hold
+  have result := use.minimumLimitFor_spec owner scene duration cost
+      (request.Buffered cut duration cycles lo hi hold) seed timing.1 run (by
+    intro n
+    have spec := use.plan_spec owner scene ⟨n,cost⟩ request cut duration cycles lo hi hold
+    unfold run
+    split <;> rename_i e <;> rw [e] at spec <;> simpa only [fits_iff_requiredLimit] using spec)
+  dsimp only at result
+  cases e : Threshold.findWith? run (use.requiredLimit owner scene duration cost seed) with
+  | none => rw [e] at result; contradiction
   | some pair =>
     obtain ⟨n,p⟩ := pair
-    rw [hit] at spec
-    obtain ⟨found,_,_,least⟩ := spec
-    have result := use.plan_spec owner scene ⟨n,cost⟩ request cut duration cycles lo hi hold
-    unfold run at found
-    rw [found] at result
-    obtain ⟨ok,le⟩ := (fits n p).mp result.1
-    refine ⟨ok,Nat.le_antisymm le (least _ ⟨p,ok,Nat.le_refl _⟩),?_⟩
-    intro q v
-    exact ⟨least _ ⟨q,v,Nat.le_refl _⟩,fun e => result.2 q ((fits n q).mpr ⟨v,Nat.le_of_eq e.symm⟩)⟩
+    rw [e] at result
+    exact result
 
 end Resources
 end TransitionRule

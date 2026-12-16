@@ -73,6 +73,65 @@ private def layout : RegionPanel Nat Nat Bool Nat := ⟨panel.viewport,[
 #guard ({layout with viewport := ⟨10,20,0,2⟩}.pointerInputs [true]).isEmpty
 #guard ({layout with viewport := ⟨10,20,4,0⟩}.pointerInputs [true]).isEmpty
 
+-- Neither axis of an empty viewport requires a coordinate list.
+#guard ({panel with viewport := ⟨0,0,0,1000000000⟩}).pointerInputs [true] == []
+#guard ({panel with viewport := ⟨0,0,1000000000,0⟩}).pointerInputs [true] == []
+
+-- The first region handles every click. Repeated controls and the remaining
+-- edges must preserve the first representative for each response.
+private def dense : RegionPanel Nat Unit Nat Nat :=
+  let view := Rect.mk 5 8 160 160
+  let cuts := (List.range 80).map fun i =>
+    (Rect.mk (5+2*i) (8+2*i) 1 1, fun _ : Nat => some i)
+  ⟨view,[{id := 0,frame := view,regions := (view,some)::cuts}]⟩
+
+#guard dense.pointerInputs [3,1,3,2,1] == [⟨(),3,(5,8)⟩,⟨(),1,(5,8)⟩,⟨(),2,(5,8)⟩]
+
+private def branches : RegionWidget Nat Unit Unit Nat :=
+  {id := 0,frame := ⟨1,1,6,2⟩,regions := [
+    (⟨0,0,3,3⟩,fun _ => none),
+    (⟨3,1,2,2⟩,fun _ => some 1),
+    (⟨1,1,4,2⟩,fun _ => some 2),
+    (⟨7,1,1,1⟩,fun _ => some 3)],fallback := fun _ => some 4}
+
+#guard branches.branchPoints == [some (1,1),some (3,1),none,none,some (5,1)]
+#guard branches.prune.regions.length == 2
+#guard branches.sourceBranches == [0,1,4]
+#guard branches.sourceBranches[branches.prune.branch (5,1)]? == some 4
+#guard ({branches with frame := ⟨0,0,0,2⟩}).sourceBranches == [4]
+#guard ({branches with regions := []}).sourceBranches == [0]
+#guard dense.widgets.head?.map (·.sourceBranches) == some [0,81]
+example : dense.prune.prune = dense.prune := by simp
+#guard branches.prune.toWidget.handle () (1,1) == none
+#guard branches.prune.toWidget.handle () (5,1) == some 4
+#guard ({branches with frame := ⟨0,0,0,2⟩}).branchPoints == List.replicate 5 none
+#guard dense.prune.widgets.map (·.regions.length) == [1]
+#guard dense.prune.pointerInputs [3,1,3,2,1] == dense.pointerInputs [3,1,3,2,1]
+
+private def compareBranches (mask : Nat) (backwards : Bool) :=
+  let boxes : List Rect := [⟨1,1,2,2⟩,⟨3,1,2,2⟩,⟨0,0,4,4⟩,⟨4,0,4,2⟩,
+    ⟨4,2,2,2⟩,⟨2,2,0,2⟩,⟨4,2,2,2⟩,⟨1,1,6,2⟩]
+  let chosen := boxes.zipIdx.filterMap fun (r,i) =>
+    if mask.testBit i then some (r,fun _ : Unit => if i == 0 then none else some i) else none
+  let w := {branches with regions := if backwards then chosen.reverse else chosen}
+  let pixels := w.frame.points
+  let hits := w.branchPoints
+  let kept := w.prune
+  let live := fun i => pixels.any fun pt => w.branch pt == i
+  let sources := w.sourceBranches
+  sources == ((List.range w.regions.length).filter live ++ [w.regions.length]) &&
+    kept.sourceBranches == List.range (kept.regions.length + 1) &&
+    hits.length == w.regions.length + 1 &&
+    (hits.zipIdx.all fun (point,i) => match point with
+      | none => !live i
+      | some pt => w.frame.contains pt && w.branch pt == i) &&
+    kept.regions.length == ((List.range w.regions.length).filter live).length &&
+    pixels.all fun pt =>
+      sources[kept.branch pt]? == some (w.branch pt) &&
+      w.toWidget.handle () pt == kept.toWidget.handle () pt
+
+#guard (List.range 256).all fun mask => [false,true].all (compareBranches mask)
+
 private def large : RegionPanel Nat Unit Unit Nat :=
   ⟨⟨1,1,1000000,1000000⟩,[
     {id := 0, frame := ⟨1,1,1000000,1000000⟩, fallback := fun _ => some 3,
@@ -190,6 +249,46 @@ private def measure := tray.largestReachableArea openTray [true] 0 false 0 (2,1)
 #guard tray.largestReachableArea openTray [true] 0 false 0 (3,1) 2 == .exact none
 #guard tray.largestReachableArea openTray [true] 0 false 0 (7,1) 1 == .throughLimit none
 #guard layout.largestReachableArea game [true] 1 true 1 (1,1) 2 == .exact none
+
+-- Disabled overlays still cover the target but never enter focus order.
+private def shielded : RegionPanel Nat Nat Bool Nat :=
+  {tray with widgets := tray.widgets.map fun w => {w with enabled := fun _ => w.id == 0}}
+
+#guard shielded.findPointerGap openTray [true] (3,2) 1 == some .cutoff
+#guard shielded.findPointerGap openTray [true] (3,2) 2 ==
+  some (.found [⟨(),true,(0,0)⟩,⟨(),true,(2,0)⟩])
+#guard shielded.findPointerGap openTray [false] (3,2) 2 == some .unreachable
+#guard shielded.findPointerGap openTray [true] (2,2) 2 == some .unreachable
+#guard shielded.findPointerGap openTray [] (7,2) 0 == some (.found [])
+#guard shielded.findPointerGap openTray [true] (0,2) 2 == none
+#guard ({tray with widgets := tray.widgets ++ tray.widgets}).findPointerGap
+  openTray [true] (1,1) 2 == none
+#guard (tray.panel.pointerGapTest (3,2)).any fun test =>
+  test 0 == none && test 1 == some 1 && test 2 == some 0
+
+-- Compare against every pixel as both a candidate click and a possible patch origin.
+private def gapScan (mask : Nat) (size : Point2) (limit : Nat) :=
+  let base : RegionWidget Nat Nat Unit Nat :=
+    {id := 0,frame := small,fallback := fun _ => some 1}
+  let blocks := ((List.range 6).filter mask.testBit).map fun i =>
+    {base with
+      id := i+1, frame := ⟨5+i%3,8+i/3,1,1⟩,
+      visible := fun s => s > i%2, enabled := fun _ => false}
+  let p : RegionPanel Nat Nat Unit Nat := ⟨small,base::blocks⟩
+  let keys := (List.range 6).map fun i =>
+    Input.mk () () (small.offset (i%3,i/3))
+  let expected := (p.panel.binding.controller openTray id).findRoute keys limit fun s =>
+    (small.findPatch size fun pt => p.panel.hit s pt == some 0).isNone
+  let length := fun (r : RouteResult (Input Unit Unit Point2)) =>
+    match r with
+    | .found path => RouteResult.found [path.length]
+    | .unreachable => .unreachable
+    | .cutoff => .cutoff
+    | .invalidCertificate => .invalidCertificate
+  (p.findPointerGap openTray [()] size limit).map length == some (length expected)
+
+#guard (List.range 64).all fun m =>
+  [1,2,3].all fun w => [1,2].all fun h => [0,1,2].all (gapScan m (w,h))
 
 private def watch := tray.findAreaIssue 0 false 0 ⟨2,0,4,2⟩ openTray
 #guard watch [true] 1 == .cutoff

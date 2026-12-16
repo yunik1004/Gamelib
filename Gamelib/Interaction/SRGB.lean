@@ -130,7 +130,7 @@ private def enough (minimum light dark : Rat) : Bool :=
   minimum * (dark + 1/20) ≤ light + 1/20
 
 /-- Both orientations are possible until the two luminance intervals separate. -/
-private def compareBounds (a b : Bounds) (minimum : Rat) : Verdict :=
+def compareBounds (a b : Bounds) (minimum : Rat) : Verdict :=
   if minimum < 1 then .invalid
   else if minimum == 1 || enough minimum a.low b.high || enough minimum b.low a.high then .pass
   else if enough minimum a.high b.low || enough minimum b.high a.low then .uncertain
@@ -144,19 +144,10 @@ private theorem enough_mono {r x y u v : Rat} (pos : 1 ≤ r) (lighter : x ≤ u
 
 private theorem either_way {x y r : Rat} (hx : 0 ≤ x) (hy : 0 ≤ y) (pos : 1 ≤ r) :
     r ≤ Contrast.ratio x y ↔ enough r x y ∨ enough r y x := by
-  rw [Contrast.ratio_ge_iff hx hy]
-  have mono (a b : Rat) (le : a ≤ b) :=
-    Rat.mul_le_mul_of_nonneg_left (c := r) (show a + 1/20 ≤ b + 1/20 by grind) (by grind)
-  simp only [enough,decide_eq_true_eq]
-  split
-  · rename_i h
-    have := mono _ _ h
-    grind
-  · have := mono y x (by grind)
-    grind
+  simpa only [enough,decide_eq_true_eq] using Contrast.ratio_ge_either hx hy pos
 
-private theorem compareBounds_spec {a b : Bounds} {x y : Rat} (minimum : Rat)
-    (va : a.valid) (vb : b.valid) (hx : a.contains x) (hy : b.contains y) :
+theorem compareBounds_spec {a b : Bounds} {x y : Rat} (minimum : Rat)
+    (vx : 0 ≤ x) (vy : 0 ≤ y) (hx : a.contains x) (hy : b.contains y) :
     match compareBounds a b minimum with
     | .pass => minimum ≤ Contrast.ratio x y
     | .fail => Contrast.ratio x y < minimum
@@ -167,7 +158,7 @@ private theorem compareBounds_spec {a b : Bounds} {x y : Rat} (minimum : Rat)
   · rw [ite_eq_left invalid]; exact invalid
   · rw [ite_eq_right invalid]
     have pos : 1 ≤ minimum := by grind
-    have iff := either_way (x := x) (y := y) (Rat.le_trans va.1 hx.1) (Rat.le_trans vb.1 hy.1) pos
+    have iff := either_way (x := x) (y := y) vx vy pos
     by_cases ok : (minimum == 1 || enough minimum a.low b.high || enough minimum b.low a.high)
     · rw [ite_eq_left ok]
       apply iff.mpr
@@ -201,6 +192,122 @@ theorem contrast_spec (a b : RGB) (minimum : Rat) (iterations : Nat) {x y : Rat}
     | .fail => Contrast.ratio x y < minimum
     | .uncertain => 1 < minimum
     | .invalid => minimum < 1 :=
-  compareBounds_spec minimum (luminance_valid ..) (luminance_valid ..) hx hy
+  compareBounds_spec minimum (Rat.le_trans (luminance_valid ..).1 hx.1)
+    (Rat.le_trans (luminance_valid ..).1 hy.1) hx hy
+
+/-- A linear-light background transition with constant opaque ink.
+The endpoints may appear in either order. -/
+def ramp (ink start stop minimum : Rat) : Contrast :=
+  ⟨ink,min start stop,max start stop,minimum⟩
+
+private theorem ramp_iff {x a b r : Rat} (hx : 0 ≤ x) (tx : x ≤ 1)
+    (ha : 0 ≤ a) (ta : a ≤ 1) (hb : 0 ≤ b) (tb : b ≤ 1) (hr : 1 < r) :
+    (ramp x a b r).passes ↔
+      (enough r x a ∧ enough r x b) ∨ (enough r a x ∧ enough r b x) := by
+  have ok : (ramp x a b r).valid := by simp [Contrast.valid,ramp]; grind
+  rw [Contrast.passes_iff]
+  constructor
+  · intro h
+    have atA := h.2 a (by simp [ramp]; grind) (by simp [ramp]; grind)
+    have atB := h.2 b (by simp [ramp]; grind) (by simp [ramp]; grind)
+    change r ≤ Contrast.ratio x a at atA
+    change r ≤ Contrast.ratio x b at atB
+    rw [Contrast.ratio_ge_iff hx ha] at atA
+    rw [Contrast.ratio_ge_iff hx hb] at atB
+    have outside : ¬ (min a b ≤ x ∧ x ≤ max a b) := by
+      intro between
+      have self : r ≤ Contrast.ratio x x := h.2 x between.1 between.2
+      rw [Contrast.ratio_ge_iff hx hx] at self
+      have := Rat.mul_lt_mul_of_pos_right hr (show 0 < x + 1/20 by grind)
+      grind
+    simp only [enough,decide_eq_true_eq]
+    grind
+  · intro h
+    refine ⟨ok,fun y lo hi => ?_⟩
+    simp only [ramp] at lo hi ⊢
+    apply (either_way hx (by grind) (by grind)).mpr
+    rcases h with light | dark
+    · left
+      by_cases le : y ≤ a
+      · exact enough_mono (by grind) (by grind) le light.1
+      · exact enough_mono (by grind) (by grind) (by grind) light.2
+    · right
+      by_cases le : a ≤ y
+      · exact enough_mono (by grind) le (by grind) dark.1
+      · exact enough_mono (by grind) (by grind) (by grind) dark.2
+
+private def checkRamp (x a b : Bounds) (r : Rat) : Verdict :=
+  if r < 1 then .invalid
+  else if r == 1 ||
+    (enough r x.low a.high && enough r x.low b.high) ||
+    (enough r a.low x.high && enough r b.low x.high) then .pass
+  else if (enough r x.high a.low && enough r x.high b.low) ||
+    (enough r a.high x.low && enough r b.high x.low) then .uncertain
+  else .fail
+
+/-- Check the entire linear-light transition between two opaque sRGB backgrounds. -/
+def rampContrast (ink start stop : RGB) (minimum : Rat) (iterations : Nat := 24) :=
+  checkRamp (luminance ink iterations) (luminance start iterations) (luminance stop iterations) minimum
+
+private theorem checkRamp_spec {i s t : Bounds} {x a b : Rat} (r : Rat)
+    (vi : i.valid) (vs : s.valid) (vt : t.valid)
+    (ix : i.contains x) (sa : s.contains a) (tb : t.contains b) :
+    match checkRamp i s t r with
+    | .pass => (ramp x a b r).passes = true
+    | .fail => (ramp x a b r).passes = false
+    | .uncertain => 1 < r
+    | .invalid => r < 1 := by
+  have hx := Rat.le_trans vi.1 ix.1
+  have ha := Rat.le_trans vs.1 sa.1
+  have hb := Rat.le_trans vt.1 tb.1
+  have tx := Rat.le_trans ix.2 vi.2.2
+  have ta := Rat.le_trans sa.2 vs.2.2
+  have top := Rat.le_trans tb.2 vt.2.2
+  unfold checkRamp
+  by_cases invalid : r < 1
+  · rw [ite_eq_left invalid]; exact invalid
+  rw [ite_eq_right invalid]
+  have pos : 1 ≤ r := by grind
+  by_cases certain : (r == 1 ||
+    (enough r i.low s.high && enough r i.low t.high) ||
+    (enough r s.low i.high && enough r t.low i.high))
+  · rw [ite_eq_left certain]
+    simp only [Bool.or_eq_true,Bool.and_eq_true,beq_iff_eq] at certain
+    by_cases eq : r = 1
+    · subst r
+      rw [Contrast.passes_iff]
+      refine ⟨by simp [Contrast.valid,ramp]; grind,fun y lo hi => ?_⟩
+      simp only [ramp] at lo hi ⊢
+      rw [Contrast.ratio_ge_iff hx (by grind)]
+      grind
+    rcases certain with (h | light) | dark
+    · contradiction
+    · exact (ramp_iff hx tx ha ta hb top (by grind)).mpr (.inl
+        ⟨enough_mono pos ix.1 sa.2 light.1,enough_mono pos ix.1 tb.2 light.2⟩)
+    · exact (ramp_iff hx tx ha ta hb top (by grind)).mpr (.inr
+        ⟨enough_mono pos sa.1 ix.2 dark.1,enough_mono pos tb.1 ix.2 dark.2⟩)
+  rw [ite_eq_right certain]
+  have gt : 1 < r := by simp only [Bool.or_eq_true,beq_iff_eq] at certain; grind
+  by_cases possible : ((enough r i.high s.low && enough r i.high t.low) ||
+    (enough r s.high i.low && enough r t.high i.low))
+  · rw [ite_eq_left possible]; exact gt
+  · rw [ite_eq_right possible]
+    apply Bool.eq_false_iff.mpr
+    intro h
+    apply possible
+    simp only [Bool.or_eq_true,Bool.and_eq_true]
+    rcases (ramp_iff hx tx ha ta hb top gt).mp h with light | dark
+    · exact .inl ⟨enough_mono pos ix.2 sa.1 light.1,enough_mono pos ix.2 tb.1 light.2⟩
+    · exact .inr ⟨enough_mono pos sa.2 ix.1 dark.1,enough_mono pos tb.2 ix.1 dark.2⟩
+
+theorem rampContrast_spec (ink start stop : RGB) (minimum : Rat) (iterations : Nat) {x a b : Rat}
+    (hx : (luminance ink iterations).contains x) (ha : (luminance start iterations).contains a)
+    (hb : (luminance stop iterations).contains b) :
+    match rampContrast ink start stop minimum iterations with
+    | .pass => (ramp x a b minimum).passes = true
+    | .fail => (ramp x a b minimum).passes = false
+    | .uncertain => 1 < minimum
+    | .invalid => minimum < 1 :=
+  checkRamp_spec minimum (luminance_valid ..) (luminance_valid ..) (luminance_valid ..) hx ha hb
 
 end Gamelib.SRGB

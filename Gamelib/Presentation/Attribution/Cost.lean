@@ -392,4 +392,93 @@ theorem minimumTotalSlackWithin_le {through : Nat} {trace : Timeline Nat (Cue E 
   simpa [Charge.linear] using
     plan.minimumSlackCostWithin_le (fun _ => {}) hit early late limits works
 
+section Partial
+variable (price : Offset → SlackPrice) (through : Nat) (trace : Timeline Nat (Cue (Option E) C I))
+
+private def pricedCauses (targets allowed : List Offset) :=
+  let cost := slackCost trace targets price
+  (plan.cheapestExplanation? through trace allowed cost (slackCost_mono trace targets price)).map
+    fun (_,xs) => (xs,SlackRepair.ofOwners price trace targets (xs.map Prod.snd))
+
+private theorem pricedCauses_spec (targets allowed : List Offset)
+    (valid : (∀ o ∈ allowed, o.valid plan.rules.length) → ∀ o ∈ targets, o.valid plan.rules.length) :
+    match plan.pricedCauses price through trace targets allowed with
+    | none => ∀ xs, ¬ plan.ExplainsWith through trace allowed xs
+    | some (xs,r) =>
+      r = SlackRepair.ofOwners price trace targets (xs.map Prod.snd) ∧
+      plan.ExplainsWith through trace allowed xs ∧ plan.ExplainsWith through trace r.repaired xs ∧
+      ∀ ys, plan.ExplainsWith through trace allowed ys →
+        r.total ≤ slackCost trace targets price (ys.map Prod.snd) := by
+  let cost := slackCost trace targets price
+  have spec := plan.cheapestExplanation_spec through trace allowed cost (slackCost_mono trace targets price)
+  unfold pricedCauses
+  dsimp only
+  cases h : plan.cheapestExplanation? through trace allowed cost (slackCost_mono trace targets price) with
+  | none =>
+    rw [h] at spec
+    exact spec
+  | some pair =>
+    obtain ⟨n,xs⟩ := pair
+    rw [h] at spec
+    obtain ⟨fits,rfl,best⟩ := spec
+    refine ⟨rfl,fits,?_,?_⟩
+    · simpa only [SlackRepair.repaired,SlackRepair.ofOwners,causeAdjustments,List.map_map,
+        Function.comp_def] using plan.explains_adjusted fits.1 targets (valid fits.2.1)
+    · simpa only [SlackRepair.total_ofOwners] using best
+
+/-- Choose the least expensive cause assignment under the given endpoint caps. -/
+def repairCausesWithin? (bs : List OffsetBudget) :=
+  plan.pricedCauses price through trace (bs.map OffsetBudget.offset) (bs.map OffsetBudget.full)
+
+theorem repairCausesWithin_spec (bs : List OffsetBudget) :
+    match plan.repairCausesWithin? price through trace bs with
+    | none => ∀ xs, ¬ plan.ExplainsWith through trace (bs.map OffsetBudget.full) xs
+    | some (xs,r) =>
+      r = SlackRepair.ofOwners price trace (bs.map OffsetBudget.offset) (xs.map Prod.snd) ∧
+      plan.ExplainsWith through trace (bs.map OffsetBudget.full) xs ∧
+      plan.ExplainsWith through trace r.repaired xs ∧
+      ∀ ys, plan.ExplainsWith through trace (bs.map OffsetBudget.full) ys →
+        r.total ≤ slackCost trace (bs.map OffsetBudget.offset) price (ys.map Prod.snd) :=
+  plan.pricedCauses_spec price through trace _ _ (by
+    simp only [List.forall_mem_map]; exact fun h => h)
+
+/-- Minimize the largest endpoint change first. Break ties by total price. -/
+def repairCausesAtMinimum? (offsets : List Offset) := do
+  let (n,_) ← plan.minimumCauseSlack through trace offsets
+  let result ← plan.pricedCauses price through trace offsets (offsets.map (Offset.widen n))
+  return (n,result)
+
+theorem repairCausesAtMinimum_spec (offsets : List Offset) :
+    match plan.repairCausesAtMinimum? price through trace offsets with
+    | none => ¬ ((∀ o ∈ offsets, o.valid plan.rules.length) ∧ ∃ xs, plan.Explains through trace xs)
+    | some (n,xs,r) =>
+      r = SlackRepair.ofOwners price trace offsets (xs.map Prod.snd) ∧
+      plan.ExplainsWith through trace r.repaired xs ∧
+      plan.ExplainsWith through trace (offsets.map (Offset.widen n)) xs ∧
+      (∀ k, (∃ ys, plan.ExplainsWith through trace (offsets.map (Offset.widen k)) ys) ↔ n ≤ k) ∧
+      ∀ ys, plan.ExplainsWith through trace (offsets.map (Offset.widen n)) ys →
+        r.total ≤ slackCost trace offsets price (ys.map Prod.snd) := by
+  have first := plan.minimumCauseSlack_spec through trace offsets
+  unfold repairCausesAtMinimum?
+  cases h : plan.minimumCauseSlack through trace offsets with
+  | none =>
+    rw [h] at first
+    exact first
+  | some pair =>
+    obtain ⟨n,xs⟩ := pair
+    rw [h] at first
+    have second := plan.pricedCauses_spec price through trace offsets (offsets.map (Offset.widen n))
+      (by simp only [List.forall_mem_map]; exact fun h => h)
+    cases res : plan.pricedCauses price through trace offsets (offsets.map (Offset.widen n)) with
+    | none =>
+      rw [res] at second
+      exact (second xs first.1).elim
+    | some out =>
+      obtain ⟨ys,r⟩ := out
+      rw [res] at second
+      simp only [Option.bind_eq_bind,Option.bind_some,res,pure]
+      exact ⟨second.1,second.2.2.1,second.2.1,first.2,second.2.2.2⟩
+
+end Partial
+
 end Gamelib.CuePlan

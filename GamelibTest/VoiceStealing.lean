@@ -86,6 +86,37 @@ def checkIntervals (xs : List (Booking Unit Nat)) : Nat → Bool
 
 #guard checkIntervals [] 3
 
+private def speech (v : Voice String) :=
+  if v.task == "dialogue" || v.task == "alert" then v.slot.stop - v.slot.start else 0
+
+#guard (Stealing.minimumFor "fx" sounds speech effects.score).toOption == some 2
+#guard (Stealing.minimumFor "fx" sounds (fun _ => 0) effects.score).toOption == some 0
+#guard (Stealing.minimumFor "other" sounds (fun _ => 10) effects.score).toOption == some 0
+#guard match Stealing.minimumFor "fx" sounds (fun _ => 6) effects.score with
+  | .error v => v.index == 2
+  | .ok _ => false
+#guard ({effects with limit := 1}.shortfalls "fx" sounds speech).map
+  (fun row : Voice String × Nat => (Voice.index row.1,row.2)) == [(3,0)]
+#guard Stealing.leastForDurations () simultaneous (policy 0).score
+  (fun ds => ds.map Prod.snd == [0,0,1]) == some 1
+#guard Stealing.leastForDurations () simultaneous (policy 0).score
+  (fun ds => ds.map Prod.snd == [1,0,0]) == none
+
+-- Count protected ticks directly from snapshots, without using duration reports.
+private def checkMinimum (xs : List (Booking Unit Nat)) (mask : Nat) :=
+  let need := fun (v : Voice Nat) =>
+    if mask.testBit v.index then v.slot.stop - v.slot.start else 0
+  let passes := fun limit =>
+    let frames := (policy limit).frames (prepare () xs)
+    (requests () xs).all fun v =>
+      (List.range (need v)).all fun t =>
+        (snapshot frames (v.slot.start + t)).any (·.index == v.index)
+  (Stealing.minimumFor () xs need (policy 0).score).toOption ==
+    (List.range (xs.length+1)).find? passes
+
+#guard choices.all fun x => choices.all fun y => choices.all fun z =>
+  (List.range 8).all (checkMinimum [x,y,z])
+
 def traced := Caption.auditTrace rows "fx" sounds (·.task == "alert") 0 0 trace
 #guard traced.gaps == [(2,4)]
 #guard traced.outside.map Caption.booking == [0,4]

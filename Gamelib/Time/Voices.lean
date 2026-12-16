@@ -633,6 +633,19 @@ theorem firstLoss_none_iff :
 /-- Size a bus before deciding on a priority function. -/
 def required : Nat := ({limit := 0} : Capacity T).peak bus bookings
 
+/-- Survivors and losses at a tick are distinct active requests, so their
+combined count never exceeds peak demand. -/
+theorem Follows.frame_le_required {trace : List (Frame T)}
+    (path : Follows (requests bus bookings) [] (times (requests bus bookings)) trace)
+    {f : Frame T} (mem : f ∈ trace) :
+    (f.playing ++ f.lost).length ≤ required bus bookings := by
+  have nd := (path.distinct (unique bus bookings) (by simp) (by simp) (times_sorted _)).1 f mem
+  let base : VoicePool T := ⟨0,fun _ => 0⟩
+  have le := (base.capacity.peak_spec bus bookings f.tick).1
+  rw [base.demand] at le
+  apply Nat.le_trans _ le
+  exact nd.length_le_of_subset fun v m => List.mem_filter.mpr (path.source (by simp) f mem v m)
+
 theorem required_iff (limit : Nat) (priority : T → Nat) :
     required bus bookings ≤ limit ↔
       (VoicePool.mk limit priority).firstLoss bus bookings = none :=
@@ -840,26 +853,35 @@ def Meets : Prop :=
 def shortfalls :=
   (pool.durations bus bookings).filter fun (v,n) => n < need v
 
-theorem shortfalls_empty_iff : pool.shortfalls bus bookings need = [] ↔
-    pool.Meets bus bookings need := by
-  rw [shortfalls,List.filter_eq_nil_iff]
+theorem Follows.shortfalls_empty_iff {trace : List (Frame T)}
+    (path : Follows (requests bus bookings) [] (times (requests bus bookings)) trace) :
+    ((traceDurations bus bookings trace).filter fun (v,n) => n < need v) = [] ↔
+      ∀ v ∈ requests bus bookings, ∀ t, v.slot.start ≤ t → t < v.slot.start + need v →
+        v ∈ snapshot trace t := by
+  rw [List.filter_eq_nil_iff]
   constructor
   · intro ok v m t lo hi
-    rw [← pool.durations_order bus bookings] at m
+    rw [← traceDurations_order bus bookings trace] at m
     obtain ⟨⟨w,n⟩,seen,eq⟩ := List.mem_map.mp m
     change w = v at eq
     subst w
     have bound := ok _ seen
     simp at bound
-    exact (pool.duration_iff bus bookings seen t).mpr ⟨lo,by omega⟩
+    exact (path.duration_iff bus bookings seen t).mpr ⟨lo,by omega⟩
   · rintro ok ⟨v,n⟩ m
     simp
-    have src := (pool.duration_spec bus bookings m).1
+    have src : v ∈ requests bus bookings := by
+      rw [← traceDurations_order bus bookings trace]
+      exact List.mem_map.mpr ⟨_,m,rfl⟩
     apply Nat.le_of_not_gt
     intro tooShort
     have heard := ok v src (v.slot.start+n) (by omega) (by omega)
-    have := (pool.duration_iff bus bookings m _).mp heard
+    have := (path.duration_iff bus bookings m _).mp heard
     omega
+
+theorem shortfalls_empty_iff : pool.shortfalls bus bookings need = [] ↔
+    pool.Meets bus bookings need :=
+  (pool.follows_frames bus bookings).shortfalls_empty_iff bus bookings need
 
 private def Fits := ∀ v ∈ requests bus bookings, need v ≤ v.slot.stop - v.slot.start
 
@@ -1054,20 +1076,25 @@ theorem bestPriority_spec :
   · rw [dite_eq_right h]
     simpa [entries] using h
 
+theorem traceDurations_full {trace : List (Frame T)} (clean : ∀ f ∈ trace, f.lost = []) :
+    traceDurations bus bookings trace =
+      (requests bus bookings).map fun v => (v,v.slot.stop - v.slot.start) := by
+  unfold traceDurations playedDurations
+  apply List.map_congr_left
+  intro v _
+  have miss : trace.find? (fun f => f.lost.any (fun w => w.index == v.index)) = none :=
+    List.find?_eq_none.mpr fun f mem => by simp [clean f mem]
+  simp [lookup_cuts,miss]
+
 /-- Once every request fits, all higher limits give the same durations. -/
 theorem durations_full (enough : required bus bookings ≤ pool.limit) :
     pool.durations bus bookings =
       (requests bus bookings).map fun v => (v,v.slot.stop - v.slot.start) := by
   have no := (pool.firstLoss_none_iff bus bookings).mpr enough
   rw [firstLoss_eq] at no
-  rw [← pool.durations_order bus bookings,List.map_map]
-  conv => lhs; rw [← List.map_id (pool.durations bus bookings)]
-  apply List.map_congr_left
-  rintro ⟨v,n⟩ m
-  rcases (pool.duration_spec bus bookings m).2.2 with ⟨eq,_⟩ | ⟨f,mem,lost,_⟩
-  · simp [eq]
-  · have empty : f.lost = [] := by simpa using List.find?_eq_none.mp no f mem
-    simp [empty] at lost
+  apply traceDurations_full bus bookings (trace := pool.frames bus bookings)
+  intro f mem
+  simpa using List.find?_eq_none.mp no f mem
 
 variable (policy : T → Nat) (test : List (Voice T × Nat) → Bool)
 
@@ -1077,16 +1104,13 @@ def leastForDurations : Option Nat :=
   let play := prepareDurations bus bookings
   (List.range (required bus bookings + 1)).find? fun k => test (play ⟨k,policy⟩)
 
-theorem leastForDurations_spec :
-    let passes := fun k => test ((VoicePool.mk k policy).durations bus bookings)
-    match leastForDurations bus bookings policy test with
+/-- A check that stabilizes at peak demand can be decided by testing
+capacities through the peak, even if it fails again after a success. -/
+theorem leastThroughPeak (peak : Nat) (passes : Nat → Bool)
+    (stable : ∀ k, peak ≤ k → passes peak = passes k) :
+    match (List.range (peak + 1)).find? passes with
     | none => ∀ k, ¬ passes k
     | some n => passes n ∧ ∀ k, passes k → n ≤ k := by
-  intro passes
-  let peak := required bus bookings
-  change match (List.range (peak + 1)).find? passes with
-    | none => ∀ k, ¬ passes k
-    | some n => passes n ∧ ∀ k, passes k → n ≤ k
   cases h : (List.range (peak + 1)).find? passes with
   | none =>
     intro k ok
@@ -1095,10 +1119,7 @@ theorem leastForDurations_spec :
     by_cases small : k ≤ peak
     · rwa [Nat.min_eq_left small]
     rw [Nat.min_eq_right (by omega)]
-    unfold passes at ok ⊢
-    rw [durations_full _ _ _ (Nat.le_refl peak)]
-    rw [durations_full _ _ _ (show peak ≤ k by omega)] at ok
-    exact ok
+    rwa [stable k (by omega)]
   | some n =>
     have bound := List.mem_range.mp (List.mem_of_find?_eq_some h)
     obtain ⟨hit,before,after,eq,miss⟩ := List.find?_eq_some_iff_append.mp h
@@ -1115,6 +1136,17 @@ theorem leastForDurations_spec :
     · omega
     · have := (List.pairwise_cons.mp (List.pairwise_append.mp sorted).2.1).1 k later
       omega
+
+theorem leastForDurations_spec :
+    let passes := fun k => test ((VoicePool.mk k policy).durations bus bookings)
+    match leastForDurations bus bookings policy test with
+    | none => ∀ k, ¬ passes k
+    | some n => passes n ∧ ∀ k, passes k → n ≤ k := by
+  intro passes
+  apply leastThroughPeak (required bus bookings) passes
+  intro k le
+  unfold passes
+  rw [durations_full _ _ _ (Nat.le_refl _),durations_full _ _ _ le]
 
 end VoicePool
 end Gamelib

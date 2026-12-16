@@ -11,6 +11,56 @@ structure Hold where
 
 namespace Hold
 
+/-- Completed segments of a hold indicator, capped at the first deadline. -/
+def filled (h : Hold) (segments elapsed : Nat) :=
+  min segments (elapsed * segments / h.delay)
+
+theorem filled_iff (h : Hold) (segments elapsed count : Nat) :
+    count ≤ h.filled segments elapsed ↔
+      count ≤ segments ∧ count * h.delay ≤ elapsed * segments := by
+  rw [← Nat.le_div_iff_mul_le h.positive]
+  unfold filled
+  omega
+
+theorem filled_lt (h : Hold) {segments elapsed : Nat} (pos : 0 < segments)
+    (early : elapsed < h.delay) : h.filled segments elapsed < segments := by
+  rw [← Nat.not_le,filled_iff,Nat.mul_comm segments]
+  have := Nat.mul_lt_mul_of_pos_right early pos
+  omega
+
+/-- First elapsed tick for another segment or the first confirmation.
+With no visible segments, wake only at the deadline. -/
+def nextSample (h : Hold) (segments elapsed : Nat) :=
+  if segments = 0 then h.delay else
+    min h.delay (((h.filled segments elapsed + 1) * h.delay + segments - 1) / segments)
+
+theorem nextSample_le_iff (h : Hold) (segments elapsed t : Nat) :
+    h.nextSample segments elapsed ≤ t ↔
+      h.delay ≤ t ∨ h.filled segments elapsed < h.filled segments t := by
+  unfold nextSample
+  split
+  · subst segments
+    simp [filled]
+  · rename_i nz
+    have pos : 0 < segments := by omega
+    rw [show ∀ a b : Nat, min a b ≤ t ↔ a ≤ t ∨ b ≤ t by intros; omega,
+      ← Nat.lt_succ_iff (m := _ / segments),
+      Nat.div_lt_iff_lt_mul pos,Nat.succ_mul t segments]
+    by_cases done : h.delay ≤ t
+    · exact iff_of_true (.inl done) (.inl done)
+    · rw [Nat.lt_iff_add_one_le (m := h.filled segments elapsed),filled_iff]
+      have bound (k : Nat) (le : k * h.delay ≤ t * segments) : k ≤ segments := by
+        apply Nat.le_of_mul_le_mul_right _ h.positive
+        rw [Nat.mul_comm segments]
+        exact Nat.le_trans le (Nat.mul_le_mul_right _ (Nat.le_of_lt (Nat.lt_of_not_le done)))
+      specialize bound (h.filled segments elapsed + 1)
+      omega
+
+theorem nextSample_bounds (h : Hold) (segments elapsed : Nat) (early : elapsed < h.delay) :
+    elapsed < h.nextSample segments elapsed ∧ h.nextSample segments elapsed ≤ h.delay := by
+  rw [← Nat.not_le, nextSample_le_iff, nextSample_le_iff]
+  omega
+
 inductive Gesture where
   | tap | hold | again
   deriving Repr, DecidableEq

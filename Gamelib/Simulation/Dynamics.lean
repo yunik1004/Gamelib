@@ -71,6 +71,24 @@ private def replayFrom (s : S) (path : List A) : Option (Change S E) :=
 
 def replay := m.runFrom m.initial
 
+/-- Preserving each accepted step preserves successful recordings, including
+signal order. The new system may accept additional inputs. -/
+theorem runFrom_of_step (target : System S A E)
+    (step : ∀ s a c, m.step s a = some c → target.step s a = some c)
+    {s : S} {xs : List A} {out : Change S E} (run : m.runFrom s xs = some out) :
+    target.runFrom s xs = some out := by
+  induction xs generalizing s out with
+  | nil => exact run
+  | cons a xs ih =>
+    rw [runFrom] at run ⊢
+    cases h : m.step s a with
+    | none => simp [h] at run
+    | some c =>
+      rw [step _ _ _ h]
+      cases tail : m.runFrom c.state xs with
+      | none => simp [h,tail] at run
+      | some rest => simpa [h,tail,ih tail] using run
+
 theorem runFrom_initial (base s : S) (xs : List A) :
     ({m with initial := base}).runFrom s xs = m.runFrom s xs := by
   induction xs generalizing s with
@@ -269,6 +287,22 @@ theorem run_reachable {s : S} (h : m.Reachable s) {actions : List A}
         exact ih (c := tail) (.next h hs) ht
 
 section Signals
+/-- Extract one channel from a combined log. A per-step projection preserves
+the endpoint, signal order and rejection of every finite input sequence. -/
+theorem runFrom_filterMap {F : Type} (target : System S A F) (select : E → Option F)
+    (step : ∀ s a, target.step s a =
+      (m.step s a).map fun c => ⟨c.state,c.signals.filterMap select⟩)
+    (s : S) (xs : List A) :
+    target.runFrom s xs =
+      (m.runFrom s xs).map fun c => ⟨c.state,c.signals.filterMap select⟩ := by
+  induction xs generalizing s with
+  | nil => rfl
+  | cons a xs ih =>
+    rw [runFrom,runFrom,step]
+    cases m.step s a with
+    | none => rfl
+    | some c => cases tail : m.runFrom c.state xs <;> simp [ih,tail,List.filterMap_append]
+
 /-- A projection that commutes with each transition preserves rejected
 recordings, the projected final state and the order of selected signals. -/
 theorem runFrom_project {T B : Type} (target : System T B E)

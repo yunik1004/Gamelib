@@ -244,5 +244,121 @@ theorem duration_iff {v : Voice T} {n : Nat} (m : (v,n) ∈ policy.durations bus
       v.slot.start ≤ tick ∧ tick < v.slot.start + n :=
   (policy.follows_frames bus bookings).duration_iff bus bookings m tick
 
+private theorem batch_fits (active incoming : List (Voice T))
+    (room : active.length + incoming.length ≤ policy.limit) :
+    (policy.batch active [] incoming).2 = [] := by
+  induction incoming generalizing active with
+  | nil => rfl
+  | cons v vs ih =>
+    simp only [List.length_cons] at room
+    have free : active.length < policy.limit := by omega
+    simp only [batch,admit,free,↓reduceIte,Option.toList_none,List.nil_append]
+    apply ih
+    simp only [List.length_append,List.length_singleton]
+    omega
+
+private theorem run_fits (active : List (Voice T)) (batches : List (Nat × List (Voice T)))
+    (f : Frame T) (mem : f ∈ policy.run active [] batches)
+    (room : (f.playing ++ f.lost).length ≤ policy.limit) : f.lost = [] := by
+  induction batches generalizing active with
+  | nil => simp [run] at mem
+  | cons b rest ih =>
+    obtain ⟨t,starts⟩ := b
+    rw [run,run_acc] at mem
+    rcases List.mem_cons.mp mem with rfl | later
+    · rw [(policy.batch_perm _ [] starts).length_eq,List.append_nil,List.length_append] at room
+      exact policy.batch_fits _ _ room
+    · exact ih _ later
+
+/-- At peak capacity no request has to compete, regardless of protection rules. -/
+theorem durations_full (enough : required bus bookings ≤ policy.limit) :
+    policy.durations bus bookings =
+      (requests bus bookings).map fun v => (v,v.slot.stop - v.slot.start) := by
+  apply traceDurations_full
+  intro f mem
+  exact policy.run_fits _ _ f mem (Nat.le_trans
+    ((policy.follows_frames bus bookings).frame_le_required bus bookings mem) enough)
+
+variable (score : Voice T → Voice T → Option Nat)
+  (test : List (Voice T × Nat) → Bool)
+
+/-- Test capacities in ascending order using the same start batches.
+The check sees durations in booking order, including rejected requests. -/
+def leastForDurations : Option Nat :=
+  let schedule := prepare bus bookings
+  (List.range (required bus bookings + 1)).find? fun k =>
+    test (traceDurations bus bookings ((Stealing.mk k score).frames schedule))
+
+theorem leastForDurations_spec :
+    let passes := fun k => test ((Stealing.mk k score).durations bus bookings)
+    match leastForDurations bus bookings score test with
+    | none => ∀ k, ¬ passes k
+    | some n => passes n ∧ ∀ k, passes k → n ≤ k := by
+  intro passes
+  apply leastThroughPeak (required bus bookings) passes
+  intro k le
+  unfold passes
+  rw [durations_full _ _ _ (Nat.le_refl _),durations_full _ _ _ le]
+
+variable (need : Voice T → Nat)
+
+/-- Every requested tick from the start of each booking survives admission. -/
+def Meets : Prop :=
+  ∀ v ∈ requests bus bookings, ∀ t, v.slot.start ≤ t → t < v.slot.start + need v →
+    v ∈ snapshot (policy.frames (prepare bus bookings)) t
+
+def shortfalls :=
+  (policy.durations bus bookings).filter fun (v,n) => n < need v
+
+theorem shortfalls_empty_iff :
+    policy.shortfalls bus bookings need = [] ↔ policy.Meets bus bookings need :=
+  (policy.follows_frames bus bookings).shortfalls_empty_iff bus bookings need
+
+/-- Return the smallest passing limit or the first impossible playback request. -/
+def minimumFor (rank : Voice T → Voice T → Option Nat) : Except (Voice T) Nat :=
+  match (requests bus bookings).find? (fun v => v.slot.stop - v.slot.start < need v) with
+  | some v => .error v
+  | none =>
+    let passes := fun rows : List (Voice T × Nat) =>
+      (rows.filter fun (v,n) => n < need v).isEmpty
+    .ok ((leastForDurations bus bookings rank passes).getD (required bus bookings))
+
+theorem minimumFor_spec (rank : Voice T → Voice T → Option Nat) :
+    match minimumFor bus bookings need rank with
+    | .error v => v ∈ requests bus bookings ∧ v.slot.stop - v.slot.start < need v ∧
+        ∀ k, ¬ (Stealing.mk k rank).Meets bus bookings need
+    | .ok n => (Stealing.mk n rank).Meets bus bookings need ∧
+        ∀ k, (Stealing.mk k rank).Meets bus bookings need → n ≤ k := by
+  unfold minimumFor
+  cases hit : (requests bus bookings).find? (fun v => v.slot.stop - v.slot.start < need v) with
+  | some v =>
+    have mem := List.mem_of_find?_eq_some hit
+    have long := List.find?_some hit
+    simp only [decide_eq_true_eq] at long
+    refine ⟨mem,long,fun k ok => ?_⟩
+    have heard := ok v mem v.slot.stop (Nat.le_of_lt v.slot.ordered) (by omega)
+    have active := ((Stealing.mk k rank).follows_frames bus bookings).snapshot_iff
+      bus bookings v mem v.slot.stop
+    simp [Window.active] at active
+    contradiction
+  | none =>
+    let passes := fun rows : List (Voice T × Nat) =>
+      (rows.filter fun (v,n) => n < need v).isEmpty
+    have spec := leastForDurations_spec bus bookings rank passes
+    simp only [passes,List.isEmpty_iff] at spec
+    simp only [← shortfalls_empty_iff,shortfalls]
+    cases h : leastForDurations bus bookings rank passes with
+    | some n =>
+      rw [show leastForDurations bus bookings rank _ = some n from h] at spec
+      exact spec
+    | none =>
+      rw [show leastForDurations bus bookings rank _ = none from h] at spec
+      exfalso
+      apply spec (required bus bookings)
+      rw [durations_full _ _ _ (Nat.le_refl _),List.filter_eq_nil_iff]
+      rintro _ m
+      obtain ⟨v,mem,rfl⟩ := List.mem_map.mp m
+      exact List.find?_eq_none.mp hit v mem
+
 end Stealing
 end Gamelib.VoicePool

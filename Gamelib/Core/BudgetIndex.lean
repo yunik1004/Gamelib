@@ -5,7 +5,7 @@ structure BudgetIndex (α : Type) where
   private mk ::
   /-- Least feasible budget, or none for an empty collection. -/
   minimum : Option Nat
-  /-- Lowest price at or below the inclusive usage limit. -/
+  /-- First eligible item in the index priority order. -/
   lookup : Nat → Option α
 
 namespace BudgetIndex
@@ -58,6 +58,13 @@ private theorem tree_correct (usage : α → Nat) (xs : List α) :
   | case3 a b rest xs mid left right =>
     rw [tree]
     simpa only [List.take_append_drop] using join_correct left right
+
+/-- Keep input priority and return the first item within the inclusive limit. -/
+def inOrder (usage : α → Nat) (xs : List α) := tree usage xs
+
+theorem lookup_inOrder (usage : α → Nat) (xs : List α) (budget : Nat) :
+    (inOrder usage xs).lookup budget = xs.find? (fun a => usage a ≤ budget) :=
+  (tree_correct usage xs budget).2
 
 private def before (price : α → Nat) (a b : α) := decide (price a ≤ price b)
 
@@ -119,6 +126,24 @@ theorem lookup_any_le (price usage : α → Nat) (xs : List α) (p u : Nat) :
     have mem := (List.mem_filter (p := fun y => decide (usage y ≤ u))).mpr ⟨m,decide_eq_true ok⟩
     exact ⟨_,(Option.some_get (List.isSome_minOn?_of_mem (f := price) mem)).symm,
       Nat.le_trans (List.apply_get_minOn?_le_of_mem mem) le⟩
+
+/-- With strictly improving prices, the last eligible entry is optimal. -/
+theorem lookup_decreasing (price usage : α → Nat) (xs : List α)
+    (order : xs.Pairwise (fun a b => price b < price a)) (budget : Nat) :
+    (build price usage xs).lookup budget = xs.reverse.find? (fun x => usage x ≤ budget) := by
+  rw [lookup_build]
+  induction xs with
+  | nil => rfl
+  | cons x xs ih =>
+    obtain ⟨head,tail⟩ := List.pairwise_cons.mp order
+    rw [List.filter_cons,List.reverse_cons,List.find?_append,← ih tail]
+    cases hit : (xs.filter fun x => usage x ≤ budget).minOn? price with
+    | none =>
+      by_cases ok : usage x ≤ budget <;> simp [ok,List.minOn?_cons,hit,Option.or]
+    | some y =>
+      have lt := head y (List.mem_filter.mp (List.minOn?_mem hit)).1
+      by_cases ok : usage x ≤ budget <;>
+        simp [ok,List.minOn?_cons,hit,Option.or,minOn,Nat.not_le.mpr lt]
 
 end BudgetIndex
 end Gamelib

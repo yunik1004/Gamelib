@@ -1,3 +1,4 @@
+import Gamelib.Core.Grouping
 import Gamelib.Core.History
 import Gamelib.Core.Threshold
 import Gamelib.Space.Basic
@@ -16,6 +17,48 @@ private def origins (outer : Rect) (blockers : List Rect) (size : Point2) :=
 /-- Try only the container origin and blocker edges, independent of pixel dimensions. -/
 def findSpace (outer : Rect) (blockers : List Rect) (size : Point2) : Option Rect :=
   (origins outer blockers size).find? (clear outer blockers)
+
+-- Avoid building the Cartesian product. Keep the same first fit when several
+-- free placements exist, including edges supplied by off-screen blockers.
+private def scanSpace (outer : Rect) (blockers : List Rect) (size : Point2) : Option Rect :=
+  let first := Rect.mk outer.x outer.y size.1 size.2
+  if !outer.fits first then none
+  else if outer.clear blockers first then some first
+  else
+    let xs := distinctFirst (outer.x :: blockers.map fun b => b.x+b.width)
+    let ys := distinctFirst (outer.y :: blockers.map fun b => b.y+b.height)
+    xs.findSome? fun x =>
+      if x < outer.x ∨ outer.x + outer.width < x + size.1 then none
+      else
+        let place := fun y => Rect.mk x y size.1 size.2
+        (ys.find? (clear outer blockers ∘ place)).map place
+
+@[csimp] private theorem findSpace_fast : findSpace = scanSpace := by
+  funext outer blockers size
+  unfold scanSpace
+  dsimp only
+  split
+  · rename_i impossible
+    apply List.find?_eq_none.mpr
+    intro r mem fits
+    simp only [origins,List.mem_flatMap,List.mem_map] at mem
+    obtain ⟨x,_,y,_,rfl⟩ := mem
+    simp [Rect.fits,clear] at impossible fits
+    omega
+  · split
+    · rename_i first
+      simp [findSpace,origins,first]
+    · rw [findSpace,origins,List.find?_flatMap,findSome_distinctFirst]
+      congr 1
+      funext x
+      rw [List.find?_map,find_distinctFirst]
+      split
+      · rename_i outside
+        rw [Option.map_eq_none_iff,List.find?_eq_none]
+        intro y _ fits
+        simp [clear,Rect.fits] at fits
+        omega
+      · rfl
 
 private theorem edge (base cap : Nat) (xs : List Nat) (h : base ≤ cap) :
     ∃ x ∈ base :: xs, base ≤ x ∧ x ≤ cap ∧ ∀ u ∈ xs, u ≤ cap → u ≤ x := by
@@ -179,6 +222,114 @@ def samplePoints (view : Rect) (regions : List Rect) : List Point2 :=
   let ys := cuts view.y (fun r => [r.y,r.y+r.height]) regions
   (ys.flatMap fun y => xs.map fun x => (x,y)).filter view.contains
 
+private def axisCuts (start size : Nat) (edges : Rect → List Nat) (regions : List Rect) :=
+  let raw := start :: regions.flatMap edges
+  (distinctFirst (raw.filter fun n => start ≤ n && n < start + size)).mergeSort
+
+private theorem axisCuts_eq (start size : Nat) (edges : Rect → List Nat) (regions : List Rect) :
+    axisCuts start size edges regions =
+      (cuts start edges regions).filter fun n => start ≤ n && n < start + size := by
+  unfold axisCuts cuts
+  dsimp only
+  rw [distinctFirst_eq,← filter_eraseDups]
+  have sorted (xs : List Nat) := List.pairwise_mergeSort (le := fun a b : Nat => a ≤ b)
+    (by simp; omega) (by simp; omega) xs
+  exact List.Perm.eq_of_pairwise (by simp; omega) (sorted _) ((sorted _).filter _)
+    ((List.mergeSort_perm _ _).trans ((List.mergeSort_perm _ _).filter _).symm)
+
+private def columns (view : Rect) (regions : List Rect) :=
+  axisCuts view.x view.width (fun r => [r.x,r.x+r.width]) regions
+
+private def rows (view : Rect) (regions : List Rect) :=
+  axisCuts view.y view.height (fun r => [r.y,r.y+r.height]) regions
+
+private def grid (xs ys : List Nat) : List Point2 :=
+  ys.flatMap fun y => xs.map fun x => (x,y)
+
+private theorem clip_grid (view : Rect) (xs ys : List Nat) :
+    (grid xs ys).filter view.contains =
+      grid (xs.filter fun n => view.x ≤ n && n < view.x + view.width)
+        (ys.filter fun n => view.y ≤ n && n < view.y + view.height) := by
+  induction ys with
+  | nil => rfl
+  | cons y ys ih =>
+    unfold grid at *
+    rw [List.flatMap_cons,List.filter_append,ih,List.filter_map,List.filter_cons]
+    split
+    · rename_i inside
+      simp at inside
+      simp [Function.comp_def,contains,inside]
+    · rename_i outside
+      have miss : ∀ x, view.contains (x,y) = false := by
+        simp [contains] at outside ⊢
+        omega
+      simp [Function.comp_def,miss]
+
+private def sampleGrid (view : Rect) (regions : List Rect) :=
+  grid (view.columns regions) (view.rows regions)
+
+@[csimp] private theorem samplePoints_fast : samplePoints = sampleGrid := by
+  funext view regions
+  unfold sampleGrid columns rows
+  rw [axisCuts_eq,axisCuts_eq,← clip_grid]
+  rfl
+
+/-- Reuse sorted coordinates across scans of the same layout. -/
+structure SampleAxes where
+  xs : List Nat
+  ys : List Nat
+
+def sampleAxes (view : Rect) (regions : List Rect) : SampleAxes :=
+  ⟨view.columns regions,view.rows regions⟩
+
+/-- Visit rows from top to bottom and columns from left to right. -/
+def SampleAxes.foldl {α : Type} (axes : SampleAxes) (step : α → Point2 → α) (init : α) : α :=
+  axes.ys.foldl (fun acc y => axes.xs.foldl (fun row x => step row (x,y)) acc) init
+
+theorem foldl_sampleAxes {α : Type} (view : Rect) (regions : List Rect)
+    (step : α → Point2 → α) (init : α) :
+    (view.sampleAxes regions).foldl step init = (view.samplePoints regions).foldl step init := by
+  rw [samplePoints_fast]
+  simp only [SampleAxes.foldl,sampleAxes,sampleGrid,grid,List.foldl_flatMap,List.foldl_map]
+
+/-- Count cell representatives without allocating their Cartesian product. -/
+def sampleCount (view : Rect) (regions : List Rect) :=
+  (view.rows regions).length * (view.columns regions).length
+
+theorem sampleCount_eq (view : Rect) (regions : List Rect) :
+    view.sampleCount regions = (view.samplePoints regions).length := by
+  rw [samplePoints_fast]
+  simp [sampleCount,sampleGrid,grid,List.length_flatMap,List.map_const',List.sum_replicate_nat]
+
+private theorem axisCuts_bound (start size : Nat) (edges : Rect → List Nat)
+    (two : ∀ r, (edges r).length = 2) (regions : List Rect) :
+    (axisCuts start size edges regions).length ≤ min size (2 * regions.length + 1) := by
+  let raw := start :: regions.flatMap edges
+  let keep := fun n => decide (start ≤ n) && decide (n < start + size)
+  change ((distinctFirst (raw.filter keep)).mergeSort).length ≤ _
+  rw [List.length_mergeSort]
+  have short := Nat.le_trans (distinctFirst_length (raw.filter keep))
+    (List.length_filter_le keep raw)
+  have count : raw.length = 2 * regions.length + 1 := by
+    simp [raw,List.length_flatMap,two,List.map_const',List.sum_replicate_nat,Nat.mul_comm]
+  have sub : distinctFirst (raw.filter keep) ⊆ List.range' start size := by
+    intro n mem
+    simp [distinctFirst_eq,keep] at mem
+    simp [List.mem_range']
+    exact ⟨n-start,by omega,by omega⟩
+  have nd : (distinctFirst (raw.filter keep)).Nodup := by
+    rw [distinctFirst_eq]
+    exact eraseDups_nodup _
+  have span := sum_le_of_nodup_subset (fun _ => 1) nd sub
+  simp [List.map_const',List.sum_replicate_nat] at span
+  omega
+
+theorem sampleCount_bound (view : Rect) (regions : List Rect) :
+    view.sampleCount regions ≤ min view.height (2 * regions.length + 1) *
+      min view.width (2 * regions.length + 1) :=
+  Nat.mul_le_mul (axisCuts_bound _ _ (fun r => [r.y,r.y+r.height]) (fun _ => rfl) _)
+    (axisCuts_bound _ _ (fun r => [r.x,r.x+r.width]) (fun _ => rfl) _)
+
 theorem samplePoints_inside {view : Rect} {regions : List Rect} {pt : Point2}
     (mem : pt ∈ view.samplePoints regions) : view.contains pt :=
   (List.mem_filter.mp mem).2
@@ -267,6 +418,24 @@ theorem samplePoints_ordered (view : Rect) (regions : List Rect) :
 change whether the check fails. The reason itself may vary within a cell. -/
 def firstRegionIssue {E : Type} (view : Rect) (regions : List Rect) (check : Point2 → Option E) :=
   (view.samplePoints regions).findSome? fun pt => (check pt).map (pt,·)
+
+private def scanCells {E : Type} (view : Rect) (regions : List Rect)
+    (check : Point2 → Option E) :=
+  let xs := view.columns regions
+  (view.rows regions).findSome? fun y =>
+    xs.findSome? fun x => (check (x,y)).map ((x,y),·)
+
+@[csimp] private theorem firstRegionIssue_fast : @firstRegionIssue = @scanCells := by
+  funext E view regions check
+  rw [firstRegionIssue,samplePoints_fast]
+  unfold sampleGrid grid scanCells
+  dsimp only
+  induction view.rows regions with
+  | nil => rfl
+  | cons y ys ih =>
+    rw [List.flatMap_cons,List.findSome?_append,List.findSome?_map,ih,List.findSome?_cons]
+    simp only [Function.comp_def]
+    split <;> rename_i eq <;> rw [eq] <;> rfl
 
 theorem firstRegionIssue_spec {E : Type} (view : Rect) (regions : List Rect)
     (check : Point2 → Option E) (stable : RegionTest regions fun pt => (check pt).isNone) :

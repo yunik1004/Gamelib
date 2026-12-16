@@ -121,4 +121,47 @@ private def checkTable (code : Nat) :=
 
 #guard (List.range 64).all checkTable
 
+private def probes := [(cycle,close),(close,cycle)]
+
+#guard menu.focusReturnIssue navigation 0 0 probes == some ⟨cycle,close,1,.activation close⟩
+#guard menu.focusReturnIssue navigation 0 1 probes == some ⟨cycle,close,2,.redirected 0⟩
+#guard menu.focusReturnIssue restricted 0 0 probes == none
+#guard menu.focusReturnIssue restricted 0 2 probes == some ⟨close,cycle,0,.blocked 1⟩
+#guard menu.focusReturnIssue {navigation with activate := fun _ _ _ => none} 0 0 probes ==
+  some ⟨cycle,close,1,.unbound⟩
+#guard menu.focusReturnIssue navigation 0 0 [(cycle,launch),(cycle,close)] ==
+  some ⟨cycle,launch,1,.activation launch⟩
+
+private def changing := {navigation with
+  moves := fun s => if s == 2 then navigation.moves s else []
+  activate := fun _ _ k => if k == cycle || k == close then none else some k}
+
+#guard match menu.controller game changing 0 with
+  | .error _ => false
+  | .ok ui =>
+    menu.findFocusReturnIssue changing ui keys probes 1 == .cutoff &&
+    menu.findFocusReturnIssue changing ui keys probes 2 == .found [launch,openMore] &&
+    menu.findFocusReturnIssue changing ui [launch] probes 2 == .unreachable &&
+    menu.findFocusReturnIssue changing ui keys [] 0 == .unreachable
+
+-- Two independent transition tables. A rejected forward key or a self-loop
+-- imposes no obligation. Otherwise replay both inputs on the controller.
+private def checkReturns (a b : Nat) :=
+  let table := fun (code : Nat) (k : Key) =>
+    (List.range 3).map fun i => Edge.mk i k ((code / 4^i) % 4)
+  let nav := {navigation with
+    moves := fun _ => table a cycle ++ table b close
+    activate := fun _ _ _ => none}
+  (List.range 3).all fun start =>
+    match menu.controller game nav start with
+    | .error _ => false
+    | .ok ui => probes.all fun pair =>
+      let expected := match ui.replay [pair.1] with
+        | none => true
+        | some next => next.state.2 == start ||
+          (ui.replay [pair.1,pair.2]).any (·.state == (0,start))
+      (menu.focusReturnIssue nav 0 start [pair]).isNone == expected
+
+#guard (List.range 64).all fun a => (List.range 64).all (checkReturns a)
+
 end ModalTest

@@ -8,6 +8,12 @@ private def tasks : List (Booking Bool Nat) :=
   [⟨true,8,⟨0,5,by decide⟩⟩,⟨true,4,⟨3,10,by decide⟩⟩,⟨true,3,⟨4,5,by decide⟩⟩,
    ⟨true,7,⟨5,15,by decide⟩⟩,⟨false,9,⟨4,20,by decide⟩⟩]
 
+#guard voices.peakDuring true tasks ⟨1,3,by decide⟩ == 1
+#guard voices.peakDuring true tasks ⟨1,4,by decide⟩ == 2
+#guard voices.peakDuring true tasks ⟨1,5,by decide⟩ == 3
+#guard voices.peakDuring true tasks ⟨5,6,by decide⟩ == 2
+#guard voices.peakDuring true tasks ⟨15,20,by decide⟩ == 0
+#guard voices.peakDuring false tasks ⟨15,20,by decide⟩ == 1
 #guard voices.overloads true tasks == [4]
 #guard voices.overloads false tasks == []
 #guard voices.overloads true [] == []

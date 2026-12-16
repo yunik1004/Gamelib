@@ -62,6 +62,13 @@ private def rewardsByRound : Gamelib.Growth Nat := ⟨[1,4],10,3⟩
 #guard (List.range 6).map rewardsByRound.value == [1,4,10,30,90,270]
 #guard (Gamelib.Growth.mk ([] : List Nat) 7 1).value 0 == 7
 
+#guard Threshold.greatestAmong? (fun _ => true) [] == none
+#guard Threshold.greatestAmong? (· ≤ 10^100) [10^101,1,10^99,0] == some (10^99)
+#guard (List.range 256).all fun mask => (List.range 10).all fun cap =>
+  let xs := [3,0,7,6,1,4,2,5].filter (mask.testBit ·)
+  let test := fun n => decide (n < cap)
+  Threshold.greatestAmong? test (xs ++ xs) == (xs.filter test).max?
+
 #guard Threshold.greatest? (fun _ => false) 0 == none
 #guard Threshold.greatest? (fun _ => true) 0 == some 0
 #guard Threshold.greatest? (fun n => n ≤ 10^30) (10^60) == some (10^30)
@@ -107,5 +114,14 @@ private def grouped := groupByKey Prod.fst [("b",1),("a",3),("b",2),("b",1)]
 #guard keyConflict? Prod.fst Prod.snd [("a",1),("a",1),("b",1)] == none
 #guard keyConflict? Prod.fst Prod.snd [("b",1),("a",3),("b",1),("b",2),("a",1)] ==
   some (("b",1),("b",2))
+
+private def lookupCost := memoBy (fun n : Nat => n%4) [1,5,2,1]
+  (fun n => if n%4 == 2 then none else some (n%4+1)) (by
+    intro x y eq
+    simp only [eq])
+
+#guard lookupCost.run 9 == some 2
+#guard lookupCost.run 6 == none
+#guard lookupCost.run 7 == some 4
 
 end GamelibTest.Core

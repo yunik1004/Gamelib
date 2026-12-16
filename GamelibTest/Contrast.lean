@@ -103,6 +103,27 @@ private def compareGrid (ink lo hi : Nat) : Bool :=
 
 private def gray (v : UInt8) : RGB := ⟨v,v,v⟩
 
+-- Both endpoint checks pass, but the background crosses the ink luminance.
+#guard SRGB.contrast (gray 118) (gray 0) 4 == .pass
+#guard SRGB.contrast (gray 118) (gray 255) 4 == .pass
+#guard SRGB.rampContrast (gray 118) (gray 0) (gray 255) 4 == .fail
+#guard SRGB.rampContrast (gray 118) (gray 255) (gray 0) 4 == .fail
+#guard SRGB.rampContrast (gray 255) (gray 0) (gray 118) (9/2) == .pass
+#guard SRGB.rampContrast (gray 255) (gray 0) (gray 119) (9/2) == .fail
+#guard SRGB.rampContrast (gray 255) (gray 0) (gray 118) (9/2) 2 == .uncertain
+#guard SRGB.rampContrast (gray 0) (gray 118) (gray 255) 1 0 == .pass
+#guard SRGB.rampContrast (gray 0) (gray 118) (gray 255) (1/2) == .invalid
+
+-- These colors decode exactly even at zero bisections.
+private def exactColors := [gray 0,gray 10,⟨255,0,0⟩,⟨0,255,0⟩,gray 255]
+private def checkRange (ink a b : RGB) (r : Rat) : Bool :=
+  let y := fun color => (SRGB.luminance color 0).low
+  let scene : Gamelib.Contrast := ⟨y ink,min (y a) (y b),max (y a) (y b),r⟩
+  SRGB.rampContrast ink a b r 0 == (if scene.passes then .pass else .fail)
+
+#guard exactColors.all fun ink => exactColors.all fun a => exactColors.all fun b =>
+  [1,101/100,3,9/2,21,22].all fun r => checkRange ink a b r
+
 #guard SRGB.contrast (gray 255) (gray 0) 21 == .pass
 #guard SRGB.contrast (gray 255) (gray 0) (21001/1000) == .fail
 #guard SRGB.contrast (gray 0) (gray 0) 1 == .pass

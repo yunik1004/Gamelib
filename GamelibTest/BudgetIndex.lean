@@ -35,3 +35,7 @@ private def many (n : Nat) :=
 #guard many 8192
 
 end GamelibTest.BudgetIndex
+
+#guard (Gamelib.BudgetIndex.inOrder id [9,6,3,1]).lookup 6 == some 6
+#guard (Gamelib.BudgetIndex.inOrder id [7,2,5,1]).lookup 6 == some 2
+#guard (Gamelib.BudgetIndex.inOrder id [9,6,3,1]).lookup 0 == none

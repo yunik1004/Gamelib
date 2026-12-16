@@ -118,6 +118,175 @@ theorem exposed_sound {p : Panel I S K A} {s : S} {id : I} {size pt : Point2} {r
     simpa [top,view,List.findRev?_eq_find?_reverse] using hit
   · contradiction
 
+private theorem seek_size (s : S) (id : I) (size : Point2) (view : Rect)
+    (covered : List Rect) (ws : List (Widget I S K A)) (r : Rect)
+    (found : seek s id size view covered ws = some r) :
+    r.width = size.1 ∧ r.height = size.2 ∧ view.fits r := by
+  induction ws generalizing covered with
+  | nil => contradiction
+  | cons w ws ih =>
+    rw [seek] at found
+    split at found
+    · split at found
+      · rename_i active
+        obtain ⟨width,height,free⟩ := Rect.findSpace_sound found
+        refine ⟨width,height,?_⟩
+        simp [Rect.clear,Rect.fits] at active free ⊢
+        omega
+      · contradiction
+    · exact ih _ found
+
+private theorem seek_complete (s : S) (id : I) (size : Point2) (view r : Rect)
+    (width : r.width = size.1) (height : r.height = size.2) (fits : view.fits r)
+    (covered : List Rect) (ws : List (Widget I S K A))
+    (unique : (ws.map Widget.id).Nodup) (valid : ∀ w ∈ ws, view.fits w.frame)
+    (free : ∀ b ∈ covered, r.overlaps b = false)
+    (hits : ∀ pt, r.contains pt →
+      ∃ w, ws.find? (fun w => w.visible s && w.frame.contains pt) = some w ∧
+        w.id = id ∧ w.enabled s) :
+    (seek s id size view covered ws).isSome := by
+  have first : r.contains (r.x,r.y) := by simp [Rect.contains]; simp [Rect.fits] at fits; omega
+  induction ws generalizing covered with
+  | nil => simpa using hits _ first
+  | cons w ws ih =>
+    simp only [List.map_cons,List.nodup_cons] at unique
+    simp only [List.forall_mem_cons] at valid
+    rw [seek]
+    split
+    · rename_i eq
+      have owns (pt) (inside : r.contains pt) :
+          w.visible s ∧ w.frame.contains pt ∧ w.enabled s := by
+        obtain ⟨v,find,vi,on⟩ := hits _ inside
+        rw [List.find?_cons] at find
+        split at find
+        · rename_i yes
+          cases find
+          exact ⟨(Bool.and_eq_true_iff.mp yes).1,(Bool.and_eq_true_iff.mp yes).2,on⟩
+        · exact False.elim (unique.1 (List.mem_map.mpr
+            ⟨v,List.mem_of_find?_eq_some find,vi.trans eq.symm⟩))
+      obtain ⟨vis,lo,on⟩ := owns _ first
+      rw [ite_eq_left (by simp [vis,on,valid.1]),Rect.findSpace_iff]
+      refine ⟨r,width,height,?_⟩
+      simp only [Rect.clear,Bool.and_eq_true,List.all_eq_true,Bool.not_eq_true']
+      refine ⟨?_,free⟩
+      simp [Rect.fits] at fits
+      have hi := (owns (r.x+r.width-1,r.y+r.height-1) (by simp [Rect.contains]; omega)).2.1
+      simp [Rect.contains,Rect.fits] at lo hi ⊢
+      omega
+    · rename_i ne
+      have skip (pt) (inside : r.contains pt) :
+          (w.visible s && w.frame.contains pt) = false := by
+        obtain ⟨v,find,vi,_⟩ := hits _ inside
+        rw [List.find?_cons] at find
+        split at find
+        · cases find; contradiction
+        · simp_all
+      apply ih _ unique.2 valid.2
+      · split
+        · rename_i vis
+          refine List.forall_mem_cons.mpr ⟨?_,free⟩
+          apply Bool.eq_false_iff.mpr
+          intro overlap
+          simp [Rect.overlaps] at overlap
+          have miss := skip (max r.x w.frame.x,max r.y w.frame.y) (by simp [Rect.contains]; omega)
+          simp [vis,Rect.contains] at miss
+          omega
+        · exact free
+      · intro pt inside
+        simpa [List.find?_cons,skip pt inside] using hits pt inside
+
+/-- A valid panel has an exposed patch exactly when every point of some
+rectangle of the requested size hits the target. Handlers are irrelevant. -/
+theorem exposed_iff (p : Panel I S K A) (s : S) (id : I) (size : Point2) :
+    (p.exposed s id size).isSome ↔ p.valid ∧
+      ∃ r, p.viewport.Patch size (fun pt => decide (p.hit s pt = some id)) r := by
+  constructor
+  · rintro found
+    obtain ⟨r,eq⟩ := Option.isSome_iff_exists.mp found
+    have search := eq
+    unfold exposed at search
+    split at search
+    · rename_i valid
+      obtain ⟨w,h,fit⟩ := seek_size _ _ _ _ _ _ _ search
+      refine ⟨valid,r,w,h,fit,?_⟩
+      intro pt inside
+      have top := exposed_sound eq inside
+      obtain ⟨widget,e,both⟩ := Option.map_eq_some_iff.mp top
+      simp at both
+      simp [hit,e,both,guard]
+    · contradiction
+  · rintro ⟨valid,r,w,h,fit,hits⟩
+    rw [exposed,ite_eq_left valid]
+    simp [Panel.valid] at valid
+    apply seek_complete s id size p.viewport r w h fit [] p.widgets.reverse
+    · rw [List.map_reverse]; exact (List.reverse_perm _).nodup_iff.mpr valid.1
+    · simpa using valid.2
+    · simp
+    · intro pt inside
+      have e := of_decide_eq_true (hits pt inside)
+      have view := Rect.contained fit inside
+      simp only [hit,top,view,ite_true,List.findRev?_eq_find?_reverse] at e
+      cases find : p.widgets.reverse.find? (fun w => w.visible s && w.frame.contains pt) with
+      | none => simp [find] at e
+      | some v =>
+        refine ⟨v,rfl,?_⟩
+        cases on : v.enabled s <;> simp [find,on,guard,failure,pure] at e ⊢
+        exact e
+
+/-- Focus candidates without a contiguous pointer target, in focus order.
+Reject invalid panels and zero dimensions before checking any widget. -/
+def pointerGaps (p : Panel I S K A) (s : S) (size : Point2) : Option (List I) :=
+  if p.valid ∧ 0 < size.1 ∧ 0 < size.2 then
+    let front := p.widgets.reverse
+    some ((p.focusOrder s).filter fun id => (seek s id size p.viewport [] front).isNone)
+  else none
+
+theorem pointerGaps_iff (p : Panel I S K A) (s : S) (size : Point2) {gaps : List I}
+    (report : p.pointerGaps s size = some gaps) (id : I) :
+    id ∈ gaps ↔ id ∈ p.focusOrder s ∧
+      ∀ r, ¬ p.viewport.Patch size (fun pt => decide (p.hit s pt = some id)) r := by
+  unfold pointerGaps at report
+  split at report
+  · rename_i ok
+    cases report
+    rw [List.mem_filter]
+    have spec := p.exposed_iff s id size
+    simp only [exposed,ok.1,ite_true,true_and] at spec
+    simp [← Option.not_isSome_iff_eq_none,spec]
+  · contradiction
+
+/-- Validate the layout once and prepare a scan that stops at the first gap
+in focus order. The inner option is empty on screens that pass. -/
+def pointerGapTest (p : Panel I S K A) (size : Point2) : Option (S → Option I) :=
+  if p.valid ∧ 0 < size.1 ∧ 0 < size.2 then
+    let front := p.widgets.reverse
+    some fun s => (p.focusOrder s).find? fun id =>
+      (seek s id size p.viewport [] front).isNone
+  else none
+
+theorem pointerGapTest_none_iff (p : Panel I S K A) (size : Point2) :
+    p.pointerGapTest size = none ↔ ¬ (p.valid ∧ 0 < size.1 ∧ 0 < size.2) := by
+  simp [pointerGapTest]
+
+theorem pointerGapTest_spec (p : Panel I S K A) (size : Point2) {test : S → Option I}
+    (ready : p.pointerGapTest size = some test) (s : S) :
+    ∃ gaps, p.pointerGaps s size = some gaps ∧ test s = gaps.head? := by
+  unfold pointerGapTest at ready
+  split at ready
+  · rename_i valid
+    cases ready
+    simp [pointerGaps,valid,List.head?_filter]
+  · contradiction
+
+theorem pointerGapTest_iff (p : Panel I S K A) (size : Point2) {test : S → Option I}
+    (ready : p.pointerGapTest size = some test) (s : S) :
+    (test s).isSome ↔ ∃ id ∈ p.focusOrder s,
+      ∀ r, ¬ p.viewport.Patch size (fun pt => decide (p.hit s pt = some id)) r := by
+  obtain ⟨gaps,report,first⟩ := p.pointerGapTest_spec size ready s
+  rw [first]
+  simp only [← p.pointerGaps_iff s size report]
+  cases gaps <;> simp
+
 variable [DecidableEq A] (p : Panel I S K A)
 
 theorem diagnose_iff (s : S) (target : Target I K A) :

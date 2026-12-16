@@ -113,4 +113,31 @@ private def compareMix (frames : List (Frame Nat)) (rise fall : Nat) (gain cutof
     ([-1,0,1/2,1,2] : List Rat).all fun gain =>
       ([-1,0,1/4,1/2,1,2,3] : List Rat).all (compareMix frames rise fall gain)
 
+private def options (cs : List (Caption Unit)) (n : Nat) (rule : Allocation Nat) :=
+  Caption.mixLimits cs true clips fade line 0 0 (need n) volume (fun _ => 1/4) rule
+
+-- A third channel extends the spoken line past its subtitle.
+#guard options short 3 (.stealing stealing.score) == ⟨#[false,true,true],false⟩
+#guard options short 3 (.priority id) == ⟨#[false,true,false],false⟩
+#guard (options complete 4 (.stealing stealing.score)).safeFrom == some 3
+#guard (options complete 4 (.priority id)).minimum == some 2
+#guard (Limits.shared [options short 3 (.stealing stealing.score),
+    options complete 4 (.priority id)]).minimum == some 2
+
+-- Scan the actual output at each tick, including muted arrivals and
+-- capacities above peak. Only booking 1 needs captions and minimum playback.
+private def checkLimits (rule : Allocation Nat) (cap : Rat) (n start length : Nat) :=
+  let row : Caption Unit := ⟨1,(),⟨start,start+length+1,by omega⟩⟩
+  let profile := Caption.mixLimits [row] true clips fade line 0 0 (need n) volume (fun _ => cap) rule
+  (List.range 6).all fun k =>
+    let frames := rule.frames (prepare true clips) k
+    let ticks := (List.range 10).filter fun t =>
+      (snapshot frames t).any fun v =>
+        line v && cap ≤ volume v * (fade v).gain v.slot t
+    profile.passes k == (n ≤ ticks.length && ticks == List.range' start (length+1))
+
+#guard ([.priority id,.stealing stealing.score] : List (Allocation Nat)).all fun rule =>
+  ([0,1/4,1/2,1] : List Rat).all fun cap =>
+    [0,3,5].all fun n => [1,3,5].all fun start => [0,2,4,7].all (checkLimits rule cap n start)
+
 end GamelibTest.CaptionGain

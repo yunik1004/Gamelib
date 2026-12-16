@@ -82,13 +82,8 @@ variable (width : Nat)
 
 private theorem check_prefix (xs ys : List (Caption C))
     (ok : p.check (xs ++ ys) width) : p.check xs width := by
-  rw [check_render_iff] at ok ⊢
-  obtain ⟨⟨time,wrap⟩,load⟩ := ok
-  refine ⟨⟨fun r m => time r (List.mem_append_left _ m),
-    fun r m => wrap r (List.mem_append_left _ m)⟩,fun t => ?_⟩
-  specialize load t
-  simp only [demand,List.filter_append,List.map_append,List.sum_append] at *
-  omega
+  rw [check_iff] at ok ⊢
+  exact ok.sublist (List.sublist_append_left _ _)
 
 private theorem check_shorten {xs ys : List (Caption C)} {y z : Caption C}
     (same : z.content = y.content) (long : p.ticks z.content ≤ z.slot.stop - z.slot.start)
