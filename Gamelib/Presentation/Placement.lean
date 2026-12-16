@@ -1,4 +1,5 @@
 import Std.Data.HashMap
+import Gamelib.Core.Threshold
 import Gamelib.Presentation.Assembly
 import Gamelib.Space.Rigid
 
@@ -605,6 +606,103 @@ theorem closestSlide_contact_iff {m : ClosestApproach}
     obtain ⟨d,found,_,eq⟩ := best m.fraction lo hi
     exact ⟨_,lo,hi,(a.mountOffset_contact root c found world).mpr
       ⟨limit,by rw [← eq rfl]; exact bound⟩⟩
+
+/-- Elapsed fraction of a slide lasting `ticks` intervals. Tick zero is
+the only sample for a zero-duration slide. Later ticks clamp to the end. -/
+def slideFraction (ticks n : Nat) : Rat :=
+  ((min ticks n : Nat) : Rat) / (max 1 ticks : Nat)
+
+private theorem slideFraction_mono (ticks : Nat) {i j : Nat} (le : i ≤ j) :
+    slideFraction ticks i ≤ slideFraction ticks j := by
+  unfold slideFraction
+  rw [Rat.div_def,Rat.div_def]
+  exact Rat.mul_le_mul_of_nonneg_right (Rat.natCast_le_natCast.mpr (by omega))
+    (Rat.le_of_lt (Rat.inv_pos.mpr (Rat.natCast_pos.mpr (by omega))))
+
+private theorem fraction_bounds (ticks n : Nat) :
+    0 ≤ slideFraction ticks n ∧ slideFraction ticks n ≤ 1 := by
+  have pos : 0 < ((max 1 ticks : Nat) : Rat) := Rat.natCast_pos.mpr (by omega)
+  unfold slideFraction
+  constructor
+  · rw [← Rat.not_lt,Rat.div_lt_iff pos,Rat.zero_mul,Rat.not_lt]
+    exact Rat.natCast_nonneg
+  · rw [← Rat.not_lt,Rat.lt_div_iff pos,Rat.one_mul,Rat.not_lt]
+    exact Rat.natCast_le_natCast.mpr (by omega)
+
+-- A miss before the minimum sorts below contact, a miss after it above.
+private def contactPhase (d e : Vector3) (limit u t : Rat) : Nat :=
+  if (d.lerp e t).normSq ≤ limit then 1 else if t < u then 0 else 2
+
+private theorem phase_mono (d e : Vector3) (limit : Rat) (ticks : Nat)
+    {i j : Nat} (le : i ≤ j) :
+    contactPhase d e limit (d.closestFraction e) (slideFraction ticks i) ≤
+      contactPhase d e limit (d.closestFraction e) (slideFraction ticks j) := by
+  have order := slideFraction_mono ticks le
+  obtain ⟨_,_,best⟩ := d.closestFraction_spec e
+  have near (n : Nat) := best _ (fraction_bounds ticks n).1 (fraction_bounds ticks n).2
+  unfold contactPhase
+  split
+  · rename_i hit
+    split
+    · decide
+    rename_i miss
+    split
+    · rename_i before
+      exact False.elim (miss (d.lerp_normSq_between e order (Rat.le_of_lt before)
+        hit (Rat.le_trans (near i) hit)))
+    · decide
+  split
+  · omega
+  rename_i after
+  split
+  · rename_i hit
+    exact False.elim (by
+      have := d.lerp_normSq_between e (Rat.not_lt.mp after) order (Rat.le_trans (near j) hit) hit
+      contradiction)
+  split
+  · grind
+  · decide
+
+/-- Inclusive first and last contact ticks on a linear slide, found by two
+binary searches. A valid slide with no matching tick returns `.ok none`.
+A negative limit takes priority over placement errors. -/
+def slideContactTicks (ticks : Nat) : Except (ContactIssue I S) (Option (Nat × Nat)) :=
+  if c.maxGap < 0 then .error (.negativeLimit c.maxGap) else
+  match a.mountOffset root c (slideFrames slides 0) with
+  | .error err => .error err
+  | .ok d =>
+    match a.mountOffset root c (slideFrames slides 1) with
+    | .error err => .error err
+    | .ok e =>
+      let phase := contactPhase d e (c.maxGap*c.maxGap) (d.closestFraction e)
+      .ok (Threshold.equalRange? (fun n => phase (slideFraction ticks n)) ticks 1)
+
+/-- Every tick in the returned interval meets the contact rule. No other
+tick through the deadline does, for any root pose. -/
+theorem slideContactTicks_spec (ticks : Nat) {result : Option (Nat × Nat)}
+    (ok : a.slideContactTicks root c slides ticks = .ok result) (world : Rigid3) :
+    let hit := fun n => a.MeetsContact root c (slideFrames slides (slideFraction ticks n)) world
+    match result with
+    | none => ∀ n, n ≤ ticks → ¬hit n
+    | some (lo,hi) => lo ≤ hi ∧ ∀ n, lo ≤ n ∧ n ≤ hi ↔ n ≤ ticks ∧ hit n := by
+  unfold slideContactTicks at ok
+  split at ok <;> try contradiction
+  rename_i valid
+  split at ok <;> try contradiction
+  rename_i d first
+  split at ok <;> try contradiction
+  rename_i e last
+  cases ok
+  let phase := fun n => contactPhase d e (c.maxGap*c.maxGap)
+    (d.closestFraction e) (slideFraction ticks n)
+  have eq (n : Nat) :
+      a.MeetsContact root c (slideFrames slides (slideFraction ticks n)) world ↔ phase n = 1 := by
+    rw [a.mountOffset_contact root c (a.offset_slide root c slides first last _) world]
+    simp only [phase,contactPhase]
+    split <;> grind
+  have spec := Threshold.equalRange_spec phase (phase_mono d e _ ticks) ticks 1
+  simp only [eq]
+  split <;> rename_i h _ <;> simp only [phase] at spec <;> rw [h] at spec <;> exact spec
 
 end Assembly
 end Gamelib

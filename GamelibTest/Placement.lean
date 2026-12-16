@@ -198,4 +198,41 @@ private def checkClosest (a b : Vector3) : Bool :=
 
 example : (offsets.all fun a => offsets.all (checkClosest a)) = true := by native_decide
 
+private def ticksFor (r : Rat) (n : Nat) :=
+  (parts.slideContactTicks "body" (range r) passBy n).toOption
+
+#guard ticksFor (1/4) 12 == some (some (4,4))
+#guard ticksFor (1/4) 10 == some none
+#guard ticksFor (1/4) 0 == some none
+#guard ticksFor 2 0 == some (some (0,0))
+#guard ticksFor (5/4) 12 == some (some (0,8))
+#guard ticksFor (1/4) 3000000000 == some (some (1000000000,1000000000))
+#guard (parts.slideContactTicks "body" {tips with maxGap := 1} slides 16).toOption ==
+  some (some (6,10))
+#guard match parts.slideContactTicks "missing" (range (-1)) passBy 0 with
+  | .error (.negativeLimit r) => r == -1
+  | _ => false
+#guard match parts.slideContactTicks "body" {tips with right := ["unknown"]} slides 1 with
+  | .error (.right (.missingSlot "body" "unknown")) => true
+  | _ => false
+
+-- Scan all ticks independently, using scaled coordinates so the reference
+-- comparison needs no division. The right point stays at the origin.
+private def checkTicks (x y r : Rat) (ticks : Nat) : Bool := Id.run do
+  let motion := fun (_ slot _ : String) =>
+    if slot == "left" then some ({
+      start := {socket := {position := ⟨x,1/2,0⟩}}, socketEnd := ⟨y,1/2,0⟩} : JointSlide)
+    else some {start := {socket := {}}}
+  let .ok found := parts.slideContactTicks "body" (range r) motion ticks | return false
+  let n : Rat := max 1 ticks
+  let hits := (List.range (ticks+1)).filter fun (i : Nat) =>
+    let u := x*(n-i) + y*i
+    u*u + n*n/4 ≤ r*r*n*n
+  let reported := (List.range (ticks+1)).filter fun i =>
+    found.any fun (lo,hi) => lo ≤ i && i ≤ hi
+  return hits == reported && found == (hits.head?.bind fun l => hits.getLast?.map (l,·))
+
+example : ([-2,-1,0,1,2].all fun x => [-2,-1,0,1,2].all fun y =>
+    [0,1/2,1,3].all fun r => (List.range 9).all (checkTicks x y r)) = true := by native_decide
+
 end GamelibTest.Placement

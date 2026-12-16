@@ -2156,6 +2156,43 @@ The sensor activates at exactly 1/3 of the slide. {name Gamelib.Assembly.closest
 
 {name Gamelib.Assembly.closestSlide_contact_iff}`closestSlide_contact_iff` proves that a nonnegative limit covers the measured minimum exactly when the points come within range at least once. The measurement ignores the limit and reports placement errors separately. The proof uses the {ref "assets-slide-contact"}[same linear motion assumptions] as the check for contact throughout a segment. For spherical bounds, use the sum of the radii as the limit.
 
+## Find the first and last contact ticks
+%%%
+tag := "assets-contact-ticks"
+%%%
+
+A platform moves from X = -1 to X = 2 over twelve ticks. A beacon at the origin lights up when the platform comes within 1/2 unit. Its light turns on at tick 2, stays on through tick 6 and turns off at tick 7.
+
+Import `Gamelib.Presentation.Placement`.
+
+```lean
+namespace AssetsExamples.Beacon
+open Gamelib
+
+def parts : Assembly String String Unit :=
+  [⟨⟨"beacon","",()⟩,[⟨"rail","platform"⟩]⟩,⟨⟨"platform","",()⟩,[]⟩]
+
+def motion : String → String → String → Option JointSlide
+  | "beacon","rail","platform" => some {
+      start := {socket := {position := ⟨-1,0,0⟩}}, socketEnd := ⟨2,0,0⟩ }
+  | _,_,_ => none
+
+def light (radius : Rat) : MountContact String :=
+  ⟨["rail"],⟨0,0,0⟩,[],⟨0,0,0⟩,radius⟩
+
+def lit (radius : Rat) (ticks : Nat) :=
+  parts.slideContactTicks "beacon" (light radius) motion ticks
+
+#guard (lit (1/2) 12).toOption == some (some (2,6))
+#guard (lit 0 12).toOption == some (some (4,4))
+#guard (lit 0 10).toOption == some none
+end AssetsExamples.Beacon
+```
+
+{name Gamelib.Assembly.slideContactTicks}`Assembly.slideContactTicks` includes both endpoints and uses two binary searches. A zero-duration slide checks only the starting pose. A negative radius returns an error before either path is resolved. A valid slide with no contact tick returns `.ok none`.
+
+With a zero radius the platform touches the beacon exactly one third of the way through. Over ten ticks that instant falls between samples. Use {ref "assets-closest-slide"}[closest approach] to detect contact between ticks. {name Gamelib.Assembly.slideContactTicks_spec}`slideContactTicks_spec` characterizes the sampled interval for every root pose.
+
 # Budget overlapping particle effects
 %%%
 tag := "assets-budget-overlapping-particle-effects"

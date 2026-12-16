@@ -133,6 +133,32 @@ theorem closestFraction_spec (a b : Vector3) :
   rw [eq,eq]
   exact Rat.add_le_add_left.mpr (best t l h)
 
+/-- A squared distance bound at two fractions holds everywhere between them. -/
+theorem lerp_normSq_between (a b : Vector3) {s t u bound : Rat}
+    (st : s ≤ t) (tu : t ≤ u) (left : (a.lerp b s).normSq ≤ bound)
+    (right : (a.lerp b u).normSq ≤ bound) : (a.lerp b t).normSq ≤ bound := by
+  by_cases same : s = u
+  · have : t = s := by grind
+    exact this.symm ▸ left
+  have pos : 0 < u-s := by grind
+  let f := (t-s)/(u-s)
+  have lo : 0 ≤ f := by
+    unfold f
+    rw [← Rat.not_lt,Rat.div_lt_iff pos,Rat.zero_mul]
+    grind
+  have hi : f ≤ 1 := by
+    unfold f
+    rw [← Rat.not_lt,Rat.lt_div_iff pos,Rat.one_mul]
+    grind
+  have mix (v : Rat) (eq : v*(u-s) = t-s) :
+      (a.lerp b s).lerp (a.lerp b u) v = a.lerp b t := by
+    have ht : t = v*(u-s)+s := by grind
+    rw [ht]
+    simp only [lerp,mk.injEq]
+    grind
+  rw [← mix f (Rat.div_mul_cancel (Rat.ne_of_gt pos))]
+  exact lerp_normSq_le _ _ lo hi left right
+
 end Vector3
 
 namespace Rotation3

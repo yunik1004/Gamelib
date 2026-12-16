@@ -818,6 +818,9 @@ tag := "tasks-animation-and-particles"
   * Task
   * API
 *
+  * {ref "assets-contact-ticks"}[Find the first and last contact ticks on a slide]
+  * {name}`Assembly.slideContactTicks`, {name}`Assembly.slideContactTicks_spec`, {name}`Assembly.slideFraction`
+*
   * {ref "assets-closest-slide"}[Find the closest approach of two sliding parts]
   * {name}`Assembly.closestSlide`, {name}`Assembly.closestSlide_contact_iff`, {name}`Vector3.closestFraction`
 *
