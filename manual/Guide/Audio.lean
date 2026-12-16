@@ -1722,6 +1722,45 @@ end AudioExamples.Tram
 
 {name Gamelib.SpatialAudio.peak}`SpatialAudio.peak` returns a fraction of the {ref "assets-slide-contact"}[linear slide] and the distance multiplier there. The bell reaches a gain of 1/2 one third of the way through. If several fractions share the peak, the result selects the closest approach. {name Gamelib.SpatialAudio.reaches_iff}`SpatialAudio.reaches_iff` checks a threshold on the multiplier. Fades, occlusion and bus volume are separate inputs to the final mix.
 
+## Muffle a sound behind a door
+%%%
+tag := "audio-barriers"
+%%%
+
+A chime sits four units from the listener. A door transmits half the gain and a curtain transmits three quarters. Both lie inside the full-gain radius. Opening the door removes its box from the scene.
+
+Import `Gamelib.Presentation.SpatialAudio`.
+
+```lean
+namespace AudioExamples.Door
+open Gamelib
+
+def room : Assembly String String Unit :=
+  [⟨⟨"listener","",()⟩,[⟨"hall","chime"⟩]⟩,⟨⟨"chime","",()⟩,[]⟩]
+
+def joint : String → String → String → Option Joint3
+  | "listener","hall","chime" => some {socket := {position := ⟨4,0,0⟩}}
+  | _,_,_ => none
+
+def sound : SpatialAudio String :=
+  {curve := {inner := 4, outer := 8}, source := ["hall"], listener := []}
+
+def door : AudioBarrier :=
+  {bounds := ⟨⟨1,-1,-1⟩,⟨2,1,1⟩⟩, transmission := 1/2}
+def curtain : AudioBarrier :=
+  {bounds := ⟨⟨3,-1,-1⟩,⟨3,1,1⟩⟩, transmission := 3/4}
+
+#guard (sound.through room "listener" joint {} [door,curtain]).toOption == some (3/8)
+#guard (sound.through room "listener" joint {} [curtain]).toOption == some (3/4)
+#guard (AudioBarrier.crossings [door,curtain] ⟨4,0,0⟩ ⟨0,0,0⟩).map
+  (fun row => (row.2.first,row.2.last)) == [(1/2,3/4),(1/4,1/4)]
+end AudioExamples.Door
+```
+
+{name Gamelib.SpatialAudio.through}`SpatialAudio.through` places the source and listener using the supplied root pose. It multiplies the {ref "audio-distance-gain"}[distance gain] by the transmission of each intersected world-space box. Each list entry contributes once, including duplicates. The model covers the direct path only. It omits reflections, diffraction and frequency filtering.
+
+{name Gamelib.AudioBarrier.crossings}`AudioBarrier.crossings` reports fractions along the segment from source to listener in input order. {name Gamelib.Box3.clipSegment}`Box3.clipSegment` includes both endpoints and all faces. A planar curtain or a single grazing contact can therefore reduce the gain. Use the same length unit for integer box corners and rational source and listener positions.
+
 ## Schedule a cue while a moving sound exceeds a level
 %%%
 tag := "audio-distance-window"

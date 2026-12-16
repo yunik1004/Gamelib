@@ -1,3 +1,4 @@
+import Gamelib.Core.LinearLimit
 import Gamelib.Space.Rotation
 
 namespace Gamelib
@@ -284,5 +285,55 @@ theorem Attachment3.rigid_world (a : Attachment3) (p : Vec3) :
     show (p-a.localPivot).z = p.z-a.localPivot.z from rfl]
   simp only [Rat.intCast_add,Rat.intCast_sub]
   grind
+
+
+namespace Box3
+variable (box : Box3) (a b : Vector3)
+
+/-- Closed box membership for points with rational coordinates. -/
+def ContainsPoint (p : Vector3) : Prop :=
+  box.lo.x ≤ p.x ∧ p.x ≤ box.hi.x ∧ box.lo.y ≤ p.y ∧ p.y ≤ box.hi.y ∧
+    box.lo.z ≤ p.z ∧ p.z ≤ box.hi.z
+
+private def faces : List (LinearLimit Unit) :=
+  [⟨(),a.x-b.x,a.x-box.lo.x⟩,⟨(),b.x-a.x,box.hi.x-a.x⟩,
+   ⟨(),a.y-b.y,a.y-box.lo.y⟩,⟨(),b.y-a.y,box.hi.y-a.y⟩,
+   ⟨(),a.z-b.z,a.z-box.lo.z⟩,⟨(),b.z-a.z,box.hi.z-a.z⟩]
+
+private theorem faces_iff (t : Rat) :
+    (∀ r ∈ box.faces a b, r.Holds t) ↔ box.ContainsPoint (a.lerp b t) := by
+  simp [faces,LinearLimit.Holds,ContainsPoint,Vector3.lerp]
+  grind
+
+/-- Fractions of the closed segment inside the box. A single touching
+point gives equal endpoints. An inverted box has no intersection. -/
+def clipSegment : Option (Interval Rat) :=
+  (LinearLimit.solve ⟨0,1,by decide⟩ (box.faces a b)).toOption
+
+theorem clipSegment_iff (t : Rat) :
+    (∃ span, box.clipSegment a b = some span ∧ span.contains t) ↔
+      0 ≤ t ∧ t ≤ 1 ∧ box.ContainsPoint (a.lerp b t) := by
+  have spec := LinearLimit.solve_spec ⟨0,1,by decide⟩ (box.faces a b)
+  unfold clipSegment
+  cases h : LinearLimit.solve ⟨0,1,by decide⟩ (box.faces a b) with
+  | ok span =>
+    rw [h] at spec
+    simpa [Except.toOption,Interval.contains,faces_iff,and_assoc] using spec t
+  | error pair =>
+    obtain ⟨l,r⟩ := pair
+    rw [h] at spec
+    obtain ⟨hl,hr,bad⟩ := spec
+    refine ⟨by simp [Except.toOption],?_⟩
+    rintro ⟨lo,hi,inside⟩
+    have all := (box.faces_iff a b t).mpr inside
+    exact False.elim (bad t ⟨lo,hi⟩ ⟨all l hl,all r hr⟩)
+
+theorem clipSegment_isSome :
+    (box.clipSegment a b).isSome ↔
+      ∃ t : Rat, 0 ≤ t ∧ t ≤ 1 ∧ box.ContainsPoint (a.lerp b t) := by
+  simp only [← clipSegment_iff,Option.isSome_iff_exists]
+  exact ⟨fun ⟨s,h⟩ => ⟨s.first,s,h,Rat.le_refl,s.ordered⟩,fun ⟨_,s,h,_⟩ => ⟨s,h⟩⟩
+
+end Box3
 
 end Gamelib

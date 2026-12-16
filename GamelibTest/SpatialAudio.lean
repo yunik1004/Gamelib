@@ -93,4 +93,46 @@ private def windows (x y z : Rat) : Bool := Id.run do
 example : ([-2,-1,0,1,2].all fun x => [-2,-1,0,1,2].all fun y =>
     [0,1,2,3,4].all (windows x y)) = true := by native_decide
 
+private def cube : AudioBarrier :=
+  {bounds := ⟨⟨-1,-1,-1⟩,⟨1,1,1⟩⟩, transmission := 1/2}
+
+private def clipSpan (a b : Vector3) :=
+  (cube.bounds.clipSegment a b).map fun s => (s.first,s.last)
+
+#guard clipSpan ⟨0,0,0⟩ ⟨0,0,0⟩ == some (0,1)
+#guard clipSpan ⟨3/2,0,0⟩ ⟨3/2,0,0⟩ == none
+#guard clipSpan ⟨3/2,0,0⟩ ⟨0,0,0⟩ == some (1/3,1)
+#guard clipSpan ⟨-2,0,0⟩ ⟨-1,0,0⟩ == some (1,1)
+#guard clipSpan ⟨-2,0,0⟩ ⟨0,2,0⟩ == some (1/2,1/2)
+#guard clipSpan ⟨-2,1,0⟩ ⟨2,1,0⟩ == some (1/4,3/4)
+#guard (Box3.mk ⟨1,0,0⟩ ⟨0,1,1⟩).clipSegment ⟨0,0,0⟩ ⟨2,0,0⟩ |>.isNone
+
+private def sheet : AudioBarrier :=
+  {bounds := ⟨⟨1,-1,-1⟩,⟨1,2,1⟩⟩, transmission := 2/3}
+private def checkPose (world : Rigid3) (walls : List AudioBarrier) :=
+  (path.through scene "map" (Assembly.slideFrames (move 2 2 0) 0) world walls).toOption
+
+#guard checkPose {} [] == some (5/8)
+#guard checkPose {} [sheet] == some (5/12)
+#guard checkPose {} [sheet,sheet] == some (5/18)
+#guard checkPose {position := ⟨5,0,0⟩} [sheet] == some (5/8)
+#guard checkPose {rotation := {q := ⟨1,0,1,0⟩}} [sheet] == some (5/8)
+#guard checkPose {} [{sheet with transmission := 0,range := by decide}] == some 0
+#guard match path.through scene "map" (fun _ _ _ => none) {} [cube] with
+  | .error (.left (.missingJoint "map" "emit" "actor")) => true
+  | _ => false
+
+-- All face crossings for these endpoints occur at multiples of 1/4.
+private def points : List Vector3 :=
+  [-2,0,2].flatMap fun x => [-2,0,2].flatMap fun y => [-2,0,2].map fun z => ⟨x,y,z⟩
+
+private def checkSegment (a b : Vector3) : Bool :=
+  let inBox := fun (v : Rat) => -1 ≤ v && v ≤ 1
+  let hits := ([0,1/4,1/2,3/4,1] : List Rat).filter fun t =>
+    let p := a.lerp b t
+    inBox p.x && inBox p.y && inBox p.z
+  clipSpan a b == (hits.head?.bind fun lo => hits.getLast?.map (lo,·))
+
+example : (points.all fun a => points.all (checkSegment a)) = true := by native_decide
+
 end GamelibTest.SpatialAudio
