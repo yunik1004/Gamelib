@@ -172,4 +172,48 @@ private def verifyCycle (a b carry n : Nat) : Bool := Id.run do
 example : ((List.range 3).all fun a => (List.range 3).all fun b =>
     (List.range 4).all fun c => (List.range 7).all (verifyCycle a b c)) = true := by native_decide
 
+private def gem (item : Nat) := item != 0
+private def gems : Guaranteed gem :=
+  ⟨⟨[(1,1),(2,2),(1,1),(0,0)],by decide⟩,by decide⟩
+private def pool : List (Distribution Nat) := [⟨[(0,1),(1,1)],by decide⟩]
+private def keep (bag : List Nat) (a : Nat) := a :: bag
+
+#guard (Guaranteed.check gem gems.table).isSome
+#guard (Guaranteed.check gem (Distribution.certain 0)).isNone
+#guard (Guaranteed.check gem ⟨[(1,3),(0,1)],by decide⟩).isNone
+#guard (rewards gem pool gems keep [7] 0 0).entries == [((⟨0,0⟩,[7]),1)]
+#guard (rewards gem pool gems keep [] 0 2).probability (fun x => x.2 == [2,0]) == 1/4
+#guard (rewards gem pool gems keep [] 0 2).probability (fun x => x.2 == [0,1]) == 1/4
+#guard (rewards gem pool gems keep [] 1 2).probability (fun x => x.2 == [2,0]) == 0
+#guard (rewards gem [] gems keep [] 99 2).probability (fun x => x.2 == [2,2]) == 1/4
+#guard (advanceRewards gem pool gems keep (⟨4,1⟩,[7]) 1).probability
+  (fun x => x == (⟨5,0⟩,[2,7])) == 1/2
+
+example (carry n : Nat) :
+    ∀ x ∈ (rewards gem pool gems keep [] carry n).entries.map Prod.fst,
+      x.2.length = n ∧ x.2.countP gem = x.1.hits := by
+  apply rewards_preserves gem pool gems keep [] carry n
+    (fun i s xs => xs.length = i ∧ xs.countP gem = s.hits)
+  · simp
+  · intro i s xs ih a
+    cases h : gem a <;> simp [keep,ih,h]
+
+-- Compare all two-ticket ordinary tables on three item IDs with direct
+-- enumeration. A forced draw uses either of the two nonzero IDs.
+private def verifyItems (a b carry n : Nat) : Bool := Id.run do
+  let tables : List (Distribution Nat) := [⟨[(a,1),(b,1)],by simp⟩]
+  let actual := rewards gem tables gems keep [] carry n
+  let runs := (List.range (2^n)).map fun bits =>
+    (List.range n).foldl (fun (x : FirstHit.Streak × List Nat) j =>
+      let item := if x.1.misses == 1 then 1 + (bits.testBit j).toNat
+        else if bits.testBit j then a else b
+      let next := if item == 0 then FirstHit.Streak.mk x.1.hits 1 else ⟨x.1.hits+1,0⟩
+      (next,item::x.2)) (⟨0,min carry 1⟩,[])
+  for x in runs.eraseDups do
+    if actual.probability (· == x) != (runs.count x : Rat) / runs.length then return false
+  return true
+
+example : ((List.range 3).all fun a => (List.range 3).all fun b =>
+    (List.range 3).all fun c => (List.range 6).all (verifyItems a b c)) = true := by native_decide
+
 end GamelibTest.FirstHit

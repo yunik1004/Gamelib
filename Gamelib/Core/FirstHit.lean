@@ -631,3 +631,123 @@ theorem minimumDraws_spec (carry target : Nat) (rate : Rat) :
 
 end Streak
 end Gamelib.FirstHit
+
+namespace Gamelib.FirstHit.Streak
+variable {A B : Type}
+
+/-- A weighted reward table whose positive-weight entries all count as hits. -/
+structure Guaranteed (hit : A → Bool) where
+  table : Distribution A
+  valid : table.entries.all (fun e => e.2 == 0 || hit e.1) = true
+
+variable (hit : A → Bool)
+
+/-- Check a guarantee once, keeping the original weights and ticket order. -/
+def Guaranteed.check (d : Distribution A) : Option (Guaranteed hit) :=
+  if h : d.entries.all (fun e => e.2 == 0 || hit e.1) then some ⟨d,h⟩ else none
+
+theorem Guaranteed.check_iff (d : Distribution A) :
+    (Guaranteed.check hit d).isSome ↔ ∀ e ∈ d.entries, 0 < e.2 → hit e.1 := by
+  simp [Guaranteed.check,List.all_eq_true]
+  grind
+
+variable (tables : List (Distribution A)) (forced : Guaranteed hit)
+  (record : B → A → B)
+
+/-- Record every item, including misses. The reward history cannot change the
+draw schedule. The current miss count selects the table. -/
+def rewardStep (x : Streak × B) : Distribution (Streak × B) :=
+  let table := tables[x.1.misses]?.getD forced.table
+  table.map fun a =>
+    let next : Streak := if hit a then ⟨x.1.hits+1,0⟩ else ⟨x.1.hits,x.1.misses+1⟩
+    (next,record x.2 a)
+
+private theorem forced_mean (score : Streak → Rat) (s : Streak) :
+    forced.table.expectation (fun a =>
+      score (if hit a then ⟨s.hits+1,0⟩ else ⟨s.hits,s.misses+1⟩)) = score ⟨s.hits+1,0⟩ := by
+  let c := score ⟨s.hits+1,0⟩
+  have mean : forced.table.expectation (fun _ => c) = c := by
+    simpa [Rat.add_zero,Distribution.expectation_zero] using
+      forced.table.expectation_add_const c (fun _ => 0)
+  refine Eq.trans ?_ mean
+  unfold Distribution.expectation
+  dsimp only
+  congr 2
+  apply List.map_congr_left
+  intro e mem
+  have good := List.all_eq_true.mp forced.valid e mem
+  rcases Bool.or_eq_true_iff.mp good with zero | yes
+  · simp [beq_iff_eq.mp zero,Rat.mul_zero]
+  · simp [yes,c]
+
+theorem rewardStep_expectation (x : Streak × B) (score : Streak → Rat) :
+    (rewardStep hit tables forced record x).expectation (fun y => score y.1) =
+      (step hit tables x.1).expectation score := by
+  unfold rewardStep step
+  cases h : tables[x.1.misses]? with
+  | none =>
+    simp only [Distribution.expectation_map,Option.getD_none,Distribution.expectation_certain]
+    exact forced_mean hit forced score x.1
+  | some d => simp [Distribution.expectation_map]
+
+variable [DecidableEq B]
+
+/-- Continue from an observed pair of counters and inventory. Equal pairs
+merge after each draw. -/
+def advanceRewards (start : Streak × B) (draws : Nat) :=
+  (Distribution.certain start).evolve (rewardStep hit tables forced record) draws
+
+/-- Track new reward counts and a caller-defined inventory together.
+Carry over misses up to the forced draw, as in `outcomes`. -/
+def rewards (initial : B) (carry draws : Nat) :=
+  advanceRewards hit tables forced record (⟨0,min carry tables.length⟩,initial) draws
+
+/-- Ignoring the inventory gives the original counter model for every score,
+even when the guaranteed table contains several different prizes. -/
+theorem advanceRewards_expectation (start : Streak × B) (draws : Nat) (score : Streak → Rat) :
+    (advanceRewards hit tables forced record start draws).expectation (fun y => score y.1) =
+      (advance hit tables start.1 draws).expectation score := by
+  simp only [advanceRewards,advance,Distribution.expectation_evolve,Distribution.expectation_certain]
+  induction draws generalizing start with
+  | zero => rfl
+  | succ n ih =>
+    rw [Nat.repeat.eq_2,Nat.repeat.eq_2]
+    exact (congrArg (rewardStep hit tables forced record start).expectation
+      (funext ih)).trans (rewardStep_expectation hit tables forced record start _)
+
+theorem rewards_probability (initial : B) (carry draws : Nat) (event : Streak → Bool) :
+    (rewards hit tables forced record initial carry draws).probability (fun y => event y.1) =
+      (outcomes hit tables carry draws).probability event :=
+  advanceRewards_expectation hit tables forced record (⟨0,min carry tables.length⟩,initial)
+    draws (fun s => if event s then 1 else 0)
+
+/-- Splitting a draw sequence at a session boundary preserves the joint
+distribution, including correlations between the inventory and counters. -/
+theorem advanceRewards_add (start : Streak × B) (a b : Nat) :
+    advanceRewards hit tables forced record start (a+b) =
+      (advanceRewards hit tables forced record start a).evolve
+        (rewardStep hit tables forced record) b := by
+  induction b with
+  | zero => rfl
+  | succ b ih =>
+    simp only [advanceRewards,Distribution.evolve,Nat.add_succ,Nat.repeat.eq_2] at ih ⊢
+    rw [ih]
+
+/-- Prove an inventory invariant by checking how the recorder handles one
+item. The induction step may depend on the draw index and both counters. -/
+theorem rewards_preserves (initial : B) (carry draws : Nat)
+    (inv : Nat → Streak → B → Prop)
+    (base : inv 0 ⟨0,min carry tables.length⟩ initial)
+    (next : ∀ n s b, inv n s b → ∀ a,
+      inv (n+1) (if hit a then ⟨s.hits+1,0⟩ else ⟨s.hits,s.misses+1⟩) (record b a)) :
+    ∀ x ∈ (rewards hit tables forced record initial carry draws).entries.map Prod.fst,
+      inv draws x.1 x.2 := by
+  refine Distribution.evolve_preserves (Distribution.certain (Streak.mk 0 (min carry tables.length),initial))
+    (rewardStep hit tables forced record) (fun n x => inv n x.1 x.2) ?_ ?_ draws
+  · simp [Distribution.certain,base]
+  · intro n x hx y hy
+    simp only [rewardStep,Distribution.map,List.map_map,List.mem_map,Function.comp_def] at hy
+    obtain ⟨⟨a,_⟩,_,rfl⟩ := hy
+    exact next n x.1 x.2 hx a
+
+end Gamelib.FirstHit.Streak

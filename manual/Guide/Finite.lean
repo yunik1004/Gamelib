@@ -653,11 +653,56 @@ def result := outcomes key tables 1 2
 end FiniteExamples.ResetRewards
 ```
 
-{name Gamelib.FirstHit.Streak.outcomes}`FirstHit.Streak.outcomes` takes the hit test, tables, carried misses and draw count. It starts with zero new rewards and caps carried misses at the number of tables. Each miss advances one table. Exhausting the list forces a reward on the next draw. An empty list guarantees every draw. The model tracks reward counts and misses, so it discards individual item identities.
+{name Gamelib.FirstHit.Streak.outcomes}`FirstHit.Streak.outcomes` takes the hit test, tables, carried misses and draw count. It starts with zero new rewards and caps carried misses at the number of tables. Each miss advances one table. Exhausting the list forces a reward on the next draw. An empty list guarantees every draw. To retain individual items, {ref "finite-record-guaranteed-drops"}[supply a guaranteed reward table and an inventory recorder].
 
 Use {name Gamelib.FirstHit.Streak.advance}`FirstHit.Streak.advance` to retain prior rewards. {name Gamelib.FirstHit.Streak.advance_add}`advance_add` proves that evolving a session's distribution for more draws agrees with running both sessions together. Distinct states and integer ticket weights can grow with the horizon.
 
 {name Gamelib.FirstHit.Streak.chance}`FirstHit.Streak.chance` appends a target reward count to the arguments of `outcomes`. {name Gamelib.FirstHit.Streak.minimumDraws}`minimumDraws` takes carried misses, target count and required probability after the tables. It returns zero draws for a nonpositive rate and `none` for a rate above one. {name Gamelib.FirstHit.Streak.chance_one}`chance_one` gives a sufficient bound from forced rewards. A table with certain success can bring the minimum forward.
+
+## Track individual drops across guaranteed draws
+%%%
+tag := "finite-record-guaranteed-drops"
+%%%
+
+A chest gives either a ruby or dust with equal probability. Dust counts as a miss. After one miss the next chest gives a ruby or a sapphire, each with probability 1/2. Both gems reset the miss counter. The inventory tracks sapphires and dust.
+
+Import `Gamelib.Core.FirstHit`.
+
+```lean
+namespace FiniteExamples.GemDrops
+open Gamelib FirstHit.Streak
+
+def gem (item : String) := item == "ruby" || item == "sapphire"
+def ordinary : Distribution String := ⟨[("ruby",1),("dust",1)],by decide⟩
+def guaranteed : Guaranteed gem :=
+  ⟨⟨[("ruby",1),("sapphire",1)],by decide⟩,by decide⟩
+
+#guard (Guaranteed.check gem ordinary).isNone
+
+structure Bag where
+  sapphires : Nat
+  dust : Nat
+  deriving DecidableEq
+
+def add (bag : Bag) (item : String) : Bag :=
+  ⟨bag.sapphires + (item == "sapphire").toNat, bag.dust + (item == "dust").toNat⟩
+
+def drops := rewards gem [ordinary] guaranteed add ⟨0,0⟩ 0 2
+#guard drops.probability (fun x => x.1.hits ≥ 1) == 1
+#guard drops.probability (fun x => x.2.sapphires ≥ 1) == 1/4
+#guard drops.probability (fun x => x.2.dust == 1 && x.1.misses == 0) == 1/2
+
+-- The last chest gave dust. Resume with the guaranteed draw due.
+def resumed := advanceRewards gem [ordinary] guaranteed add (⟨0,1⟩,⟨0,1⟩) 1
+#guard resumed.probability (fun x => x.2 == ⟨1,1⟩) == 1/2
+end FiniteExamples.GemDrops
+```
+
+A guaranteed gem does not guarantee a sapphire. {name Gamelib.FirstHit.Streak.Guaranteed.check}`Guaranteed.check` accepts a table exactly when every positive-weight item passes the hit test. A zero-weight miss is harmless. The check leaves weights and ticket order intact.
+
+{name Gamelib.FirstHit.Streak.rewards}`FirstHit.Streak.rewards` passes every item to the recorder, including ordinary misses. Use a set for unique collectibles, counts for inventory or a list for an ordered history. Equal counter and inventory pairs merge after each draw. Keeping complete histories can make the number of states grow exponentially.
+
+{name Gamelib.FirstHit.Streak.advanceRewards}`advanceRewards` continues from observed counters and inventory. The recorder cannot change the draw odds. {name Gamelib.FirstHit.Streak.rewards_probability}`rewards_probability` proves agreement with the {ref "finite-reset-after-each-hit"}[counter model] for every event on the counters. Use {name Gamelib.FirstHit.Streak.rewards_preserves}`rewards_preserves` to prove an inventory rule by checking the initial bag and one update.
 
 ## Find the earliest attempt for a target probability
 %%%
