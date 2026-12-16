@@ -1,22 +1,6 @@
 import Gamelib.Space.Navigation
 
 namespace Gamelib
-/-- A path of any finite length. A terminal state needs no further moves. -/
-inductive PathTo {S : Type} (next : S → List S) : S → S → Prop where
-  | here (s : S) : PathTo next s s
-  | step {s t u : S} : t ∈ next s → PathTo next t u → PathTo next s u
-
-namespace PathTo
-variable {S : Type} {next : S → List S} {s t : S}
-
-theorem stays (p : PathTo next s t) (P : S → Prop) (start : P s)
-    (closed : ∀ x, P x → ∀ y ∈ next x, P y) : P t := by
-  induction p with
-  | here => exact start
-  | step h _ ih => exact ih (closed _ start _ h)
-
-end PathTo
-
 /-- A finite inductive invariant with a decreasing escape edge for each non-goal. -/
 structure Progress (S : Type) where
   states : List S

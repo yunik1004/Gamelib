@@ -56,6 +56,25 @@ private def fork : Transitions Nat Nat :=
 #guard ((fork ++ [Edge.mk 1 1 3]).audit nodes 0 [3]).stranded == []
 #guard (Transitions.audit ([] : Transitions Nat Nat) [0] 0 []).stranded == [0]
 
+private def shortcut : Transitions Nat Nat := [⟨0,1,1⟩,⟨1,1,2⟩]
+
+-- Referenced states take part in both searches, including an undeclared intermediate state.
+#guard shortcut.audit [0,2,3,3] 0 [2,2] == ⟨[],[1],[3],[]⟩
+#guard (shortcut.audit [0] 0 [0]).stranded == [1,2]
+#guard (shortcut.audit [] 0 []).stranded == [0,1,2]
+#guard (Transitions.audit ([] : Transitions Nat Nat) [] 0 [0]).stranded == []
+
+example (s : Nat) (p : PathTo shortcut.effective.neighbors 0 s) :
+    ∃ t ∈ [2], PathTo shortcut.effective.neighbors s t :=
+  (shortcut.stranded_eq_nil_iff [0,2] 0 [2]).mp (by decide) s p
+
+example : ¬ PathTo fork.effective.neighbors 0 2 :=
+  ((fork.mem_unreachable nodes 0 [3] 2).mp (by decide)).2
+
+example : ¬ PathTo fork.effective.neighbors 1 3 := by
+  have no := ((fork.mem_stranded [] 0 [3] 1).mp (by decide)).2
+  exact fun p => no ⟨3, by simp, p⟩
+
 private def flowMatchesWalks (mask start goal : Nat) : Bool :=
   let net := graph mask
   let edges : Transitions Nat Nat := nodes.flatMap fun u =>
