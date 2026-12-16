@@ -292,6 +292,12 @@ private def checkStop (code mask : Nat) (start : Bool) (n : Nat) : Bool := Id.ru
     let states := (List.range n).scanl (fun x i => next x (bits.testBit i)) start
     let i := min n (states.findIdx goal)
     (i,states[i]!)
+  let byTime := fun k : Nat =>
+    ((paths.countP (fun x => x.1 ≤ k && goal x.2)) : Rat) / paths.length
+  if FirstHit.reached step goal start n != byTime n then return false
+  for rate in [(-1/4 : Rat),0,1/4,1/2,3/4,1,5/4] do
+    let expected := (List.range (n+1)).find? fun k => rate ≤ byTime k
+    if FirstHit.minimumDeadline step goal start rate n != expected then return false
   let result := FirstHit.runUntil step goal start n
   for x in paths.eraseDups do
     if result.probability (· == x) != (paths.count x : Rat) / paths.length then return false
@@ -300,5 +306,18 @@ private def checkStop (code mask : Nat) (start : Bool) (n : Nat) : Bool := Id.ru
 example : ((List.range 16).all fun code => (List.range 4).all fun mask =>
     [false,true].all fun start => (List.range 5).all (checkStop code mask start)) = true := by
   native_decide
+
+-- Every win has a distinct state and time. A miss increments the counter.
+private def chase (s : Nat × Bool) : Distribution (Nat × Bool) :=
+  ⟨[((s.1,true),1),((s.1+1,false),99),((0,true),0)],by simp⟩
+
+example : FirstHit.reached chase Prod.snd (0,false) 1000 = 1 - (99/100 : Rat)^1000 := by
+  native_decide
+
+example : FirstHit.minimumDeadline chase Prod.snd (0,false)
+    (1 - (99/100 : Rat)^1000) 1000 = some 1000 := by native_decide
+
+example : FirstHit.minimumDeadline chase Prod.snd (0,false)
+    (1 - (99/100 : Rat)^1000) 999 = none := by native_decide
 
 end GamelibTest.FirstHit

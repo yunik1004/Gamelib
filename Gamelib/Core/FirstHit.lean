@@ -945,4 +945,97 @@ theorem minimumDeadline_spec (start : S) (rate : Rat) (cap : Nat) :
   Threshold.findGrowing_spec _ (fun n => rate ≤ reached step goal start n) (by simp)
     (fun ok le => Rat.le_trans ok (reached_mono step goal start le)) cap
 
+-- The compiler can discard the elapsed time and the successful state when
+-- the caller asks only for the probability of a visit.
+private def pending (s : S) : Option S := if goal s then none else some s
+
+private def advancePending : Option S → Distribution (Option S)
+  | none => .certain none
+  | some s => (step s).map (pending goal)
+
+private def frontier (start : S) (n : Nat) :=
+  (Distribution.certain (pending goal start)).evolve (advancePending step goal) n
+
+private def visitRate (start : S) (n : Nat) :=
+  (frontier step goal start n).probability Option.isNone
+
+private theorem visitRate_eq (start : S) (n : Nat) :
+    visitRate step goal start n = reached step goal start n := by
+  let score := fun x : Option S => if x.isNone then (1 : Rat) else 0
+  let back := fun f x => (advancePending step goal x).expectation f
+  have aux (k : Nat) : Nat.repeat back k score none = 1 ∧
+      ∀ s, Nat.repeat back k score (pending goal s) = reached step goal s k := by
+    induction k with
+    | zero =>
+      refine ⟨rfl,fun s => ?_⟩
+      rw [reached_zero,Nat.repeat.eq_1]
+      cases h : goal s <;> simp [score,pending,h]
+    | succ k ih =>
+      rw [Nat.repeat.eq_2]
+      constructor
+      · simpa only [back,advancePending,Distribution.expectation_certain] using ih.1
+      intro s
+      rw [reached_succ]
+      unfold pending
+      split
+      · simp only [back,advancePending,Distribution.expectation_certain]
+        exact ih.1
+      · simp only [back,advancePending,Distribution.expectation_map]
+        exact congrArg (step s).expectation (funext ih.2)
+  unfold visitRate frontier Distribution.probability
+  rw [Distribution.expectation_evolve,Distribution.expectation_certain]
+  exact (aux n).2 start
+
+@[csimp] private theorem reached_fast : @reached = @visitRate := by
+  funext S step goal inst start n
+  exact (visitRate_eq step goal start n).symm
+
+-- Test each prefix once, reusing the distribution from the previous step.
+private def scanDeadline (rate : Rat) (n : Nat) (d : Distribution (Option S)) :
+    Nat → Option Nat
+  | 0 => if rate ≤ d.probability Option.isNone then some n else none
+  | k+1 => if rate ≤ d.probability Option.isNone then some n else
+      scanDeadline rate (n+1) (d.bind (advancePending step goal)).compact k
+
+private def firstDeadline (start : S) (rate : Rat) (cap : Nat) :=
+  scanDeadline step goal rate 0 (.certain (pending goal start)) cap
+
+private theorem scanDeadline_eq (start : S) (rate : Rat) (cap n k : Nat)
+    (total : n + k = cap) (before : ∀ i, i < n → ¬ rate ≤ reached step goal start i) :
+    scanDeadline step goal rate n (frontier step goal start n) k =
+      minimumDeadline step goal start rate cap := by
+  have spec := minimumDeadline_spec step goal start rate cap
+  induction k generalizing n with
+  | zero =>
+    rw [scanDeadline]
+    change (if rate ≤ visitRate step goal start n then some n else none) = _
+    rw [visitRate_eq]
+    split at spec <;> rename_i h <;> rw [h]
+    · rw [ite_eq_right (spec n (by omega))]
+    · obtain ⟨ok,le,_⟩ := spec
+      have eq := Nat.le_of_not_gt (fun lt => before _ lt ok)
+      have same : n = _ := Nat.le_antisymm eq (by omega)
+      subst n
+      rw [ite_eq_left ok]
+  | succ k ih =>
+    rw [scanDeadline]
+    change (if rate ≤ visitRate step goal start n then some n else _) = _
+    rw [visitRate_eq]
+    split
+    · rename_i ok
+      split at spec <;> rename_i h <;> rw [h]
+      · exact False.elim (spec n (by omega) ok)
+      · exact congrArg some (Nat.le_antisymm
+          (Nat.le_of_not_gt fun lt => before _ lt spec.1) (spec.2.2 n ok))
+    · rename_i no
+      apply ih (n+1) (by omega)
+      intro i lt
+      rcases Nat.eq_or_lt_of_le (Nat.le_of_lt_succ lt) with rfl | h
+      · exact no
+      · exact before i h
+
+@[csimp] private theorem minimumDeadline_fast : @minimumDeadline = @firstDeadline := by
+  funext S step goal inst start rate cap
+  exact (scanDeadline_eq step goal start rate cap 0 cap (by omega) (by simp)).symm
+
 end Gamelib.FirstHit

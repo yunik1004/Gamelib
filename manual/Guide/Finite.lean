@@ -772,12 +772,19 @@ def result := FirstHit.runUntil chests.step completeBag start 4
 #guard result.probability (fun x => x.1 == 4 && completeBag x.2) == 1/4
 #guard FirstHit.minimumDeadline chests.step completeBag start (3/4) 4 == some 3
 #guard FirstHit.minimumDeadline chests.step completeBag start 1 3 == none
+-- With no guaranteed draw, a 1/100 chance per attempt first reaches
+-- a cumulative probability of at least 1/2 on attempt 69.
+def rare (_ : Bool) : Distribution Bool := ⟨[(true,1),(false,99)],by decide⟩
+#guard FirstHit.minimumDeadline rare id false (1/2) 1000 == some 69
+#guard FirstHit.reached rare id false 69 == 1 - (99/100 : Rat)^69
 end FiniteExamples.StopChests
 ```
 
 {name Gamelib.FirstHit.runUntil}`FirstHit.runUntil` takes a weighted transition and a goal test. It returns elapsed steps and the state where each run stopped. The starting state counts as step zero. At the deadline, test the returned state to distinguish success from timeout. The mean includes time spent on unsuccessful runs.
 
 {name Gamelib.FirstHit.reached}`FirstHit.reached` counts a visit even if a later transition would consume the gems. {name Gamelib.FirstHit.minimumDeadline}`FirstHit.minimumDeadline` finds the first step where this probability reaches the requested rate. A result of `none` rules out every step through the supplied cap. {name Gamelib.Chain.within_eq_reached}`Chain.within_eq_reached` proves agreement with the Markov chain deadline calculation.
+
+For long deadlines, use `reached` when you only need the probability. Compiled code merges all successful runs into one outcome. `minimumDeadline` advances the remaining states once per step and stops at the first qualifying probability. The cost still depends on how many distinct unfinished states remain and the size of the exact weights.
 
 ## Find the earliest attempt for a target probability
 %%%
