@@ -2546,6 +2546,22 @@ def audit (fixed : Bool) (limit : Nat) :=
 #guard (audit false 1).toOption ==
   some (.found ["right"] ((),1) ⟨"confirm",.activate "music" 1,.activate "chime" 1⟩)
 #guard (audit true 2).toOption == some .unreachable
+
+-- The binding now selects music. Check which cues the game requests.
+def sound (silent : Bool) : Gamelib.System Unit String String :=
+  ⟨(),fun _ a => some ⟨(),if silent && a == "music" then [] else [a]⟩⟩
+
+def cues (_ : Unit) (i : Nat) : List (String × KeyOutcome Nat (String × List String)) :=
+  let a := if i == 0 then "chime" else "music"
+  [("confirm",.activate (a,[a]) i)]
+
+def checkSound (silent : Bool) :=
+  panel.diagnoseKeyMismatchBy (sound silent) (plan true)
+    (fun a out => (a,out.signals)) cues 0 ["right"] 1
+
+#guard (checkSound true).toOption == some (.found ["right"] ((),1)
+  ⟨"confirm",.activate ("music",["music"]) 1,.activate ("music",[]) 1⟩)
+#guard (checkSound false).toOption == some .unreachable
 end ControlsExamples.PreviewKeys
 ```
 
@@ -2553,7 +2569,11 @@ end ControlsExamples.PreviewKeys
 
 {name Gamelib.Panel.firstKeyMismatch}`Panel.firstKeyMismatch` checks expectations in order from the same focus position. Use `.move` for a focus destination, `.activate` for an action and its restored focus, and `.error` when a specific rejection is intentional. A movement binding takes priority over activation.
 
-{name Gamelib.Panel.keyOutcome_sound}`Panel.keyOutcome_sound` relates each response to the game and focus steps. {name Gamelib.Panel.diagnoseKeyMismatch_clear}`Panel.diagnoseKeyMismatch_clear` covers listed expectations after accepted setups within the certified bound. To check whether a preview actually plays, add a {ref "audio-check-feedback-on-accepted-and-rejected-inputs"}[feedback check].
+{name Gamelib.Panel.keyOutcome_sound}`Panel.keyOutcome_sound` relates each response to the game and focus steps. {name Gamelib.Panel.diagnoseKeyMismatch_clear}`Panel.diagnoseKeyMismatch_clear` covers listed expectations after accepted setups within the certified bound.
+
+With the binding fixed, the silent game accepts the music action but emits no cue. {name Gamelib.Panel.diagnoseKeyMismatchBy}`Panel.diagnoseKeyMismatchBy` compares the action and its ordered signals together. The callback sees only the final press. Include `out.state` to check a setting change, or select one field to ignore unrelated changes.
+
+The model checks cue requests. To check playback, supply a recording to a {ref "audio-check-feedback-on-accepted-and-rejected-inputs"}[feedback check].
 
 ## Keep focus after deleting a row
 %%%

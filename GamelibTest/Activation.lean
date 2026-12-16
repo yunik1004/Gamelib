@@ -170,6 +170,36 @@ private def swapped := {menu with activate := fun s i k =>
 #guard panel.keyOutcome game direct (game.initial,0) "exit" == .error .rejected
 #guard panel.keyOutcome game shadow (unlocked,0) "ok" == .move 1
 
+-- Only the final press contributes signals, even when unlocking the reply
+-- already emitted a cue during setup.
+private def response (a : Action) (out : Change State Nat) := (a,out.state,out.signals)
+
+private def ending (s : State) (i : Nat) :
+    List (String × KeyOutcome Nat (Action × State × List Nat)) :=
+  if s == unlocked && i == 1 then [("ok",.activate (.choose true,(true,true),[23]) 0)]
+  else []
+
+private def auditEnding (model : System State Action Nat) (depth : Nat) :=
+  (panel.diagnoseKeyMismatchBy model pad response ending 0 keys depth).toOption
+
+private def silent := game.mapSignals (fun _ => ([] : List Nat))
+
+#guard auditEnding game 3 == some .unreachable
+#guard auditEnding silent 1 == some .cutoff
+#guard auditEnding silent 2 == some (.found ["ok","down"] (unlocked,1)
+  ⟨"ok",.activate (.choose true,(true,true),[23]) 0,.activate (.choose true,(true,true),[]) 0⟩)
+#guard panel.keyOutcomeBy game pad response (unlocked,0) "down" == .move 1
+#guard panel.keyOutcomeBy game stale response (unlocked,1) "ok" == .error (.lostFocus 1)
+#guard panel.diagnoseKeyMismatchBy game pad response ending 1 keys 3 matches .error (.unavailable 1)
+
+private def paired := game.mapSignals (fun n => [n,42])
+#guard panel.firstKeyMismatchBy paired pad (fun _ out => out.signals)
+  (fun _ _ => [("ok",.activate [23,42] 0),("ok",.activate [42,23] 0)]) (unlocked,1) ==
+    some ⟨"ok",.activate [42,23] 0,.activate [23,42] 0⟩
+#guard panel.firstKeyMismatchBy game pad (fun _ out => out.state)
+  (fun _ _ => [("ok",.activate unlocked 0)]) (unlocked,1) ==
+    some ⟨"ok",.activate unlocked 0,.activate (true,true) 0⟩
+
 -- Only the first reply can be confirmed on a device with no arrow keys.
 #guard (panel.actionLog game pad 0).diagnoseSignals [.choose false,.choose true] ["ok"] 5
   (fun _ => true) == .blocked 1 ["ok"]

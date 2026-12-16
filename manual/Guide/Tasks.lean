@@ -1393,8 +1393,8 @@ tag := "tasks-controls-and-focus"
   * {ref "controls-follow-controller-focus-across-screens"}[Find the shortest setup for a broken controller key and inspect its cause]
   * {name}`Panel.diagnoseRequiredKeys`, {name}`Panel.firstKeyIssue`, {name}`Panel.diagnoseRequiredKeys_found`, {name}`Panel.diagnoseRequiredKeys_clear`
 *
-  * {ref "controls-key-outcomes"}[Detect a wrong key action, focus destination or rejection]
-  * {name}`KeyOutcome`, {name}`Panel.keyOutcome`, {name}`Panel.firstKeyMismatch`, {name}`Panel.diagnoseKeyMismatch`, {name}`Panel.diagnoseKeyMismatch_clear`
+  * {ref "controls-key-outcomes"}[Check a key’s action, focus destination, emitted cues or rejection]
+  * {name}`KeyOutcome`, {name}`Panel.keyOutcome`, {name}`Panel.firstKeyMismatch`, {name}`Panel.diagnoseKeyMismatch`, {name}`Panel.diagnoseKeyMismatchBy`, {name}`Panel.diagnoseKeyMismatch_clear`
 *
   * {ref "controls-follow-controller-focus-across-screens"}[Check controller input across screens]
   * {name}`Panel.controller`, {name}`Panel.requiredKeys`

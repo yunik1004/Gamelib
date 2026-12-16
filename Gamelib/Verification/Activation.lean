@@ -445,16 +445,27 @@ namespace Panel
 variable {I S P K A E : Type} [DecidableEq I] [DecidableEq K]
   (p : Panel I S P A) (game : System S A E) (plan : FocusPlan I S K A)
 
-/-- Classify a key at the current focus. A matching move consumes the key
-before activation, even when the move fails. -/
-def keyOutcome (x : S × I) (k : K) : KeyOutcome I A :=
+section Observed
+variable {R : Type} (observe : A → Change S E → R)
+
+/-- Choose what to compare on activation. Include the action in the result
+to distinguish bindings with identical game effects. The change contains
+only this press's state and signals. -/
+def keyOutcomeBy (x : S × I) (k : K) : KeyOutcome I R :=
   match p.focusStep game plan x k with
   | .error why => .error why
   | .ok out =>
     if ((plan.moves x.1).step x.2 k).isSome then .move out.state.2
     else match plan.activate x.1 x.2 k with
-      | some a => .activate a out.state.2
+      | some a => .activate (observe a ⟨out.state.1,out.signals⟩) out.state.2
       | none => .error .unbound
+
+end Observed
+
+/-- Classify a key at the current focus. A matching move consumes the key
+before activation, even when the move fails. -/
+def keyOutcome (x : S × I) (k : K) : KeyOutcome I A :=
+  p.keyOutcomeBy game plan (fun a _ => a) x k
 
 /-- Movement preserves game state and emits no signals. An activation identifies
 the exact action and preserves its state change and ordered signals. -/
@@ -470,38 +481,67 @@ theorem keyOutcome_sound (x : S × I) (k : K) :
   · cases move : (plan.moves x.1).step x.2 k with
     | some i =>
       by_cases active : i ∈ p.focusScope plan x.1 <;>
-        simp [keyOutcome,focusStep,live,move,active]
+        simp [keyOutcome,keyOutcomeBy,focusStep,live,move,active]
     | none =>
       cases act : plan.activate x.1 x.2 k with
-      | none => simp [keyOutcome,focusStep,live,move,act]
+      | none => simp [keyOutcome,keyOutcomeBy,focusStep,live,move,act]
       | some a =>
         cases step : game.step x.1 a with
-        | none => simp [keyOutcome,focusStep,live,move,act,step]
+        | none => simp [keyOutcome,keyOutcomeBy,focusStep,live,move,act,step]
         | some c =>
           by_cases target : plan.restore x.1 x.2 a c.state ∈ p.focusScope plan c.state <;>
-            simp [keyOutcome,focusStep,live,move,act,step,target]
-  · simp [keyOutcome,focusStep,live]
+            simp [keyOutcome,keyOutcomeBy,focusStep,live,move,act,step,target]
+  · simp [keyOutcome,keyOutcomeBy,focusStep,live]
 
-variable [DecidableEq A] (expected : S → I → List (K × KeyOutcome I A))
+section Observed
+variable {R : Type} (observe : A → Change S E → R)
 
-/-- Compare each expectation at the same position. Report the first mismatch
+/-- A projected activation comes from the actual binding, game transition
+and restored focus. Errors and moves retain their original meaning. -/
+theorem keyOutcomeBy_sound (x : S × I) (k : K) :
+    match p.keyOutcomeBy game plan observe x k with
+    | .error why => p.focusStep game plan x k = .error why
+    | .move i => (plan.moves x.1).step x.2 k = some i ∧
+        p.focusStep game plan x k = .ok ⟨(x.1,i),[]⟩
+    | .activate value i => (plan.moves x.1).step x.2 k = none ∧
+        ∃ a out, plan.activate x.1 x.2 k = some a ∧ game.step x.1 a = some out ∧
+          observe a out = value ∧ plan.restore x.1 x.2 a out.state = i ∧
+          p.focusStep game plan x k = .ok ⟨(out.state,i),out.signals⟩ := by
+  have h := p.keyOutcome_sound game plan x k
+  cases result : p.keyOutcome game plan x k with
+  | error why =>
+    rw [result] at h
+    simp [keyOutcomeBy, h]
+  | move i =>
+    rw [result] at h
+    obtain ⟨move,step⟩ := h
+    simp [keyOutcomeBy,step,move]
+  | activate a i =>
+    rw [result] at h
+    obtain ⟨move,act,out,step,target,run⟩ := h
+    simp only [keyOutcomeBy,run,move,Option.isSome_none,act,Bool.false_eq_true,↓reduceIte]
+    exact ⟨trivial,a,out,rfl,step,rfl,target,rfl⟩
+
+variable [DecidableEq R] (expected : S → I → List (K × KeyOutcome I R))
+
+/-- Compare each expectation at the same position. Report the first projected mismatch
 in list order, including conflicting expectations for the same key. -/
-def firstKeyMismatch (x : S × I) : Option (KeyMismatch I K A) :=
+def firstKeyMismatchBy (x : S × I) : Option (KeyMismatch I K R) :=
   (expected x.1 x.2).findSome? fun (k,want) =>
-    let actual := p.keyOutcome game plan x k
+    let actual := p.keyOutcomeBy game plan observe x k
     if actual = want then none else some ⟨k,want,actual⟩
 
-theorem firstKeyMismatch_eq_none (x : S × I) :
-    p.firstKeyMismatch game plan expected x = none ↔
-      ∀ k want, (k,want) ∈ expected x.1 x.2 → p.keyOutcome game plan x k = want := by
-  simp [firstKeyMismatch,List.findSome?_eq_none_iff,Prod.forall]
+theorem firstKeyMismatchBy_eq_none (x : S × I) :
+    p.firstKeyMismatchBy game plan observe expected x = none ↔
+      ∀ k want, (k,want) ∈ expected x.1 x.2 → p.keyOutcomeBy game plan observe x k = want := by
+  simp [firstKeyMismatchBy,List.findSome?_eq_none_iff,Prod.forall]
 
-theorem firstKeyMismatch_spec {x : S × I} {mismatch : KeyMismatch I K A}
-    (hit : p.firstKeyMismatch game plan expected x = some mismatch) :
-    mismatch.actual = p.keyOutcome game plan x mismatch.key ∧
+theorem firstKeyMismatchBy_spec {x : S × I} {mismatch : KeyMismatch I K R}
+    (hit : p.firstKeyMismatchBy game plan observe expected x = some mismatch) :
+    mismatch.actual = p.keyOutcomeBy game plan observe x mismatch.key ∧
     mismatch.actual ≠ mismatch.expected ∧
     ∃ prior rest, expected x.1 x.2 = prior ++ (mismatch.key,mismatch.expected) :: rest ∧
-      ∀ k want, (k,want) ∈ prior → p.keyOutcome game plan x k = want := by
+      ∀ k want, (k,want) ∈ prior → p.keyOutcomeBy game plan observe x k = want := by
   obtain ⟨prior,⟨k,want⟩,rest,eq,fail,passed⟩ := List.findSome?_eq_some_iff.mp hit
   simp at fail
   obtain ⟨ne,rfl⟩ := fail
@@ -512,21 +552,95 @@ variable [Hashable I] [BEq S] [Hashable S] (start : I) (keys : List K) (limit : 
 /-- Find a shortest accepted setup for a key that produces the wrong response.
 Check the opening position at depth zero. The mismatching key is not part of
 the setup. An invalid panel or unavailable start returns a controller error. -/
-def diagnoseKeyMismatch :
-    Except (FocusIssue I) (RouteReport (S × I) K (KeyMismatch I K A)) := do
+def diagnoseKeyMismatchBy :
+    Except (FocusIssue I) (RouteReport (S × I) K (KeyMismatch I K R)) := do
   let ui ← p.controller game plan start
-  return ui.findStateIssue (p.firstKeyMismatch game plan expected) keys limit
+  return ui.findStateIssue (p.firstKeyMismatchBy game plan observe expected) keys limit
+
+variable {start keys limit} {ui : System (S × I) K E}
+  {report : RouteReport (S × I) K (KeyMismatch I K R)}
+
+private theorem mismatchReportBy_eq
+    (built : p.controller game plan start = .ok ui)
+    (checked : p.diagnoseKeyMismatchBy game plan observe expected start keys limit = .ok report) :
+    ui.findStateIssue (p.firstKeyMismatchBy game plan observe expected) keys limit = report := by
+  unfold diagnoseKeyMismatchBy at checked
+  rw [built] at checked
+  exact Except.ok.inj checked
+
+/-- The setup reaches the reported position and the first discrepancy there
+is exactly the one returned by the search. -/
+theorem diagnoseKeyMismatchBy_found {path : List K} {x : S × I} {issue : KeyMismatch I K R}
+    (built : p.controller game plan start = .ok ui)
+    (found : p.diagnoseKeyMismatchBy game plan observe expected start keys limit =
+      .ok (.found path x issue)) :
+    ui.endpoint ui.initial path = some x ∧ p.firstKeyMismatchBy game plan observe expected x = some issue :=
+  ui.findStateIssue_found _ _ _ (p.mismatchReportBy_eq game plan observe expected built found)
+
+variable [LawfulBEq S]
+
+/-- Shortest paths and exclusions concern the supplied setup keys. The keys
+tested at the destination come from the local expectations. -/
+theorem diagnoseKeyMismatchBy_spec
+    (built : p.controller game plan start = .ok ui)
+    (checked : p.diagnoseKeyMismatchBy game plan observe expected start keys limit = .ok report) :
+    RouteResult.Spec (fun path => (∀ k ∈ path, k ∈ keys) ∧
+      ∃ out, ui.replay path = some out ∧
+        ∃ k want, (k,want) ∈ expected out.state.1 out.state.2 ∧
+          p.keyOutcomeBy game plan observe out.state k ≠ want) limit report.route := by
+  rw [← p.mismatchReportBy_eq game plan observe expected built checked]
+  apply RouteResult.Spec.transfer (ui.findStateIssue_sound _ _ _)
+  intro path
+  simp [System.Reaches,Option.isSome_iff_ne_none,firstKeyMismatchBy_eq_none]
+
+/-- Every local expectation holds after an accepted setup within the certified
+bound, including expectations that a key must be rejected. -/
+theorem diagnoseKeyMismatchBy_clear
+    (built : p.controller game plan start = .ok ui)
+    (checked : p.diagnoseKeyMismatchBy game plan observe expected start keys limit = .ok report)
+    {path : List K} (bound : report.route.ExcludesThrough limit path.length)
+    (allowed : ∀ k ∈ path, k ∈ keys)
+    {out : Change (S × I) E} (run : ui.replay path = some out)
+    {k : K} {want : KeyOutcome I R} (listed : (k,want) ∈ expected out.state.1 out.state.2) :
+    p.keyOutcomeBy game plan observe out.state k = want := by
+  apply Classical.byContradiction
+  intro bad
+  exact (p.diagnoseKeyMismatchBy_spec game plan observe expected built checked).excludes bound
+    (Nat.le_refl _) ⟨allowed,out,run,k,want,listed,bad⟩
+
+end Observed
+
+variable [DecidableEq A] (expected : S → I → List (K × KeyOutcome I A))
+
+/-- Compare each expectation at the same position. Report the first mismatch
+in list order, including conflicting expectations for the same key. -/
+def firstKeyMismatch (x : S × I) : Option (KeyMismatch I K A) :=
+  p.firstKeyMismatchBy game plan (fun a _ => a) expected x
+
+theorem firstKeyMismatch_eq_none (x : S × I) :
+    p.firstKeyMismatch game plan expected x = none ↔
+      ∀ k want, (k,want) ∈ expected x.1 x.2 → p.keyOutcome game plan x k = want :=
+  p.firstKeyMismatchBy_eq_none game plan (fun a _ => a) expected x
+
+theorem firstKeyMismatch_spec {x : S × I} {mismatch : KeyMismatch I K A}
+    (hit : p.firstKeyMismatch game plan expected x = some mismatch) :
+    mismatch.actual = p.keyOutcome game plan x mismatch.key ∧
+    mismatch.actual ≠ mismatch.expected ∧
+    ∃ prior rest, expected x.1 x.2 = prior ++ (mismatch.key,mismatch.expected) :: rest ∧
+      ∀ k want, (k,want) ∈ prior → p.keyOutcome game plan x k = want :=
+  p.firstKeyMismatchBy_spec game plan (fun a _ => a) expected hit
+
+variable [Hashable I] [BEq S] [Hashable S] (start : I) (keys : List K) (limit : Nat)
+
+/-- Find a shortest accepted setup for a key that produces the wrong response.
+Check the opening position at depth zero. The mismatching key is not part of
+the setup. An invalid panel or unavailable start returns a controller error. -/
+def diagnoseKeyMismatch :
+    Except (FocusIssue I) (RouteReport (S × I) K (KeyMismatch I K A)) :=
+  p.diagnoseKeyMismatchBy game plan (fun a _ => a) expected start keys limit
 
 variable {start keys limit} {ui : System (S × I) K E}
   {report : RouteReport (S × I) K (KeyMismatch I K A)}
-
-private theorem mismatchReport_eq
-    (built : p.controller game plan start = .ok ui)
-    (checked : p.diagnoseKeyMismatch game plan expected start keys limit = .ok report) :
-    ui.findStateIssue (p.firstKeyMismatch game plan expected) keys limit = report := by
-  unfold diagnoseKeyMismatch at checked
-  rw [built] at checked
-  exact Except.ok.inj checked
 
 /-- The setup reaches the reported position and the first discrepancy there
 is exactly the one returned by the search. -/
@@ -535,7 +649,7 @@ theorem diagnoseKeyMismatch_found {path : List K} {x : S × I} {issue : KeyMisma
     (found : p.diagnoseKeyMismatch game plan expected start keys limit =
       .ok (.found path x issue)) :
     ui.endpoint ui.initial path = some x ∧ p.firstKeyMismatch game plan expected x = some issue :=
-  ui.findStateIssue_found _ _ _ (p.mismatchReport_eq game plan expected built found)
+  p.diagnoseKeyMismatchBy_found game plan (fun a _ => a) expected built found
 
 variable [LawfulBEq S]
 
@@ -547,11 +661,8 @@ theorem diagnoseKeyMismatch_spec
     RouteResult.Spec (fun path => (∀ k ∈ path, k ∈ keys) ∧
       ∃ out, ui.replay path = some out ∧
         ∃ k want, (k,want) ∈ expected out.state.1 out.state.2 ∧
-          p.keyOutcome game plan out.state k ≠ want) limit report.route := by
-  rw [← p.mismatchReport_eq game plan expected built checked]
-  apply RouteResult.Spec.transfer (ui.findStateIssue_sound _ _ _)
-  intro path
-  simp [System.Reaches,Option.isSome_iff_ne_none,firstKeyMismatch_eq_none]
+          p.keyOutcome game plan out.state k ≠ want) limit report.route :=
+  p.diagnoseKeyMismatchBy_spec game plan (fun a _ => a) expected built checked
 
 /-- Every local expectation holds after an accepted setup within the certified
 bound, including expectations that a key must be rejected. -/
@@ -562,11 +673,8 @@ theorem diagnoseKeyMismatch_clear
     (allowed : ∀ k ∈ path, k ∈ keys)
     {out : Change (S × I) E} (run : ui.replay path = some out)
     {k : K} {want : KeyOutcome I A} (listed : (k,want) ∈ expected out.state.1 out.state.2) :
-    p.keyOutcome game plan out.state k = want := by
-  apply Classical.byContradiction
-  intro bad
-  exact (p.diagnoseKeyMismatch_spec game plan expected built checked).excludes bound
-    (Nat.le_refl _) ⟨allowed,out,run,k,want,listed,bad⟩
+    p.keyOutcome game plan out.state k = want :=
+  p.diagnoseKeyMismatchBy_clear game plan (fun a _ => a) expected built checked bound allowed run listed
 
 end Panel
 end Gamelib

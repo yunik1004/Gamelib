@@ -437,7 +437,7 @@ Start with the [task index](../manual/Guide/Tasks.lean) to find an API by the qu
 
 | Module | Features |
 |---|---|
-| [Activation](../Gamelib/Verification/Activation.lean) | Shortest key sequences, expected actions, focus destinations, intentional rejections and device coverage across screens |
+| [Activation](../Gamelib/Verification/Activation.lean) | Shortest key sequences, expected actions, state changes, ordered signals, focus destinations, intentional rejections and device coverage across screens |
 | [Allocation](../Gamelib/Verification/Allocation.lean) | Conflict-free assignments, backward ranks and exact goal reachability in the last layer of a closed finite network |
 | [Ambiguity](../Gamelib/Verification/Ambiguity.lean) | Shortest indistinguishable input lists and uniqueness of successful recordings |
 | [AttemptPatch](../Gamelib/Verification/AttemptPatch.lean) | Shortest paths and exact probabilities for changed offers, seeded replay and save compatibility |
@@ -560,6 +560,8 @@ For consecutive turns, use adjacent windows such as `[0, 10)` and `[10, 20)`. At
 - `Quota.violations` reports zero-based starts of overlapping blocks of a fixed number of observations. Use `Quota.blocks` for disjoint blocks starting at index zero. A short trace has no complete block. `Timeline.debounce` sorts by time and keeps the first event per key. The next event qualifies at the exact cooldown boundary. Suppressed events leave the boundary unchanged.
 
 ### Feedback and presentation
+
+Use `Panel.diagnoseKeyMismatchBy` to compare a controller activation with the expected game response. The callback receives the action and the change for that press. Include the action to catch swapped bindings and the ordered signal list to catch missing or reordered cues. The search depth counts setup keys. See the [sound preview example](../manual/Guide/Controls.lean).
 
 `Gamelib.Presentation.Lifecycle` imports `Gamelib.Presentation.CueIndex` for the asset index. Use `Presentation.prepare` once per design to share it across transitions. The direct checks still work without an order on asset IDs.
 
