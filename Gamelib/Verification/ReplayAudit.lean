@@ -1,3 +1,4 @@
+import Std.Data.HashMap
 import Gamelib.Verification.Observation
 import Gamelib.Verification.Reachability
 
@@ -1065,5 +1066,112 @@ theorem regressionsBy_findIssue (actions : List A) (limit : Nat) :
     (regressionsBy key issues).findIssue game actions limit =
       (regressions (fun s => (issues s).map key)).findIssue game actions limit :=
   findIssue_congr game _ _ (iff_of_true rfl rfl) (fun s a out _ => regressionsBy_pass key issues s a out) actions limit
+
+end Gamelib.ReplayAudit
+
+namespace Gamelib.IssueDelta
+variable {D K : Type} [DecidableEq K] (key : D → K)
+
+private theorem excessBy_cons (x : D) (xs ys : List D) :
+    excessBy key (x :: xs) ys =
+      if key x ∈ ys.map key then
+        excessBy key xs (ys.eraseP (fun y => key x == key y))
+      else x :: excessBy key xs ys := by
+  induction ys generalizing xs with
+  | nil => simp [excessBy]
+  | cons y ys ih =>
+    by_cases eq : key x = key y
+    · simp [excessBy,eq]
+    · have ne := Ne.symm eq
+      simp only [List.map_cons,List.mem_cons,eq,false_or,List.eraseP_cons,
+        beq_iff_eq,↓reduceIte]
+      unfold excessBy at ih ⊢
+      simp only [List.foldl_cons,List.eraseP_cons,beq_iff_eq,ne,↓reduceIte,ih]
+
+variable [Hashable K]
+
+private def frequencies (xs : List D) : Std.HashMap K Nat :=
+  xs.foldr (fun x table =>
+    let k := key x
+    table.insert k (table[k]?.getD 0 + 1)) ∅
+
+private theorem frequencies_count (xs : List D) (k : K) :
+    (frequencies key xs)[k]?.getD 0 = (xs.map key).count k := by
+  induction xs with
+  | nil => simp [frequencies]
+  | cons x xs ih =>
+    unfold frequencies at ih ⊢
+    simp only [List.foldr_cons,Std.HashMap.getElem?_insert,List.map_cons,List.count_cons]
+    by_cases h : key x = k <;> simp [h,ih]
+
+private def scan (table : Std.HashMap K Nat) (acc : List D) : List D → List D
+  | [] => acc.reverse
+  | x :: xs =>
+    let k := key x
+    let n := table[k]?.getD 0
+    if 0 < n then scan (table.insert k (n-1)) acc xs
+    else scan table (x::acc) xs
+
+private theorem scan_eq (table : Std.HashMap K Nat) (acc xs ys : List D)
+    (counts : ∀ k, table[k]?.getD 0 = (ys.map key).count k) :
+    scan key table acc xs = acc.reverse ++ excessBy key xs ys := by
+  induction xs generalizing table acc ys with
+  | nil =>
+    have empty := excessBy_sublist key [] ys
+    simp at empty
+    simp [scan,empty]
+  | cons x xs ih =>
+    rw [scan,excessBy_cons]
+    simp only [counts,List.count_pos_iff]
+    split
+    · apply ih
+      intro k
+      have erase : (ys.eraseP (fun y => key x == key y)).map key = (ys.map key).erase (key x) := by
+        rw [List.erase_eq_eraseP,List.eraseP_map]
+        rfl
+      rw [erase,List.count_erase,Std.HashMap.getElem?_insert]
+      by_cases h : key x = k <;> simp [h,counts]
+    · rw [ih table (x::acc) ys counts]
+      simp
+
+private def indexedExcess (xs ys : List D) := scan key (frequencies key ys) [] xs
+
+private theorem indexedExcess_eq (xs ys : List D) :
+    indexedExcess key xs ys = excessBy key xs ys := by
+  simpa [indexedExcess] using scan_eq key _ [] xs ys (frequencies_count key ys)
+
+/-- Count occurrences in a hash table, then scan each snapshot in order.
+Only the key needs equality and hashing. Use `id` to compare full records. -/
+def indexedBy (before after : List D) : IssueDelta D :=
+  ⟨indexedExcess key after before,indexedExcess key before after⟩
+
+/-- The index preserves every original record and its order, including
+unmatched duplicates and keys that share a hash. -/
+theorem indexedBy_eq (before after : List D) :
+    indexedBy key before after = betweenBy key before after := by
+  simp [indexedBy,betweenBy,indexedExcess_eq]
+
+end Gamelib.IssueDelta
+
+namespace Gamelib.ReplayAudit
+variable {S A E D K : Type} [DecidableEq K] [Hashable K] (key : D → K) (issues : S → List D)
+
+/-- Compare large snapshots using a count index for each side. -/
+def indexedChangesBy : ReplayAudit S A E (IssueDelta D) where
+  step s _ out :=
+    let delta := IssueDelta.indexedBy key (issues s) (issues out.state)
+    if delta.added.isEmpty && delta.removed.isEmpty then none else some delta
+
+/-- Index only the source snapshot when searching for increases. -/
+def indexedRegressionsBy : ReplayAudit S A E (List D) where
+  step s _ out := batch (IssueDelta.indexedExcess key (issues out.state) (issues s))
+
+theorem indexedChangesBy_eq :
+    indexedChangesBy (A := A) (E := E) key issues = changesBy key issues := by
+  simp [indexedChangesBy,changesBy,IssueDelta.indexedBy_eq]
+
+theorem indexedRegressionsBy_eq :
+    indexedRegressionsBy (A := A) (E := E) key issues = regressionsBy key issues := by
+  simp [indexedRegressionsBy,regressionsBy,IssueDelta.indexedExcess_eq]
 
 end Gamelib.ReplayAudit

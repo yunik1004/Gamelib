@@ -34,6 +34,9 @@ tag := "tasks-rules-and-verification"
   * {ref "verification-find-a-specific-first-error-or-rejection"}[Reproduce a specific error or rejected input]
   * {name}`ReplayAudit.findStop`, {name}`StopFilter`
 *
+  * {ref "verification-index-snapshot-warnings"}[Compare large warning lists by asset ID]
+  * {name}`IssueDelta.indexedBy`, {name}`ReplayAudit.indexedChangesBy`, {name}`ReplayAudit.indexedRegressionsBy`
+*
   * {ref "verification-snapshot-regressions"}[Find when a warning appears, disappears or returns]
   * {name}`IssueDelta.between`, {name}`ReplayAudit.changes`, {name}`ReplayAudit.regressions`, {name}`ReplayAudit.changesBy`, {name}`ReplayAudit.regressionsBy`
 *

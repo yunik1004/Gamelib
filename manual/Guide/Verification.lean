@@ -697,6 +697,42 @@ Use {name Gamelib.ReplayAudit.regressionsBy}`ReplayAudit.regressionsBy` to compa
 
 For each key, {name Gamelib.IssueDelta.betweenBy}`IssueDelta.betweenBy` pairs occurrences in list order. If the old list has one icon warning and the new list has two, the report keeps the second new record. Reversing the destination list changes which location appears. Include the location in the key when it identifies a distinct problem. {name Gamelib.ReplayAudit.regressionsBy_findIssue}`ReplayAudit.regressionsBy_findIssue` proves the search chooses the same route as a search on the keys alone.
 
+## Compare large asset warning lists
+%%%
+tag := "verification-index-snapshot-warnings"
+%%%
+
+A catalog refresh can reorder thousands of warnings. Match them by asset ID while retaining the location of each new warning.
+
+Import `Gamelib.Verification.ReplayAudit`.
+
+```lean
+namespace VerificationExamples.IndexWarnings
+open Gamelib
+
+def warnings (updated : Bool) : List (Nat × String) :=
+  if updated then [(2,"bag"),(1,"hand"),(2,"belt")]
+  else [(1,"hand"),(2,"bag")]
+
+#guard IssueDelta.indexedBy Prod.fst (warnings false) (warnings true) ==
+  ⟨[(2,"belt")],[]⟩
+
+def refresh : Gamelib.System Bool Unit Unit := ⟨false,fun _ _ => some ⟨true,[]⟩⟩
+def checkNew : ReplayAudit Bool Unit Unit (List (Nat × String)) :=
+  ReplayAudit.indexedRegressionsBy Prod.fst warnings
+
+#guard checkNew.inspect refresh [()] == .failed 0 false () true [] [(2,"belt")]
+example : checkNew = ReplayAudit.regressionsBy Prod.fst warnings :=
+  ReplayAudit.indexedRegressionsBy_eq _ _
+end VerificationExamples.IndexWarnings
+```
+
+{name Gamelib.IssueDelta.indexedBy}`IssueDelta.indexedBy` counts occurrences by key in a hash table. The scan consumes the first matching record for asset 2 and reports the second. Pass `id` to match complete records. Only the key needs `DecidableEq` and `Hashable`.
+
+{name Gamelib.ReplayAudit.indexedRegressionsBy}`ReplayAudit.indexedRegressionsBy` indexes the source snapshot for each accepted step. Use {name Gamelib.ReplayAudit.indexedChangesBy}`ReplayAudit.indexedChangesBy` to include removals. It builds a count table for each side. Each table stores one count per distinct key. Hash collisions can slow down lookups.
+
+{name Gamelib.IssueDelta.indexedBy_eq}`IssueDelta.indexedBy_eq` proves equality with the {ref "verification-snapshot-regressions"}[list comparison], including record order and duplicates. The corresponding audit equalities preserve timeline entries and shortest search results.
+
 ## Reproduce an exact event sequence
 %%%
 tag := "verification-reproduce-an-exact-event-sequence"

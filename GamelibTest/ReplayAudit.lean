@@ -268,7 +268,9 @@ private def compareKeyed (mask : Nat) : Bool :=
   let after := rows 6
   let keep := fun (xs ys : List (Bool × Nat)) => xs.filter fun r =>
     (ys.map Prod.fst).count r.1 ≤ ((xs.takeWhile (· != r)).map Prod.fst).count r.1
-  IssueDelta.betweenBy Prod.fst before after == ⟨keep after before,keep before after⟩
+  let expected : IssueDelta (Bool × Nat) := ⟨keep after before,keep before after⟩
+  IssueDelta.betweenBy Prod.fst before after == expected &&
+    IssueDelta.indexedBy Prod.fst before after == expected
 
 example : (List.range 4096).all compareKeyed = true := by native_decide
 
@@ -277,5 +279,35 @@ private def details (s : Nat) : List (Nat × (Nat → Nat)) :=
   [(s % 2,fun n => s+n)]
 #guard ((ReplayAudit.regressionsBy Prod.fst details).diagnose game [false]).map
   (fun ds => ds.map fun d => d.2 7) == some [8]
+
+-- Distinct keys deliberately share one hash bucket.
+private structure Collision where
+  id : Nat
+  deriving DecidableEq
+private instance : Hashable Collision where
+  hash _ := 0
+private def collision (r : Nat × Nat) : Collision := ⟨r.1⟩
+
+#guard IssueDelta.indexedBy collision [(0,1),(1,2),(0,3),(2,4)] [(1,6),(0,7),(1,8),(3,9)] ==
+  ⟨[(1,8),(3,9)],[(0,3),(2,4)]⟩
+#guard IssueDelta.indexedBy id ([] : List Nat) [] == ⟨[],[]⟩
+#guard IssueDelta.indexedBy id [] [2,2,1] == ⟨[2,2,1],[]⟩
+#guard IssueDelta.indexedBy id [3,3,4] [] == ⟨[],[3,3,4]⟩
+#guard (ReplayAudit.indexedChangesBy Prod.fst locations).timeline game [false,false,true,false] ==
+  (ReplayAudit.changesBy Prod.fst locations).timeline game [false,false,true,false]
+#guard (ReplayAudit.indexedRegressionsBy Prod.fst locations).findIssue game keys 1 == .found [true]
+#guard ((ReplayAudit.indexedRegressionsBy Prod.fst details).diagnose game [false]).map
+  (fun ds => ds.map fun d => d.2 7) == some [8]
+
+private def largeComparison : Bool :=
+  let xs := List.range 100000
+  let before := (xs.map fun n => (n,0)) ++ [(10,1),(10,2)]
+  let after := (xs.reverse.map fun n => (n,3)) ++ [(10,4),(12,5),(10,6),(12,7)]
+  let repeated := xs.map fun n => (n%2,n)
+  IssueDelta.indexedBy Prod.fst before after == ⟨[(12,5),(12,7)],[]⟩ &&
+    IssueDelta.indexedBy Prod.fst (repeated.drop 2) repeated ==
+      ⟨[(0,99998),(1,99999)],[]⟩
+
+example : largeComparison = true := by native_decide
 
 end GamelibTest.ReplayAudit
