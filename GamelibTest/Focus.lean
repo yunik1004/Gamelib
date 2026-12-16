@@ -253,4 +253,42 @@ private def checkIndex (before after : Nat) :=
   | .ok out => out.state == (1,2)
   | _ => false
 
+private def guarded := menu.reserveNavigation plan fun dialog =>
+  if dialog then [.right] else [.right,.right,.enter]
+
+-- The second right and enter stay on widget 1. Back still closes the dialog.
+#guard (guarded.moves false).deterministic
+#guard !(guarded.moves true).deterministic
+#guard match menu.controller game guarded 0 with
+  | .error _ => false
+  | .ok ui => match ui.runFrom ui.initial [.right,.right,.enter] with
+    | some out => out.state == (false,1) && out.signals == []
+    | none => false
+#guard match menu.focusStep game guarded (true,2) .back with
+  | .ok out => out.state == (false,1) && out.signals == [3]
+  | _ => false
+#guard match menu.focusStep game guarded (true,2) .right with
+  | .error (.blockedMove 0) => true
+  | _ => false
+#guard match menu.focusStep game guarded (false,2) .enter with
+  | .error (.unavailable 2) => true
+  | _ => false
+
+private def checkReserved (mask : Nat) (screen : Bool) :=
+  let buttons : List Key := [.right,.enter,.back,.other]
+  let keys := buttons.zipIdx.filterMap fun (k,n) => if mask.testBit n then some k else none
+  let updated := menu.reserveNavigation plan (fun _ => keys ++ keys)
+  let observe := fun (result : Except (FocusIssue Nat) (Change (Bool × Nat) Nat)) =>
+    match result with
+    | .error e => Sum.inl e
+    | .ok out => Sum.inr (out.state,out.signals)
+  (List.range 4).all fun i => buttons.all fun k =>
+    let original := menu.focusStep game plan (screen,i) k
+    let live := if screen then i == 2 else i < 2
+    let edge := k == .right && (if screen then i == 2 else i == 0)
+    let expected := if live && keys.contains k && !edge then .ok ⟨(screen,i),[]⟩ else original
+    observe (menu.focusStep game updated (screen,i) k) == observe expected
+
+#guard (List.range 16).all fun mask => [true,false].all (checkReserved mask)
+
 end GamelibTest.Focus

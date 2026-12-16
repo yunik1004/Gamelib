@@ -2287,6 +2287,43 @@ Use one heading per key for deterministic edges. With repeated bindings, the fir
 
 `spatialTarget_spec` proves minimum distance or absence of a candidate. `spatialMoves_step` proves that a generated move advances along its heading. A reverse key can choose a different neighbor. Check return paths with {ref "controls-find-focus-traps-on-one-screen"}[the focus trap audit].
 
+## Keep direction keys from activating a button
+%%%
+tag := "controls-reserve-navigation"
+%%%
+
+A menu accepts any key to confirm a choice. Pressing right twice moves to the last button and then confirms it. Reserve right to let the player hold the key at the edge without making a choice.
+
+Import `Gamelib.Interaction.SpatialFocus`.
+
+```lean
+namespace ControlsExamples.ReserveNavigation
+open Gamelib
+
+def row : Panel Nat Unit Unit Nat where
+  viewport := ⟨0,0,80,40⟩
+  widgets := [0,1].map fun i =>
+    { id := i, frame := ⟨40*i,0,40,40⟩, handle := fun _ _ => some i }
+
+def game : System Unit Nat Nat := ⟨(),fun _ i => some ⟨(),[i]⟩⟩
+def pad := row.spatialPlan (fun _ _ => true) [("right",.east)] fun _ i _ => some i
+def safe := row.reserveNavigation pad (fun _ => ["right"])
+
+def play (plan : FocusPlan Nat Unit String Nat) (keys : List String) := do
+  let ui ← (row.controller game plan 0).toOption
+  let out ← ui.runFrom ui.initial keys
+  return (out.state.2,out.signals)
+
+#guard play pad ["right","right"] == some (1,[1])
+#guard play safe ["right","right"] == some (1,[])
+#guard play safe ["right","right","confirm"] == some (1,[1])
+end ControlsExamples.ReserveNavigation
+```
+
+{name Gamelib.Panel.reserveNavigation}`Panel.reserveNavigation` takes a function from screen state to reserved keys. It adds a self-loop for each missing key at each live widget. The controller accepts the key, so a required-key check can pass even when focus stays put. An existing move to a disabled widget still reports `blockedMove`.
+
+{name Gamelib.Panel.reserveNavigation_run}`Panel.reserveNavigation_run` proves that any successful recording made entirely of keys reserved on the starting screen preserves game state and emits no signals. Use {ref "controls-find-focus-traps-on-one-screen"}[the focus path check] to test whether those keys reach a particular widget.
+
 ## Wrap focus at the end of a row
 %%%
 tag := "controls-wrap-focus"

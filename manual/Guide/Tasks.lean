@@ -1432,6 +1432,9 @@ tag := "tasks-controls-and-focus"
   * {ref "modeling-find-an-exposed-input-area"}[Find focus candidates with insufficient pointer area]
   * {name}`Panel.pointerGaps`, {name}`Panel.exposed_iff`
 *
+  * {ref "controls-reserve-navigation"}[Keep direction keys from activating a button]
+  * {name}`Panel.reserveNavigation`, {name}`Panel.reserveNavigation_step`, {name}`Panel.reserveNavigation_run`
+*
   * {ref "controls-wrap-focus"}[Wrap focus at the end of a row]
   * {name}`Panel.wrappedPlan`, {name}`Panel.wrappedTarget_reverse`, {name}`Panel.wrappedPlan_roundTrip`
 *

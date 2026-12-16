@@ -67,6 +67,110 @@ def controller (start : I) : Except (FocusIssue I) (System (S × I) K E) :=
     .ok ⟨(game.initial,start),fun s k => (p.focusStep game plan s k).toOption⟩
   else .error (.unavailable start)
 
+private def missingMoves (keys : S → List K) (s : S) : List (I × K) :=
+  ((p.focusScope plan s).flatMap fun i => (keys s).filterMap fun k =>
+    if ((plan.moves s).step i k).isNone then some (i,k) else none).eraseDups
+
+private theorem mem_missingMoves (keys : S → List K) (s : S) (i : I) (k : K) :
+    (i,k) ∈ p.missingMoves plan keys s ↔
+      i ∈ p.focusScope plan s ∧ k ∈ keys s ∧ (plan.moves s).step i k = none := by
+  simp [missingMoves]
+  grind
+
+/-- Consume navigation keys at menu boundaries. Fill missing moves with
+self-loops on live widgets. Existing moves keep priority, including blocked ones. -/
+def reserveNavigation (keys : S → List K) : FocusPlan I S K A :=
+  {plan with moves := fun s => plan.moves s ++
+    (p.missingMoves plan keys s).map fun (i,k) => ⟨i,k,i⟩}
+
+/-- Reserving keys neither introduces nor repairs duplicate transitions. -/
+theorem reserveNavigation_deterministic (keys : S → List K) (s : S) :
+    ((p.reserveNavigation plan keys).moves s).deterministic = (plan.moves s).deterministic := by
+  have nd : (p.missingMoves plan keys s).Nodup := eraseDups_nodup _
+  have disjoint (e : Edge I K) (mem : e ∈ plan.moves s) :
+      (e.source,e.action) ∉ p.missingMoves plan keys s := by
+    intro hit
+    have missing := ((p.mem_missingMoves plan keys s _ _).mp hit).2.2
+    simp [Transitions.step,List.find?_eq_none] at missing
+    grind
+  simp [reserveNavigation,Transitions.deterministic,Function.comp_def,List.nodup_append,nd]
+  grind
+
+theorem reserveNavigation_move (keys : S → List K) (s : S) (i : I) (k : K) :
+    ((p.reserveNavigation plan keys).moves s).step i k =
+      if i ∈ p.focusScope plan s ∧ k ∈ keys s ∧ (plan.moves s).step i k = none
+      then some i else (plan.moves s).step i k := by
+  simp only [← p.mem_missingMoves]
+  let extra : Transitions I K := (p.missingMoves plan keys s).map fun (j,a) => ⟨j,a,j⟩
+  let matchesKey := fun e : Edge I K => e.source == i && e.action == k
+  change ((plan.moves s ++ extra).find? matchesKey).map Edge.target = _
+  rw [List.find?_append]
+  cases h : (plan.moves s).find? matchesKey with
+  | some e =>
+    have m : (plan.moves s).step i k = some e.target := by
+      change ((plan.moves s).find? matchesKey).map Edge.target = _
+      rw [h]; rfl
+    simp [mem_missingMoves,m]
+  | none =>
+    have m : (plan.moves s).step i k = none := by
+      change ((plan.moves s).find? matchesKey).map Edge.target = _
+      rw [h]; rfl
+    cases hit : extra.find? matchesKey with
+    | none =>
+      have miss : (i,k) ∉ p.missingMoves plan keys s := by
+        intro mem
+        have edge : (⟨i,k,i⟩ : Edge I K) ∈ extra := List.mem_map.mpr ⟨(i,k),mem,rfl⟩
+        simpa [matchesKey] using List.find?_eq_none.mp hit _ edge
+      simp [miss,m]
+    | some e =>
+      obtain ⟨⟨j,a⟩,mem,rfl⟩ := List.mem_map.mp (List.mem_of_find?_eq_some hit)
+      have eq := List.find?_some hit
+      simp [matchesKey] at eq
+      obtain ⟨rfl,rfl⟩ := eq
+      simp [mem]
+
+/-- At a live boundary, a reserved key succeeds without running an action.
+Every other input retains its original outcome, including errors. -/
+theorem reserveNavigation_step (keys : S → List K) (s : S) (i : I) (k : K) :
+    p.focusStep game (p.reserveNavigation plan keys) (s,i) k =
+      if i ∈ p.focusScope plan s ∧ k ∈ keys s ∧ (plan.moves s).step i k = none
+      then .ok ⟨(s,i),[]⟩ else p.focusStep game plan (s,i) k := by
+  have scope (t : S) : p.focusScope (p.reserveNavigation plan keys) t = p.focusScope plan t := rfl
+  have act : (p.reserveNavigation plan keys).activate = plan.activate := rfl
+  have restore : (p.reserveNavigation plan keys).restore = plan.restore := rfl
+  by_cases live : i ∈ p.focusScope plan s <;> by_cases reserved : k ∈ keys s <;>
+    cases h : (plan.moves s).step i k <;>
+    simp [focusStep,scope,act,restore,reserveNavigation_move,live,reserved,h]
+
+/-- Any successful sequence of keys reserved on the starting screen
+preserves game state and emits no signals. Focus may move. -/
+theorem reserveNavigation_run (keys : S → List K) {start : I} {ui : System (S × I) K E}
+    (built : p.controller game (p.reserveNavigation plan keys) start = .ok ui)
+    {s : S} {i : I} {inputs : List K} {out : Change (S × I) E}
+    (reserved : ∀ k ∈ inputs, k ∈ keys s)
+    (run : ui.runFrom (s,i) inputs = some out) :
+    out.state.1 = s ∧ out.signals = [] := by
+  have safe (j : I) (k : K) (key : k ∈ keys s) (c : Change (S × I) E)
+      (hit : ui.step (s,j) k = some c) : c.state.1 = s ∧ c.signals = [] := by
+    unfold controller at built
+    split at built
+    · contradiction
+    split at built
+    · cases built
+      change (p.focusStep game (p.reserveNavigation plan keys) (s,j) k).toOption = some c at hit
+      rw [reserveNavigation_step] at hit
+      by_cases live : j ∈ p.focusScope plan s <;> cases h : (plan.moves s).step j k <;>
+        simp [live,key,h,focusStep,Except.toOption] at hit <;> grind
+    · contradiction
+  induction inputs generalizing i out with
+  | nil => simp [System.runFrom] at run; subst out; simp
+  | cons k ks ih =>
+    simp only [System.runFrom,Option.bind_eq_bind,Option.bind_eq_some_iff,
+      Option.pure_def,Option.some.injEq] at run
+    obtain ⟨⟨⟨t,j⟩,es⟩,hit,tail,rest,rfl⟩ := run
+    obtain ⟨rfl,rfl⟩ := safe i k (reserved k (by simp)) _ hit
+    simpa using ih (fun x hx => reserved x (by simp [hx])) rest
+
 /-- Prefer the plan's restore target. When it disappears, keep the old
 position among live widgets, clamped to the last remaining position.
 An empty scope leaves the original lost-focus diagnostic intact. -/
