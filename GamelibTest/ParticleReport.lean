@@ -111,4 +111,30 @@ private def explicit (x : Launch) :=
   (List.range 10).all fun t =>
     intro.combined sparks a [b] t == loadAt es fixed t + loadAt more extra t
 
+private def windows : List Window := (List.range 10).flatMap fun a =>
+  (List.range 11).filterMap fun b => if h : a < b then some ⟨a,b,h⟩ else none
+
+-- Enumerate global observations in increasing order and starts in decreasing
+-- order so that the first maximum implements both tie rules independently.
+private def compareWindow (allowed span : Window) :=
+  let samples := (List.range' span.start (span.stop-span.start)).flatMap fun t =>
+    (List.range' allowed.start (allowed.stop-allowed.start)).reverse.map fun s =>
+      let x : Launch := ⟨s,t+1⟩
+      LaunchPeak.mk t x (loadAt (explicit x) id t)
+  let highest := samples.foldl (fun m r => max m r.load) 0
+  let report := launchPeakIn rhythm cues effects id allowed span
+  samples.find? (fun r => r.load == highest) == some report
+
+#guard windows.length == 55
+#guard windows.all fun allowed => windows.all (compareWindow allowed)
+
+private def later : Window := ⟨4,8,by decide⟩
+#guard launchPeakIn rhythm cues effects id later every == ⟨0,⟨7,1⟩,0⟩
+#guard launchCopyLimitIn rhythm cues effects id later every 4 4 == .unlimited
+#guard launchCopyLimitIn rhythm cues effects id later every 4 3 == .infeasible
+#guard launchCopyLimitIn rhythm cues effects id later ⟨5,6,by decide⟩ 1 2 == .maximum 0
+#guard launchCopyLimitIn rhythm cues effects id later ⟨5,6,by decide⟩ 1 5 == .maximum 2
+#guard launchPeakIn every starts ramp id ⟨0,far,by decide⟩ ⟨far,far+1,by decide⟩ ==
+  ⟨far,⟨1,far+1⟩,far⟩
+
 end GamelibTest.ParticleReport

@@ -229,6 +229,23 @@ structure Launch where
   cut : Nat
   deriving Repr, DecidableEq
 
+private def capacity (baseLoad unitLoad budget : Nat) : CopyLimit :=
+  if budget < baseLoad then .infeasible
+  else if unitLoad = 0 then .unlimited
+  else .maximum ((budget-baseLoad) / unitLoad)
+
+private theorem capacity_iff (baseLoad unitLoad budget n : Nat) :
+  (capacity baseLoad unitLoad budget).allows n ↔
+    baseLoad + n * unitLoad ≤ budget := by
+  unfold capacity
+  split
+  · simp [CopyLimit.allows]; omega
+  split
+  next zero => simp [CopyLimit.allows,zero]; omega
+  next pos =>
+    simp only [CopyLimit.allows,decide_eq_true_eq,Nat.le_div_iff_mul_le (Nat.pos_of_ne_zero pos)]
+    omega
+
 namespace LoopLayer
 variable (base copy : LoopLayer)
 
@@ -279,24 +296,12 @@ theorem combined_align (n : Nat) :
 
 /-- Exact copy capacity when all starts, including the base start, are free. -/
 def copyLimit (budget : Nat) : CopyLimit :=
-  if budget < base.peakLoad then .infeasible
-  else if copy.peakLoad = 0 then .unlimited
-  else .maximum ((budget-base.peakLoad) / copy.peakLoad)
+  capacity base.peakLoad copy.peakLoad budget
 
 theorem copyLimit_iff (budget n : Nat) :
     (base.copyLimit copy budget).allows n ↔
       ∀ main others t, others.length = n → base.combined copy main others t ≤ budget := by
-  have exactBound : (base.copyLimit copy budget).allows n ↔
-      base.peakLoad + n * copy.peakLoad ≤ budget := by
-    unfold copyLimit
-    split
-    · simp [CopyLimit.allows]; omega
-    split
-    next zero => simp [CopyLimit.allows,zero]; omega
-    next pos =>
-      simp only [CopyLimit.allows,decide_eq_true_eq,Nat.le_div_iff_mul_le (Nat.pos_of_ne_zero pos)]
-      omega
-  rw [exactBound]
+  rw [copyLimit,capacity_iff]
   constructor
   · intro ok main others t size
     apply Nat.le_trans (base.combined_le copy main others t)
@@ -306,4 +311,144 @@ theorem copyLimit_iff (budget n : Nat) :
     exact safe _ _ _ (List.length_replicate ..)
 
 end LoopLayer
+
+/-- A global observation and an admissible launch attaining the reported load. -/
+structure LaunchPeak where
+  tick : Nat
+  launch : Launch
+  load : Nat
+  deriving Repr, DecidableEq
+
+private def ages (starts span : Window) (h : starts.start < span.stop) : Window :=
+  ⟨span.start + 1 - starts.stop, span.stop - starts.start,
+    by have := starts.ordered; have := span.ordered; omega⟩
+
+private def idlePeak (starts span : Window) : LaunchPeak :=
+  ⟨span.start,⟨starts.stop-1,span.start+1⟩,0⟩
+
+/-- Maximize over a half-open window of starts and a half-open window of
+observation ticks. Break ties by earliest observation, then latest start.
+The witness allows births through the observation tick. -/
+def launchPeakIn (starts span : Window) : LaunchPeak :=
+  if h : starts.start < span.stop then
+    let peak := loopPeakIn w markers templates cost (ages starts span h)
+    if peak.2 = 0 then idlePeak starts span
+    else
+      let t := max span.start (starts.start + peak.1)
+      ⟨t,⟨t-peak.1,t+1⟩,peak.2⟩
+  else idlePeak starts span
+
+private theorem launched_le (x : Launch) (t : Nat) (live : x.start ≤ t) :
+    (loopLayer w markers templates cost).loadAt x t ≤
+      loopLoadAt w markers templates cost (t-x.start) := by
+  simp only [LoopLayer.loadAt,ite_eq_left live,loopLayer]
+  rw [loopLoadAt_eq,loopLoadAt_uncut]
+  exact (loadAt_stopAt _ _ _ _).1
+
+/-- The peak is attained and bounds every allowed launch, including those
+cut short. The witness uses the latest start among ties at the first peak. -/
+theorem launchPeakIn_spec (starts span : Window) :
+    let r := launchPeakIn w markers templates cost starts span
+    let layer := loopLayer w markers templates cost
+    span.active r.tick ∧ starts.active r.launch.start ∧
+      layer.loadAt r.launch r.tick = r.load ∧
+      ∀ t x, span.active t → starts.active x.start →
+        layer.loadAt x t ≤ r.load ∧
+        (layer.loadAt x t = r.load → r.tick ≤ t ∧ (r.tick = t → x.start ≤ r.launch.start)) := by
+  have hs := starts.ordered
+  have ht := span.ordered
+  let layer := loopLayer w markers templates cost
+  have idle (zero : ∀ t (x : Launch), span.active t → starts.active x.start →
+      layer.loadAt x t = 0) :
+      let r := idlePeak starts span
+      span.active r.tick ∧ starts.active r.launch.start ∧
+        layer.loadAt r.launch r.tick = r.load ∧
+        ∀ t (x : Launch), span.active t → starts.active x.start →
+          layer.loadAt x t ≤ r.load ∧
+          (layer.loadAt x t = r.load → r.tick ≤ t ∧ (r.tick = t → x.start ≤ r.launch.start)) := by
+    have a : span.active span.start := by simp [Window.active,ht]
+    have b : starts.active (starts.stop-1) := by simp [Window.active]; omega
+    refine ⟨a,b,zero _ _ a b,fun t x st sx => ?_⟩
+    rw [zero _ _ st sx]
+    simp [idlePeak,Window.active] at st sx ⊢
+    omega
+  unfold launchPeakIn
+  split
+  next h =>
+    have spec := loopPeakIn_spec w markers templates cost (ages starts span h)
+    generalize loopPeakIn w markers templates cost (ages starts span h) = peak at *
+    obtain ⟨lo,hi,eq,best⟩ := spec
+    simp only [ages] at lo hi best
+    have bound (t : Nat) (x : Launch) (st : span.active t) (sx : starts.active x.start)
+        (live : x.start ≤ t) :
+        layer.loadAt x t ≤ peak.2 ∧ (layer.loadAt x t = peak.2 → peak.1 ≤ t-x.start) := by
+      simp [Window.active] at st sx
+      have cut := launched_le w markers templates cost x t live
+      change layer.loadAt x t ≤ _ at cut
+      obtain ⟨le,tie⟩ := best (t-x.start) (by omega) (by omega)
+      exact ⟨Nat.le_trans cut le,fun _ => tie (by omega)⟩
+    dsimp only
+    split
+    next zero =>
+      apply idle
+      intro t x st sx
+      by_cases live : x.start ≤ t
+      · have := (bound t x st sx live).1
+        omega
+      · simp [LoopLayer.loadAt,live]
+    next pos =>
+      let u := max span.start (starts.start + peak.1)
+      have time : span.active u := by simp [Window.active,u]; omega
+      have start : starts.active (u-peak.1) := by simp [Window.active,u]; omega
+      refine ⟨time,start,?_,fun t x st sx => ?_⟩
+      · have late : peak.1 ≤ u := by unfold u; omega
+        change layer.loadAt ⟨u-peak.1,u+1⟩ u = peak.2
+        simp only [layer,LoopLayer.loadAt,loopLayer,ite_eq_left (Nat.sub_le _ _),
+          show u-(u-peak.1) = peak.1 by omega,show u+1-(u-peak.1) = peak.1+1 by omega]
+        exact eq.symm
+      · by_cases live : x.start ≤ t
+        · obtain ⟨le,tie⟩ := bound t x st sx live
+          refine ⟨le,fun same => ?_⟩
+          have := tie same
+          simp [Window.active] at st sx
+          dsimp only
+          omega
+        · simp [LoopLayer.loadAt,live,Ne.symm pos]
+  next h =>
+    apply idle
+    intro t x st sx
+    simp [Window.active] at st sx
+    simp [LoopLayer.loadAt,show ¬ x.start ≤ t by omega]
+
+/-- Reserve a constant load and allow each copy its own start within the
+same window. All copies may start together. Only ticks in span count. -/
+def launchCopyLimitIn (starts span : Window) (reserved budget : Nat) : CopyLimit :=
+  capacity reserved (launchPeakIn w markers templates cost starts span).load budget
+
+theorem launchCopyLimitIn_iff (starts span : Window) (reserved budget n : Nat) :
+    (launchCopyLimitIn w markers templates cost starts span reserved budget).allows n ↔
+      ∀ (xs : List Launch) t, xs.length = n → (∀ x ∈ xs, starts.active x.start) →
+        span.active t → reserved +
+          (xs.map fun x => (loopLayer w markers templates cost).loadAt x t).sum ≤ budget := by
+  rw [launchCopyLimitIn,capacity_iff]
+  let r := launchPeakIn w markers templates cost starts span
+  obtain ⟨time,start,attained,bound⟩ := launchPeakIn_spec w markers templates cost starts span
+  constructor
+  · intro ok xs t size valid active
+    apply Nat.le_trans _ ok
+    apply Nat.add_le_add_left
+    rw [← size]
+    clear size
+    induction xs with
+    | nil => simp
+    | cons x xs ih =>
+      simp only [List.map_cons,List.sum_cons,List.length_cons,Nat.succ_mul]
+      rw [Nat.add_comm (xs.length * _)]
+      exact Nat.add_le_add (bound t x active (valid x (by simp))).1
+        (ih fun y mem => valid y (List.mem_cons_of_mem _ mem))
+  · intro safe
+    have h := safe (List.replicate n r.launch) r.tick (by simp)
+      (fun x mem => (List.mem_replicate.mp mem).2.symm ▸ start) time
+    simpa [r,List.sum_replicate_nat,attained] using h
+
 end Gamelib.Particle

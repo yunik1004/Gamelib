@@ -884,6 +884,9 @@ tag := "tasks-animation-and-particles"
   * {ref "assets-independent-particle-loops"}[Budget effects that start independently]
   * {name}`Particle.loopLayer`, {name}`Particle.LoopLayer.copyLimit`, {name}`Particle.LoopLayer.combined`
 *
+  * {ref "assets-launch-peak"}[Bound particle load during a launch window]
+  * {name}`Particle.launchPeakIn`, {name}`Particle.launchCopyLimitIn`, {name}`Particle.LaunchPeak`
+*
   * {ref "assets-loop-copy-limit"}[Fit synchronized effects into a particle budget]
   * {name}`Particle.loopCopyLimit`, {name}`Particle.copyCost`, {name}`Particle.loopCopyLimit_iff`
 *

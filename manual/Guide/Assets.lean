@@ -2546,6 +2546,39 @@ Each {name Gamelib.Particle.Launch}`Particle.Launch` gives a global start and an
 
 {name Gamelib.Particle.LoopLayer.copyLimit_iff}`Particle.LoopLayer.copyLimit_iff` covers every start, cutoff and observation tick. The base launch can move too. {name Gamelib.Particle.LoopLayer.combined_align}`Particle.LoopLayer.combined_align` proves that shifting the starts to align the local peaks attains the bound. If launch order is constrained, the limit remains safe but can exclude feasible counts. For a shared clock and cutoff, use {ref "assets-loop-copy-limit"}[the synchronized calculation].
 
+## Bound particle load during a launch window
+%%%
+tag := "assets-launch-peak"
+%%%
+
+A trail starts at tick 2, 3 or 4. It emits two particles one tick later and eight particles four ticks later. A pool has eleven slots, including three reserved for other effects. Four trails fit during ticks 3 through 5. Extending the check through tick 6 brings the larger burst into view and reduces capacity to one.
+
+Import `Gamelib.Presentation.ParticleReport`.
+
+```lean
+namespace AssetsExamples.LaunchPeak
+open Gamelib Particle
+
+def cycle : Window := ⟨0,6,by decide⟩
+def cues : Timeline Nat Nat := [⟨1,2⟩,⟨4,8⟩]
+def effects (n : Nat) : List (Emitter Unit) :=
+  [{ id := (), start := 0, lifetime := 1, burst := n }]
+def starts : Window := ⟨2,5,by decide⟩
+def peak := launchPeakIn cycle cues effects (fun _ => 1) starts
+def capacity := launchCopyLimitIn cycle cues effects (fun _ => 1) starts
+
+#guard peak ⟨3,6,by decide⟩ == ⟨3,⟨2,4⟩,2⟩
+#guard peak ⟨5,6,by decide⟩ == ⟨5,⟨4,6⟩,2⟩
+#guard peak ⟨3,7,by decide⟩ == ⟨6,⟨2,7⟩,8⟩
+#guard capacity ⟨3,6,by decide⟩ 3 11 == .maximum 4
+#guard capacity ⟨3,7,by decide⟩ 3 11 == .maximum 1
+end AssetsExamples.LaunchPeak
+```
+
+Both windows exclude their stop tick. Use a one-tick observation window to query a single frame. {name Gamelib.Particle.launchPeakIn_spec}`Particle.launchPeakIn_spec` proves that the report gives the earliest peak and the latest start that attains it at that tick. Its emission cutoff falls one tick after the observation.
+
+{name Gamelib.Particle.launchCopyLimitIn_iff}`Particle.launchCopyLimitIn_iff` covers every combination of starts in the specified window and arbitrary emission cutoffs. All copies may start together. The reservation stays constant throughout the observation window. To include later particle lifetimes, extend the observation window.
+
 ## Bound a dense particle stream
 %%%
 tag := "assets-bound-a-dense-particle-stream"
