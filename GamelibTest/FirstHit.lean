@@ -128,4 +128,48 @@ private def checkCosts (ds : List (Distribution Bool)) (prices : List Nat) :=
 example : (tables.all fun a => tables.all fun b => tables.all fun c => tables.all fun d =>
     [[2,0,1,3],[0,2,3,0],[0,0,0,0]].all (checkCosts [a,b,c,d])) = true := by native_decide
 
+open FirstHit.Streak
+private def cycleTables := [quarter,half]
+#guard chance key cycleTables 0 0 0 == 1
+#guard chance key cycleTables 0 0 1 == 0
+#guard chance key cycleTables 0 2 1 == 5/8
+#guard chance key cycleTables 0 2 2 == 1/16
+#guard chance key cycleTables 1 1 1 == 1/2
+#guard chance key cycleTables 2 2 2 == 1/4
+#guard chance key cycleTables 99 1 1 == 1
+#guard chance key cycleTables 1 5 2 == 1
+#guard chance key [] 0 5 5 == 1
+#guard chance key [] 0 5 6 == 0
+#guard minimumDraws key cycleTables 0 2 (1/16) == some 2
+#guard minimumDraws key cycleTables 0 2 1 == some 6
+#guard minimumDraws key cycleTables 1 2 1 == some 5
+#guard minimumDraws key [certain] 0 2 1 == some 2
+#guard minimumDraws key cycleTables 0 2 0 == some 0
+#guard minimumDraws key cycleTables 0 0 1 == some 0
+#guard minimumDraws key cycleTables 0 1 (5/4) == none
+#guard (advance key cycleTables ⟨5,2⟩ 1).entries == [(⟨6,0⟩,1)]
+#guard (outcomes key cycleTables 99 0).entries == [(⟨0,2⟩,1)]
+
+-- Enumerate two equally likely tickets per draw, including an unused
+-- ticket on guaranteed draws. Compare the joint law and all count tails.
+private def verifyCycle (a b carry n : Nat) : Bool := Id.run do
+  let table := fun (k : Nat) =>
+    (⟨[(true,k),(false,2-k)],by simp; omega⟩ : Distribution Bool)
+  let schedule := [table a,table b]
+  let rolls := (List.range (2^n)).map fun bits =>
+    (List.range n).foldl (fun (s : Nat × Nat) j =>
+      let win := if s.2 == 0 then a else if s.2 == 1 then b else 2
+      if (bits.testBit j).toNat < win then (s.1+1,0) else (s.1,s.2+1)) (0,min carry 2)
+  let d := outcomes id schedule carry n
+  for h in [:n+2] do
+    let num := (rolls.filter fun s => h ≤ s.1).length
+    if chance id schedule carry n h != (num : Rat) / rolls.length then return false
+    for m in [:3] do
+      let cnt := rolls.count (h,m)
+      if d.probability (fun x => x == ⟨h,m⟩) != (cnt : Rat) / rolls.length then return false
+  return true
+
+example : ((List.range 3).all fun a => (List.range 3).all fun b =>
+    (List.range 4).all fun c => (List.range 7).all (verifyCycle a b c)) = true := by native_decide
+
 end GamelibTest.FirstHit

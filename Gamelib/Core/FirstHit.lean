@@ -1,5 +1,6 @@
 import Gamelib.Core.Tickets
 import Gamelib.Core.Probability
+import Gamelib.Core.Threshold
 
 namespace Gamelib.FirstHit
 
@@ -478,4 +479,155 @@ theorem spending_probability (steps : List (Attempt A)) (budget : Nat) :
   simp only [Distribution.probability,Distribution.expectation,Distribution.map,
     List.map_map,Function.comp_def]
 
+end Gamelib.FirstHit
+
+namespace Gamelib.FirstHit
+
+/-- Total rewards earned and consecutive misses since the last reward. -/
+structure Streak where
+  hits : Nat
+  misses : Nat
+  deriving Repr, DecidableEq, Hashable
+
+namespace Streak
+variable {A : Type} (hit : A → Bool) (tables : List (Distribution A))
+
+/-- Index the next draw by consecutive misses. A hit restarts the schedule.
+Exhausting the tables guarantees a hit on the following draw. -/
+def step (s : Streak) : Distribution Streak :=
+  match tables[s.misses]? with
+  | none => .certain ⟨s.hits+1,0⟩
+  | some d => d.map fun a =>
+    if hit a then ⟨s.hits+1,0⟩ else ⟨s.hits,s.misses+1⟩
+
+theorem step_forced (s : Streak) (due : tables.length ≤ s.misses) :
+    step hit tables s = .certain ⟨s.hits+1,0⟩ := by
+  simp [step,List.getElem?_eq_none due]
+
+/-- Continue an existing session, retaining both counters. -/
+def advance (s : Streak) (draws : Nat) :=
+  (Distribution.certain s).evolve (step hit tables) draws
+
+/-- Start counting new rewards with the supplied number of preceding misses.
+A counter beyond the last table is already due for a reward. -/
+def outcomes (carry draws : Nat) := advance hit tables ⟨0,min carry tables.length⟩ draws
+
+theorem advance_add (s : Streak) (a b : Nat) :
+    advance hit tables s (a+b) = (advance hit tables s a).evolve (step hit tables) b := by
+  induction b with
+  | zero => rfl
+  | succ b ih =>
+    simp only [advance,Distribution.evolve,Nat.add_succ,Nat.repeat.eq_2] at ih ⊢
+    rw [ih]
+
+theorem step_cases (s : Streak) {t : Streak}
+    (mem : t ∈ (step hit tables s).entries.map Prod.fst) :
+    t = ⟨s.hits+1,0⟩ ∨ (s.misses < tables.length ∧ t = ⟨s.hits,s.misses+1⟩) := by
+  cases h : tables[s.misses]? with
+  | none => simp [step,h,Distribution.certain] at mem; exact .inl mem
+  | some d =>
+    have lt := (List.getElem?_eq_some_iff.mp h).choose
+    simp only [step,h,Distribution.map,List.map_map,List.mem_map,Function.comp_def] at mem
+    obtain ⟨⟨a,w⟩,_,eq⟩ := mem
+    cases ha : hit a <;> simp [ha] at eq <;> grind
+
+/-- Every possible result respects the reward cap and the maximum gap.
+The final inequality accounts for the unfinished cycle as well. -/
+theorem outcomes_bounds (carry draws : Nat) {t : Streak}
+    (mem : t ∈ (outcomes hit tables carry draws).entries.map Prod.fst) :
+    t.hits ≤ draws ∧ t.misses ≤ tables.length ∧
+      min carry tables.length + draws ≤ t.hits * (tables.length+1) + t.misses := by
+  apply Distribution.evolve_preserves (Distribution.certain (Streak.mk 0 (min carry tables.length)))
+    (step hit tables) (fun n u => u.hits ≤ n ∧ u.misses ≤ tables.length ∧
+      min carry tables.length + n ≤ u.hits * (tables.length+1) + u.misses) _ _ draws t mem
+  · intro x hx
+    simp [Distribution.certain] at hx
+    subst x
+    simp [Nat.min_le_right]
+  · intro n x hx y hy
+    rcases step_cases hit tables x hy with rfl | ⟨lt,rfl⟩
+    · simp only [Nat.succ_mul]
+      omega
+    · simp only
+      omega
+
+/-- Probability of collecting at least the requested number of new rewards. -/
+def chance (carry draws target : Nat) : Rat :=
+  (outcomes hit tables carry draws).probability (fun s => target ≤ s.hits)
+
+private theorem certain_event (d : Distribution Streak) (event : Streak → Bool)
+    (all : ∀ t ∈ d.entries.map Prod.fst, event t) : d.probability event = 1 := by
+  have eq : d.matchingTickets event = (d.entries.map Prod.snd).sum := by
+    unfold Distribution.matchingTickets
+    congr 1
+    apply List.map_congr_left
+    intro x hx
+    simp [all x.1 (List.mem_map_of_mem hx)]
+  rw [d.probability_eq_tickets,eq,← Rat.mul_div_cancel (a := 1)
+    (Rat.ne_of_gt (Rat.natCast_pos.mpr d.positive)),Rat.one_mul]
+
+/-- The forced draws alone suffice at this bound. Tables with certain hits
+can meet the same target earlier. -/
+theorem chance_one (carry draws target : Nat)
+    (due : target * (tables.length+1) ≤ min carry tables.length + draws) :
+    chance hit tables carry draws target = 1 := by
+  apply certain_event
+  intro t mem
+  have h := outcomes_bounds hit tables carry draws mem
+  simp only [decide_eq_true_eq]
+  by_cases lt : t.hits < target
+  · have le := Nat.mul_le_mul_right (tables.length+1) lt
+    rw [Nat.succ_mul] at le
+    omega
+  · omega
+
+theorem chance_mono (carry target : Nat) {a b : Nat} (le : a ≤ b) :
+    chance hit tables carry a target ≤ chance hit tables carry b target := by
+  induction le with
+  | refl => exact Rat.le_refl
+  | @step n _ ih =>
+    apply Rat.le_trans ih
+    let d := outcomes hit tables carry n
+    change d.probability _ ≤ ((d.bind (step hit tables)).compact).probability _
+    rw [Distribution.probability_compact,Distribution.probability_bind]
+    apply Distribution.expectation_mono
+    intro x _
+    dsimp only
+    split
+    · rename_i enough
+      suffices eq : (step hit tables x).probability (fun s => target ≤ s.hits) = 1 by
+        rw [eq]
+        exact Rat.le_refl
+      apply certain_event
+      intro y hy
+      rcases step_cases hit tables x hy with rfl | ⟨_,rfl⟩ <;> simp_all <;> omega
+    · exact (Distribution.probability_bounds _ _).1
+
+/-- Least draw count reaching the requested chance of at least `target`
+new rewards. The forced draws give a finite search bound. -/
+def minimumDraws (carry target : Nat) (rate : Rat) : Option Nat :=
+  if 1 < rate then none else
+    Threshold.find? (fun n => decide (rate ≤ chance hit tables carry n target))
+      (target * (tables.length+1) - min carry tables.length)
+
+theorem minimumDraws_spec (carry target : Nat) (rate : Rat) :
+    match minimumDraws hit tables carry target rate with
+    | none => 1 < rate
+    | some n => rate ≤ chance hit tables carry n target ∧
+        ∀ k, rate ≤ chance hit tables carry k target → n ≤ k := by
+  unfold minimumDraws
+  by_cases possible : 1 < rate
+  · simp [possible]
+  rw [ite_eq_right possible]
+  let limit := target * (tables.length+1) - min carry tables.length
+  have spec := Threshold.find_spec (fun n => decide (rate ≤ chance hit tables carry n target))
+    (fun n => rate ≤ chance hit tables carry n target) (by simp)
+    (fun ok le => Rat.le_trans ok (chance_mono hit tables carry target le)) limit
+  unfold limit at spec
+  split <;> rename_i h <;> rw [h] at spec
+  · have one := chance_one hit tables carry limit target (by unfold limit; omega)
+    exact False.elim (spec limit (Nat.le_refl _) (by rw [one]; exact Rat.not_lt.mp possible))
+  · exact ⟨spec.1,spec.2.2⟩
+
+end Streak
 end Gamelib.FirstHit

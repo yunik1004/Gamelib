@@ -609,13 +609,55 @@ def chests : List (Distribution String) :=
 end FiniteExamples.FindTheFirstSuccessAfterRepeatedMisses
 ```
 
-Each table gives the odds conditional on missing every earlier attempt. The first hit stops the run. Use a {ref "finite-separate-successful-runs-from-abandoned-attempts"}[Markov chain] when different kinds of misses change the next table or the process can restart.
+Each table gives the odds conditional on missing every earlier attempt. The first hit stops the run. Use a {ref "finite-separate-successful-runs-from-abandoned-attempts"}[Markov chain] when different kinds of misses change the next table. For a schedule that restarts on success, {ref "finite-reset-after-each-hit"}[count repeated rewards].
 
 `FirstHit.draw` returns a distribution of one-based attempt numbers. The final `none` entry counts runs that exhausted the schedule. The empty schedule has only this outcome. Zero-weight entries keep their positions, including attempts after a guaranteed hit. `expectedAttempts` counts the attempts spent on all runs, including those that never succeed.
 
 The three tables above have 4, 2 and 1 tickets. Of the eight possible ticket sequences, two hit on the first attempt, three hit on the second and three hit on the third. `draw_total` proves that the weights sum to the product of the table totals. The calculation uses one entry per attempt plus the final miss. Large schedules can produce large integer weights.
 
 `probabilityBy` uses only the tables up to the inclusive deadline. A deadline of zero gives zero and a deadline beyond the last table uses the full schedule. `probabilityBy_eq` proves agreement with summing the qualifying outcomes of `draw`. By `guarantee_iff`, the guarantee falls on or before a deadline exactly when the probability by then equals one. A missing guarantee means some positive-weight runs can exhaust all attempts.
+
+## Count rewards when each hit resets the schedule
+%%%
+tag := "finite-reset-after-each-hit"
+%%%
+
+A chest drops a key with probability 1/4. After one miss the chance rises to 1/2. After two consecutive misses the next chest always gives a key. Opening continues after each reward. The player wants two keys and carries one miss from the previous session.
+
+Import `Gamelib.Core.FirstHit`.
+
+```lean
+namespace FiniteExamples.ResetRewards
+open Gamelib FirstHit.Streak
+
+def key (item : String) := item == "key"
+def tables : List (Distribution String) :=
+  [⟨[("key",1),("map",3)],by decide⟩,
+   ⟨[("key",1),("coin",1)],by decide⟩]
+
+-- One carried miss starts the player on the second table.
+#guard chance key tables 1 1 1 == 1/2
+#guard chance key tables 1 2 2 == 1/8
+#guard minimumDraws key tables 1 2 1 == some 5
+#guard minimumDraws key tables 0 2 1 == some 6
+
+-- Two more misses are impossible. A first hit followed by a miss
+-- leaves the player with one key and one miss.
+def result := outcomes key tables 1 2
+#guard result.probability (fun s => s == ⟨1,1⟩) == 3/8
+#guard result.probability (fun s => s == ⟨1,0⟩) == 1/2
+#guard result.probability (fun s => s == ⟨2,0⟩) == 1/8
+
+-- Continue from an observed result, keeping the key already earned.
+#guard (advance key tables ⟨1,1⟩ 1).probability (fun s => s.hits == 2) == 1/2
+end FiniteExamples.ResetRewards
+```
+
+{name Gamelib.FirstHit.Streak.outcomes}`FirstHit.Streak.outcomes` takes the hit test, tables, carried misses and draw count. It starts with zero new rewards and caps carried misses at the number of tables. Each miss advances one table. Exhausting the list forces a reward on the next draw. An empty list guarantees every draw. The model tracks reward counts and misses, so it discards individual item identities.
+
+Use {name Gamelib.FirstHit.Streak.advance}`FirstHit.Streak.advance` to retain prior rewards. {name Gamelib.FirstHit.Streak.advance_add}`advance_add` proves that evolving a session's distribution for more draws agrees with running both sessions together. Distinct states and integer ticket weights can grow with the horizon.
+
+{name Gamelib.FirstHit.Streak.chance}`FirstHit.Streak.chance` appends a target reward count to the arguments of `outcomes`. {name Gamelib.FirstHit.Streak.minimumDraws}`minimumDraws` takes carried misses, target count and required probability after the tables. It returns zero draws for a nonpositive rate and `none` for a rate above one. {name Gamelib.FirstHit.Streak.chance_one}`chance_one` gives a sufficient bound from forced rewards. A table with certain success can bring the minimum forward.
 
 ## Find the earliest attempt for a target probability
 %%%

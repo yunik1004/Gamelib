@@ -617,6 +617,9 @@ tag := "tasks-economy-and-strategy"
   * {ref "finite-merge-repeated-outcomes"}[Merge repeated outcomes and preserve probabilities]
   * {name}`Distribution.compact`, {name}`Distribution.probability_compact`
 *
+  * {ref "finite-reset-after-each-hit"}[Count repeated rewards and carry misses across sessions]
+  * {name}`FirstHit.Streak.outcomes`, {name}`FirstHit.Streak.advance`, {name}`FirstHit.Streak.chance`, {name}`FirstHit.Streak.minimumDraws`
+*
   * {ref "finite-find-the-first-success-after-repeated-misses"}[Check changing odds and guaranteed rewards after misses]
   * {name}`FirstHit.draw`, {name}`FirstHit.probabilityBy`, {name}`FirstHit.guarantee`, {name}`FirstHit.expectedAttempts`
 *
