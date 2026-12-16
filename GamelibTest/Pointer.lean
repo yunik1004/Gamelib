@@ -54,7 +54,13 @@ private def compare (mask : Nat) :=
     else []
   let all := (List.range 6).map fun n => (⟨(),(),(n%3,n/3)⟩ : Input Unit Unit Point2)
   let small := p.pointerInputs [()]
-  small.length ≤ 4 &&
+  let required := fun s => [s+1]
+  let bad := fun s =>
+    let actions := all.filterMap (p.binding.resolve s)
+    actions.any (fun a => (game.step s a).isNone) || !actions.contains (s+1)
+  p.findPointerMismatch game required small 2 ==
+    (p.binding.controller game id).findRoute all 2 bad &&
+    small.length ≤ 4 &&
     (all.all fun i => small.any fun j =>
       [0,1,2].all fun s => p.binding.resolve s i == p.binding.resolve s j) &&
     ([0,1,2].all fun s => [0,1,2,3].all fun a =>
@@ -96,6 +102,29 @@ private def audit (keys : List Bool) :=
 #guard game.firstInputIssue (audit [true]) 0 [1,2] == none
 #guard game.firstInputIssue (audit [true]) 0 [2] == none
 #guard blocked.pointerFor (blocked.pointerInputs [()]) false 0 == some ⟨(),(),(1,0)⟩
+
+-- Rejected bindings take priority over the missing action, even when unlisted.
+private def sample := layout.pointerInputs [false]
+#guard layout.panel.findPointerMismatch game (fun _ => [1,2]) sample 0 == .cutoff
+#guard layout.panel.findPointerMismatch game (fun _ => [1,2]) sample 1 ==
+  .found [⟨(),false,(10,20)⟩]
+#guard layout.panel.firstPointerMismatch game (fun _ => [2]) sample 1 ==
+  some (.rejected 0 ⟨(),false,(10,20)⟩)
+#guard layout.panel.findPointerMismatch game (fun _ => []) sample 1 ==
+  .found [⟨(),false,(10,20)⟩]
+#guard layout.panel.findPointerMismatch game (fun _ => [1]) [] 0 == .found []
+#guard layout.panel.findPointerMismatch game (fun _ => []) [] 3 == .unreachable
+#guard layout.panel.firstPointerMismatch game (fun _ => [0,2,2]) [] 1 == some (.unbound 2)
+
+-- Only the keyboard can leave the opening screen. A later pointer error cannot
+-- be reached by an accepted click sequence.
+private def hidden : RegionPanel Nat Nat Bool Nat :=
+  {layout with widgets := layout.widgets.take 1 |>.map fun w => {w with visible := (· != 0)}}
+#guard hidden.panel.findPointerMismatch game (fun _ => [2]) (hidden.pointerInputs [false]) 3 ==
+  .unreachable
+#guard game.findInputIssue (fun s a out => if a == 1 then none else
+    hidden.panel.pointerMismatch (hidden.pointerInputs [false]) s a out)
+  [1,2] 2 == .found [1,2]
 
 -- Neither axis of an empty viewport requires a coordinate list.
 #guard ({panel with viewport := ⟨0,0,0,1000000000⟩}).pointerInputs [true] == []

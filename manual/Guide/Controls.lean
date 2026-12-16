@@ -1709,12 +1709,33 @@ example {s : Bool} (seen : game.Reachable s) (a : Action) :
     cases key <;> simp [actions]
   · cases a <;> simp [actions]
 
+def blocked := layout true false
+def clicks := blocked.pointerInputs [()]
+def required (_ : Bool) := actions
+
+#guard blocked.panel.findPointerMismatch game required clicks 0 == .cutoff
+#guard blocked.panel.findPointerMismatch game required clicks 1 == .found [⟨(),(),(0,0)⟩]
+#guard ((blocked.panel.binding.controller game id).endpoint game.initial [⟨(),(),(0,0)⟩]).map
+  (blocked.panel.firstPointerMismatch game required clicks) == some (some (.unbound .collect))
+
+def stale := layout false true
+#guard stale.panel.findPointerMismatch game (fun _ => []) (stale.pointerInputs [()]) 0 ==
+  .found []
+#guard fixed.panel.findPointerMismatch game required (fixed.pointerInputs [()]) 2 ==
+  .unreachable
+
 end ControlsExamples.ChestPanel
 ```
 
 Compute the representative inputs once per layout and control list. {name Gamelib.Panel.pointerFor}`Panel.pointerFor` returns the first representative that sends the requested action. {name Gamelib.Panel.pointerMismatch}`Panel.pointerMismatch` checks the binding before the game responds. The disabled overlay blocks the lower widget even though the overlay has no action of its own.
 
-The search counts game actions, including the final attempt. It can reach screens by any listed game action, even if a particular control cannot send it. Use {ref "controls-sample-rectangular-controls-at-their-edges"}[pointer replay] when every setup step must come from the panel.
+{name Gamelib.System.findInputIssue}`System.findInputIssue` counts game actions, including the final attempt. It can reach screens by any listed game action, even if a particular control cannot send it.
+
+{name Gamelib.Panel.findPointerMismatch}`Panel.findPointerMismatch` counts only the accepted clicks needed to reach the screen. The blocked layout takes one click to unlock the chest. The stale button already sends a rejected action on the opening screen, so the shortest setup is empty.
+
+Replay the clicks and pass the endpoint to {name Gamelib.Panel.firstPointerMismatch}`Panel.firstPointerMismatch`. It reports rejected bindings in representative input order, even with an empty requirement list. If all bindings work, it checks required actions in list order and reports the first accepted action with no binding. Omit keyboard-only actions from the requirements.
+
+With a {ref "controls-sample-rectangular-controls-at-their-edges"}[representative input cover], {name Gamelib.Panel.PointerCover.findPointerMismatch_sound}`Panel.PointerCover.findPointerMismatch_sound` proves the shortest setup length or exclusion bound across all viewport coordinates for the listed controls.
 
 {name Gamelib.Panel.PointerCover.pointerMismatch_sound}`Panel.PointerCover.pointerMismatch_sound` proves that an unbound action has no matching point for any listed control and that a rejected input really sends the action. One pixel suffices. Use {name Gamelib.RegionPanel.actionArea}`RegionPanel.actionArea` to require a larger target.
 

@@ -285,6 +285,94 @@ theorem pointerInputs_replay (path : List (Input Unit K Point2))
         (p.binding.controller game id).runFrom s path := by
   exact (p.pointerInputs_complete controls).replay game path allowed
 
+section Availability
+variable (required : S → List A)
+
+/-- Every bound click is accepted. Every accepted action required on this screen
+has a binding. Actions reserved for other input devices may be omitted. -/
+def PointerConsistent (s : S) : Prop :=
+  (∀ a, p.HasPointer controls s a → (game.step s a).isSome) ∧
+  (∀ a ∈ required s, (game.step s a).isSome → p.HasPointer controls s a)
+
+private def bindingsAt (inputs : List (Input Unit K Point2)) (s : S) :=
+  inputs.filterMap fun i => (p.binding.resolve s i).map fun a => (a,i)
+
+/-- Report a rejected binding in representative input order, then a missing
+accepted action in requirement order. Unbound space is inert. -/
+def firstPointerMismatch (inputs : List (Input Unit K Point2)) (s : S) :
+    Option (PointerMismatch K A) :=
+  let pairs := p.bindingsAt inputs s
+  match pairs.find? (fun pair => (game.step s pair.1).isNone) with
+  | some (a,i) => some (.rejected a i)
+  | none =>
+    let bound := Std.HashSet.ofList (pairs.map Prod.fst)
+    ((required s).find? fun a => !bound.contains a && (game.step s a).isSome).map
+      PointerMismatch.unbound
+
+variable {p controls} {inputs : List (Input Unit K Point2)}
+
+omit [DecidableEq A] [Hashable A] in
+private theorem PointerCover.mem_bindingsAt (cover : p.PointerCover controls inputs)
+    (s : S) (a : A) :
+    a ∈ (p.bindingsAt inputs s).map Prod.fst ↔ p.HasPointer controls s a := by
+  constructor
+  · intro h
+    obtain ⟨⟨b,i⟩,mem,rfl⟩ := List.mem_map.mp h
+    obtain ⟨j,hj,eq⟩ := List.mem_filterMap.mp mem
+    obtain ⟨c,hit,eq⟩ := Option.map_eq_some_iff.mp eq
+    cases eq
+    exact ⟨i,(cover.1 i hj).1,(cover.1 i hj).2,hit⟩
+  · rintro ⟨i,key,inside,hit⟩
+    obtain ⟨j,mem,same⟩ := cover.2 i key inside
+    exact List.mem_map.mpr ⟨(a,j),List.mem_filterMap.mpr ⟨j,mem,by simp [same s,hit]⟩,rfl⟩
+
+theorem PointerCover.firstPointerMismatch_eq_none (cover : p.PointerCover controls inputs)
+    (s : S) :
+    p.firstPointerMismatch game required inputs s = none ↔
+      p.PointerConsistent game controls required s := by
+  have accepts :
+      ((p.bindingsAt inputs s).find? (fun pair => (game.step s pair.1).isNone)) = none ↔
+        ∀ a, p.HasPointer controls s a → (game.step s a).isSome := by
+    rw [List.find?_eq_none]
+    simp only [← cover.mem_bindingsAt,List.mem_map,Option.isNone_iff_eq_none,
+      Option.isSome_iff_ne_none]
+    grind
+  unfold firstPointerMismatch PointerConsistent
+  simp only
+  split
+  · rename_i a i found
+    simp [← accepts,found]
+  · rename_i empty
+    rw [and_iff_right (accepts.mp empty)]
+    simp [Option.isSome_iff_ne_none,List.find?_eq_none,cover.mem_bindingsAt]
+    grind
+
+/-- A rejected witness names a real binding. An unbound witness names a required
+action that the game accepts but no allowed pointer input can send. -/
+theorem PointerCover.firstPointerMismatch_sound (cover : p.PointerCover controls inputs)
+    (s : S) {issue : PointerMismatch K A}
+    (hit : p.firstPointerMismatch game required inputs s = some issue) :
+    match issue with
+    | .unbound a => a ∈ required s ∧ (game.step s a).isSome ∧ ¬ p.HasPointer controls s a
+    | .rejected a i => game.step s a = none ∧ i.control ∈ controls ∧
+        p.viewport.contains i.value ∧ p.binding.resolve s i = some a := by
+  unfold firstPointerMismatch at hit
+  simp only at hit
+  split at hit
+  · rename_i a i found
+    cases hit
+    have stopped : game.step s a = none := by simpa using List.find?_some found
+    obtain ⟨j,mem,eq⟩ := List.mem_filterMap.mp (List.mem_of_find?_eq_some found)
+    obtain ⟨b,ok,eq⟩ := Option.map_eq_some_iff.mp eq
+    cases eq
+    exact ⟨stopped,(cover.1 i mem).1,(cover.1 i mem).2,ok⟩
+  · obtain ⟨a,found,rfl⟩ := Option.map_eq_some_iff.mp hit
+    have test := List.find?_some found
+    simp [cover.mem_bindingsAt] at test
+    exact ⟨List.mem_of_find?_eq_some found,test.2,test.1⟩
+
+end Availability
+
 variable [DecidableEq I] [DecidableEq S] [Hashable S] [DecidableEq K]
   (probes : S → List (ActionProbe I K A S E))
 
@@ -349,6 +437,34 @@ theorem findPointerIssue_sound (limit : Nat) :
         ∃ test ∈ probes out.state, ¬ p.ActionWorks game out.state test)
       limit (p.findPointerIssue game controls probes limit) := by
   exact (p.pointerInputs_complete controls).sound game probes limit
+
+section MismatchSearch
+variable (required : S → List A) (inputs : List (Input Unit K Point2))
+
+/-- Return a shortest accepted click sequence reaching an inconsistent screen.
+The opening screen has depth zero. The failing binding is not a setup click. -/
+def findPointerMismatch (limit : Nat) :=
+  (p.binding.controller game id).findRoute inputs limit fun s =>
+    (p.firstPointerMismatch game required inputs s).isSome
+
+variable {p inputs controls}
+
+omit [DecidableEq I] in
+/-- A representative cover preserves the shortest setup length and exclusions
+over every in-bounds click with a listed control. -/
+theorem PointerCover.findPointerMismatch_sound (cover : p.PointerCover controls inputs)
+    (limit : Nat) :
+    RouteResult.Spec (fun path =>
+      (∀ i ∈ path, i.control ∈ controls ∧ p.viewport.contains i.value) ∧
+      ∃ out, (p.binding.controller game id).replay path = some out ∧
+        ¬ p.PointerConsistent game controls required out.state)
+      limit (p.findPointerMismatch game required inputs limit) := by
+  apply RouteResult.Spec.transfer (cover.route_sound game limit
+    (fun s => (p.firstPointerMismatch game required inputs s).isSome))
+  intro path
+  simp [Option.isSome_iff_ne_none,cover.firstPointerMismatch_eq_none]
+
+end MismatchSearch
 
 end Gamelib.Panel
 
