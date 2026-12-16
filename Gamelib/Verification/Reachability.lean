@@ -41,6 +41,14 @@ instance {A : Type} (result : RouteResult A) (limit n : Nat) :
     Decidable (result.ExcludesThrough limit n) := by
   cases result <;> unfold RouteResult.ExcludesThrough <;> infer_instance
 
+/-- Any shorter trace also fits a certified exclusion bound. -/
+theorem RouteResult.ExcludesThrough.mono {A : Type} {result : RouteResult A} {limit n k : Nat}
+    (h : result.ExcludesThrough limit n) (le : k ≤ n) : result.ExcludesThrough limit k := by
+  cases result with
+  | found _ => exact Nat.lt_of_le_of_lt le h
+  | cutoff => exact Nat.le_trans le h
+  | unreachable | invalidCertificate => exact h
+
 theorem RouteResult.Spec.excludes {A : Type} {p : List A → Prop} {limit n : Nat}
     {result : RouteResult A} (h : RouteResult.Spec p limit result)
     (bound : result.ExcludesThrough limit n) {xs : List A} (len : xs.length ≤ n) : ¬ p xs := by

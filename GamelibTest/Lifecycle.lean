@@ -140,6 +140,32 @@ private def press : Gamelib.System Bool Unit (Playback Channel Nat) :=
 #guard press.findStepIssues (showScene.plannedGaps needs) [()] 1 == .found [()]
 #guard press.inspectLast [] (showScene.plannedGaps needs) [()] == some [.particles]
 
+#guard press.stepReports (showScene.playbackGaps needs) [] == []
+#guard press.stepReports (showScene.playbackGaps needs) [()] == []
+#guard press.stepReports (showScene.playbackGaps needs) [(),(),()] ==
+  [.issues 1 () [.animation,.particles], .issues 2 () [.animation,.particles]]
+
+example {path : List Unit} (short : path.length ≤ 1)
+    {out : Change Bool (Playback Channel Nat)} (run : press.replay path = some out) :
+    press.stepReports (showScene.playbackGaps needs) path = [] := by
+  apply press.findStepIssues_reports (showScene.playbackGaps needs)
+    (actions := [()]) (limit := 2) _ (by simp) run
+  rw [show press.findStepIssues (showScene.playbackGaps needs) [()] 2 =
+    .found [(),()] by native_decide]
+  exact Nat.lt_succ_of_le short
+
+-- A rejected input ends the log even when later actions would be enabled.
+private def pad : Gamelib.System Nat Bool Unit :=
+  ⟨0,fun n ok => if ok then some ⟨n+1,[]⟩ else none⟩
+private def absent (n : Nat) (_ : Bool) (_ : Change Nat Unit) :=
+  if n == 1 then ["sound","sound"] else []
+
+#guard pad.stepReports absent [false,true,true] == [.rejected 0 false]
+#guard pad.stepReports absent [true,true,true,false,true] ==
+  [.issues 1 true ["sound","sound"], .rejected 3 false]
+#guard pad.stepReports absent (List.replicate 50000 true) ==
+  [.issues 1 true ["sound","sound"]]
+
 private def ambiguous : Catalog Nat Channel := ⟨[(1,[.animation]),(1,[.animation])]⟩
 #guard ambiguous.missingChannels [.animation] [⟨.animation,1⟩] == [.animation]
 #guard showScene.catalog.missingChannels [.animation] [⟨.animation,4⟩,⟨.animation,2⟩] == []

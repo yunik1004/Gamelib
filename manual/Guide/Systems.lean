@@ -1806,10 +1806,28 @@ def inputs := ["unlock", "open"]
 #guard game.findStepIssues (design.playbackGaps required) inputs 2 == .found ["unlock", "open"]
 #guard game.inspectLast [] (design.playbackGaps required) inputs == some ["sound"]
 #guard game.inspectLast [] (design.playbackGaps required) ["open"] == none
+
+def logInputs := ["unlock", "open", "open", "close", "open"]
+#guard game.stepReports (design.playbackGaps required) logInputs ==
+  [.issues 1 "open" ["sound"], .issues 2 "open" ["sound"], .rejected 3 "close"]
+#guard game.stepReports (design.plannedGaps required) logInputs ==
+  [.rejected 3 "close"]
+
+example {path : List String} (listed : ∀ a ∈ path, a ∈ inputs)
+    {out : Change Bool (Playback String String)} (run : game.replay path = some out) :
+    game.stepReports (design.plannedGaps required) path = [] := by
+  apply game.findStepIssues_reports (design.plannedGaps required) (limit := 2) _ listed run
+  rw [show game.findStepIssues (design.plannedGaps required) inputs 2 =
+    .unreachable by native_decide]
+  trivial
 end SystemsExamples.ChestFeedback
 ```
 
 {name Gamelib.System.findStepIssues}`System.findStepIssues` finds a shortest accepted trace ending in a nonempty report. The limit includes the final action. An unreachable result rules out failures using the supplied inputs. A cutoff covers only the given depth. An invalid certificate gives no guarantee.
+
+Use {name Gamelib.System.stepReports}`System.stepReports` to check a recorded session. Both opens lack the chime. The game rejects closing the chest at index three, so the final open never runs. Indices start at zero and include clean steps. The report keeps earlier failures and preserves the order and duplicates in each step’s list.
+
+{name Gamelib.System.findStepIssues_reports}`System.findStepIssues_reports` proves that an accepted replay within the search bound has an empty report when it uses only the searched inputs. The design check above covers all lengths. It still reports the rejected close on the recorded session. {name Gamelib.System.stepReports_rejected_iff}`System.stepReports_rejected_iff` relates rejection to replay failure independently of the search.
 
 {name Gamelib.Presentation.plannedGaps}`Presentation.plannedGaps` checks the design for the executed transition. {name Gamelib.Presentation.playbackGaps}`Presentation.playbackGaps` counts only one-shot commands from that step. A channel needs at least one asset with a unique catalog entry that supports the channel. The report lists each missing channel once, in request order. These checks do not enforce exact cue counts or timing.
 

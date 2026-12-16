@@ -5,6 +5,121 @@ namespace Gamelib
 namespace System
 variable {S A E : Type} (m : System S A E) (test : S → A → Change S E → Bool)
 
+/-- A nonempty issue list from an accepted action or the first rejected action.
+Indices count from zero, including accepted actions that produced no issues. -/
+inductive StepReport (A Issue : Type) where
+  | issues (index : Nat) (action : A) (items : List Issue)
+  | rejected (index : Nat) (action : A)
+  deriving Repr, DecidableEq
+
+section Reports
+variable {Issue : Type} (check : S → A → Change S E → List Issue)
+
+private def collectSteps (s : S) (i : Nat) (acc : List (StepReport A Issue)) :
+    List A → List (StepReport A Issue)
+  | [] => acc.reverse
+  | a :: rest =>
+    match m.step s a with
+    | none => (.rejected i a :: acc).reverse
+    | some out =>
+      let items := check s a out
+      let next := if items.isEmpty then acc else .issues i a items :: acc
+      collectSteps out.state (i+1) next rest
+
+/-- Report every faulty step in input order. Stop at the first rejection and
+include it after all earlier issues. Each step keeps the check's original item order. -/
+def stepReports (path : List A) : List (StepReport A Issue) :=
+  m.collectSteps check m.initial 0 [] path
+
+private def reportsAt (i : Nat) (s : S) (a : A) (r : StepReport A Issue) : Prop :=
+  match m.step s a with
+  | none => r = .rejected i a
+  | some out => check s a out ≠ [] ∧ r = .issues i a (check s a out)
+
+private theorem mem_collectSteps (r : StepReport A Issue) (path : List A)
+    (s : S) (i : Nat) (acc : List (StepReport A Issue)) :
+    r ∈ m.collectSteps check s i acc path ↔ r ∈ acc ∨
+      ∃ prior a rest t, path = prior ++ a :: rest ∧ m.endpoint s prior = some t ∧
+        m.reportsAt check (i + prior.length) t a r := by
+  induction path generalizing s i acc with
+  | nil => simp [collectSteps]
+  | cons b tail ih =>
+    have split :
+        (∃ prior a rest t, b :: tail = prior ++ a :: rest ∧ m.endpoint s prior = some t ∧
+          m.reportsAt check (i + prior.length) t a r) ↔
+        m.reportsAt check i s b r ∨
+          ∃ out, m.step s b = some out ∧
+            ∃ prior a rest t, tail = prior ++ a :: rest ∧ m.endpoint out.state prior = some t ∧
+              m.reportsAt check (i + 1 + prior.length) t a r := by
+      constructor
+      · rintro ⟨_ | ⟨d,prior⟩,a,rest,t,eq,setup,hit⟩
+        · simp [endpoint] at eq setup
+          obtain ⟨rfl,rfl⟩ := eq
+          subst t
+          exact .inl hit
+        · simp at eq
+          obtain ⟨rfl,rfl⟩ := eq
+          cases st : m.step s b with
+          | none => simp [endpoint,st] at setup
+          | some out =>
+            exact .inr ⟨out,rfl,prior,a,rest,t,rfl,by simpa [endpoint,st] using setup,
+              by simpa [Nat.add_assoc,Nat.add_comm 1] using hit⟩
+      · rintro (hit | ⟨out,st,prior,a,rest,t,rfl,setup,hit⟩)
+        · exact ⟨[],b,tail,s,rfl,rfl,hit⟩
+        · exact ⟨b :: prior,a,rest,t,rfl,by simpa [endpoint,st] using setup,
+            by simpa [Nat.add_assoc,Nat.add_comm 1] using hit⟩
+    rw [split]
+    cases st : m.step s b with
+    | none => simp [collectSteps,reportsAt,st,or_comm]
+    | some out =>
+      simp only [collectSteps,st,ih]
+      cases items : check s b out <;>
+        simp [reportsAt,st,items,or_assoc,or_comm]
+
+/-- Each report identifies an input reached by an accepted prefix. The report is
+either the exact nonempty check result or the rejection of that input. -/
+theorem mem_stepReports (path : List A) (r : StepReport A Issue) :
+    r ∈ m.stepReports check path ↔
+      ∃ prior a rest s, path = prior ++ a :: rest ∧ m.endpoint m.initial prior = some s ∧
+        match m.step s a with
+        | none => r = .rejected prior.length a
+        | some out => check s a out ≠ [] ∧ r = .issues prior.length a (check s a out) := by
+  simp [stepReports,mem_collectSteps,reportsAt]
+
+/-- A rejected input appears in the report exactly when replay fails, even if
+earlier steps had issues. -/
+theorem stepReports_rejected_iff (path : List A) :
+    (∃ i a, StepReport.rejected i a ∈ m.stepReports check path) ↔ m.replay path = none := by
+  have fail : m.replay path = none ↔ m.endpoint m.initial path = none := by
+    simp [endpoint_eq,replay]
+  rw [fail]
+  constructor
+  · rintro ⟨i,a,hit⟩
+    obtain ⟨prior,b,rest,s,rfl,setup,report⟩ := (m.mem_stepReports check path _).mp hit
+    cases step : m.step s b with
+    | none => simp [endpoint_append,setup,endpoint,step]
+    | some c => simp [step] at report
+  · intro rejected
+    have split : ∀ s, m.endpoint s path = none →
+        ∃ prior a rest t, path = prior ++ a :: rest ∧
+          m.endpoint s prior = some t ∧ m.step t a = none := by
+      clear rejected fail
+      induction path with
+      | nil => simp [endpoint]
+      | cons a rest ih =>
+        intro s h
+        cases step : m.step s a with
+        | none => exact ⟨[],a,rest,s,rfl,rfl,step⟩
+        | some c =>
+          obtain ⟨prior,b,tail,t,rfl,setup,stop⟩ :=
+            ih c.state (by simpa [endpoint,step] using h)
+          exact ⟨a :: prior,b,tail,t,rfl,by simpa [endpoint,step] using setup,stop⟩
+    obtain ⟨prior,a,rest,t,rfl,setup,stop⟩ := split _ rejected
+    exact ⟨prior.length,a,(m.mem_stepReports check _ _).mpr
+      ⟨prior,a,rest,t,rfl,setup,by simp [stop]⟩⟩
+
+end Reports
+
 section Measurements
 variable {V : Type} (base : V) (score : S → A → Change S E → V)
 
@@ -253,6 +368,45 @@ theorem findStepIssues_sound [LawfulBEq S] {actions : List A} {limit : Nat}
     · exact absurd eq.symm nonempty
     · exact ⟨allowed,prior,a,before,out,eq,pre,step,by simp [hit,nonempty]⟩
 
+/-- Apply a search certificate to one accepted step after any searched prefix.
+The length bound includes the step itself. -/
+theorem findStepIssues_clear_after [LawfulBEq S] {actions prior : List A} {limit : Nat}
+    {a : A} (bound : (m.findStepIssues issues actions limit).ExcludesThrough limit (prior.length + 1))
+    (allowed : ∀ b ∈ prior ++ [a], b ∈ actions)
+    {s : S} (setup : m.endpoint m.initial prior = some s)
+    {out : Change S E} (step : m.step s a = some out) : issues s a out = [] := by
+  by_cases clear : issues s a out = []
+  · exact clear
+  exfalso
+  have sound := m.findStepIssues_sound issues (actions := actions) (limit := limit) rfl
+  apply sound.excludes bound (xs := prior ++ [a]) (by simp)
+  exact ⟨allowed,issues s a out,by simp [inspectLast,List.getLast?_append,setup,step],clear⟩
+
+/-- A covered, accepted replay has no reports. A search for issues on accepted
+steps cannot certify that the game accepts the requested inputs. -/
+theorem findStepIssues_reports [LawfulBEq S] {actions path : List A} {limit : Nat}
+    (bound : (m.findStepIssues issues actions limit).ExcludesThrough limit path.length)
+    (allowed : ∀ a ∈ path, a ∈ actions)
+    {out : Change S E} (run : m.replay path = some out) :
+    m.stepReports issues path = [] := by
+  apply List.eq_nil_iff_forall_not_mem.mpr
+  intro r hr
+  obtain ⟨prior,a,rest,s,split,setup,hit⟩ := (m.mem_stepReports issues path r).mp hr
+  cases step : m.step s a with
+  | none =>
+    have endState : m.endpoint m.initial path = some out.state := by
+      rw [endpoint_eq,← replay,run]; rfl
+    simp [split,endpoint_append,setup,endpoint,step] at endState
+  | some c =>
+    rw [step] at hit
+    apply hit.1
+    apply m.findStepIssues_clear_after issues (actions := actions) (limit := limit) _ _ setup step
+    · exact bound.mono (by simp [split])
+    · intro b hb
+      apply allowed
+      rw [split,← List.singleton_append,← List.append_assoc]
+      exact List.mem_append_left _ hb
+
 /-- With full action coverage, an unreachable result rules out issues on every
 enabled transition from every reachable state. -/
 theorem findStepIssues_clear [LawfulBEq S] {actions : List A} {limit : Nat}
@@ -261,17 +415,17 @@ theorem findStepIssues_clear [LawfulBEq S] {actions : List A} {limit : Nat}
     {s : S} (reachable : m.Reachable s) {a : A} {out : Change S E}
     (step : m.step s a = some out) : issues s a out = [] := by
   obtain ⟨xs,allowed,events,run⟩ := m.covered_trace covers reachable
-  by_cases empty : issues s a out = []
-  · exact empty
-  exfalso
-  apply m.findStepIssues_sound issues h (xs ++ [a])
-  refine ⟨?_,issues s a out,?_,empty⟩
+  apply m.findStepIssues_clear_after issues (actions := actions) (limit := limit)
+    (prior := xs) _ _ _ step
+  · rw [h]
+    trivial
   · intro b hb
     rcases List.mem_append.mp hb with hb | hb
     · exact allowed b hb
     · cases List.mem_singleton.mp hb
       exact covers s reachable a out step
-  · simp [inspectLast_append,replay,run,step]
+  · rw [endpoint_eq,run]
+    rfl
 
 end StepIssues
 

@@ -451,7 +451,7 @@ Start with the [task index](../manual/Guide/Tasks.lean) to find an API by the qu
 | [Assignment.Path](../Gamelib/Verification/Assignment/Path.lean) | Minimum-cost paths through rows with forbidden transitions |
 | [Assignment.Shared](../Gamelib/Verification/Assignment/Shared.lean) | Shared resource costs, distinct key limits and keys forced by candidate rows |
 | [Balance](../Gamelib/Verification/Balance.lean) | Repeatable gains, startup costs, growth limits and payoff comparisons |
-| [Branch](../Gamelib/Verification/Branch.lean) | Peak transition scores, shortest traces to step issues and priority checks for reachable decision rows |
+| [Branch](../Gamelib/Verification/Branch.lean) | Peak transition scores, indexed issues through the first rejection, shortest traces to step issues and priority checks for reachable decision rows |
 | [CostRoute](../Gamelib/Verification/CostRoute.lean) | Dijkstra search, replay costs and checked lower bounds |
 | [Checkpoint](../Gamelib/Verification/Checkpoint.lean) | Shortest retry traces with incorrect saved or retained fields and retained records over searched inputs |
 | [Cover](../Gamelib/Verification/Cover.lean) | Rotated footprints, exact covers and inventory packing with optional spare cells |

@@ -1863,6 +1863,9 @@ tag := "tasks-feedback-timing-and-playback"
   * {ref "systems-playback-command-difference"}[Locate the first incorrect playback command]
   * {name}`Presentation.issues`, {name}`Presentation.command_spec`, {name}`Presentation.issues_eq_nil_iff`
 *
+  * {ref "systems-find-missing-feedback-channel"}[List missing cues in a recording up to the first rejected action]
+  * {name}`System.stepReports`, {name}`System.mem_stepReports`, {name}`System.stepReports_rejected_iff`, {name}`System.findStepIssues_reports`, {name}`System.findStepIssues_clear_after`
+*
   * {ref "systems-find-missing-feedback-channel"}[Find the shortest trace ending in a nonempty issue report]
   * {name}`System.findStepIssues`, {name}`System.findStepIssues_sound`, {name}`System.findStepIssues_clear`
 *
