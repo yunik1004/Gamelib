@@ -74,4 +74,41 @@ private def compareCopies (base add : Nat → Nat) :=
 #guard [fixed,extra,id,fun _ => 0].all fun base =>
   [fixed,extra,id,fun _ => 0].all (compareCopies base)
 
+private def intro := loopLayer rhythm cues effects fixed
+private def sparks := loopLayer rhythm cues effects extra
+private def empty := loopLayer rhythm [] effects id
+private def dense := loopLayer every starts ramp id
+
+#guard intro.copyLimit sparks 3 == .infeasible
+#guard intro.copyLimit sparks 4 == .maximum 0
+#guard intro.copyLimit sparks 12 == .maximum 1
+#guard intro.copyLimit empty 4 == .unlimited
+#guard intro.copyLimit empty 3 == .infeasible
+#guard empty.copyLimit empty 0 == .unlimited
+#guard dense.copyLimit dense (far * (far+1)) == .maximum far
+#guard sparks.loadAt ⟨2,4⟩ 4 == 0
+#guard sparks.loadAt ⟨2,5⟩ 5 == 2
+#guard sparks.loadAt ⟨2,1⟩ 7 == 0
+#guard dense.loadAt ⟨far,far+1⟩ (far-1) == 0
+
+private def checkAlignment (a b : LoopLayer) :=
+  let t := a.alignmentTick b
+  let load := a.combined b (a.align t) (List.replicate 3 (b.align t)) t
+  load == a.peakLoad + 3*b.peakLoad
+
+#guard [intro,sparks,empty,dense].all fun a => [intro,sparks,empty,dense].all (checkAlignment a)
+
+-- Shift emitter starts into global time before suppressing births.
+private def launches : List Launch := (List.range 6).flatMap fun start =>
+  (List.range 9).map fun cut => ⟨start,cut⟩
+private def explicit (x : Launch) :=
+  let es := trigger effects (rhythm.loopEvents cues 0 10)
+  stopAt (es.map fun e => e.shift x.start) x.cut
+
+#guard launches.all fun a => launches.all fun b =>
+  let es := explicit a
+  let more := explicit b
+  (List.range 10).all fun t =>
+    intro.combined sparks a [b] t == loadAt es fixed t + loadAt more extra t
+
 end GamelibTest.ParticleReport

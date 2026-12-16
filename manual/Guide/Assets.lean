@@ -2513,6 +2513,39 @@ A result of `.maximum 0` means the fixed layer fits alone. With `.infeasible`, e
 
 {name Gamelib.Particle.loopCopyLimit_iff}`Particle.loopCopyLimit_iff` characterizes the safe counts for every tick and every shared emission cutoff. The search divides the budget by one copy's peak to bound the count, then uses binary search on the combined peak. Pass {name Gamelib.Particle.copyCost}`Particle.copyCost` to {ref "assets-diagnose-the-first-particle-overload"}[the overload report] to locate the first failure for a proposed count.
 
+## Budget effects that start independently
+%%%
+tag := "assets-independent-particle-loops"
+%%%
+
+A beacon costs eight slots every four ticks. A trail costs three every five ticks. With a pool of fifteen slots, any two trails fit alongside the beacon. A third trail can push the total to seventeen. The example constructs launch times that produce that overload.
+
+Import `Gamelib.Presentation.ParticleReport`.
+
+```lean
+namespace AssetsExamples.IndependentParticleLoops
+open Gamelib Particle
+
+def layer (period : Window) (offset slots : Nat) :=
+  loopLayer period [⟨offset,()⟩]
+    (fun _ => [{ id := (), start := 0, lifetime := 1, burst := slots }])
+    (fun _ => 1)
+
+def beacon := layer ⟨0,4,by decide⟩ 0 8
+def trail := layer ⟨0,5,by decide⟩ 2 3
+def tick := beacon.alignmentTick trail
+
+#guard beacon.copyLimit trail 15 == .maximum 2
+#guard beacon.combined trail (beacon.align tick)
+  (List.replicate 3 (trail.align tick)) tick == 17
+#guard beacon.combined trail ⟨2,10⟩ [⟨0,2⟩,⟨0,3⟩,⟨4,9⟩] 2 == 11
+end AssetsExamples.IndependentParticleLoops
+```
+
+Each {name Gamelib.Particle.Launch}`Particle.Launch` gives a global start and an exclusive global emission cutoff. In the last check, the first trail stops before its first birth and the third has yet to start. The second trail contributes three slots alongside the beacon. Particles born before a cutoff can survive it.
+
+{name Gamelib.Particle.LoopLayer.copyLimit_iff}`Particle.LoopLayer.copyLimit_iff` covers every start, cutoff and observation tick. The base launch can move too. {name Gamelib.Particle.LoopLayer.combined_align}`Particle.LoopLayer.combined_align` proves that shifting the starts to align the local peaks attains the bound. If launch order is constrained, the limit remains safe but can exclude feasible counts. For a shared clock and cutoff, use {ref "assets-loop-copy-limit"}[the synchronized calculation].
+
 ## Bound a dense particle stream
 %%%
 tag := "assets-bound-a-dense-particle-stream"

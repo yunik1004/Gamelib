@@ -300,7 +300,7 @@ Start with the [task index](../manual/Guide/Tasks.lean) to find an API by the qu
 | [ParticlePlayback](../Gamelib/Presentation/ParticlePlayback.lean) | Sample weighted particle demand from looping markers with an optional emission cut |
 | [ParticleBounds](../Gamelib/Presentation/ParticleBounds.lean) | Live particle bounds for one emitter and periodic copies |
 | [ParticlePeak](../Gamelib/Presentation/ParticlePeak.lean) | All-time peaks, earliest peaks in a window and interval bounds for looping effects |
-| [ParticleReport](../Gamelib/Presentation/ParticleReport.lean) | First particle budget excess by source and maximum synchronized copies alongside a fixed load |
+| [ParticleReport](../Gamelib/Presentation/ParticleReport.lean) | First particle budget excess by source and copy limits for synchronized or independent launches with peak alignment witnesses |
 | [Placement](../Gamelib/Presentation/Placement.lean) | World poses, joint diagnostics, sampled contact ranges, crossings between ticks and closest approach during linear slides |
 | [Playback](../Gamelib/Presentation/Playback.lean) | Track changes, playback log audits and peak snapshots |
 | [RemoteView](../Gamelib/Presentation/RemoteView.lean) | Loading generations, live and cached results, offline fallback and duplicate callbacks |
