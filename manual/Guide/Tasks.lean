@@ -1432,6 +1432,9 @@ tag := "tasks-controls-and-focus"
   * {ref "modeling-find-an-exposed-input-area"}[Find focus candidates with insufficient pointer area]
   * {name}`Panel.pointerGaps`, {name}`Panel.exposed_iff`
 *
+  * {ref "controls-wrap-focus"}[Wrap focus at the end of a row]
+  * {name}`Panel.wrappedPlan`, {name}`Panel.wrappedTarget_reverse`
+*
   * {ref "controls-derive-focus-moves-from-button-positions"}[Derive direction keys from button positions]
   * {name}`Panel.spatialPlan`, {name}`Panel.spatialMoves`, {name}`Panel.spatialTarget`
 *

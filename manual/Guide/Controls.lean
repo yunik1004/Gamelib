@@ -2283,9 +2283,43 @@ The first argument to `spatialPlan` sets the focus scope. For a dialog, restrict
 
 Each key points along one of the eight `Analog.Heading` directions. North means decreasing screen y. The search includes centers up to 45 degrees on either side of the heading and excludes coincident centers. It minimizes squared center distance, preserving half-pixel differences. The first declared widget wins a tie. At a corner, two directions can reach the same button.
 
-Use one heading per key for deterministic edges. With repeated bindings, the first direction with a destination wins. Without a destination, the key falls through to activation. For wraparound or custom routes, supply explicit moves in a `FocusPlan`.
+Use one heading per key for deterministic edges. With repeated bindings, the first direction with a destination wins. Without a destination, the key falls through to activation. For custom routes, supply explicit moves in a `FocusPlan`.
 
 `spatialTarget_spec` proves minimum distance or absence of a candidate. `spatialMoves_step` proves that a generated move advances along its heading. A reverse key can choose a different neighbor. Check return paths with {ref "controls-find-focus-traps-on-one-screen"}[the focus trap audit].
+
+## Wrap focus at the end of a row
+%%%
+tag := "controls-wrap-focus"
+%%%
+
+A single button cycles through three tabs. When the middle tab is locked, two presses take the player from tab 0 to tab 2 and back.
+
+Import `Gamelib.Interaction.SpatialFocus`, `Gamelib.Verification.Modal`.
+
+```lean
+namespace ControlsExamples.WrapFocus
+open Gamelib
+
+def tabs : Panel Nat Bool Unit Nat where
+  viewport := ⟨0,0,120,40⟩
+  widgets := [2,0,1].map fun i =>
+    { id := i, frame := ⟨40*i,0,40,40⟩
+      enabled := fun unlocked => i != 1 || unlocked
+      handle := fun _ _ => some i }
+
+def cycle := tabs.wrappedPlan (fun _ _ => true) [("next",.east)]
+  fun _ _ _ => none
+
+#guard (cycle.moves true).step 0 "next" == some 1
+#guard (cycle.moves false).step 0 "next" == some 2
+#guard (cycle.moves false).step 2 "next" == some 0
+#guard (tabs.focusPaths cycle false 0 ["next"] [0]).toOption.map List.length == some 2
+end ControlsExamples.WrapFocus
+```
+
+{name Gamelib.Panel.wrappedPlan}`Panel.wrappedPlan` follows exact center lines along rows, columns or 45-degree diagonals. Even a half-pixel offset moves a button off the line. Hidden, disabled and out-of-scope buttons drop out of the cycle. If only one center remains, the binding contributes no edge and the key can still activate the widget.
+
+The first declared widget wins a tie at the destination. {name Gamelib.Panel.wrappedTarget_reverse}`Panel.wrappedTarget_reverse` proves that the opposite heading returns to the source on the same screen when the source has a unique eligible center. Use one heading per key and distinct widget IDs when applying this result to controller input.
 
 ## Check opposite direction keys
 %%%

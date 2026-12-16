@@ -193,7 +193,7 @@ Start with the [task index](../manual/Guide/Tasks.lean) to find an API by the qu
 | [ScrollReplay](../Gamelib/Interaction/ScrollReplay.lean) | Interrupted focus motion, first failed input and shortest deadline misses |
 | [ScrollTuning](../Gamelib/Interaction/ScrollTuning.lean) | Least common speed across recordings with interrupted focus changes |
 | [SRGB](../Gamelib/Interaction/SRGB.lean) | Byte decoding, rational luminance bounds and contrast over fixed or transitioning backgrounds |
-| [SpatialFocus](../Gamelib/Interaction/SpatialFocus.lean) | Eight-way focus navigation by frame center, scope and availability |
+| [SpatialFocus](../Gamelib/Interaction/SpatialFocus.lean) | Eight-way focus by nearest center in a cone or cyclic moves along exact center lines |
 | [Stick](../Gamelib/Interaction/Stick.lean) | Radial calibration and exclusive direction selection for two-axis controls |
 | [StickTuning](../Gamelib/Interaction/StickTuning.lean) | Exact direction margins, nearest valid settings and conflicting transitions |
 | [TapPlan](../Gamelib/Interaction/TapPlan.lean) | All tap planning modules |

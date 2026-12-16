@@ -86,4 +86,54 @@ private def compareMask (mask : Nat) (d : Heading) :=
 
 #guard (List.range 256).all fun mask => Heading.compass.all (compareMask mask)
 
+private def cycle := menu.wrappedPlan (fun _ i => i != 3)
+  [("next",.east),("back",.west),("down",.south)] fun _ i _ => some i
+
+#guard (cycle.moves false).step 0 "back" == some 4
+#guard (cycle.moves true).step 4 "back" == some 2
+#guard (cycle.moves false).step 4 "next" == some 0
+#guard (cycle.moves false).step 1 "next" == none
+#guard (menu.focusPaths cycle false 0 ["next"] [0]).toOption == some [
+  ⟨0,.found [],.found []⟩,⟨4,.found ["next"],.found ["next"]⟩]
+#guard match menu.focusStep game cycle (false,4) "down" with
+  | .ok out => out.state == (true,4) && out.signals == [4]
+  | .error _ => false
+
+private def east (ws : List (Widget Nat Bool Unit Nat)) :=
+  (({menu with widgets := ws}).wrappedTarget (fun _ _ => true) true ⟨0,8,4,4⟩ .east).map Prod.fst
+
+#guard east [tile 0 0 8,tile 1 0 8] == none
+#guard east [{tile 1 4 8 with frame := ⟨4,8,4,5⟩}] == none
+#guard east [tile 2 4 8,tile 1 4 8] == some 2
+#guard east [tile 1 4 8,tile 2 4 8] == some 1
+
+private def grid :=
+  {menu with widgets := (List.range 9).map fun i => tile i (4*(i%3)) (4*(i/3))}
+
+private def delta : Heading → Int × Int
+  | .east => (1,0)
+  | .west => (-1,0)
+  | .north => (0,-1)
+  | .south => (0,1)
+  | .northEast => (1,-1)
+  | .northWest => (-1,-1)
+  | .southEast => (1,1)
+  | .southWest => (-1,1)
+
+-- Walk forward, then search from the far edge of the opposite ray.
+private def expectedStep (mask i : Nat) (d : Heading) : Option Nat :=
+  let (dx,dy) := delta d
+  [1,2,-2,-1].findSome? fun (n : Int) =>
+    let x := ↑(i%3) + n*dx
+    let y := ↑(i/3) + n*dy
+    let j := y.toNat*3 + x.toNat
+    if 0 ≤ x ∧ x < 3 ∧ 0 ≤ y ∧ y < 3 ∧ mask.testBit j then some j else none
+
+private def checkGrid (mask : Nat) := Heading.compass.all fun d =>
+  let edges := grid.wrappedMoves (fun _ i => mask.testBit i) true [((),d)]
+  edges.deterministic && (List.range 9).all fun i =>
+    edges.step i () == (if mask.testBit i then expectedStep mask i d else none)
+
+#guard (List.range 512).all checkGrid
+
 end GamelibTest.SpatialFocus
