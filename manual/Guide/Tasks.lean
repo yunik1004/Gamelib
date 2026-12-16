@@ -181,6 +181,9 @@ tag := "tasks-rules-and-verification"
   * {ref "planning-find-rooms-without-a-way-back"}[Prove that every reachable room has a route back]
   * {name}`Transitions.stranded_eq_nil_iff`, {name}`Transitions.stranded_eq_nil_iff_follow`
 *
+  * {ref "planning-repair-buttons"}[Repair missing and stale buttons on every reachable screen]
+  * {name}`Transitions.reachableStates`, {name}`Transitions.buttonChanges`, {name}`Transitions.applyButtonChanges`, {name}`Transitions.buttonChangesAt_minimal`
+*
   * {ref "planning-table-buttons"}[Compare enabled buttons with every action available in a transition table]
   * {name}`Transitions.diagnoseAvailability`, {name}`Transitions.availabilityAttempts`, {name}`Transitions.availability_iff`
 *

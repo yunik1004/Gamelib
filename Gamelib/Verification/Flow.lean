@@ -114,6 +114,30 @@ private theorem closed_scope (x : S) (_ : x ∈ edges.scope states start goals)
     simp only [scope, List.mem_eraseDups, List.mem_append]
     exact .inl (.inr mem)
 
+/-- All states reachable by any successful replay. The start comes first, then
+states in order of first mention as a source or destination. A shadowed row
+cannot make its target reachable. -/
+def reachableStates : List S :=
+  let nodes := edges.scope [] start []
+  let missed := edges.effective.unreachable start nodes nodes.length
+  nodes.filter fun s => !missed.contains s
+
+theorem reachableStates_nodup : (edges.reachableStates start).Nodup := by
+  unfold reachableStates scope
+  exact List.Nodup.sublist List.filter_sublist (eraseDups_nodup _)
+
+theorem mem_reachableStates (s : S) :
+    s ∈ edges.reachableStates start ↔ ∃ path, edges.follow start path = some s := by
+  have closed := edges.closed_scope [] start []
+  have init : start ∈ edges.scope [] start [] := by simp [scope]
+  have missed := edges.effective.mem_unreachable _ closed start init (edges.scope [] start []) s
+  rw [← edges.path_iff_follow]
+  simp only [reachableStates,List.mem_filter,Bool.not_eq_true',← Bool.not_eq_true,
+    List.contains_iff_mem,missed]
+  constructor
+  · exact fun h => Classical.byContradiction fun no => h.2 ⟨h.1,no⟩
+  · exact fun hit => ⟨hit.stays _ init closed,fun absent => absent.2 hit⟩
+
 /-- Exactly the declared states that no finite first-match path can reach. -/
 theorem mem_unreachable (s : S) :
     s ∈ (edges.audit states start goals).unreachable ↔

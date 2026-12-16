@@ -1086,6 +1086,53 @@ end PlanningExamples.ShopButtons
 
 This check compares enabled actions. Use {ref "controls-pointer-availability"}[pointer availability] to check whether a player can click them. For a game with custom step logic, use {ref "verification-button-availability"}[state-dependent attempts].
 
+## Repair enabled buttons across reachable screens
+%%%
+tag := "planning-repair-buttons"
+%%%
+
+The home screen still shows a retired sale button and lacks the shop button. Inside the shop, the receipt screen has no way back. The table defines which actions the UI must offer, so the audit can find both problems even while the shop is inaccessible through the UI.
+
+Import `Gamelib.Verification.FlowRoute`.
+
+```lean
+namespace PlanningExamples.RepairButtons
+open Gamelib
+
+def rows : Transitions String String :=
+  [⟨"home","shop","store"⟩, ⟨"store","buy","receipt"⟩,
+   ⟨"store","back","home"⟩, ⟨"receipt","back","store"⟩]
+
+def panel : String → List String
+  | "home" => ["sale"]
+  | "store" => ["back","buy"]
+  | "receipt" => []
+  | _ => ["debug"]
+
+def edits := rows.buttonChanges panel "home"
+def fixed := Transitions.applyButtonChanges panel edits
+
+#guard rows.reachableStates "home" == ["home","store","receipt"]
+#guard edits == [("home",⟨["shop"],["sale"]⟩),("receipt",⟨["back"],[]⟩)]
+#guard fixed "store" == ["back","buy"]
+#guard fixed "receipt" == ["back"]
+#guard fixed "tools" == ["debug"]
+#guard rows.buttonChanges fixed "home" == []
+
+example {path : List String} {screen : String}
+    (run : rows.follow "home" path = some screen) (a : String) :
+    a ∈ fixed screen ↔ ∃ t, rows.step screen a = some t :=
+  (rows.buttonChanges_eq_nil_iff fixed "home").mp (rows.apply_buttonChanges panel "home") path screen run a
+
+end PlanningExamples.RepairButtons
+```
+
+{name Gamelib.Transitions.buttonChanges}`Transitions.buttonChanges` checks the start and all states reachable through first-match table transitions. It needs no depth limit. Screens appear in first mention order after the start. Each affected screen gets one pair of lists. Enable missing actions in table order and disable stale actions in button order.
+
+{name Gamelib.Transitions.applyButtonChanges}`Transitions.applyButtonChanges` returns a new button function. It removes every occurrence of a disabled action, preserves the order and multiplicity of retained actions and appends new actions. Unlisted screens keep their original buttons. The transition table stays unchanged.
+
+{name Gamelib.Transitions.buttonChangesAt_minimal}`Transitions.buttonChangesAt_minimal` proves that any edit using these operations to restore agreement on a screen must include each reported change. This guarantee concerns action membership. It leaves button placement, labels and duplicate retained controls to the UI design.
+
 ## Reproduce a trap with the fewest inputs
 %%%
 tag := "planning-shortest-trap"

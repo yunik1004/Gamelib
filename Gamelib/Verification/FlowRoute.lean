@@ -116,6 +116,134 @@ theorem findStranded_sound [Hashable S] {start : S} {goals : List S} {limit : Na
 section Availability
 variable (buttons : S → List A)
 
+/-- Changes to the enabled action list on one screen. -/
+structure ButtonChanges (A : Type) where
+  enable : List A
+  disable : List A
+  deriving Repr, DecidableEq
+
+/-- Remove all occurrences of disabled actions, retaining the order and
+multiplicity of the others. Append newly enabled actions in the given order. -/
+def ButtonChanges.apply (changes : ButtonChanges A) (current : List A) : List A :=
+  current.filter (fun a => !changes.disable.contains a) ++ changes.enable
+
+/-- Use the table as the source of truth. List missing actions in table order
+and stale actions in button order. Repeated actions appear only once. -/
+def buttonChangesAt (s : S) : ButtonChanges A :=
+  let actual := edges.actionsAt s
+  let shown := (buttons s).eraseDups
+  ⟨actual.filter (fun a => !shown.contains a),shown.filter (fun a => !actual.contains a)⟩
+
+theorem mem_enable (s : S) (a : A) :
+    a ∈ (edges.buttonChangesAt buttons s).enable ↔
+      (∃ t, edges.step s a = some t) ∧ a ∉ buttons s := by
+  simp [buttonChangesAt,mem_actionsAt]
+
+theorem mem_disable (s : S) (a : A) :
+    a ∈ (edges.buttonChangesAt buttons s).disable ↔
+      a ∈ buttons s ∧ edges.step s a = none := by
+  simp [buttonChangesAt,mem_actionsAt]
+  cases edges.step s a <;> simp
+
+theorem buttonChangesAt_nodup (s : S) :
+    (edges.buttonChangesAt buttons s).enable.Nodup ∧
+      (edges.buttonChangesAt buttons s).disable.Nodup := by
+  unfold buttonChangesAt actionsAt
+  exact ⟨List.Nodup.sublist List.filter_sublist (eraseDups_nodup _),
+    List.Nodup.sublist List.filter_sublist (eraseDups_nodup _)⟩
+
+/-- Applying the changes enables exactly the actions that the table accepts. -/
+theorem mem_apply_buttonChangesAt (s : S) (a : A) :
+    a ∈ (edges.buttonChangesAt buttons s).apply (buttons s) ↔ ∃ t, edges.step s a = some t := by
+  simp [ButtonChanges.apply,mem_enable,mem_disable]
+  cases edges.step s a <;> simp <;> grind
+
+/-- Any change list that restores agreement must include every reported edit. -/
+theorem buttonChangesAt_minimal (s : S) (changes : ButtonChanges A)
+    (correct : ∀ a, a ∈ changes.apply (buttons s) ↔ ∃ t, edges.step s a = some t) :
+    (edges.buttonChangesAt buttons s).enable ⊆ changes.enable ∧
+      (edges.buttonChangesAt buttons s).disable ⊆ changes.disable := by
+  constructor
+  · intro a h
+    obtain ⟨ok,absent⟩ := (edges.mem_enable buttons s a).mp h
+    simpa [ButtonChanges.apply,absent] using (correct a).mpr ok
+  · intro a h
+    obtain ⟨shown,denied⟩ := (edges.mem_disable buttons s a).mp h
+    have bad := correct a
+    simp [ButtonChanges.apply,shown,denied] at bad
+    exact bad.1
+
+/-- Report all inconsistent reachable screens, including those reached through
+an action missing from the UI. The start comes first, then table mention order. -/
+def buttonChanges (start : S) : List (S × ButtonChanges A) :=
+  ((edges.reachableStates start).map fun s => (s,edges.buttonChangesAt buttons s)).filter
+    fun row => !(row.2.enable.isEmpty && row.2.disable.isEmpty)
+
+theorem buttonChanges_nodup (start : S) :
+    ((edges.buttonChanges buttons start).map Prod.fst).Nodup := by
+  unfold buttonChanges
+  apply List.Nodup.sublist (List.filter_sublist.map Prod.fst)
+  simpa [List.map_map,Function.comp_def] using edges.reachableStates_nodup start
+
+/-- A screen appears exactly when a successful replay reaches it and at least
+one button disagrees with the table. -/
+theorem mem_buttonChanges (start s : S) (changes : ButtonChanges A) :
+    (s,changes) ∈ edges.buttonChanges buttons start ↔
+      (∃ path, edges.follow start path = some s) ∧ changes = edges.buttonChangesAt buttons s ∧
+        ¬ (∀ a, a ∈ buttons s ↔ ∃ t, edges.step s a = some t) := by
+  simp only [buttonChanges,List.mem_filter,List.mem_map,Prod.mk.injEq,edges.mem_reachableStates]
+  have empty : (edges.buttonChangesAt buttons s).enable = [] ∧
+      (edges.buttonChangesAt buttons s).disable = [] ↔
+      ∀ a, a ∈ buttons s ↔ ∃ t, edges.step s a = some t := by
+    simp only [List.eq_nil_iff_forall_not_mem,mem_enable,mem_disable,
+      ← Option.isSome_iff_exists,Option.isSome_iff_ne_none]
+    grind
+  simp [← empty]
+  grind
+
+/-- An empty report certifies agreement for every successful input sequence. -/
+theorem buttonChanges_eq_nil_iff (start : S) :
+    edges.buttonChanges buttons start = [] ↔
+      ∀ path s, edges.follow start path = some s →
+        ∀ a, a ∈ buttons s ↔ ∃ t, edges.step s a = some t := by
+  rw [List.eq_nil_iff_forall_not_mem]
+  constructor
+  · intro empty path s run
+    apply Classical.byContradiction
+    intro bad
+    exact empty (s,edges.buttonChangesAt buttons s)
+      ((edges.mem_buttonChanges buttons start s _).mpr ⟨⟨path,run⟩,rfl,bad⟩)
+  · rintro ok ⟨s,changes⟩ hit
+    obtain ⟨⟨path,run⟩,_,bad⟩ := (edges.mem_buttonChanges buttons start s changes).mp hit
+    exact bad (ok path s run)
+
+/-- Apply the first edit for this screen. Leave unlisted screens unchanged. -/
+def applyButtonChanges (changes : List (S × ButtonChanges A)) (s : S) : List A :=
+  match changes.lookup s with
+  | some edit => edit.apply (buttons s)
+  | none => buttons s
+
+/-- Applying the complete report to the original buttons clears every reachable
+mismatch. No state transitions change. -/
+theorem apply_buttonChanges (start : S) :
+    edges.buttonChanges (applyButtonChanges buttons (edges.buttonChanges buttons start)) start =
+      [] := by
+  rw [buttonChanges_eq_nil_iff]
+  intro path s run a
+  unfold applyButtonChanges
+  cases found : (edges.buttonChanges buttons start).lookup s with
+  | some edit =>
+    obtain ⟨before,after,eq,_⟩ := List.lookup_eq_some_iff.mp found
+    have hit : (s,edit) ∈ edges.buttonChanges buttons start := by simp [eq]
+    rw [((edges.mem_buttonChanges buttons start s edit).mp hit).2.1]
+    exact edges.mem_apply_buttonChangesAt buttons s a
+  | none =>
+    suffices ∀ b, b ∈ buttons s ↔ ∃ t, edges.step s b = some t from this a
+    apply Classical.byContradiction
+    intro bad
+    have hit := (edges.mem_buttonChanges buttons start s _).mpr ⟨⟨path,run⟩,rfl,bad⟩
+    simpa using List.lookup_eq_none_iff.mp found _ hit
+
 /-- Try enabled buttons first, then any remaining table actions at this state.
 Duplicates keep their first position. -/
 def availabilityAttempts (s : S) : List A :=

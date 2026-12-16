@@ -143,6 +143,36 @@ example {path : List String} {s : Nat} (run : traps.follow 0 path = some s) (key
     key ∈ visibleButtons s ↔ ∃ t, traps.step s key = some t :=
   traps.availability_iff visibleButtons 0 2 (by native_decide) run key
 
+-- Missing the only entry button does not hide defects on later screens.
+private def menuRows : Transitions Nat String :=
+  [⟨2,"back",0⟩,⟨0,"next",1⟩,⟨0,"next",3⟩,⟨1,"more",2⟩,⟨1,"cancel",0⟩]
+
+private def menuKeys : Nat → List String
+  | 0 => ["stale","stale"]
+  | 1 => ["cancel","old","cancel"]
+  | 2 => ["exit"]
+  | _ => ["ignored"]
+
+private def edits := menuRows.buttonChanges menuKeys 0
+private def corrected := Transitions.applyButtonChanges menuKeys edits
+
+#guard menuRows.reachableStates 0 == [0,2,1]
+#guard edits == [(0,⟨["next"],["stale"]⟩),(2,⟨["back"],["exit"]⟩),(1,⟨["more"],["old"]⟩)]
+#guard corrected 0 == ["next"]
+#guard corrected 1 == ["cancel","cancel","more"]
+#guard corrected 3 == ["ignored"]
+#guard menuRows.buttonChanges corrected 0 == []
+#guard menuRows.buttonChanges menuKeys 3 == [(3,⟨[],["ignored"]⟩)]
+#guard (Transitions.buttonChanges ([] : Transitions Nat String) menuKeys 0) ==
+  [(0,⟨[],["stale"]⟩)]
+#guard (menuRows.buttonChangesAt (fun _ => ["x","y","x"]) 1) ==
+  ⟨["more","cancel"],["x","y"]⟩
+
+example {path : List String} {s : Nat} (run : menuRows.follow 0 path = some s) (key : String) :
+    key ∈ corrected s ↔ ∃ t, menuRows.step s key = some t :=
+  (menuRows.buttonChanges_eq_nil_iff corrected 0).mp
+    (menuRows.apply_buttonChanges menuKeys 0) path s run key
+
 -- All two-state tables with two possible actions. A shortest mismatch needs at
 -- most one accepted setup action. Enumerate both buttons even when neither side
 -- offers them, independently of the optimized choice list.
@@ -165,7 +195,17 @@ private def compareButtons (code mask : Nat) : Bool :=
         | _, _ => none
       report.map fun r => (setup.length + 1,r)
   let actual := rows.diagnoseAvailability buttons false 2
-  match actual.route with
+  let changes := rows.buttonChanges buttons false
+  let fixed := Transitions.applyButtonChanges buttons changes
+  let allEdits := keys.filterMap fun s =>
+    let reachable := !s || keys.any fun a => rows.step false a == some true
+    let missing := keys.filter fun a => !(buttons s).contains a && (rows.step s a).isSome
+    let extra := keys.filter fun a => (buttons s).contains a && (rows.step s a).isNone
+    if reachable && !(missing.isEmpty && extra.isEmpty) then
+      some (s,Transitions.ButtonChanges.mk missing extra)
+    else none
+  changes == allEdits && (rows.buttonChanges fixed false).isEmpty &&
+    match actual.route with
   | .found path => expected.head?.any (fun e => e.1 == path.length) &&
       expected.contains (path.length,actual)
   | .unreachable => expected.isEmpty

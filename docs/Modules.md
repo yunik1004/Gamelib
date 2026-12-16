@@ -462,9 +462,9 @@ Start with the [task index](../manual/Guide/Tasks.lean) to find an API by the qu
 | [DialogueText](../Gamelib/Verification/DialogueText.lean) | Visible lines, reply labels and state-dependent text budgets |
 | [Disclosure](../Gamelib/Verification/Disclosure.lean) | Early reveals, remaining alternatives and conditional probabilities after clues |
 | [Economy](../Gamelib/Verification/Economy.lean) | Funded setup paths, unbounded gains and attainable balance ceilings |
-| [Flow](../Gamelib/Verification/Flow.lean) | First-match replay, duplicate actions, undeclared states and proofs that accepted traces can reach a goal when the stranded list is empty |
+| [Flow](../Gamelib/Verification/Flow.lean) | First-match replay, reachable states, duplicate actions, undeclared states and proofs that accepted traces can reach a goal when the stranded list is empty |
 | [FlowRepair](../Gamelib/Verification/FlowRepair.lean) | Least-cost additional transitions that preserve accepted traces and restore a route to a goal from every reachable state |
-| [FlowRoute](../Gamelib/Verification/FlowRoute.lean) | Shortest destination and trap traces, plus button availability checks with automatic action coverage via `Gamelib.Verification.Observation` |
+| [FlowRoute](../Gamelib/Verification/FlowRoute.lean) | Shortest destination and trap traces, button availability via `Gamelib.Verification.Observation` and minimal button changes across reachable screens |
 | [Generation](../Gamelib/Verification/Generation.lean) | Playable starting states, rejected outcomes and conditional diversity |
 | [Inquiry](../Gamelib/Verification/Inquiry.lean) | Adaptive question trees with minimum worst-case depth or cost |
 | [Inspection](../Gamelib/Verification/Inspection.lean) | Checks on image and mesh measurements |
