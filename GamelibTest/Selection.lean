@@ -302,14 +302,38 @@ private def verifyQuota (mask n : Nat) :=
       fun s t a b => s != 2 || t != 0 || a.id > b.id⟩
   let triples := allSlots.flatMap fun a => allSlots.flatMap fun b =>
     allSlots.map fun c => [a,b,c]
-  let expected := triples.find? fun ids =>
+  let legal := triples.filter fun ids =>
     ids[2]! > ids[0]! && ids.countP (· != 0) == n &&
       allSlots.all fun s => eligible s ids[s]!
   let chosen := p.assembleWhere root allSlots (meets [quota .path n])
   let pruned := p.assembleCounted root allSlots [tinted n]
   let ids := fun (parts : Assembly Nat Nat Piece) =>
     allSlots.filterMap fun s => (parts.resolve root.id [s]).map Asset.id
-  chosen.map ids == expected && pruned.map ids == expected
+  let admitted := legal.filter fun row => row[1]! != row[0]!
+  let pass := admitted.find? fun row => row[1]! == 1
+  let fail := admitted.find? fun row => row[1]! != 1
+  let audit := p.auditRule root allSlots [tinted n]
+    (fun parts => (parts.resolve root.id [1]).any (·.id == 1))
+    (fun parts => (ids parts)[1]! != (ids parts)[0]!)
+  chosen.map ids == legal.head? && pruned.map ids == legal.head? &&
+    match audit with
+    | .infeasible => admitted.isEmpty
+    | .always a => pass == some (ids a) && fail.isNone
+    | .never b => pass.isNone && fail == some (ids b)
+    | .mixed a b => pass == some (ids a) && fail == some (ids b)
+    | _ => false
+
+#guard duplicate.auditRule root [0,0] [] (fun _ => true) matches .duplicateIds
+#guard shared.auditRule root [0,0] [] (fun _ => true) matches .duplicateSlots
+#guard shared.auditRule root [] [] (fun _ => false) matches .never _
+#guard shared.auditRule root [] [] (fun _ => true) matches .always _
+#guard shared.auditRule root [] [] (fun _ => true) (fun _ => false) matches .infeasible
+#guard shared.auditRule reserved [0] [tinted 0] (fun _ => true) matches .infeasible
+#guard match shared.auditRule root [0] [] (fun parts =>
+    (parts.resolve root.id [0]).any (·.id == 2)) with
+  | .mixed pass fail =>
+    (pass.resolve root.id [0]).any (·.id == 2) && (fail.resolve root.id [0]).any (·.id == 0)
+  | _ => false
 
 example : ((List.range 512).all fun mask => (List.range 4).all (verifyQuota mask)) = true := by
   native_decide
@@ -676,5 +700,62 @@ private def verifyIncreases (code : Nat) :=
       options.all fun other => total ≤ score other
 
 example : (List.range 729).all verifyIncreases = true := by native_decide
+
+private def countIntervals : List (Interval Nat) :=
+  [⟨0,0,by decide⟩,⟨0,1,by decide⟩,⟨0,2,by decide⟩,
+   ⟨1,1,by decide⟩,⟨1,2,by decide⟩,⟨2,2,by decide⟩]
+
+-- Each row ranges over all subsets of three candidates. Compare every
+-- verdict with the Cartesian product, ignoring compatibility.
+private def certifyCounts : Bool :=
+  let masks := List.range 8
+  let rows := masks.map fun code => (List.range 3).filter code.testBit
+  let rules : List (Assignment.CountRule Nat) :=
+    masks.flatMap fun code => countIntervals.map fun i => ⟨code.testBit,i⟩
+  rows.all fun a => rows.all fun b =>
+    let picks := a.flatMap fun x => b.map fun y => [x,y]
+    rules.all fun old => rules.all fun new =>
+      new.impliedBy [a,b] [old] ==
+        picks.all fun xs => !old.accepts xs || new.accepts xs
+
+example : certifyCounts = true := by native_decide
+
+private def exactlyOne : Assignment.CountRule Nat := ⟨(· == 1),⟨1,1,by decide⟩⟩
+#guard exactlyOne.impliedBy [[1],[0]] []
+#guard !exactlyOne.impliedBy [[1],[0,1]] []
+#guard exactlyOne.impliedBy [[0,1],[0,1]]
+  [⟨(· == 1),⟨1,2,by decide⟩⟩,⟨(· != 0),⟨0,1,by decide⟩⟩]
+-- One row can lose a hit. Two required nonzero entries still force a one.
+#guard (Assignment.CountRule.mk (· == 1) ⟨1,2,by decide⟩).impliedBy [[0,1],[0,2]]
+  [⟨(· != 0),⟨2,2,by decide⟩⟩]
+private def oneZero : Assignment.CountRule Nat := ⟨(· == 0),⟨1,1,by decide⟩⟩
+#guard exactlyOne.impliedBy [[0,1],[0,1]] [oneZero]
+#guard !exactlyOne.impliedBy [[0,1],[0,1,2]] [oneZero]
+#guard !exactlyOne.impliedBy [[0,1],[0,1]] [⟨(· ≤ 1),⟨2,2,by decide⟩⟩]
+-- The second row forces a hit on the new test only.
+#guard (Assignment.CountRule.mk (· != 0) ⟨2,2,by decide⟩).impliedBy [[0,1],[2]] [exactlyOne]
+#guard !exactlyOne.impliedBy [] []
+#guard exactlyOne.impliedBy [[]] []
+#guard exactlyOne.impliedBy [[0],[0]] [exactlyOne]
+-- Together the premises force the third value, but neither does so alone.
+#guard !(Assignment.CountRule.mk (· == 2) ⟨1,1,by decide⟩).impliedBy [[0,1,2]]
+  [⟨(· != 0),⟨1,1,by decide⟩⟩,⟨(· != 1),⟨1,1,by decide⟩⟩]
+
+-- The two bits represent the old and new predicates. Each row can
+-- contain any subset of the four possible truth pairs.
+private def threeRows : Bool :=
+  let sets := (List.range 16).map fun code => (List.range 4).filter code.testBit
+  let ranges := countIntervals ++ [⟨0,3,by decide⟩,⟨1,3,by decide⟩,
+    ⟨2,3,by decide⟩,⟨3,3,by decide⟩]
+  sets.all fun a => sets.all fun b => sets.all fun c =>
+    let picks := a.flatMap fun x => b.flatMap fun y => c.map fun z => [x,y,z]
+    ranges.all fun i =>
+      let old : Assignment.CountRule Nat := ⟨fun x => x.testBit 0,i⟩
+      let eligible := picks.filter old.accepts
+      ranges.all fun j =>
+        let new : Assignment.CountRule Nat := ⟨fun x => x.testBit 1,j⟩
+        new.impliedBy [a,b,c] [old] == eligible.all new.accepts
+
+example : threeRows = true := by native_decide
 
 end SelectionTest

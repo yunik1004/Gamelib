@@ -306,6 +306,9 @@ tag := "tasks-routes-and-ai"
   * {ref "planning-split-independent-appointments-before-optimization"}[Split independent timetable and assignment rows]
   * {name}`Agenda.optimizeGroups`, {name}`Assignment.minimizeComponents`
 *
+  * {ref "planning-warning-batches"}[Check warning changes against each input]
+  * {name}`Bulletin.withNotices`, {name}`Bulletin.auditBatches`, {name}`Bulletin.BatchAudit`
+*
   * {ref "planning-notify-players-about-visible-timetable-changes"}[Notify players when visible appointments change]
   * {name}`Bulletin.diff`, {name}`Bulletin.system`, {name}`Bulletin.apply_run`
 *
@@ -885,7 +888,10 @@ tag := "tasks-animation-and-particles"
   * {name}`Particle.loopLayer`, {name}`Particle.LoopLayer.copyLimit`, {name}`Particle.LoopLayer.combined`
 *
   * {ref "assets-launch-peak"}[Bound particle load during a launch window]
-  * {name}`Particle.launchPeakIn`, {name}`Particle.launchCopyLimitIn`, {name}`Particle.LaunchPeak`
+  * {name}`Particle.launchPeakIn`, {name}`Particle.launchCopyLimitIn`, {name}`Particle.firstLaunchOverloadIn`, {name}`Particle.LaunchPeak`
+*
+  * {ref "assets-launch-contributions"}[Trace an overload to its particle emitters]
+  * {name}`Particle.launchContributions`, {name}`Particle.mem_launchContributions`, {name}`Particle.firstLaunchOverloadIn_total`
 *
   * {ref "assets-loop-copy-limit"}[Fit synchronized effects into a particle budget]
   * {name}`Particle.loopCopyLimit`, {name}`Particle.copyCost`, {name}`Particle.loopCopyLimit_iff`
@@ -1068,6 +1074,27 @@ tag := "tasks-catalog-selection-and-budgets"
   * {ref "assets-minimize-penalties-for-unmet-assembly-rules"}[Minimize penalties for unmet assembly rules]
   * {name}`AssetPlan.repairTree`, {name Gamelib.AssetPlan.TreeRules.accepts}`TreeRules.accepts`, {name Gamelib.AssetPlan.Hierarchy.bindings}`Hierarchy.bindings`
 *
+  * {ref "assets-audit-tree-rule"}[Check a nested rule across alternative layouts]
+  * {name}`AssetPlan.auditTreeRule`, {name}`AssetPlan.TreeAudit`, {name}`AssetPlan.AdmittedTree`
+*
+  * {ref "assets-explain-tree-rule"}[Find which constraints force a nested rule to pass or fail]
+  * {name}`AssetPlan.explainTreeRule`, {name}`AssetPlan.explainTreeRule_spec`
+*
+  * {ref "assets-minimum-tree-explanation"}[Choose a shortest or lowest-cost explanation]
+  * {name}`AssetPlan.minimumTreeExplanation`, {name}`AssetPlan.minimumTreeExplanation_spec`
+*
+  * {ref "assets-enforce-tree-rule"}[Enforce a rule while preserving selected loadouts]
+  * {name}`AssetPlan.enforceTreeRule`, {name}`AssetPlan.EnforcesTreeRule`, {name}`AssetPlan.enforceTreeRule_spec`
+*
+  * {ref "assets-compare-tree-rules"}[Compare all permitted assemblies before and after a change]
+  * {name}`AssetPlan.compareTreeRules`, {name}`AssetPlan.TreeRuleChange`, {name}`AssetPlan.compareTreeRules_spec`
+*
+  * {ref "assets-tree-case-examples"}[Preview each loadout after a rule change]
+  * {name}`AssetPlan.treeCaseExamples`, {name}`AssetPlan.treeCaseExamples_spec`
+*
+  * {ref "assets-diagnose-enforcement"}[Diagnose a failed rule change and isolate conflicting loadouts]
+  * {name}`AssetPlan.diagnoseEnforcement`, {name}`AssetPlan.EnforcementDiagnosis`, {name}`AssetPlan.CanEnforce`
+*
   * {ref "assets-isolate-conflicting-assembly-rules"}[Isolate conflicting assembly rules]
   * {name}`AssetPlan.TreeRules`, {name}`AssetPlan.diagnoseTree`
 *
@@ -1095,11 +1122,23 @@ tag := "tasks-catalog-selection-and-budgets"
   * {ref "assets-check-a-supplied-assembly-against-the-plan"}[Check supplied paths, links and source data against a catalog]
   * {name}`AssetPlan.auditTree`
 *
+  * {ref "assets-audit-loadouts"}[Check a visual rule across all allowed loadouts]
+  * {name}`AssetPlan.auditRule`, {name}`AssetPlan.RuleAudit`, {name}`AssetPlan.Admitted`
+*
   * {ref "assets-select-compatible-assets-from-a-catalog"}[Select compatible assets and isolate conflicting slots]
   * {name}`AssetPlan.select`, {name}`AssetPlan.viableIds`, {name}`AssetPlan.assemble`
 *
+  * {ref "assets-count-audit"}[Check a quota against several other quotas]
+  * {name}`Assignment.CountRule.auditCounts`, {name}`Assignment.CountAudit`, {name}`Assignment.countProfiles`
+*
+  * {ref "assets-compatible-count-audit"}[Check a quota with incompatible items]
+  * {name}`Assignment.CountRule.auditCompatibleCounts`, {name}`Assignment.compatibleCountProfiles`
+*
+  * {ref "assets-count-where"}[Audit a quota after checking the full selection]
+  * {name}`Assignment.CountRule.auditCountsWhere`, {name}`Assignment.solveCountedExcept`
+*
   * {ref "assets-select-assets-under-a-shared-quota"}[Select assets and diagnose conflicting quotas]
-  * {name}`AssetPlan.diagnoseCounts`, {name}`AssetPlan.assembleCounted`, {name}`AssetPlan.assembleWhere`, {name}`Assignment.solveCounted`, {name}`Assignment.solveWhere`
+  * {name}`AssetPlan.diagnoseCounts`, {name}`AssetPlan.assembleCounted`, {name}`AssetPlan.assembleWhere`, {name}`Assignment.solveCounted`, {name}`Assignment.solveWhere`, {name}`Assignment.CountRule.impliedBy`
 *
   * {ref "assets-identify-conflicting-asset-rules"}[Isolate conflicting asset requirements]
   * {name}`AssetPlan.diagnose`, {name}`AssetPlan.constrain`
@@ -1919,6 +1958,9 @@ tag := "tasks-feedback-timing-and-playback"
 *
   * {ref "audio-count-distinct-pulses-across-layers"}[Count distinct pulses and limit starts in a rolling window]
   * {name}`Window.runs`, {name}`Window.onsets`, {name}`Window.onsetOverloads`
+*
+  * {ref "audio-presentation-controls"}[Change visual effects without changing gameplay or sound]
+  * {name}`System.withPresentation`, {name}`System.withPresentation_replay`, {name}`System.withPresentation_reachable`
 *
   * {ref "audio-suppress-repeated-warnings-after-a-rejection"}[Track feedback across repeated rejections]
   * {name}`System.withFeedback`, {name}`System.acceptedInputs`

@@ -2284,7 +2284,7 @@ end ModelingExamples.SelectAMinimumCostSubsequence
 
 The last check requires exactly one upgrade. Adding a second upgrade breaks that rule, so the search must still consider subsequences when the full list fails.
 
-`cheapest_spec` proves minimum total cost within the inclusive budget. `cheapestUpward_eq` proves that pruning returns the same result, including the choice on ties. Use `cheapestBetween?` for two checks when adding entries preserves the first and removing entries preserves the second. For example, {ref "text-choose-caption-bundles-across-screens"}[caption coverage] survives additions, and panel capacity survives removals. The search tests coverage with all remaining entries and capacity with only the entries already chosen. `cheapestBetween_eq` proves equality with `cheapest?` on the conjunction.
+`cheapest_spec` proves minimum total cost within the inclusive budget. `cheapestUpward_eq` proves that pruning returns the same result, including the choice on ties. Use `cheapestBetween?` for two checks when adding entries preserves the first and removing entries preserves the second. For example, {ref "text-choose-caption-bundles-across-screens"}[caption coverage] survives additions, and panel capacity survives removals. After skipping an entry, the search checks whether all remaining entries together with the chosen ones can still cover every screen. After taking an entry, it checks whether the chosen entries fit the panel. `cheapestBetween_eq` proves equality with `cheapest?` on the conjunction.
 
 All three searches prefer skipping the earliest differing entry. An accepted empty list always wins, even if some entries cost zero.
 

@@ -34,4 +34,28 @@ private theorem downward (xs ys : List Nat) (sub : xs.Sublist ys) (ok : fits ys)
 #guard cheapestBetween? id [3,2,1] enough fits 2 upward downward == none
 #guard cheapestBetween? (fun _ => 0) [3,2,1] enough fits 0 upward downward == some [2,1]
 
+private theorem sum_mono {xs ys : List Nat} (sub : xs.Sublist ys) : xs.sum ≤ ys.sum := by
+  induction sub with
+  | slnil => exact Nat.le_refl _
+  | cons _ _ ih => exact Nat.le_trans ih (Nat.le_add_left _ _)
+  | cons_cons _ _ ih => exact Nat.add_le_add_left ih _
+
+private def bounded (xs : List Nat) (cost : Nat → Nat) (lo hi budget : Nat) :=
+  cheapestBetween? cost xs (fun ys => decide (lo ≤ ys.sum)) (fun ys => decide (ys.sum ≤ hi))
+    budget
+    (fun _ _ sub ok => decide_eq_true (Nat.le_trans (of_decide_eq_true ok) (sum_mono sub)))
+    (fun _ _ sub ok => decide_eq_true (Nat.le_trans (sum_mono sub) (of_decide_eq_true ok)))
+
+-- Compare the selected lists as well as their costs, including inconsistent bounds.
+#guard [[], [1,2,3,4], [0,1,2,1,3], [4,3,2,1]].all fun xs =>
+  [id, fun _ => 0, fun n => n % 3].all fun cost =>
+    (List.range 12).all fun lo =>
+      (List.range 12).all fun hi =>
+        (List.range 7).all fun budget =>
+          bounded xs cost lo hi budget ==
+            cheapest? cost xs (fun ys => decide (lo ≤ ys.sum ∧ ys.sum ≤ hi)) budget
+
+#guard bounded (List.replicate 64 1) id 64 64 64 == some (List.replicate 64 1)
+#guard bounded (List.replicate 64 1) id 64 64 63 == none
+
 end GamelibTest.SublistCost

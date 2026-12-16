@@ -57,4 +57,40 @@ private def check (a b c : Nat) : Bool :=
 
 #guard (List.range 27).all fun a => (List.range 27).all fun b => (List.range 27).all (check a b)
 
+private def raised : List (Bulletin.Notice Nat Nat) := [⟨0,none,some 1⟩]
+private def cleared : List (Bulletin.Notice Nat Nat) := [⟨0,some 1,none⟩]
+
+-- Dropping a complete raise/clear cycle leaves the final display unchanged.
+#guard ((panel.system source).replay [1,0]).any fun out =>
+  out.state == 0 && out.signals == raised ++ cleared
+#guard panel.auditBatches source 0 [1,0] [[],[]] == .mismatch ⟨0,some raised,some []⟩
+#guard panel.auditBatches source 0 [1,0] [raised,cleared] == .matched
+#guard panel.auditBatches source 0 [1,1,0] [raised,cleared,[]] ==
+  .mismatch ⟨1,some [],some cleared⟩
+#guard panel.auditBatches source 0 [1,1] [raised] == .mismatch ⟨1,some [],none⟩
+#guard panel.auditBatches source 0 [] [[]] == .mismatch ⟨0,none,some []⟩
+#guard panel.auditBatches source 0 [] [] == .matched
+#guard panel.auditBatches source 0 [1,27] [[],[]] == .rejected
+
+private def silent : Gamelib.System Nat Nat Nat :=
+  ⟨0,fun _ n => some ⟨n,[]⟩⟩
+
+#guard ((panel.withNotices silent).replay [1,1,0]).any fun out =>
+  out.signals == [.inr raised,.inr [],.inr cleared]
+
+private def checkBatches (a b c : Nat) : Bool :=
+  let expected := fun x y => ([2,1,0].filter fun k => read x k != read y k).map
+    fun k => Bulletin.Notice.mk k (read x k) (read y k)
+  let first := expected a b
+  let second := expected b c
+  ((panel.withNotices source).runFrom a [b,c]).any (fun out =>
+    out.state == c && out.signals == [.inl b,.inr first,.inl c,.inr second]) &&
+  panel.auditBatches source a [b,c] [first,second] == .matched &&
+  panel.auditBatches source a [b,c] [first] == .mismatch ⟨1,some second,none⟩ &&
+  panel.auditBatches source a [b,c] [first,second,[]] == .mismatch ⟨2,none,some []⟩
+
+example : ((List.range 27).all fun a =>
+    (List.range 27).all fun b => (List.range 27).all (checkBatches a b)) = true := by
+  native_decide
+
 end GamelibTest.Bulletin

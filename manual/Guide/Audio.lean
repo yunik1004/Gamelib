@@ -98,6 +98,62 @@ The diagnostic receives the prior state, the attempted input and the result of `
 
 `findInputIssue_sound` proves that a found sequence is shortest. The limit includes the failing input. A cutoff excludes issues through that limit, and an unreachable result excludes them at every depth for the supplied inputs. An invalid certificate gives no verdict. By `findInputIssue_last`, the prefix before the last input replays successfully and the last attempt produces the reported issue.
 
+# Change visual effects without changing play
+%%%
+tag := "audio-presentation-controls"
+%%%
+
+A rhythm game lets players reduce motion between taps. The next beat falls ten ticks after the previous scheduled beat. A tap before the scheduled tick is invalid. A late tap resets the streak. Keep the beat sound and judgement in the game log. Show the streak after each valid tap and add a spark on exact hits when motion is enabled.
+
+Import `Gamelib.Interaction.Basic`.
+
+```lean
+namespace AudioExamples.BeatDisplay
+open Gamelib
+
+inductive Signal where
+  | beat | grade (exactHit : Bool)
+  deriving DecidableEq
+
+inductive Visual where
+  | streak (count : Nat) | spark | motion (enabled : Bool)
+  deriving DecidableEq
+
+def rhythm : Gamelib.System (Nat × Nat) Nat Signal where
+  initial := (10,0)
+  step s tick :=
+    if tick < s.1 then none else
+    let hit := tick == s.1
+    some ⟨(s.1 + 10,if hit then s.2 + 1 else 0),[.beat,.grade hit]⟩
+
+def paint (motion : Bool) (_ : Nat × Nat) (_ : Nat)
+    (result : Change (Nat × Nat) Signal) : Change Bool Visual :=
+  let streak := result.state.2
+  ⟨motion,[.streak streak] ++ if motion && streak > 0 then [.spark] else []⟩
+
+def toggle (_ : Bool) (_ : Nat × Nat) (enabled : Bool) : Change Bool Visual :=
+  ⟨enabled,[.motion enabled]⟩
+
+def display := rhythm.withPresentation true paint toggle
+
+#guard (display.replay [.inl 10,.inr false,.inl 20]).any fun c =>
+  c.state == ((30,2),false) && c.signals == [
+    .inl .beat,.inl (.grade true),.inr (.streak 1),.inr .spark,
+    .inr (.motion false),.inl .beat,.inl (.grade true),.inr (.streak 2)]
+#guard (display.replay [.inr false,.inl 9]).isNone
+
+example (path : List (Nat ⊕ Bool)) :
+    (display.replay path).map (fun c =>
+      Change.mk c.state.1 (c.signals.filterMap Sum.getLeft?)) =
+      rhythm.replay (path.filterMap Sum.getLeft?) :=
+  rhythm.withPresentation_replay true paint toggle path
+end AudioExamples.BeatDisplay
+```
+
+Use {name Gamelib.System.withPresentation}`System.withPresentation` for controls such as camera changes, subtitles or motion settings that leave gameplay untouched. Send game actions through `.inl` and presentation controls through `.inr`. A control can read the game state and update presentation memory. An accepted game action emits game signals before presentation signals. A rejected game action stops the replay. Use {ref "audio-suppress-repeated-warnings-after-a-rejection"}[feedback on rejected inputs] when the log needs to continue after rejection.
+
+{name Gamelib.System.withPresentation_replay}`System.withPresentation_replay` proves the equality above for every mixed input list. {name Gamelib.System.withPresentation_runFrom}`System.withPresentation_runFrom` also covers restored states and memory. {name Gamelib.System.withPresentation_reachable}`System.withPresentation_reachable` proves equality of reachable game states after dropping presentation memory. These guarantees concern the model. A renderer or audio engine can still drop a signal.
+
 # Suppress repeated warnings after a rejection
 %%%
 tag := "audio-suppress-repeated-warnings-after-a-rejection"

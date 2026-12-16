@@ -137,4 +137,56 @@ private def later : Window := ⟨4,8,by decide⟩
 #guard launchPeakIn every starts ramp id ⟨0,far,by decide⟩ ⟨far,far+1,by decide⟩ ==
   ⟨far,⟨1,far+1⟩,far⟩
 
+private def risk := firstLaunchOverloadIn rhythm cues effects id later ⟨4,10,by decide⟩
+
+#guard risk 3 2 0 == some ⟨4,⟨7,5⟩,3⟩
+#guard risk 3 3 0 == none
+#guard risk 3 3 1 == some ⟨5,⟨4,6⟩,5⟩
+#guard risk 3 7 2 == some ⟨6,⟨4,7⟩,11⟩
+#guard risk 3 19 2 == none
+#guard firstLaunchOverloadIn rhythm cues effects id later every 0 0 7 == none
+#guard firstLaunchOverloadIn every starts ramp id every ⟨0,far,by decide⟩ 1 (far*far) far ==
+  some ⟨far-1,⟨0,far⟩,far*far+1⟩
+
+-- Exhaust both launches separately, including early cuts and surviving particles.
+private def totals (allowed : Window) (t : Nat) :=
+  let loads := ((List.range' allowed.start (allowed.stop-allowed.start)).flatMap fun s =>
+    (List.range 11).map fun cut => loadAt (explicit ⟨s,cut⟩) id t).eraseDups
+  (loads.flatMap fun a => loads.map fun b => 3+a+b).foldl max 0
+
+private def compareRisk (allowed : Window) :=
+  let samples := (List.range 10).map fun t => (t,totals allowed t)
+  [0,3,6,9].all fun start =>
+    (List.range 21).all fun budget =>
+      let first := samples.find? fun (t,v) => start ≤ t && budget < v
+      let report := firstLaunchOverloadIn rhythm cues effects id allowed
+        ⟨start%10,10,Nat.mod_lt _ (by decide)⟩ 3 budget 2
+      report.map (fun r => (r.tick,r.total)) == first &&
+        report.all fun r => allowed.active r.launch.start &&
+          r.total == 3 + 2 * loadAt (explicit r.launch) id r.tick
+
+#guard [every,later,rhythm,⟨0,10,by decide⟩].all compareRisk
+
+-- Replay each declaration in isolation, preserving duplicate IDs and timestamps.
+private def replayRows (x : Launch) (t copies : Nat) :=
+  cues.zipIdx.flatMap fun (m,i) =>
+    (effects m.event).zipIdx.filterMap fun (e,j) =>
+      let events := rhythm.loopEvents [m] 0 (t+1)
+      let shifted := (trigger (fun _ => [e]) events).map fun a => a.shift x.start
+      let count := copies * loadAt (stopAt shifted x.cut) (fun _ => 1) t
+      let row : Contribution Bool Nat := ⟨i,m,j,e.id,count,e.id⟩
+      if 0 < row.load then some row else none
+
+#guard launches.all fun x => (List.range 12).all fun t =>
+  [0,1,3].all fun n => launchContributions rhythm cues effects id x t n == replayRows x t n
+
+#guard launchContributions every starts ramp id ⟨0,far⟩ far far ==
+  [⟨0,⟨0,()⟩,0,1,far*(far-1),1⟩]
+#guard launchContributions every starts ramp id ⟨far,far+1⟩ (far-1) 1 == []
+#guard Launch.live every ⟨far,far+1⟩ (far-1) 0 (ramp ())[0] == 0
+#guard (risk 3 7 2).map (fun r =>
+  (launchContributions rhythm cues effects id r.launch r.tick 2).map fun row =>
+    (row.markerIndex,row.templateIndex,row.count,row.load)) ==
+  some [(0,0,2,4),(1,0,2,2),(2,0,2,2)]
+
 end GamelibTest.ParticleReport

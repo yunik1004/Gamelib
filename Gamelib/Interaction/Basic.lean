@@ -165,5 +165,94 @@ theorem withFeedback_reachable (s : S) :
         out.signals.map Sum.inl ++ r.signals.map Sum.inr⟩) prior ?_⟩
       simp [withFeedback,step,r]
 
+section Presentation
+variable {B : Type} (showStep : M → S → A → Change S E → Change M F)
+  (control : M → S → B → Change M F)
+
+/-- Attach presentation memory and controls to a game. Game inputs (`.inl`)
+can still fail. On success, game signals precede presentation signals.
+A presentation input (`.inr`) always succeeds and only updates memory. -/
+def withPresentation : System (S × M) (A ⊕ B) (E ⊕ F) where
+  initial := (game.initial,initial)
+  step current input :=
+    match input with
+    | .inl a => (game.step current.1 a).map fun c =>
+      let r := showStep current.2 current.1 a c
+      ⟨(c.state,r.state),c.signals.map Sum.inl ++ r.signals.map Sum.inr⟩
+    | .inr b =>
+      let r := control current.2 current.1 b
+      some ⟨(current.1,r.state),r.signals.map Sum.inr⟩
+
+/-- Erasing presentation controls, memory and signals recovers the original
+run, including rejection. This holds from any saved state and memory. -/
+theorem withPresentation_runFrom (s : S) (memory : M) (path : List (A ⊕ B)) :
+    ((game.withPresentation initial showStep control).runFrom (s,memory) path).map
+      (fun c => Change.mk c.state.1 (c.signals.filterMap Sum.getLeft?)) =
+      game.runFrom s (path.filterMap Sum.getLeft?) := by
+  induction path generalizing s memory with
+  | nil => rfl
+  | cons input rest ih =>
+    let displayed := game.withPresentation initial showStep control
+    cases input with
+    | inl a =>
+      cases h : game.step s a with
+      | none => simp [runFrom,withPresentation,Sum.getLeft?,h]
+      | some c =>
+        let r := showStep memory s a c
+        have step : displayed.step (s,memory) (.inl a) =
+            some ⟨(c.state,r.state),c.signals.map Sum.inl ++ r.signals.map Sum.inr⟩ := by
+          simp [displayed,withPresentation,h,r]
+        rw [runFrom,step,List.filterMap_cons]
+        change _ = game.runFrom s (a :: rest.filterMap Sum.getLeft?)
+        rw [runFrom,h]
+        simp only [Option.bind_eq_bind,Option.bind_some]
+        rw [← ih c.state r.state]
+        cases (game.withPresentation initial showStep control).runFrom (c.state,r.state) rest <;>
+          simp [List.filterMap_append,List.filterMap_map,Function.comp_def,Sum.getLeft?]
+    | inr b =>
+      let r := control memory s b
+      have step : displayed.step (s,memory) (.inr b) =
+          some ⟨(s,r.state),r.signals.map Sum.inr⟩ := rfl
+      rw [runFrom,step,List.filterMap_cons]
+      change _ = game.runFrom s (rest.filterMap Sum.getLeft?)
+      rw [← ih s r.state]
+      simp only [Option.bind_eq_bind,Option.bind_some]
+      cases (game.withPresentation initial showStep control).runFrom (s,r.state) rest <;>
+        simp [List.filterMap_append,List.filterMap_map,Function.comp_def,Sum.getLeft?]
+
+/-- The game replay depends only on the game inputs in the mixed trace. -/
+theorem withPresentation_replay (path : List (A ⊕ B)) :
+    ((game.withPresentation initial showStep control).replay path).map
+      (fun c => Change.mk c.state.1 (c.signals.filterMap Sum.getLeft?)) =
+      game.replay (path.filterMap Sum.getLeft?) :=
+  game.withPresentation_runFrom initial showStep control game.initial initial path
+
+/-- Presentation controls neither unlock new game states nor hide reachable ones. -/
+theorem withPresentation_reachable (s : S) :
+    (∃ memory, (game.withPresentation initial showStep control).Reachable (s,memory)) ↔
+      game.Reachable s := by
+  constructor
+  · rintro ⟨memory,reach⟩
+    apply (game.withPresentation initial showStep control).invariant
+      (fun x => game.Reachable x.1) .start _ reach
+    intro x input out prior step
+    cases input with
+    | inl a =>
+      obtain ⟨c,h,rfl⟩ := Option.map_eq_some_iff.mp step
+      exact .next prior h
+    | inr b =>
+      cases step
+      exact prior
+  · intro reach
+    induction reach with
+    | start => exact ⟨initial,.start⟩
+    | @next x a c _ step ih =>
+      obtain ⟨memory,prior⟩ := ih
+      let r := showStep memory x a c
+      refine ⟨r.state,.next (a := .inl a) (c := ⟨(c.state,r.state),
+        c.signals.map Sum.inl ++ r.signals.map Sum.inr⟩) prior ?_⟩
+      simp [withPresentation,step,r]
+
+end Presentation
 end System
 end Gamelib

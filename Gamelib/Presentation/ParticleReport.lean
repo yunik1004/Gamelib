@@ -21,14 +21,14 @@ def Contribution.load (row : Contribution E I) := row.unitCost * row.count
 variable (w : Window) (markers : Timeline Nat E) (templates : E → List (Emitter I))
   (cost : I → Nat)
 
-private def rows (t : Nat) : List (Contribution E I) :=
+private def rows (count : Nat → Emitter I → Nat) : List (Contribution E I) :=
   markers.zipIdx.flatMap fun (m,i) =>
     (templates m.event).zipIdx.map fun (e,j) =>
-      ⟨i,m,j,e.id,e.markerLive w m.atTime t,cost e.id⟩
+      ⟨i,m,j,e.id,count m.atTime e,cost e.id⟩
 
 /-- Positive contributions in marker order, then template order. -/
 def loopContributions (t : Nat) :=
-  (rows w markers templates cost t).filter fun row => 0 < row.load
+  (rows markers templates cost (fun k e => e.markerLive w k t)).filter fun row => 0 < row.load
 
 theorem loopContributions_positive (t : Nat) (row : Contribution E I)
     (mem : row ∈ loopContributions w markers templates cost t) : 0 < row.load :=
@@ -44,11 +44,10 @@ private theorem sum_positive (xs : List (Contribution E I)) :
     · simp [pos,ih]
     · simp [show r.load = 0 by omega,ih]
 
-theorem loopContributions_sum (t : Nat) :
-    ((loopContributions w markers templates cost t).map Contribution.load).sum =
-      loopLoadAt w markers templates cost t := by
-  rw [loopContributions, sum_positive, loopLoadAt_sources, rows, sources, List.map_flatMap,
-    List.map_flatMap]
+private theorem rows_sum (count : Nat → Emitter I → Nat) :
+    ((rows markers templates cost count).map Contribution.load).sum =
+      ((sources markers templates).map fun p => cost p.2.id * count p.1 p.2).sum := by
+  rw [rows,sources,List.map_flatMap,List.map_flatMap]
   apply congrArg List.sum
   conv => rhs; arg 2; rw [← List.zipIdx_map_fst 0 markers]
   rw [List.flatMap_map]
@@ -59,6 +58,29 @@ theorem loopContributions_sum (t : Nat) :
   conv => rhs; arg 2; rw [← List.zipIdx_map_fst 0 (templates m.event)]
   rw [List.map_map]
   rfl
+
+theorem loopContributions_sum (t : Nat) :
+    ((loopContributions w markers templates cost t).map Contribution.load).sum =
+      loopLoadAt w markers templates cost t := by
+  rw [loopContributions,sum_positive,rows_sum,loopLoadAt_sources]
+
+private theorem mem_rows (count : Nat → Emitter I → Nat) (row : Contribution E I) :
+    row ∈ rows markers templates cost count ↔
+      markers[row.markerIndex]? = some row.marker ∧
+      ∃ e, (templates row.marker.event)[row.templateIndex]? = some e ∧
+        row.source = e.id ∧ row.count = count row.marker.atTime e ∧ row.unitCost = cost e.id := by
+  constructor
+  · intro mem
+    obtain ⟨⟨m,i⟩,hm,inner⟩ := List.mem_flatMap.mp mem
+    obtain ⟨⟨e,j⟩,he,eq⟩ := List.mem_map.mp inner
+    subst row
+    exact ⟨List.mem_zipIdx_iff_getElem?.mp hm,e,List.mem_zipIdx_iff_getElem?.mp he,rfl,rfl,rfl⟩
+  · rintro ⟨hm,e,he,id,num,unit⟩
+    refine List.mem_flatMap.mpr ⟨(row.marker,row.markerIndex),
+      List.mem_zipIdx_iff_getElem?.mpr hm,List.mem_map.mpr ⟨(e,row.templateIndex),
+      List.mem_zipIdx_iff_getElem?.mpr he,?_⟩⟩
+    rw [← id] at unit
+    simp [← id,← num,← unit]
 
 /-- Evidence for a failed pool budget. -/
 structure Overload (E I : Type) where
@@ -94,10 +116,8 @@ theorem loopContributions_source (t : Nat) (row : Contribution E I)
     ∃ e, (templates row.marker.event)[row.templateIndex]? = some e ∧
       row.source = e.id ∧ row.count = e.markerLive w row.marker.atTime t ∧
       row.unitCost = cost e.id := by
-  obtain ⟨⟨m,i⟩,hm,inner⟩ := List.mem_flatMap.mp (List.mem_filter.mp mem).1
-  obtain ⟨⟨e,j⟩,he,eq⟩ := List.mem_map.mp inner
-  subst row
-  exact ⟨List.mem_zipIdx_iff_getElem?.mp hm,e,List.mem_zipIdx_iff_getElem?.mp he,rfl,rfl,rfl⟩
+  exact (mem_rows markers templates cost (fun k e => e.markerLive w k t) row).mp
+    (List.mem_filter.mp mem).1
 
 /-- Report the first excess with an exclusive emission cutoff. -/
 def loopOverloadReportUntil (cut limit : Nat) :=
@@ -425,6 +445,18 @@ same window. All copies may start together. Only ticks in span count. -/
 def launchCopyLimitIn (starts span : Window) (reserved budget : Nat) : CopyLimit :=
   capacity reserved (launchPeakIn w markers templates cost starts span).load budget
 
+private theorem copies_le (layer : LoopLayer) (starts : Window) (t v : Nat)
+    (bound : ∀ x : Launch, starts.active x.start → layer.loadAt x t ≤ v)
+    (xs : List Launch) (valid : ∀ x ∈ xs, starts.active x.start) :
+    (xs.map fun x => layer.loadAt x t).sum ≤ xs.length * v := by
+  induction xs with
+  | nil => simp
+  | cons x xs ih =>
+    simp only [List.map_cons,List.sum_cons,List.length_cons,Nat.succ_mul]
+    rw [Nat.add_comm (xs.length * _)]
+    exact Nat.add_le_add (bound x (valid x (by simp)))
+      (ih fun y mem => valid y (List.mem_cons_of_mem _ mem))
+
 theorem launchCopyLimitIn_iff (starts span : Window) (reserved budget n : Nat) :
     (launchCopyLimitIn w markers templates cost starts span reserved budget).allows n ↔
       ∀ (xs : List Launch) t, xs.length = n → (∀ x ∈ xs, starts.active x.start) →
@@ -438,17 +470,218 @@ theorem launchCopyLimitIn_iff (starts span : Window) (reserved budget n : Nat) :
     apply Nat.le_trans _ ok
     apply Nat.add_le_add_left
     rw [← size]
-    clear size
-    induction xs with
-    | nil => simp
-    | cons x xs ih =>
-      simp only [List.map_cons,List.sum_cons,List.length_cons,Nat.succ_mul]
-      rw [Nat.add_comm (xs.length * _)]
-      exact Nat.add_le_add (bound t x active (valid x (by simp))).1
-        (ih fun y mem => valid y (List.mem_cons_of_mem _ mem))
+    exact copies_le _ starts t _ (fun x sx => (bound t x active sx).1) xs valid
   · intro safe
     have h := safe (List.replicate n r.launch) r.tick (by simp)
       (fun x mem => (List.mem_replicate.mp mem).2.symm ▸ start) time
     simpa [r,List.sum_replicate_nat,attained] using h
+
+/-- One launch repeated by every copy reproduces the reported total.
+The total includes the constant reservation. -/
+structure LaunchOverload where
+  tick : Nat
+  launch : Launch
+  total : Nat
+  deriving Repr, DecidableEq
+
+private def firstRisk (starts span : Window) (reserved budget n : Nat) : Option Nat :=
+  if budget < reserved then some span.start
+  else if n = 0 then none
+  else if h : starts.start < span.stop then
+    (firstLoopOverloadIn w markers templates cost (ages starts span h)
+      ((budget-reserved)/n)).map fun age => max span.start (starts.start+age)
+  else none
+
+private theorem firstRisk_spec (starts span : Window) (reserved budget n : Nat) :
+    let risky := fun t => ∃ x : Launch, starts.active x.start ∧
+      budget < reserved + n * (loopLayer w markers templates cost).loadAt x t
+    match firstRisk w markers templates cost starts span reserved budget n with
+    | none => ∀ t, span.active t → ¬risky t
+    | some t => span.active t ∧ risky t ∧ ∀ u, span.active u → risky u → t ≤ u := by
+  have hs := starts.ordered
+  have ht := span.ordered
+  unfold firstRisk
+  dsimp only
+  by_cases high : budget < reserved
+  · simp only [high,↓reduceIte]
+    refine ⟨by simp [Window.active,ht],⟨⟨starts.start,0⟩,by simp [Window.active,hs],?_⟩,?_⟩
+    · exact Nat.lt_of_lt_of_le high (Nat.le_add_right _ _)
+    · simp [Window.active]; grind
+  · have ok := high
+    by_cases zero : n = 0
+    · simp [zero,ok]
+    · have pos := zero
+      simp only [ok,pos,↓reduceIte]
+      have enough (v : Nat) :
+          budget < reserved + n*v ↔ (budget-reserved)/n < v := by
+        rw [← Nat.not_le,← Nat.not_le (a := v),Nat.le_div_iff_mul_le (Nat.pos_of_ne_zero pos),
+          Nat.mul_comm v n]
+        omega
+      have localRisk (t : Nat) (x : Launch) (st : span.active t) (sx : starts.active x.start)
+          (hit : budget < reserved + n * (loopLayer w markers templates cost).loadAt x t) :
+          x.start ≤ t ∧ span.start+1-starts.stop ≤ t-x.start ∧ t-x.start < span.stop-starts.start ∧
+            (budget-reserved)/n < loopLoadAt w markers templates cost (t-x.start) := by
+        have live : x.start ≤ t := by
+          apply Nat.le_of_not_lt
+          intro before
+          have bad := Nat.not_le_of_lt before
+          simp [LoopLayer.loadAt,bad,ok] at hit
+        simp [Window.active] at st sx
+        exact ⟨live,by omega,by omega,Nat.lt_of_lt_of_le ((enough _).mp hit)
+          (launched_le w markers templates cost x t live)⟩
+      by_cases h : starts.start < span.stop
+      · simp only [h,↓reduceDIte]
+        have spec := firstLoopOverloadIn_spec w markers templates cost (ages starts span h)
+          ((budget-reserved)/n)
+        cases found : firstLoopOverloadIn w markers templates cost (ages starts span h)
+            ((budget-reserved)/n) with
+        | none =>
+          rw [found] at spec
+          rintro t st ⟨x,sx,hit⟩
+          obtain ⟨_,lo,hi,bad⟩ := localRisk t x st sx hit
+          exact Nat.not_le_of_lt bad (spec _ lo hi)
+        | some age =>
+          rw [found] at spec
+          obtain ⟨lo,hi,high,early⟩ := spec
+          simp only [ages] at lo hi early
+          let t := max span.start (starts.start+age)
+          have late : age ≤ t := by unfold t; omega
+          have start : starts.active (t-age) := by simp [Window.active,t]; omega
+          refine ⟨by simp [Window.active]; omega,⟨⟨t-age,t+1⟩,start,?_⟩,?_⟩
+          · rw [enough]
+            change _ < (loopLayer w markers templates cost).loadAt ⟨t-age,t+1⟩ t
+            simp only [LoopLayer.loadAt,loopLayer,ite_eq_left (Nat.sub_le _ _),
+              show t-(t-age) = age by omega,show t+1-(t-age) = age+1 by omega]
+            exact high
+          · rintro u st ⟨x,sx,hit⟩
+            obtain ⟨live,left,_,bad⟩ := localRisk u x st sx hit
+            have minAge : age ≤ u-x.start :=
+              Nat.le_of_not_lt fun lt => Nat.not_le_of_lt bad (early _ left lt)
+            simp [Window.active] at st sx
+            change max span.start (starts.start+age) ≤ u
+            omega
+      · simp only [h,↓reduceDIte]
+        rintro t st ⟨x,sx,hit⟩
+        have := (localRisk t x st sx hit).2.2.1
+        omega
+
+/-- Find the earliest possible excess. At that tick report the largest
+attainable total, using the same launch for all n copies. -/
+def firstLaunchOverloadIn (starts span : Window) (reserved budget n : Nat) :=
+  (firstRisk w markers templates cost starts span reserved budget n).map fun t =>
+    let peak := launchPeakIn w markers templates cost starts ⟨t,t+1,Nat.lt_succ_self _⟩
+    LaunchOverload.mk t peak.launch (reserved + n * peak.load)
+
+/-- Every schedule is safe before the reported tick. At that tick, the
+reported total bounds all schedules and repeating the witness attains it. -/
+theorem firstLaunchOverloadIn_spec (starts span : Window) (reserved budget n : Nat) :
+    let layer := loopLayer w markers templates cost
+    let bounded := fun t cap => ∀ xs : List Launch, xs.length = n →
+      (∀ x ∈ xs, starts.active x.start) →
+      reserved + (xs.map fun x => layer.loadAt x t).sum ≤ cap
+    match firstLaunchOverloadIn w markers templates cost starts span reserved budget n with
+    | none => ∀ t, span.active t → bounded t budget
+    | some r => span.active r.tick ∧ starts.active r.launch.start ∧
+        budget < r.total ∧ r.total = reserved + n * layer.loadAt r.launch r.tick ∧
+        bounded r.tick r.total ∧ ∀ t, span.active t → t < r.tick → bounded t budget := by
+  let layer := loopLayer w markers templates cost
+  have safe (t : Nat) (ok : ∀ x : Launch, starts.active x.start →
+      reserved + n * layer.loadAt x t ≤ budget)
+      (xs : List Launch) (size : xs.length = n) (valid : ∀ x ∈ xs, starts.active x.start) :
+      reserved + (xs.map fun x => layer.loadAt x t).sum ≤ budget := by
+    have enough := ok ⟨starts.start,0⟩ (by simp [Window.active,starts.ordered])
+    by_cases zero : n = 0
+    · simp [zero] at size enough
+      simp [size,enough]
+    have bound (x : Launch) (valid : starts.active x.start) :
+        layer.loadAt x t ≤ (budget-reserved)/n := by
+      rw [Nat.le_div_iff_mul_le (Nat.pos_of_ne_zero zero),Nat.mul_comm]
+      have := ok x valid
+      omega
+    have le := copies_le layer starts t _ bound xs valid
+    rw [size,Nat.mul_comm] at le
+    have := Nat.le_trans le (Nat.div_mul_le_self (budget-reserved) n)
+    omega
+  have spec := firstRisk_spec w markers templates cost starts span reserved budget n
+  unfold firstLaunchOverloadIn
+  cases h : firstRisk w markers templates cost starts span reserved budget n with
+  | none =>
+    rw [h] at spec
+    dsimp only [Option.map]
+    intro t st
+    exact safe t fun x sx => Nat.le_of_not_lt fun hit => spec t st ⟨x,sx,hit⟩
+  | some t =>
+    rw [h] at spec
+    obtain ⟨st,⟨x,sx,hit⟩,early⟩ := spec
+    let one : Window := ⟨t,t+1,Nat.lt_succ_self _⟩
+    have peakSpec := launchPeakIn_spec w markers templates cost starts one
+    generalize peakEq : launchPeakIn w markers templates cost starts one = r at peakSpec
+    obtain ⟨atTime,start,eq,best⟩ := peakSpec
+    have time : r.tick = t := by simp [Window.active,one] at atTime; omega
+    rw [time] at eq
+    have bound (y : Launch) (sy : starts.active y.start) :=
+      (best t y (by simp [Window.active,one]) sy).1
+    dsimp only [Option.map]
+    unfold one at peakEq
+    rw [peakEq]
+    refine ⟨st,start,Nat.lt_of_lt_of_le hit (Nat.add_le_add_left
+      (Nat.mul_le_mul_left _ (bound x sx)) _),by rw [eq],?_,?_⟩
+    · intro xs size valid
+      have le := copies_le layer starts t _ bound xs valid
+      rw [size] at le
+      exact Nat.add_le_add_left le _
+    · intro u su lt
+      exact safe u fun y sy => Nat.le_of_not_lt fun bad =>
+        Nat.not_le_of_lt lt (early u su ⟨y,sy,bad⟩)
+
+/-- Live repetitions of one template after a global launch and emission cut.
+The marker time stays local to the loop. -/
+def Launch.live (x : Launch) (t k : Nat) (e : Emitter I) :=
+  let stop := t+1-x.start
+  let cut := x.cut-x.start
+  e.markerBirthsBefore w k (min cut stop) -
+    e.markerBirthsBefore w k (min cut (stop-e.lifetime))
+
+/-- Aggregate identical launches without expanding the copies. Retain positive
+loads in marker and template order, including survivors after the cutoff. -/
+def launchContributions (x : Launch) (t n : Nat) :=
+  if x.start ≤ t then
+    (rows markers templates cost (fun k e => n * x.live w t k e)).filter fun r => 0 < r.load
+  else []
+
+theorem mem_launchContributions (x : Launch) (t n : Nat) (r : Contribution E I) :
+    r ∈ launchContributions w markers templates cost x t n ↔
+      x.start ≤ t ∧ 0 < r.load ∧ markers[r.markerIndex]? = some r.marker ∧
+        ∃ e, (templates r.marker.event)[r.templateIndex]? = some e ∧
+          r.source = e.id ∧ r.count = n * x.live w t r.marker.atTime e ∧ r.unitCost = cost e.id := by
+  unfold launchContributions
+  by_cases live : x.start ≤ t <;> simp [live,mem_rows,and_comm,and_assoc]
+
+theorem launchContributions_sum (x : Launch) (t n : Nat) :
+    ((launchContributions w markers templates cost x t n).map Contribution.load).sum =
+      n * (loopLayer w markers templates cost).loadAt x t := by
+  unfold launchContributions
+  split
+  next live =>
+    rw [sum_positive,rows_sum]
+    simp only [LoopLayer.loadAt,ite_eq_left live,loopLayer,loopLoadAt_cut_sources,Launch.live,
+      show t+1-x.start = t-x.start+1 by omega]
+    generalize sources markers templates = ps
+    induction ps with
+    | nil => simp
+    | cons p ps ih =>
+      simp only [List.map_cons,List.sum_cons,ih,Nat.mul_add]
+      rw [Nat.mul_left_comm (cost _)]
+  next early => simp [LoopLayer.loadAt,early]
+
+theorem firstLaunchOverloadIn_total (starts span : Window) (reserved budget n : Nat)
+    {r : LaunchOverload}
+    (hit : firstLaunchOverloadIn w markers templates cost starts span reserved budget n = some r) :
+    r.total = reserved +
+      ((launchContributions w markers templates cost r.launch r.tick n).map Contribution.load).sum := by
+  have spec := firstLaunchOverloadIn_spec w markers templates cost starts span reserved budget n
+  rw [hit] at spec
+  rw [launchContributions_sum]
+  exact spec.2.2.2.1
 
 end Gamelib.Particle

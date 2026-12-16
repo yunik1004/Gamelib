@@ -113,26 +113,130 @@ private theorem possible_of_valid {rules : List (CountRule A)} {rev xs : List A}
   simp only [Bool.and_eq_true,decide_eq_true_eq]
   omega
 
-private def counted (rules : List (CountRule A)) (rev : List A) (accept : List A → Bool)
-    (xs : List A) :=
-  (rules.all fun r => r.accepts (rev ++ xs)) && accept xs
+-- A change of predicate can lose at most one hit per row with a candidate
+-- that passes the first test but fails the second.
+private def losses (rows : List (List A)) (p q : A → Bool) :=
+  rows.countP fun row => row.any fun x => p x && !q x
 
-private def searchCounted (rules : List (CountRule A)) :
+-- A row in which every choice switches from a miss to a hit offsets one loss.
+private def gains (rows : List (List A)) (p q : A → Bool) :=
+  rows.countP fun row => row.all fun x => !p x && q x
+
+private theorem loss_bound (p q : A → Bool) {rows : List (List A)} {xs : List A}
+    (picks : Picks rows xs) :
+    xs.countP p + gains rows p q ≤ xs.countP q + losses rows p q := by
+  unfold losses gains
+  induction rows generalizing xs with
+  | nil => cases xs <;> simp_all [Picks]
+  | cons row rows ih =>
+    cases xs with
+    | nil => contradiction
+    | cons x xs =>
+      obtain ⟨mem,tail⟩ := picks
+      have step := ih tail
+      have lost : p x → ¬q x → row.any (fun y => p y && !q y) :=
+        fun hp hq => List.any_eq_true.mpr ⟨x,mem,by simp [hp,hq]⟩
+      have gain : row.all (fun y => !p y && q y) → (!p x && q x) :=
+        fun all => List.all_eq_true.mp all x mem
+      simp only [List.countP_cons]
+      grind
+
+/-- Certify a count from rows and required counts. Each bound can use a
+different rule or its complement. True also covers impossible premises.
+False leaves the question open when several rules interact. -/
+def CountRule.impliedBy (target : CountRule A) (rows : List (List A))
+    (rules : List (CountRule A)) : Bool :=
+  ((target.count.first ≤ rows.countP (fun row => row.all target.test) ||
+    rules.any fun r =>
+      let inv := fun x => decide (¬r.test x)
+      target.count.first + losses rows r.test target.test ≤
+        r.count.first + gains rows r.test target.test ||
+      target.count.first + losses rows inv target.test + r.count.last ≤
+        rows.length + gains rows inv target.test) &&
+  (rows.countP (fun row => row.any target.test) ≤ target.count.last ||
+    rules.any fun r =>
+      let inv := fun x => decide (¬r.test x)
+      r.count.last + losses rows target.test r.test ≤
+        target.count.last + gains rows target.test r.test ||
+      rows.length + losses rows target.test inv ≤
+        target.count.last + gains rows target.test inv + r.count.first)) ||
+  rows.any List.isEmpty || !countsPossible rules [] rows
+
+theorem CountRule.accepts_of_impliedBy (target : CountRule A) {rows : List (List A)}
+    {rules : List (CountRule A)} {xs : List A} (cert : target.impliedBy rows rules)
+    (picks : Picks rows xs) (ok : ∀ r ∈ rules, r.accepts xs) : target.accepts xs := by
+  have direct := count_bounds target.test picks
+  have feasible : countsPossible rules [] rows :=
+    possible_of_valid picks (by simpa [List.all_eq_true] using ok)
+  have nonempty : ¬rows.any List.isEmpty := by
+    intro empty
+    obtain ⟨row,mem,h⟩ := List.any_eq_true.mp empty
+    have bound := (count_bounds (fun _ => false) picks).1
+    simp only [List.countP_false,Function.const,Nat.le_zero_eq,List.countP_eq_zero] at bound
+    exact bound row mem (by simp [List.isEmpty_iff.mp h])
+  simp only [impliedBy,feasible,nonempty,Bool.not_true,Bool.or_false,
+    Bool.and_eq_true,Bool.or_eq_true,List.any_eq_true,decide_eq_true_eq] at cert
+  simp only [accepts,decide_eq_true_eq,Interval.contains] at ok ⊢
+  constructor
+  · rcases cert.1 with bound | ⟨r,mem,bound⟩
+    · exact Nat.le_trans bound direct.1
+    · have limits := ok r mem
+      have len := List.length_eq_countP_add_countP r.test (l := xs)
+      rw [picks.length_eq] at len
+      have diff := loss_bound r.test target.test picks
+      have inv := loss_bound (fun x => decide (¬r.test x)) target.test picks
+      omega
+  · rcases cert.2 with bound | ⟨r,mem,bound⟩
+    · exact Nat.le_trans direct.2 bound
+    · have limits := ok r mem
+      have len := List.length_eq_countP_add_countP r.test (l := xs)
+      rw [picks.length_eq] at len
+      have diff := loss_bound target.test r.test picks
+      have inv := loss_bound target.test (fun x => decide (¬r.test x)) picks
+      omega
+
+-- Discard a branch if all completions fall inside a forbidden interval.
+private def exclusionsPossible (forbidden : List (CountRule A)) (rev : List A)
+    (rows : List (List A)) :=
+  forbidden.all fun r =>
+    let n := rev.countP r.test
+    n + rows.countP (fun row => row.all r.test) < r.count.first ||
+      r.count.last < n + rows.countP (fun row => row.any r.test)
+
+private theorem exclusions_of_valid {forbidden : List (CountRule A)} {rev xs : List A}
+    {rows : List (List A)} (picks : Picks rows xs)
+    (pass : forbidden.all fun r => !r.accepts (rev ++ xs)) :
+    exclusionsPossible forbidden rev rows := by
+  apply List.all_eq_true.mpr
+  intro r mem
+  have ok := List.all_eq_true.mp pass r mem
+  have bounds := count_bounds r.test picks
+  simp only [CountRule.accepts,Bool.not_eq_true',decide_eq_false_iff_not,Interval.contains,
+    List.countP_append] at ok
+  simp only [Bool.or_eq_true,decide_eq_true_eq]
+  omega
+
+private def counted (rules forbidden : List (CountRule A)) (rev : List A) (accept : List A → Bool)
+    (xs : List A) :=
+  (rules.all fun r => r.accepts (rev ++ xs)) &&
+    (forbidden.all fun r => !r.accepts (rev ++ xs)) && accept xs
+
+private def searchCounted (rules forbidden : List (CountRule A)) :
     Nat → List (List A) → List A → (List A → Bool) → Option (List A)
-  | 0, _, rev, accept => if counted rules rev accept [] then some [] else none
+  | 0, _, rev, accept => if counted rules forbidden rev accept [] then some [] else none
   | _+1, [], _, _ => none
   | fuel+1, row :: rest, rev, accept =>
-    if countsPossible rules rev (row :: rest) then
+    if countsPossible rules rev (row :: rest) && exclusionsPossible forbidden rev (row :: rest) then
       row.findSome? fun x =>
         let next := rest.map (List.filter (compatible x))
         if next.any List.isEmpty then none
-        else (searchCounted rules fuel next (x::rev) (fun xs => accept (x::xs))).map (x :: ·)
+        else (searchCounted rules forbidden fuel next (x::rev) (fun xs => accept (x::xs))).map (x :: ·)
     else none
 
-private theorem searchCounted_eq (rules : List (CountRule A)) (fuel : Nat)
+private theorem searchCounted_eq (rules forbidden : List (CountRule A)) (fuel : Nat)
     (rows : List (List A)) (rev : List A) (accept : List A → Bool) (len : rows.length = fuel) :
-    searchCounted compatible rules fuel rows rev accept =
-      solveWhere compatible rows (counted rules rev accept) := by
+    searchCounted compatible rules forbidden fuel rows rev accept =
+      solveWhere compatible rows (counted rules forbidden rev accept) := by
   induction fuel generalizing rows rev accept with
   | zero => simp at len; subst rows; simp [solveWhere,searchCounted,searchWhere]
   | succ fuel ih =>
@@ -150,31 +254,48 @@ private theorem searchCounted_eq (rules : List (CountRule A)) (fuel : Nat)
         split
         · rfl
         · rw [ih _ _ _ (by simp [len])]
-          have eq : counted rules (x::rev) (fun xs => accept (x::xs)) =
-              (fun xs => counted rules rev accept (x::xs)) := by
+          have eq : counted rules forbidden (x::rev) (fun xs => accept (x::xs)) =
+              (fun xs => counted rules forbidden rev accept (x::xs)) := by
             funext xs
             simp [counted,CountRule.accepts,List.countP_append,List.countP_cons,
               Nat.add_assoc]
           rw [eq,solveWhere,List.length_map,len]
       · rename_i impossible
-        have spec := solveWhere_spec compatible (row :: rest) (counted rules rev accept)
-        cases hit : solveWhere compatible (row :: rest) (counted rules rev accept) with
+        have spec := solveWhere_spec compatible (row :: rest) (counted rules forbidden rev accept)
+        cases hit : solveWhere compatible (row :: rest) (counted rules forbidden rev accept) with
         | none => rfl
         | some xs =>
           rw [hit] at spec
-          exact (impossible (possible_of_valid spec.1.1 (Bool.and_eq_true_iff.mp spec.2).1)).elim
+          obtain ⟨required,excluded⟩ := Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp spec.2).1
+          exact (impossible (Bool.and_eq_true_iff.mpr ⟨possible_of_valid spec.1.1 required,
+            exclusions_of_valid spec.1.1 excluded⟩)).elim
+
+/-- Find the first compatible selection satisfying every required count
+and avoiding every forbidden interval. Both endpoints are inclusive.
+Check the final predicate on complete selections in input order. -/
+def solveCountedExcept (rows : List (List A)) (required forbidden : List (CountRule A))
+    (accept : List A → Bool := fun _ => true) :=
+  searchCounted compatible required forbidden rows.length rows [] accept
+
+theorem solveCountedExcept_eq (rows : List (List A)) (required forbidden : List (CountRule A))
+    (accept : List A → Bool) :
+    solveCountedExcept compatible rows required forbidden accept =
+      solveWhere compatible rows (fun xs =>
+        (required.all fun r => r.accepts xs) &&
+        (forbidden.all fun r => !r.accepts xs) && accept xs) := by
+  rw [solveCountedExcept,searchCounted_eq _ _ _ _ _ _ _ rfl]
+  rfl
 
 /-- Prune branches that cannot meet every count interval before checking the final predicate. -/
 def solveCounted (rows : List (List A)) (rules : List (CountRule A))
     (accept : List A → Bool := fun _ => true) :=
-  searchCounted compatible rules rows.length rows [] accept
+  solveCountedExcept compatible rows rules [] accept
 
 theorem solveCounted_eq (rows : List (List A)) (rules : List (CountRule A))
     (accept : List A → Bool) :
     solveCounted compatible rows rules accept =
       solveWhere compatible rows (fun xs => (rules.all fun r => r.accepts xs) && accept xs) := by
-  rw [solveCounted,searchCounted_eq _ _ _ _ _ _ rfl]
-  rfl
+  simp [solveCounted,solveCountedExcept_eq]
 
 section CountCosts
 

@@ -5,6 +5,7 @@ import Gamelib.Presentation.Assembly
 import Gamelib.Presentation.ContentRepair
 import Gamelib.Presentation.Hierarchy
 import Gamelib.Presentation.Hierarchy.Basic
+import Gamelib.Presentation.Hierarchy.Diagnosis
 import Gamelib.Presentation.Hierarchy.Optimization
 import Gamelib.Presentation.Hierarchy.Paths
 import Gamelib.Presentation.Hierarchy.Rebuild
@@ -21,10 +22,12 @@ import Gamelib.Presentation.Revision
 import Gamelib.Presentation.Selection
 import Gamelib.Presentation.Selection.Basic
 import Gamelib.Presentation.Selection.Budgets
+import Gamelib.Presentation.Selection.Counts
 import Gamelib.Presentation.Selection.Preferences
 import Gamelib.Space.Rotation
 import Gamelib.Time.PausePlan
 import Gamelib.Time.PlaybackRate
+import Gamelib.Verification.Assignment.CountAudit
 import Gamelib.Verification.Assignment.Shared
 import Gamelib.Verification.MountWaivers
 import Gamelib.Verification.Mounts
@@ -2572,12 +2575,55 @@ def capacity := launchCopyLimitIn cycle cues effects (fun _ => 1) starts
 #guard peak ⟨3,7,by decide⟩ == ⟨6,⟨2,7⟩,8⟩
 #guard capacity ⟨3,6,by decide⟩ 3 11 == .maximum 4
 #guard capacity ⟨3,7,by decide⟩ 3 11 == .maximum 1
+def risk := firstLaunchOverloadIn cycle cues effects (fun _ => 1) starts ⟨3,7,by decide⟩ 3 11
+#guard risk 1 == none
+#guard risk 2 == some ⟨6,⟨2,7⟩,19⟩
+#guard risk 5 == some ⟨3,⟨2,4⟩,13⟩
 end AssetsExamples.LaunchPeak
 ```
 
 Both windows exclude their stop tick. Use a one-tick observation window to query a single frame. {name Gamelib.Particle.launchPeakIn_spec}`Particle.launchPeakIn_spec` proves that the report gives the earliest peak and the latest start that attains it at that tick. Its emission cutoff falls one tick after the observation.
 
 {name Gamelib.Particle.launchCopyLimitIn_iff}`Particle.launchCopyLimitIn_iff` covers every combination of starts in the specified window and arbitrary emission cutoffs. All copies may start together. The reservation stays constant throughout the observation window. To include later particle lifetimes, extend the observation window.
+
+With five trails, the first excess occurs at tick 3 with thirteen slots in use. Waiting for the largest burst would miss this earlier failure. {name Gamelib.Particle.firstLaunchOverloadIn_spec}`Particle.firstLaunchOverloadIn_spec` proves that every permitted schedule fits before the reported tick. At that tick, repeating the reported launch for every copy attains the largest possible total, including the reservation. If the reservation alone exceeds the budget, the first observation already fails even with zero copies.
+
+## Trace an overload to its particle emitters
+%%%
+tag := "assets-launch-contributions"
+%%%
+
+Two copies of a loop share a pool with three reserved slots. Each copy emits a flash and two identical puffs. The puffs share an ID, so the report uses template indices to distinguish them. At tick 5 the two flashes cost eight slots and the four puffs cost four. The reservation brings the total to fifteen.
+
+Import `Gamelib.Presentation.ParticleReport`.
+
+```lean
+namespace AssetsExamples.LaunchContributions
+open Gamelib Particle
+
+def cycle : Window := ⟨0,6,by decide⟩
+def cues : Timeline Nat Unit := [⟨0,()⟩]
+def puff : Emitter String := { id := "puff", start := 1, lifetime := 3, burst := 1 }
+def effects (_ : Unit) : List (Emitter String) :=
+  [{ id := "flash", start := 0, lifetime := 2, burst := 1 },puff,puff]
+def cost (id : String) := if id == "flash" then 4 else 1
+
+def risk := firstLaunchOverloadIn cycle cues effects cost ⟨4,7,by decide⟩ ⟨4,9,by decide⟩ 3 12 2
+def rows (x : Launch) (t : Nat) :=
+  (launchContributions cycle cues effects cost x t 2).map fun r =>
+    (r.templateIndex,r.source,r.count,r.load)
+
+#guard risk == some ⟨5,⟨4,6⟩,15⟩
+#guard risk.map (fun r => rows r.launch r.tick) ==
+  some [(0,"flash",2,8),(1,"puff",2,2),(2,"puff",2,2)]
+#guard rows ⟨4,6⟩ 6 == [(1,"puff",2,2),(2,"puff",2,2)]
+#guard rows ⟨4,6⟩ 8 == []
+end AssetsExamples.LaunchContributions
+```
+
+Pass the same copy count to both calls. The report describes the schedule that reproduces {ref "assets-launch-peak"}[the first possible excess]. Each row aggregates all live repetitions across those copies. Zero-cost rows drop out. Global time controls the launch and cutoff. The marker time in each row stays local to the loop.
+
+{name Gamelib.Particle.mem_launchContributions}`Particle.mem_launchContributions` relates each positive row to its zero-based marker and template indices. {name Gamelib.Particle.firstLaunchOverloadIn_total}`Particle.firstLaunchOverloadIn_total` proves that the reservation plus the row loads equals the reported total.
 
 ## Bound a dense particle stream
 %%%
@@ -2735,6 +2781,163 @@ Use `canAssign` to test whether the catalog can fill all slots together. It retu
 
 Use `viableIds` for IDs that occur in at least one complete selection, as proved by `viableIds_iff`. An unknown slot or duplicate identifiers give `none`. A valid slot list with no solution gives `some []`. Each candidate can require a separate search, and the worst case is exponential in the number of slots.
 
+## Check a visual rule across all allowed loadouts
+%%%
+tag := "assets-audit-loadouts"
+%%%
+
+A courier must carry exactly one lantern. The artist wants to know whether every allowed loadout puts a blue lantern in the right hand. The first choice passes. A red lantern still fits the slot, so the audit returns both loadouts.
+
+Import `Gamelib.Presentation.Selection.Counts`.
+
+```lean
+namespace AssetsExamples.AuditLoadouts
+open Gamelib
+
+abbrev Look := Visual String String RGB
+def blue : RGB := ⟨0,100,220⟩
+def red : RGB := ⟨190,30,20⟩
+def body : Asset String Look := ⟨"courier","",⟨"body","cloth",blue⟩⟩
+def gear : AssetPlan String String Look where
+  catalog := [⟨"bag","",⟨"bag","cloth",blue⟩⟩,
+              ⟨"sky","",⟨"lantern","brass",blue⟩⟩,
+              ⟨"ember","",⟨"lantern","brass",red⟩⟩]
+  eligible _ _ := true
+
+def oneLamp : Assignment.CountRule (String × Asset String Look) :=
+  ⟨fun b => b.2.content.geometry == "lantern",⟨1,1,by decide⟩⟩
+def right (parts : Assembly String String Look) := parts.resolve body.id ["right"]
+def blueLamp (parts : Assembly String String Look) :=
+  (right parts).any fun a => a.content.geometry == "lantern" && a.content.color == blue
+
+def audit (admit : Assembly String String Look → Bool) :=
+  gear.auditRule body ["left","right"] [oneLamp] blueLamp admit
+private def mixedExample : Bool :=
+  match audit (fun _ => true) with
+  | .mixed pass fail =>
+    (right pass).map Asset.id == some "sky" && (right fail).map Asset.id == some "ember"
+  | _ => false
+private def skyExample : Bool :=
+  audit (fun p => (right p).any (·.id == "sky")) matches .always _
+private def bagExample : Bool :=
+  audit (fun p => (right p).any (·.id == "bag")) matches .never _
+private def isNoneExample : Bool :=
+  audit (fun p => (right p).isNone) matches .infeasible
+#guard mixedExample && skyExample && bagExample && isNoneExample
+end AssetsExamples.AuditLoadouts
+```
+
+Keep the rule under test separate from the admission predicate. The latter restricts the question to a subset of loadouts. The audit checks duplicate catalog IDs before duplicate slots, then searches for an admitted assembly and a second one with the opposite verdict. A uniform verdict can require searching every compatible combination.
+
+{name Gamelib.AssetPlan.auditRule_spec}`AssetPlan.auditRule_spec` proves that `.always` and `.never` cover every admitted assembly and include an example. With `.infeasible`, no assembly meets the assumptions. {name Gamelib.AssetPlan.admitted_valid}`AssetPlan.admitted_valid` proves that each witness resolves every requested slot to a catalog entry. This audit covers direct attachments to the supplied root.
+
+## Check a quota against several other quotas
+%%%
+tag := "assets-count-audit"
+%%%
+
+A courier fills three slots with bags, lamps or maps. Exactly one bag and one lamp leave one slot for a map. Neither quota alone guarantees a map. Use {name Gamelib.Assignment.CountRule.auditCounts}`Assignment.CountRule.auditCounts` when the {ref "assets-select-assets-under-a-shared-quota"}[quick count check] leaves the result open.
+
+Import `Gamelib.Verification.Assignment.CountAudit`.
+
+```lean
+namespace AssetsExamples.CountAudit
+open Gamelib.Assignment
+
+def slots := List.replicate 3 ["bag","lamp","map"]
+def quota (item : String) (n : Nat) : CountRule String :=
+  ⟨(· == item),⟨n,n,Nat.le_refl n⟩⟩
+
+def bag := quota "bag" 1
+def lamp := quota "lamp" 1
+def chart := quota "map" 1
+
+#guard !chart.impliedBy slots [bag,lamp]
+def both := chart.auditCounts slots [bag,lamp]
+#guard both.pass.any fun xs => bag.accepts xs && lamp.accepts xs && chart.accepts xs
+#guard both.fail.isNone
+
+def relaxed := chart.auditCounts slots [bag]
+#guard relaxed.pass.isSome && relaxed.fail.isSome
+#guard relaxed.fail.any fun xs => bag.accepts xs && !chart.accepts xs
+
+def impossible := chart.auditCounts slots [quota "bag" 3,lamp]
+#guard impossible.pass.isNone && impossible.fail.isNone
+#guard (countProfiles [bag,lamp,chart] slots).length == 10
+end AssetsExamples.CountAudit
+```
+
+{name Gamelib.Assignment.CountRule.auditCounts_spec}`Assignment.CountRule.auditCounts_spec` proves that each returned selection meets the required counts and has the indicated verdict. An empty field rules out that verdict. Check that `pass` contains a selection before treating an empty `fail` as a playable guarantee.
+
+{name Gamelib.Assignment.countProfiles}`Assignment.countProfiles` keeps one selection per reachable list of counts. {name Gamelib.Assignment.countProfiles_spec}`Assignment.countProfiles_spec` proves coverage and {name Gamelib.Assignment.countProfiles_nodup}`Assignment.countProfiles_nodup` proves uniqueness of the count lists. The example has 27 selections and 10 distinct totals across the three items.
+
+Both `auditCounts` and `auditCompatibleCounts` discard a partial selection if it exceeds a required maximum or needs more matches than there are slots left. The target stays outside this check so the audit can return counterexamples. Use `countProfiles` or `compatibleCountProfiles` to inspect all reachable counts, including those outside the required intervals. The number of distinct totals can grow exponentially with the number of rules. `auditCounts` and `countProfiles` assume independent slots. Use {ref "assets-compatible-count-audit"}[a compatibility check] when items restrict one another.
+
+## Check a quota with incompatible items
+%%%
+tag := "assets-compatible-count-audit"
+%%%
+
+A courier carries a lamp, chooses a map or a bag, and wears a red or blue sash. The lamp rules out the red sash. The bag requires red. Only the map with blue remains, even though the lamp and sash occupy nonadjacent slots.
+
+Import `Gamelib.Verification.Assignment.CountAudit`.
+
+```lean
+namespace AssetsExamples.CompatibleCounts
+open Gamelib.Assignment
+
+def slots := [["lamp"],["bag","map"],["red","blue"]]
+def chart : CountRule String := ⟨(· == "map"),⟨1,1,by decide⟩⟩
+def allowed (earlier later : String) :=
+  !(earlier == "lamp" && later == "red") &&
+  !(earlier == "bag" && later == "blue")
+
+#guard (chart.auditCounts slots []).fail.isSome
+def checked := chart.auditCompatibleCounts allowed slots []
+#guard checked.pass == some ["lamp","map","blue"]
+#guard checked.fail.isNone
+#guard compatibleCountProfiles [chart] allowed slots ==
+  [([1],["lamp","map","blue"])]
+end AssetsExamples.CompatibleCounts
+```
+
+{name Gamelib.Assignment.CountRule.auditCompatibleCounts}`Assignment.CountRule.auditCompatibleCounts` checks every pair in row order. For a symmetric exclusion, make the predicate reject both orders. {name Gamelib.Assignment.CountRule.auditCompatibleCounts_spec}`Assignment.CountRule.auditCompatibleCounts_spec` covers all selections that satisfy the pair checks and required counts. As in the {ref "assets-count-audit"}[independent case], two empty fields mean the premises admit no selection.
+
+{name Gamelib.Assignment.compatibleCountProfiles}`Assignment.compatibleCountProfiles` works from the last slot to the first. The sashes contribute the same map count, but they allow different earlier items. The search keeps both until it can tell which one works. It merges partial selections only when their counts and permitted earlier candidates agree.
+
+The search checks each pair of candidate positions from different slots at most once. Repeated values still occupy separate positions. An empty slot rules out all selections before any pair checks. The number of partial selections can still grow exponentially. For a predicate on the full list, use {ref "assets-count-where"}[a final selection check]. For checks on a complete assembly, use {ref "assets-audit-tree-rule"}[a rule audit].
+
+## Audit a quota after checking the full selection
+%%%
+tag := "assets-count-where"
+%%%
+
+A three-slot display must place a lamp in the middle. The artist allows at most one bag. Check whether every display has exactly one lamp. Two displays with the same counts can differ on the middle slot, so a single representative per count could miss a valid arrangement.
+
+Import `Gamelib.Verification.Assignment.CountAudit`.
+
+```lean
+namespace AssetsExamples.DisplayOrder
+open Gamelib.Assignment
+
+def slots := List.replicate 3 ["bag","lamp","map"]
+def oneLamp : CountRule String := ⟨(· == "lamp"),⟨1,1,by decide⟩⟩
+def tooManyBags : CountRule String := ⟨(· == "bag"),⟨2,3,by decide⟩⟩
+def centerLit (xs : List String) := xs[1]? == some "lamp"
+def allowed (_ _ : String) := true
+
+def result := oneLamp.auditCountsWhere allowed slots [] centerLit [tooManyBags]
+#guard result.pass == some ["bag","lamp","map"]
+#guard result.fail == some ["bag","lamp","lamp"]
+#guard solveCountedExcept allowed slots [] [tooManyBags,oneLamp] centerLit ==
+  result.fail
+end AssetsExamples.DisplayOrder
+```
+
+{name Gamelib.Assignment.CountRule.auditCountsWhere}`Assignment.CountRule.auditCountsWhere` checks pairwise compatibility, required counts, optional forbidden counts and a predicate on the complete selection. {name Gamelib.Assignment.CountRule.auditCountsWhere_spec}`Assignment.CountRule.auditCountsWhere_spec` proves that each returned example satisfies those conditions and that an empty field rules out its verdict.
+
+Use {name Gamelib.Assignment.solveCountedExcept}`Assignment.solveCountedExcept` for a single search. Each forbidden interval excludes both endpoints and all counts between them. The solver skips a branch when every completion must hit a forbidden interval. {name Gamelib.Assignment.solveCountedExcept_eq}`Assignment.solveCountedExcept_eq` proves that pruning preserves the first result in row and candidate order. An arbitrary final predicate can still require visiting every compatible selection.
+
 ## Select assets under a shared quota
 %%%
 tag := "assets-select-assets-under-a-shared-quota"
@@ -2769,6 +2972,20 @@ def oneBlueLamp : Assignment.CountRule (String × Asset String Look) :=
   ⟨fun b => lamp.rules.all (fun r => VisualRule.accepts r b.2),lamp.count⟩
 
 #guard (gear.assembleCounted body hands [oneBlueLamp]).any ready
+
+def byId : Assignment.CountRule (String × Asset String Look) :=
+  ⟨fun b => b.2.id == "lamp",⟨1,1,by decide⟩⟩
+
+#guard byId.impliedBy (hands.map gear.choices) [oneBlueLamp]
+#guard !byId.impliedBy (hands.map gear.choices) []
+
+def oneBag : Assignment.CountRule (String × Asset String Look) :=
+  ⟨fun b => b.2.id == "bag",⟨1,1,by decide⟩⟩
+
+#guard byId.impliedBy (hands.map gear.choices) [oneBag]
+def parcel : Asset String Look := ⟨"parcel","",⟨"box","cloth",blue⟩⟩
+def expanded := { gear with catalog := parcel :: gear.catalog }
+#guard !byId.impliedBy (hands.map expanded.choices) [oneBag]
 
 inductive Loadout where
   | oneLamp
@@ -2832,6 +3049,12 @@ end AssetsExamples.SelectAssetsUnderASharedQuota
 Use `assembleCounted` when the rule counts slots. Each `Assignment.CountRule` tests a slot and its proposed asset. A shared asset counts once per matching slot. Include the slot in the test to restrict the count to selected locations. To count distinct IDs, pass a final predicate using `MountQuota` with `unit := .asset`.
 
 For each count rule, the search adds the current count to the number of remaining slots where every candidate matches. This gives a lower bound. Counting slots with at least one matching candidate gives the corresponding upper bound. If the resulting range misses the required interval, the search skips the entire branch. Other constraints may still rule out counts inside that range.
+
+Use {name Gamelib.Assignment.CountRule.impliedBy}`Assignment.CountRule.impliedBy` to check whether existing counts and candidate rows guarantee a new count. In this catalog, the lamp is the only blue lantern, so requiring one blue lantern guarantees one item with the lamp ID. The hands alone provide no such guarantee.
+
+A bag in exactly one hand also guarantees one lamp because each hand must hold one of the two items. Add a parcel to the catalog and the other hand could hold that parcel instead. The check uses the complement of each count and accounts for rows where the two predicates overlap or both fail.
+
+{name Gamelib.Assignment.CountRule.accepts_of_impliedBy}`Assignment.CountRule.accepts_of_impliedBy` covers every selection of one candidate per row that meets the existing counts. Each bound can use a different rule. A true result can also mean no assignment satisfies the premises, as when a row has no candidates. Use `solveCounted` to check existence. A false result leaves the question open. The check ignores pairwise compatibility and can miss implications that require combining counts.
 
 `Assignment.solveCounted_eq` proves that pruning returns the same first assignment as testing the counts on complete combinations with `solveWhere`. `AssetPlan.assembleCounted_spec` proves that a returned assembly meets all counts and the optional final predicate. With unique catalog IDs and slots, `none` rules out every assignment meeting those conditions.
 
@@ -3395,6 +3618,219 @@ For a fixed layout, use `plan.screenLayout VisualRule.accepts [lamps] paths` wit
 To diagnose a supplied hierarchy, use `auditSourceGroups` for group failures and `auditTree` for catalog and layout consistency. Failure IDs in the group report are instance paths.
 
 For other assembly types, `Assembly.auditGroupsBy` takes a key function on instance IDs. Only distinct-asset counts use that key. `auditGroupsBy_iff` characterizes a clean report and `auditGroupsBy_resolves` proves detail resolution for each match.
+
+## Check a nested rule across alternative layouts
+%%%
+tag := "assets-audit-tree-rule"
+%%%
+
+A courier carries a lantern. The full layout mounts a lens under the lantern. A compact layout omits it. A palette rule excludes amber lenses, but the compact layout still fails the requirement that a blue lens be present.
+
+Import `Gamelib.Presentation.Hierarchy.Diagnosis`.
+
+```lean
+namespace AssetsExamples.AuditTreeRule
+open Gamelib
+
+def plan : AssetPlan String (List String) String where
+  catalog := [⟨"courier","","body"⟩,⟨"lantern","","lamp"⟩,
+              ⟨"glass","","blue"⟩,⟨"resin","","amber"⟩]
+  eligible path a := match path with
+    | [] => a.id == "courier"
+    | ["hand"] => a.id == "lantern"
+    | ["hand","lens"] => a.id == "glass" || a.id == "resin"
+    | _ => false
+
+def compact := [[],["hand"]]
+def full := compact ++ [["hand","lens"]]
+def color (name : String) (a : Asset String String) := a.content == name
+def palette (_ : Unit) : AssetPlan.TreeRules String String String String where
+  counts := [⟨fun b => color "amber" b.2,⟨0,0,by decide⟩⟩]
+
+def hasBlue (h : AssetPlan.Hierarchy String String String) :=
+  (h.source ["hand","lens"]).any (color "blue")
+
+def audit (layouts : List (List (List String))) :=
+  plan.auditTreeRule color palette [()] layouts hasBlue
+
+private def examples : Bool :=
+  match audit [compact,full], audit [full], audit [compact] with
+  | .mixed pass fail, .always _, .never _ =>
+    pass.paths == full && fail.paths == compact &&
+    (pass.parts.source ["hand","lens"]).map Asset.id == some "glass" &&
+    (fail.parts.source ["hand","lens"]).isNone
+  | _, _, _ => false
+#guard examples
+
+inductive Requirement where
+  | lens | noAmber | lamp | blueGlass | noLens
+  deriving DecidableEq
+
+def requirements : Requirement → AssetPlan.TreeRules String String String String
+  | .lens => { counts := [⟨fun b => b.1 == ["hand","lens"],⟨1,1,by decide⟩⟩] }
+  | .noAmber => palette ()
+  | .noLens => { counts := [⟨fun b => b.1 == ["hand","lens"],⟨0,0,by decide⟩⟩] }
+  | .blueGlass => { counts := [⟨fun b => b.2.id == "glass",⟨1,1,by decide⟩⟩] }
+  | .lamp => { counts := [⟨fun b => b.2.id == "lantern",⟨1,1,by decide⟩⟩] }
+
+def explain (labels : List Requirement) :=
+  plan.explainTreeRule color requirements labels [compact,full] hasBlue
+
+#guard explain [.lens,.lamp,.noAmber] == some (true,[.lens,.noAmber])
+#guard explain [.lens] == none
+#guard explain [.noAmber] == none
+
+def counterexample (labels : List Requirement) :=
+  match plan.auditTreeRule color requirements labels [compact,full] hasBlue with
+  | .mixed _ fail => some fail
+  | _ => none
+
+#guard (counterexample [.lens]).any fun x =>
+  (x.parts.source ["hand","lens"]).any (color "amber")
+#guard (counterexample [.noAmber]).any fun x => x.paths == compact
+
+def labels : List Requirement := [.blueGlass,.lens,.noAmber,.lamp]
+def price : Requirement → Nat
+  | .blueGlass => 5
+  | _ => 1
+
+#guard plan.minimumTreeExplanation color requirements labels [compact,full] hasBlue ==
+  some (true,[.blueGlass])
+#guard plan.minimumTreeExplanation color requirements labels [compact,full] hasBlue price ==
+  some (true,[.lens,.noAmber])
+
+def compactOnly (p : AssetPlan.Hierarchy String String String) :=
+  (p.source ["hand","lens"]).isNone
+
+def hasLens (p : AssetPlan.Hierarchy String String String) := !compactOnly p
+def allowed (p : AssetPlan.Hierarchy String String String) := compactOnly p || hasBlue p
+def changeCost (l : Requirement) := if l == .noLens then 1 else 2
+def choose (keep : List (AssetPlan.Hierarchy String String String → Bool)) :=
+  plan.enforceTreeRule color requirements [.lamp] [.noLens,.noAmber] [compact,full]
+    allowed changeCost (keep := keep)
+
+#guard choose [] == some [.noLens]
+#guard choose [compactOnly,hasLens] == some [.noAmber]
+#guard plan.enforceTreeRule color requirements [.lamp] labels [compact,full] hasBlue price ==
+  some [.lens,.noAmber]
+#guard plan.enforceTreeRule color requirements [.lamp] labels [compact,full] hasBlue price
+  (keep := [compactOnly]) == none
+
+inductive Model where
+  | compact | full | anyModel
+  deriving DecidableEq
+
+def protect : Model → AssetPlan.Hierarchy String String String → Bool
+  | .compact => compactOnly
+  | .full => hasLens
+  | .anyModel => fun _ => true
+
+def diagnose (options : List Requirement) (models : List Model) :=
+  plan.diagnoseEnforcement color requirements [.lamp] options [compact,full] allowed protect models
+
+private def diagnosisExamples : Bool :=
+  let both := [Model.compact,.anyModel,.full]
+  match diagnose [.noLens,.blueGlass] both, diagnose [.lens] [], diagnose [.noAmber] both with
+  | .conflict core, .insufficient passing, .enforced added =>
+    core == [.compact,.full] && allowed passing.parts && added == [.noAmber]
+  | _, _, _ => false
+#guard diagnosisExamples
+def previews (added : List Requirement) :=
+  plan.treeCaseExamples color requirements ([.lamp] ++ added) [compact,full]
+    protect [.compact,.full]
+
+def previewPaths (added : List Requirement) :=
+  (previews added).map fun rows => rows.map fun (key,x) => (key,x.map AssetPlan.TreeExample.paths)
+
+#guard (choose [compactOnly,hasLens] >>= previewPaths) ==
+  some [(.compact,some compact),(.full,some full)]
+#guard previewPaths [.noLens] == some [(.compact,some compact),(.full,none)]
+#guard (previews [.noAmber]).any fun rows =>
+  rows.any fun (key,x) => key == .full && x.any fun y =>
+    (y.parts.source ["hand","lens"]).map Asset.id == some "glass"
+def compareModels (old new : List Requirement) :=
+  plan.compareTreeRules color requirements old new [compact,full]
+
+#guard (compareModels [.noLens] [.blueGlass]).any fun change =>
+  change.lost.any (fun row => row.1.paths == compact && row.2 == [.blueGlass]) &&
+  change.gained.any (fun row => hasBlue row.1.parts && row.2 == [.noLens])
+
+#guard (compareModels [.blueGlass] [.lens,.noAmber]).any fun change =>
+  change.lost.isNone && change.gained.isNone
+end AssetsExamples.AuditTreeRule
+```
+
+{name Gamelib.AssetPlan.auditTreeRule}`AssetPlan.auditTreeRule` checks duplicate catalog IDs first. It then rejects the first layout with a missing root, missing parent or duplicate path. Each witness includes its layout and mounted instances. Use the optional final predicate to restrict admission independently of the rule under test.
+
+{name Gamelib.AssetPlan.auditTreeRule_spec}`AssetPlan.auditTreeRule_spec` covers all admitted bindings across the supplied layouts, including group, count and budget restrictions. Both uniform verdicts require a witness. An empty list of layouts yields `.infeasible` for a valid catalog. To investigate a single infeasible layout, {ref "assets-isolate-conflicting-assembly-rules"}[check its labeled rules].
+
+## Explain a uniform verdict
+%%%
+tag := "assets-explain-tree-rule"
+%%%
+
+In the {ref "assets-audit-tree-rule"}[courier example], the lantern requirement adds nothing because both layouts already include the lantern. Requiring a lens and excluding amber together guarantee blue. Removing the color restriction allows an amber lens. Removing the lens requirement allows the compact layout.
+
+{name Gamelib.AssetPlan.explainTreeRule}`AssetPlan.explainTreeRule` returns the verdict and one sufficient sublist of labels. An empty sublist means the fixed assumptions alone determine the verdict. A result of `none` means there is no uniform verdict. Use `auditTreeRule` to distinguish mixed outcomes, infeasibility and input errors.
+
+{name Gamelib.AssetPlan.explainTreeRule_spec}`AssetPlan.explainTreeRule_spec` proves that every proper sublist of the explanation admits an opposite example. Run the audit on that shorter list to retrieve both examples. Label order can affect which explanation survives. Another explanation may use fewer labels.
+
+## Choose the cheapest explanation
+%%%
+tag := "assets-minimum-tree-explanation"
+%%%
+
+In the {ref "assets-audit-tree-rule"}[courier example], requiring the glass asset alone guarantees a blue lens. Assigning that label a cost of five makes the two general rules cheaper. Requiring a lens and excluding amber costs two.
+
+{name Gamelib.AssetPlan.minimumTreeExplanation}`AssetPlan.minimumTreeExplanation` chooses the fewest labels by default. Supply a natural number cost per label to minimize their sum first. Equal costs favor fewer labels. Remaining ties favor skipping the earliest differing input label. The result preserves input order.
+
+{name Gamelib.AssetPlan.minimumTreeExplanation_spec}`AssetPlan.minimumTreeExplanation_spec` compares the result with every sufficient sublist of the original labels. The search discards a branch when even keeping all remaining labels admits a counterexample. It can still take exponential time. Use {ref "assets-explain-tree-rule"}[deletion] when any irreducible explanation will do.
+
+## Add rules while preserving loadout choices
+%%%
+tag := "assets-enforce-tree-rule"
+%%%
+
+In the {ref "assets-audit-tree-rule"}[courier example], the artist allows a missing lens or a blue one. Omitting the lens costs one unit and removes the full layout. Excluding amber costs two units and preserves both layouts. Passing `[compactOnly,hasLens]` as `keep` selects the second change. Requiring a blue lens on every model while preserving a model without a lens has no solution.
+
+{name Gamelib.AssetPlan.enforceTreeRule}`AssetPlan.enforceTreeRule` keeps the required labels and returns only the additions. Each protected predicate must hold for at least one surviving assembly. Different assemblies can satisfy different predicates. At least one assembly must survive even with an empty protection list. The optional admission predicate restricts the entire search.
+
+{name Gamelib.AssetPlan.enforceTreeRule_spec}`AssetPlan.enforceTreeRule_spec` proves that the result minimizes added cost, then the number of additions. Omitting costs selects the fewest additions. A result of `some []` means the required labels already suffice. For a valid catalog and layouts, `none` rules out every candidate sublist. Invalid inputs also return `none`. Use `auditTreeRule` to check for duplicate IDs or malformed layouts. The search can take exponential time in the number of candidates.
+
+## Compare all permitted assemblies before and after a change
+%%%
+tag := "assets-compare-tree-rules"
+%%%
+
+In the {ref "assets-audit-tree-rule"}[courier example], replacing the ban on lenses with a blue glass requirement removes the compact model and admits a full model. Replacing the glass requirement with a lens requirement and a ban on amber preserves every assembly in this catalog.
+
+Use {name Gamelib.AssetPlan.compareTreeRules}`AssetPlan.compareTreeRules` with the old and new label lists. Keep the catalog, label definitions, layouts and optional admission check fixed. Duplicate catalog IDs or an invalid layout give an outer `none`. Otherwise, inspect `lost` for one assembly that only the old rules admit and `gained` for one that only the new rules admit. Each example lists all labels that reject it on the other side, including duplicates in input order.
+
+{name Gamelib.AssetPlan.compareTreeRules_spec}`AssetPlan.compareTreeRules_spec` proves that an empty `lost` field guarantees every previously allowed assembly still works. If both fields are empty, the two lists admit the same assemblies. Both sets can be empty. Use {ref "assets-audit-tree-rule"}[a rule audit] to verify that a model exists.
+
+The search skips a direction when the other list only uses labels already required on this side. For each layout, it also skips the search if the only new restrictions are counts that {ref "assets-select-assets-under-a-shared-quota"}[follow from candidate rows and existing counts]. Otherwise it can visit every eligible assembly to rule out a difference.
+
+## Preview each loadout after a rule change
+%%%
+tag := "assets-tree-case-examples"
+%%%
+
+Pass the required labels and the proposed additions together to {name Gamelib.AssetPlan.treeCaseExamples}`AssetPlan.treeCaseExamples`. In the {ref "assets-audit-tree-rule"}[courier example], excluding amber leaves a compact model and a full model with the glass lens. Removing all lenses leaves the compact preview intact and gives `none` for the full model.
+
+You get one row per case in input order, including repeated cases. Each search stops at the first layout with a matching assembly. Two cases can use the same assembly. The outer result is `none` for duplicate catalog IDs or any invalid layout. With valid inputs, an empty case list gives `some []` even when no assembly exists.
+
+{name Gamelib.AssetPlan.treeCaseExamples_spec}`AssetPlan.treeCaseExamples_spec` proves that each preview meets its case, all labels and the admission check. A missing preview rules out a match across all supplied layouts. Use {ref "assets-audit-tree-rule"}[a rule audit] to check whether every assembly passes.
+
+## Diagnose a failed rule change
+%%%
+tag := "assets-diagnose-enforcement"
+%%%
+
+In the {ref "assets-audit-tree-rule"}[courier example], removing every lens saves the compact model. Requiring blue glass saves the full model. Neither change keeps both models, and combining them leaves no model. The conflict names the compact and full models. It drops the redundant request for any model. Adding the option to exclude amber solves the conflict.
+
+{name Gamelib.AssetPlan.diagnoseEnforcement}`AssetPlan.diagnoseEnforcement` reports duplicate IDs or an invalid layout before searching. With valid inputs, `.infeasible` means no assembly meets the fixed requirements. A `.noPassing` result includes a failing assembly and means every eligible assembly fails. An `.insufficient` result includes a passing assembly, but no candidate subset can enforce the rule even without protected cases.
+
+{name Gamelib.AssetPlan.diagnoseEnforcement_spec}`AssetPlan.diagnoseEnforcement_spec` proves that a reported conflict has no solution on its own and every proper sublist has a solution. Another conflict can survive outside that sublist. On success, `.enforced` returns the same additions as {ref "assets-enforce-tree-rule"}[the minimum-cost search].
 
 ## Isolate conflicting assembly rules
 %%%

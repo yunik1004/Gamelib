@@ -124,7 +124,7 @@ Start with the [task index](../manual/Guide/Tasks.lean) to find an API by the qu
 | [FloorSum](../Gamelib/Core/FloorSum.lean) | Sum a sequence of integer quotients by Euclidean division |
 | [Foundation](../Gamelib/Core/Foundation.lean) | Distinct `Key` and `Quantity` types, closed intervals, properties, requirements and executable checks |
 | [Frontier](../Gamelib/Core/Frontier.lean) | Indexed selection of incomparable pairs with input order and tie guarantees |
-| [Grouping](../Gamelib/Core/Grouping.lean) | Stable key grouping, [prepared lookups](../manual/Guide/Text.lean), first conflicting values and [duplicate removal in input order](../manual/Guide/Transitions.lean) |
+| [Grouping](../Gamelib/Core/Grouping.lean) | Stable key grouping, first representatives under mapping and key filtering, [prepared lookups](../manual/Guide/Text.lean), first conflicting values and [duplicate removal in input order](../manual/Guide/Transitions.lean) |
 | [History](../Gamelib/Core/History.lean) | First-value retention, recovery candidates, sequence numbers, threshold crossings, percentiles and the first unequal trace events |
 | [Lineup](../Gamelib/Core/Lineup.lean) | One positional pick per group, shuffled into ticket order with exact replay |
 | [Linear](../Gamelib/Core/Linear.lean) | Rational linear systems with one or more right-hand sides and residual checks |
@@ -137,7 +137,7 @@ Start with the [task index](../manual/Guide/Tasks.lean) to find an API by the qu
 | [Resources](../Gamelib/Core/Resources.lean) | Resource spending, balance conservation, minimum reserves and distributions with integer weights |
 | [Scale](../Gamelib/Core/Scale.lean) | Rates with units, ramps, geometric growth, rounding, clamping, expected values and probabilities |
 | [Structure](../Gamelib/Core/Structure.lean) | Composition of entities, components and relations |
-| [SublistCost](../Gamelib/Core/SublistCost.lean) | Minimum-cost accepted subsequence within an inclusive budget |
+| [SublistCost](../Gamelib/Core/SublistCost.lean) | Minimum-cost accepted subsequence within an inclusive budget, with optional pruning for coverage and capacity constraints |
 | [Threshold](../Gamelib/Core/Threshold.lean) | Least and greatest passing inputs, local boundaries, witnesses and changes across constant intervals |
 | [TicketSource.Wide](../Gamelib/Core/TicketSource/Wide.lean) | Fixed and automatic block widths with original word counts |
 | [TicketSource](../Gamelib/Core/TicketSource.lean) | Bounded rejection sampling, generator state and replay differences |
@@ -149,7 +149,7 @@ Start with the [task index](../manual/Guide/Tasks.lean) to find an API by the qu
 |---|---|
 | [Access](../Gamelib/Interaction/Access.lean) | Input routing, action-specific hit regions, game responses and shortest failing replays, focus navigation and accessible names |
 | [Analog](../Gamelib/Interaction/Analog.lean) | Axis calibration, dead zones, hysteresis and button changes from device samples |
-| [Basic](../Gamelib/Interaction/Basic.lean) | State-dependent controllers, feedback memory, accepted inputs and timing checks |
+| [Basic](../Gamelib/Interaction/Basic.lean) | State-dependent controllers, feedback on rejected inputs, presentation controls that preserve gameplay, and timing checks |
 | [Buffer](../Gamelib/Interaction/Buffer.lean) | Bounded action queues, inclusive deadlines, cancellation and replay of executed actions |
 | [BufferTuning](../Gamelib/Interaction/BufferTuning.lean) | Lifetime and capacity ranges, nearest settings and conflicting recordings |
 | [Consumption](../Gamelib/Interaction/Consumption.lean) | Fresh presses, exclusive input ownership and partial rest judgments |
@@ -278,7 +278,7 @@ Start with the [task index](../manual/Guide/Tasks.lean) to find an API by the qu
 | [CueConflict](../Gamelib/Presentation/CueConflict.lean) | Diagnose failed completions and produce shortest witnesses after dropping individual rules |
 | [Hierarchy](../Gamelib/Presentation/Hierarchy.lean) | All hierarchy and asset selection submodules |
 | [Hierarchy.Basic](../Gamelib/Presentation/Hierarchy/Basic.lean) | Instance assembly, catalog feasibility and audits |
-| [Hierarchy.Diagnosis](../Gamelib/Presentation/Hierarchy/Diagnosis.lean) | Diagnose conflicts and minimize penalties across labeled groups, counts and budgets |
+| [Hierarchy.Diagnosis](../Gamelib/Presentation/Hierarchy/Diagnosis.lean) | Audit nested rules across layouts, compare admitted assemblies before and after label changes, preview matching assemblies for each named case, find minimum-cost explanations and additions that preserve selected loadouts, diagnose conflicting protected cases and minimize penalties across labeled groups, counts and budgets |
 | [Hierarchy.Groups](../Gamelib/Presentation/Hierarchy/Groups.lean) | Screen relative mount rules and minimize tree cost under group constraints |
 | [Hierarchy.Optimization](../Gamelib/Presentation/Hierarchy/Optimization.lean) | Minimum cost across layouts under count and resource limits |
 | [Hierarchy.Paths](../Gamelib/Presentation/Hierarchy/Paths.lean) | Missing parents, path completion and optional branches under limits |
@@ -300,7 +300,7 @@ Start with the [task index](../manual/Guide/Tasks.lean) to find an API by the qu
 | [ParticlePlayback](../Gamelib/Presentation/ParticlePlayback.lean) | Sample weighted particle demand from looping markers with an optional emission cut |
 | [ParticleBounds](../Gamelib/Presentation/ParticleBounds.lean) | Live particle bounds for one emitter and periodic copies |
 | [ParticlePeak](../Gamelib/Presentation/ParticlePeak.lean) | All-time peaks, earliest peaks in a window and interval bounds for looping effects |
-| [ParticleReport](../Gamelib/Presentation/ParticleReport.lean) | First particle budget excess by source and copy limits for synchronized or independent launches, peak alignment and constrained launch windows |
+| [ParticleReport](../Gamelib/Presentation/ParticleReport.lean) | Copy limits, peak alignment, earliest overloads and per-emitter load before and after emission cutoffs |
 | [Placement](../Gamelib/Presentation/Placement.lean) | World poses, joint diagnostics, sampled contact ranges, crossings between ticks and closest approach during linear slides |
 | [Playback](../Gamelib/Presentation/Playback.lean) | Track changes, playback log audits and peak snapshots |
 | [RemoteView](../Gamelib/Presentation/RemoteView.lean) | Loading generations, live and cached results, offline fallback and duplicate callbacks |
@@ -309,7 +309,7 @@ Start with the [task index](../manual/Guide/Tasks.lean) to find an API by the qu
 | [Selection](../Gamelib/Presentation/Selection.lean) | All asset selection submodules |
 | [Selection.Basic](../Gamelib/Presentation/Selection/Basic.lean) | Catalog eligibility, directed slot rules, viable IDs and direct attachments |
 | [Selection.Budgets](../Gamelib/Presentation/Selection/Budgets.lean) | Cost objectives, hard limits, flexible budget increases and per-unit count penalties |
-| [Selection.Counts](../Gamelib/Presentation/Selection/Counts.lean) | Whole-assembly checks, required counts and conflicting quotas |
+| [Selection.Counts](../Gamelib/Presentation/Selection/Counts.lean) | Whole-assembly checks, rule audits with passing and failing witnesses, required counts and conflicting quotas |
 | [Selection.Preferences](../Gamelib/Presentation/Selection/Preferences.lean) | Slot preferences, named requests and minimum penalties for missed rules or quotas |
 | [Sequence](../Gamelib/Presentation/Sequence.lean) | Expansion and ordering of cues with relative timing |
 | [SpatialAudio](../Gamelib/Presentation/SpatialAudio.lean) | Mounted sources and listeners, distance gain, barriers, stereo panning, stationary and moving listener arrivals and gain windows |
@@ -324,7 +324,7 @@ Start with the [task index](../manual/Guide/Tasks.lean) to find an API by the qu
 | [AttemptMenu](../Gamelib/Simulation/AttemptMenu.lean) | Optimal draws after each result and least budget across policies |
 | [AttemptReplay](../Gamelib/Simulation/AttemptReplay.lean) | Seeded policy runs, unpaid draws, generator state and reachability in the weighted model |
 | [AttemptPlan](../Gamelib/Simulation/AttemptPlan.lean) | State-dependent draws, budget-dependent choices, spending and completion costs |
-| [Bulletin](../Gamelib/Simulation/Bulletin.lean) | Ordered notices for public state changes and view reconstruction |
+| [Bulletin](../Gamelib/Simulation/Bulletin.lean) | Ordered public notices, game signals with one display batch per input, first batch mismatch and view reconstruction |
 | [Checkpoint](../Gamelib/Simulation/Checkpoint.lean) | Selective restoration after accepted inputs, saved state origins and cumulative retry costs |
 | [Claims](../Gamelib/Simulation/Claims.lean) | Eligibility, atomic reward bundles, blocked inventory grants, retries and payment receipts |
 | [Dialogue](../Gamelib/Simulation/Dialogue.lean) | Typed speakers, message keys, guarded replies, effects and endings |
@@ -447,9 +447,10 @@ Start with the [task index](../manual/Guide/Tasks.lean) to find an API by the qu
 | [Assignment.Basic](../Gamelib/Verification/Assignment/Basic.lean) | Pairwise compatibility, row selection and conflict isolation |
 | [Assignment.Components](../Gamelib/Verification/Assignment/Components.lean) | Additive optimization across independent groups with a final compatibility check |
 | [Assignment.Constraints](../Gamelib/Verification/Assignment/Constraints.lean) | Forced choices, distinct solutions, named restrictions and diagnosis |
+| [Assignment.CountAudit](../Gamelib/Verification/Assignment/CountAudit.lean) | Enumerate reachable counts, prune partial selections against required bounds during independent and pairwise audits, or audit a final selection predicate with forbidden counts |
 | [Assignment.Impact](../Gamelib/Verification/Assignment/Impact.lean) | Baseline and constrained costs, requests forcing a price increase and conflicts |
 | [Assignment.Limits](../Gamelib/Verification/Assignment/Limits.lean) | Budget conflicts and least-cost increases to flexible limits |
-| [Assignment.Optimization](../Gamelib/Verification/Assignment/Optimization.lean) | Final predicates, count rules, cost objectives and hard limits |
+| [Assignment.Optimization](../Gamelib/Verification/Assignment/Optimization.lean) | Final predicates, required and forbidden count intervals, count implications from candidate rows, other counts and their complements, cost objectives and hard limits |
 | [Assignment.Path](../Gamelib/Verification/Assignment/Path.lean) | Minimum-cost paths through rows with forbidden transitions |
 | [Assignment.Shared](../Gamelib/Verification/Assignment/Shared.lean) | Shared resource costs, distinct key limits and keys forced by candidate rows |
 | [Balance](../Gamelib/Verification/Balance.lean) | Repeatable gains, startup costs, growth limits and payoff comparisons |

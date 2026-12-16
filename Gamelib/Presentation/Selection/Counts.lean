@@ -184,5 +184,101 @@ theorem assembleWhere_iff (root : Asset I D) (slots : List S) (accept : Assembly
       exact iff_of_true rfl ⟨valid.1,valid.2,bs,fit,pass⟩
     · contradiction
 
+/-- Evidence for a rule across direct attachments. A uniform verdict always
+includes a complete assembly. Mixed results carry the pass first. -/
+inductive RuleAudit (I S D : Type) where
+  | duplicateIds
+  | duplicateSlots
+  | infeasible
+  | always (pass : Assembly I S D)
+  | never (fail : Assembly I S D)
+  | mixed (pass fail : Assembly I S D)
+  deriving Repr
+
+section Audit
+variable (root : Asset I D) (slots : List S)
+  (counts : List (Assignment.CountRule (S × Asset I D)))
+  (test admit : Assembly I S D → Bool)
+
+/-- Audit a rule without assuming it in the selection constraints. Search
+for one admitted assembly, then for one with the opposite verdict. -/
+def auditRule (test : Assembly I S D → Bool)
+    (admit : Assembly I S D → Bool := fun _ => true) : RuleAudit I S D :=
+  if (plan.catalog.map Asset.id).Nodup then
+    if slots.Nodup then
+      match plan.assembleCounted root slots counts admit with
+      | none => .infeasible
+      | some first =>
+        let verdict := test first
+        match plan.assembleCounted root slots counts (fun parts =>
+            admit parts && test parts != verdict) with
+        | some other => if verdict then .mixed first other else .mixed other first
+        | none => if verdict then .always first else .never first
+    else .duplicateSlots
+  else .duplicateIds
+
+/-- The domain of an audit, including slot relations, quotas and the
+independent admission predicate. -/
+def Admitted (parts : Assembly I S D) : Prop :=
+  (plan.catalog.map Asset.id).Nodup ∧ slots.Nodup ∧ admit parts ∧ ∃ bs, (plan.forRoot root).Fits slots bs ∧
+    (∀ r ∈ counts, r.accepts bs) ∧ parts = plan.joined root bs
+
+theorem admitted_valid
+    {parts : Assembly I S D} (ok : plan.Admitted root slots counts admit parts) :
+    parts.issues = [] ∧ parts.resolve root.id [] = some root ∧
+    ∀ s ∈ slots, ∃ a, parts.resolve root.id [s] = some a ∧ a ∈ plan.catalog := by
+  obtain ⟨ids,unique,_,bs,fit,_,rfl⟩ := ok
+  refine ⟨plan.joined_valid ids unique fit,by simp [Assembly.resolve,Assembly.findPart,joined],?_⟩
+  intro s mem
+  rw [← fit.1] at mem
+  obtain ⟨⟨slot,a⟩,ha,rfl⟩ := List.mem_map.mp mem
+  exact ⟨a,plan.joined_resolves ids unique fit _ ha,(fit.2.1 _ ha).1⟩
+
+/-- Universal results cover every admitted assembly. Infeasibility means
+no assembly meets the assumptions, independently of the tested rule. -/
+theorem auditRule_spec :
+    let eligible := plan.Admitted root slots counts admit
+    match plan.auditRule root slots counts test admit with
+    | .duplicateIds => ¬(plan.catalog.map Asset.id).Nodup
+    | .duplicateSlots => (plan.catalog.map Asset.id).Nodup ∧ ¬slots.Nodup
+    | .infeasible => (plan.catalog.map Asset.id).Nodup ∧ slots.Nodup ∧ ∀ p, ¬eligible p
+    | .always p => eligible p ∧ ∀ q, eligible q → test q = true
+    | .never p => eligible p ∧ ∀ q, eligible q → test q = false
+    | .mixed p q => eligible p ∧ test p = true ∧ eligible q ∧ test q = false := by
+  unfold auditRule
+  by_cases ids : (plan.catalog.map Asset.id).Nodup
+  · by_cases unique : slots.Nodup
+    · simp only [ids,unique,↓reduceIte]
+      have initial := plan.assembleCounted_spec root slots counts admit
+      cases h : plan.assembleCounted root slots counts admit with
+      | none =>
+        rw [h] at initial
+        refine ⟨trivial,trivial,?_⟩
+        rintro p ⟨_,_,ok,bs,fit,quota,rfl⟩
+        exact Bool.noConfusion (ok.symm.trans (initial ids unique bs fit quota))
+      | some p =>
+        rw [h] at initial
+        obtain ⟨_,_,ok,bs,fit,quota,eq,_⟩ := initial
+        have first : plan.Admitted root slots counts admit p := ⟨ids,unique,ok,bs,fit,quota,eq⟩
+        let opposite := fun q => admit q && test q != test p
+        have second := plan.assembleCounted_spec root slots counts opposite
+        dsimp only
+        cases other : plan.assembleCounted root slots counts opposite with
+        | none =>
+          rw [other] at second
+          have same (q) (mem : plan.Admitted root slots counts admit q) : test q = test p := by
+            obtain ⟨_,_,yes,ys,fy,cy,rfl⟩ := mem
+            simpa [opposite,yes] using second ids unique ys fy cy
+          cases verdict : test p <;> simp [first] <;> exact fun q mem => (same q mem).trans verdict
+        | some q =>
+          rw [other] at second
+          obtain ⟨_,_,both,ys,fy,cy,eqy,_⟩ := second
+          simp [opposite] at both
+          have next : plan.Admitted root slots counts admit q := ⟨ids,unique,both.1,ys,fy,cy,eqy⟩
+          cases verdict : test p <;> simp [first,next,verdict] <;> grind
+    · simp [ids,unique]
+  · simp [ids]
+
+end Audit
 end AssetPlan
 end Gamelib

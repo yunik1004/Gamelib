@@ -959,6 +959,69 @@ the full timetable. Give the UI the public view and notices only.
 reconstructs the final view. The fold checks the old value and rejects
 no-op updates. It cannot detect a lost sequence that returns to the same value.
 
+# Check warning changes against each input
+%%%
+tag := "planning-warning-batches"
+%%%
+
+A dispatch game shows a yellow warning when the balance goes negative and a red warning when debt exceeds half the current limit. At settlement the company closes only when debt exceeds the full limit. A change in operating costs can move the warning even if the player spends nothing.
+
+Import `Gamelib.Simulation.Bulletin`.
+
+```lean
+namespace PlanningExamples.WarningBatches
+open Gamelib
+
+structure Company where
+  balance : Int
+  dailyCost : Nat
+  closed : Bool := false
+
+inductive Action where
+  | post (amount : Int)
+  | resize (cost : Nat)
+  | settle
+
+inductive Warning where
+  | yellow | red
+  deriving DecidableEq
+
+def debt (s : Company) := (-s.balance).toNat
+
+def game : Gamelib.System Company Action String where
+  initial := ⟨0,5,false⟩
+  step s a := if s.closed then none else
+    match a with
+    | .post n => some ⟨{s with balance := s.balance + n},["posted"]⟩
+    | .resize cost => some ⟨{s with dailyCost := cost},["resized"]⟩
+    | .settle => some ⟨{s with closed := decide (debt s > 2 * s.dailyCost)},["settled"]⟩
+
+def display : Bulletin Company Unit Warning where
+  keys := [()]
+  read s _ := if debt s == 0 then none
+    else if debt s > s.dailyCost then some .red else some .yellow
+
+def path : List Action := [.post (-5),.settle,.resize 4,.post 5]
+def batches : List (List (Bulletin.Notice Unit Warning)) :=
+  [[⟨(),none,some .yellow⟩],[],[⟨(),some .yellow,some .red⟩],[⟨(),some .red,none⟩]]
+
+#guard ((display.withNotices game).replay path).any fun out =>
+  out.signals.filterMap Sum.getLeft? == ["posted","settled","resized","posted"] &&
+  out.signals.filterMap Sum.getRight? == batches
+#guard display.auditBatches game game.initial path batches == .matched
+#guard display.auditBatches game game.initial path [[],[],[],[]] ==
+  .mismatch ⟨0,some [⟨(),none,some .yellow⟩],some []⟩
+#guard (game.replay [.post (-10),.settle]).any fun c => !c.state.closed
+#guard (game.replay [.post (-11),.settle]).any fun c => c.state.closed
+#guard display.auditBatches game game.initial [.post (-11),.settle,.post 1] [] ==
+  .rejected
+end PlanningExamples.WarningBatches
+```
+
+{name Gamelib.Bulletin.withNotices}`Bulletin.withNotices` appends one batch after each accepted input's game signals. Send only the right channel to the display. The left channel can contain private events. {name Gamelib.Bulletin.withNotices_game}`Bulletin.withNotices_game` recovers the game run, including any rejection. {name Gamelib.Bulletin.withNotices_spec}`Bulletin.withNotices_spec` proves that replaying the batches reconstructs the final public view.
+
+Use {name Gamelib.Bulletin.auditBatches}`Bulletin.auditBatches` to catch mistakes that leave the final display unchanged. The example starts and ends without a warning, yet four silent batches miss both colors. {name Gamelib.Bulletin.auditBatches_spec}`Bulletin.auditBatches_spec` identifies the first unequal batch at a zero-based input index. A missing batch differs from an empty one. If the game rejects any input, the audit reports rejection before comparing batches.
+
 # Find the maximum reachable value
 %%%
 tag := "planning-find-the-maximum-reachable-value"

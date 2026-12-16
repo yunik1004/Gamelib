@@ -82,4 +82,41 @@ private def missingHint (x : Bool × Bool) (a : Bool)
 #guard (hints true).findInputIssue missingHint [false,true] 3 == .found [true,false,true]
 #guard (hints false).findInputIssue missingHint [false,true] 3 == .unreachable
 
+-- Muting the dialog sound leaves opening, closing and rejection unchanged.
+private def decorate (audible : Bool) (shown openIt : Bool) (c : Change Bool String) :
+    Change Bool String :=
+  ⟨audible,[if c.state then "show" else "hide"] ++
+    if audible && shown != openIt then ["click"] else []⟩
+
+private def setAudio (_ shown enabled : Bool) : Change Bool String :=
+  ⟨enabled,[if shown then "panel" else "background",if enabled then "sound" else "mute"]⟩
+
+private def displayed := modal.withPresentation true decorate setAudio
+
+#guard (displayed.replay [.inr false,.inr true]).any fun c =>
+  c.state == (false,true) && c.signals ==
+    [.inr "background",.inr "mute",.inr "background",.inr "sound"]
+#guard (displayed.replay [.inl true,.inr false,.inl false]).any fun c =>
+  c.state == (false,false) && c.signals == [
+    .inl "open",.inl "sync",.inr "show",.inr "click",.inr "panel",.inr "mute",
+    .inl "close",.inl "sync",.inr "hide"]
+#guard (displayed.replay [.inr false,.inl false,.inl true]).isNone
+#guard (displayed.replay [.inl true,.inr false,.inl true]).isNone
+#guard (displayed.runFrom (true,false) [.inl false]).any fun c =>
+  c.state == (false,false) && c.signals == [.inl "close",.inl "sync",.inr "hide"]
+
+private def compareTrace (path : List (Bool ⊕ Bool)) :=
+  [true,false].all fun shown => [true,false].all fun audible =>
+    let expected := modal.runFrom shown (path.filterMap Sum.getLeft?)
+    let actual := displayed.runFrom (shown,audible) path
+    actual.map (fun c => (c.state.1,c.signals.filterMap Sum.getLeft?)) ==
+      expected.map (fun c => (c.state,c.signals))
+
+private def traces (path : List (Bool ⊕ Bool)) : Nat → Bool
+  | 0 => compareTrace path
+  | n+1 => compareTrace path && [.inl true,.inl false,.inr true,.inr false].all
+      fun input => traces (input :: path) n
+
+example : traces [] 6 = true := by native_decide
+
 end GamelibTest.Interaction

@@ -103,6 +103,63 @@ theorem distinctFirstBy_cover (xs : List V) :
     xs.map key ⊆ (distinctFirstBy key xs).map key := by
   simpa [List.subset_def,distinctFirstBy] using (collectBy_spec key xs [] ∅ (by simp)).2
 
+private theorem collectBy_nodup (xs out : List V) (seen : Std.HashSet K)
+    (ok : ∀ k, k ∈ seen ↔ k ∈ out.map key) (unique : (out.map key).Nodup) :
+    ((collectBy key seen out xs).map key).Nodup := by
+  induction xs generalizing seen out with
+  | nil => simpa [collectBy] using (List.reverse_perm _).nodup_iff.mpr unique
+  | cons x xs ih =>
+    rw [collectBy]
+    split
+    · exact ih out seen ok unique
+    · rename_i fresh
+      exact ih (x :: out) (seen.insert (key x)) (by simp [ok]; grind)
+        (List.nodup_cons.mpr ⟨fun mem => fresh ((ok _).mpr mem),unique⟩)
+
+theorem distinctFirstBy_nodup (xs : List V) : ((distinctFirstBy key xs).map key).Nodup :=
+  collectBy_nodup key xs [] ∅ (by simp) (by simp)
+
+private theorem collectBy_map {W : Type} (f : W → V) (xs out : List W) (seen : Std.HashSet K) :
+    collectBy key seen (out.map f) (xs.map f) =
+      (collectBy (key ∘ f) seen out xs).map f := by
+  induction xs generalizing seen out with
+  | nil => simp [collectBy]
+  | cons x xs ih =>
+    simp only [List.map_cons,collectBy,Function.comp_apply]
+    split
+    · exact ih _ _
+    · exact ih (x :: out) _
+
+/-- Mapping before grouping preserves the first representative of each key. -/
+theorem distinctFirstBy_map {W : Type} (f : W → V) (xs : List W) :
+    distinctFirstBy key (xs.map f) = (distinctFirstBy (key ∘ f) xs).map f :=
+  collectBy_map key f xs [] ∅
+
+private theorem collectBy_filter (p : K → Bool) (xs out : List V)
+    (seen kept : Std.HashSet K) (agree : ∀ k, p k → (k ∈ kept ↔ k ∈ seen)) :
+    collectBy key kept (out.filter (p ∘ key)) (xs.filter (p ∘ key)) =
+      (collectBy key seen out xs).filter (p ∘ key) := by
+  induction xs generalizing out seen kept with
+  | nil => simp [collectBy]
+  | cons x xs ih =>
+    by_cases keep : p (key x)
+    · simp only [List.filter_cons,Function.comp_apply,keep,↓reduceIte,collectBy,agree _ keep]
+      split
+      · exact ih _ _ _ agree
+      · simpa [List.filter_cons,keep] using ih (x :: out) (seen.insert (key x))
+          (kept.insert (key x)) (by intro k hk; simp [agree k hk])
+    · rw [List.filter_cons_of_neg (show ¬(p ∘ key) x from keep),collectBy]
+      split
+      · exact ih _ _ _ agree
+      · simpa [List.filter_cons,keep] using ih (x :: out) (seen.insert (key x)) kept
+          (by intro k hk; have ne : key x ≠ k := by grind
+              simp [ne,agree k hk])
+
+/-- A filter that depends only on the key preserves the first representative. -/
+theorem distinctFirstBy_filter (p : K → Bool) (xs : List V) :
+    distinctFirstBy key (xs.filter (p ∘ key)) = (distinctFirstBy key xs).filter (p ∘ key) :=
+  collectBy_filter key p xs [] ∅ ∅ (by simp)
+
 end DistinctBy
 
 variable {K A : Type} [Ord K] (key : A → K)

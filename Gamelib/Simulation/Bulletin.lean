@@ -1,3 +1,4 @@
+import Gamelib.Core.History
 import Gamelib.Simulation.Dynamics
 
 namespace Gamelib
@@ -165,6 +166,118 @@ theorem apply_run (game : System S A E) {s : S} {path : List A}
     exact board.apply_diff t source.state
   exact ((board.system game).audit_runFrom (fun _ => True) board.view applyNotice
     (fun t a c _ h => ⟨trivial,step t a c h⟩) trivial ok).2
+
+/-- Retain each accepted step's game signals and append one batch of
+public notices, even when no display key changes. Rejected inputs still fail. -/
+def withNotices (game : System S A E) : System S A (E ⊕ List (Notice K V)) where
+  initial := game.initial
+  step s a := (game.step s a).map fun c =>
+    ⟨c.state,c.signals.map Sum.inl ++ [.inr (board.diff s c.state)]⟩
+
+theorem withNotices_game (game : System S A E) (s : S) (path : List A) :
+    game.runFrom s path = ((board.withNotices game).runFrom s path).map
+      fun c => ⟨c.state,c.signals.filterMap Sum.getLeft?⟩ := by
+  apply System.runFrom_filterMap
+  intro t a
+  cases h : game.step t a <;> simp [withNotices,h,Function.comp_def,List.filterMap_append,
+    List.filterMap_map,List.filterMap_cons,Sum.getLeft?]
+
+omit [DecidableEq K] [DecidableEq V] in
+private theorem batches (events : List E) (batch : List (Notice K V))
+    (tail : List (E ⊕ List (Notice K V))) :
+    (events.map Sum.inl ++ Sum.inr batch :: tail).filterMap Sum.getRight? =
+      batch :: tail.filterMap Sum.getRight? := by
+  have empty : (events.map Sum.inl : List (E ⊕ List (Notice K V))).filterMap Sum.getRight? = [] :=
+    List.filterMap_eq_nil_iff.mpr (by simp [Sum.getRight?])
+  rw [List.filterMap_append,empty]
+  rfl
+
+theorem withNotices_public (game : System S A E) (s : S) (path : List A) :
+    (board.system game).runFrom s path = ((board.withNotices game).runFrom s path).map
+      fun c => ⟨c.state,(c.signals.filterMap Sum.getRight?).flatten⟩ := by
+  induction path generalizing s with
+  | nil => rfl
+  | cons a path ih =>
+    rw [System.runFrom,System.runFrom]
+    cases h : game.step s a with
+    | none => simp [withNotices,system,h]
+    | some c =>
+      simp only [system,withNotices,h,Option.map_some,Option.bind_eq_bind,Option.bind_some]
+      have eq := ih c.state
+      unfold system withNotices at eq
+      rw [eq]
+      cases tail : (board.withNotices game).runFrom c.state path <;>
+        unfold withNotices at tail <;> rw [tail] <;> simp
+
+/-- The UI receives exactly one batch per input on a successful run. It
+can reconstruct the final display from these batches and the initial view. -/
+theorem withNotices_spec (game : System S A E) {s : S} {path : List A}
+    {out : Change S (E ⊕ List (Notice K V))}
+    (ok : (board.withNotices game).runFrom s path = some out) :
+    let batches := out.signals.filterMap Sum.getRight?
+    batches.length = path.length ∧
+      batches.flatten.foldlM applyNotice (board.view s) = some (board.view out.state) := by
+  constructor
+  · induction path generalizing s out with
+    | nil => simp [System.runFrom] at ok; cases ok; rfl
+    | cons a path ih =>
+      cases h : game.step s a with
+      | none => simp [System.runFrom,withNotices,h] at ok
+      | some c =>
+        cases tail : (board.withNotices game).runFrom c.state path with
+        | none =>
+          simp [withNotices] at tail
+          simp [System.runFrom,withNotices,h,tail] at ok
+        | some rest =>
+          have len := ih tail
+          simp [withNotices] at tail
+          simp [System.runFrom,withNotices,h,tail] at ok
+          subst out
+          simp only [batches,List.length_cons,len]
+  · have run := board.withNotices_public game s path
+    rw [ok] at run
+    exact board.apply_run game run
+
+/-- Compare display updates only on accepted traces. A missing batch
+differs from an empty batch at a silent step. -/
+inductive BatchAudit (K V : Type) where
+  | rejected
+  | matched
+  | mismatch (first : TraceDiff (List (Notice K V)))
+  deriving Repr, DecidableEq
+
+/-- Check the ordered public batches against the model, starting at index zero.
+Rejection takes precedence over differences in the accepted prefix. -/
+def auditBatches (game : System S A E) (s : S) (path : List A)
+    (actual : List (List (Notice K V))) : BatchAudit K V :=
+  match (board.withNotices game).runFrom s path with
+  | none => .rejected
+  | some c =>
+    match TraceDiff.find (c.signals.filterMap Sum.getRight?) actual with
+    | none => .matched
+    | some d => .mismatch d
+
+theorem auditBatches_spec (game : System S A E) (s : S) (path : List A)
+    (actual : List (List (Notice K V))) :
+    match (board.withNotices game).runFrom s path with
+    | none => board.auditBatches game s path actual = .rejected ∧ game.runFrom s path = none
+    | some c =>
+      let expected := c.signals.filterMap Sum.getRight?
+      match board.auditBatches game s path actual with
+      | .rejected => False
+      | .matched => expected = actual ∧ actual.length = path.length ∧
+          actual.flatten.foldlM applyNotice (board.view s) = some (board.view c.state)
+      | .mismatch d => expected.take d.index = actual.take d.index ∧
+          expected[d.index]? = d.expected ∧ actual[d.index]? = d.actual ∧ d.expected ≠ d.actual := by
+  unfold auditBatches
+  cases run : (board.withNotices game).runFrom s path with
+  | none => simp [board.withNotices_game game s path,run]
+  | some c =>
+    have spec := TraceDiff.find_spec (c.signals.filterMap Sum.getRight?) actual
+    dsimp only
+    cases hit : TraceDiff.find (c.signals.filterMap Sum.getRight?) actual <;> rw [hit] at spec <;> dsimp only at spec ⊢
+    · exact ⟨spec,by rw [← spec]; exact board.withNotices_spec game run⟩
+    · exact spec
 
 end Bulletin
 end Gamelib
