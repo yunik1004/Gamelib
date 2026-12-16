@@ -818,6 +818,9 @@ tag := "tasks-animation-and-particles"
   * Task
   * API
 *
+  * {ref "assets-swept-contact"}[Trigger an event for contact between ticks]
+  * {name}`Assembly.firstSlideContact`, {name}`Assembly.firstSlideContact_boundary`, {name}`Assembly.firstSlideContact_spec`
+*
   * {ref "assets-contact-ticks"}[Find the first and last contact ticks on a slide]
   * {name}`Assembly.slideContactTicks`, {name}`Assembly.slideContactTicks_spec`, {name}`Assembly.slideFraction`
 *

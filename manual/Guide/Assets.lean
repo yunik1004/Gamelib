@@ -2193,6 +2193,41 @@ end AssetsExamples.Beacon
 
 With a zero radius the platform touches the beacon exactly one third of the way through. Over ten ticks that instant falls between samples. Use {ref "assets-closest-slide"}[closest approach] to detect contact between ticks. {name Gamelib.Assembly.slideContactTicks_spec}`slideContactTicks_spec` characterizes the sampled interval for every root pose.
 
+## Trigger an event for contact between ticks
+%%%
+tag := "assets-swept-contact"
+%%%
+
+A cart moves from X = -1 to X = 2 in ten ticks. A gate at the origin triggers as the cart passes. The crossing falls between ticks 3 and 4. Sampling only at tick boundaries misses it.
+
+Import `Gamelib.Presentation.Placement`.
+
+```lean
+namespace AssetsExamples.Gate
+open Gamelib
+
+def track : Assembly String String Unit :=
+  [⟨⟨"gate","",()⟩,[⟨"rail","cart"⟩]⟩,⟨⟨"cart","",()⟩,[]⟩]
+
+def slide : String → String → String → Option JointSlide
+  | "gate","rail","cart" => some {
+      start := {socket := {position := ⟨-1,0,0⟩}}, socketEnd := ⟨2,0,0⟩ }
+  | _,_,_ => none
+
+def gate (radius : Rat) : MountContact String :=
+  ⟨["rail"],⟨0,0,0⟩,[],⟨0,0,0⟩,radius⟩
+
+#guard (track.slideContactTicks "gate" (gate 0) slide 10).toOption == some none
+#guard (track.firstSlideContact "gate" (gate 0) slide 10).toOption == some (some (4,1/3))
+#guard (track.firstSlideContact "gate" (gate 0) slide 12).toOption == some (some (4,1/3))
+#guard (track.firstSlideContact "gate" (gate (1/2)) slide 10).toOption == some (some (2,1/5))
+end AssetsExamples.Gate
+```
+
+{name Gamelib.Assembly.firstSlideContact}`Assembly.firstSlideContact` returns the earliest tick by which contact has occurred and a fraction of the full slide when the points were in range. With radius 1/2 the cart enters at 1/6. The returned fraction 1/5 confirms contact at the end of tick 2. Use {ref "assets-contact-ticks"}[sampled contact ticks] to check which tick boundaries were in range.
+
+Initial contact belongs to tick zero. Each later tick excludes its starting boundary and includes its ending boundary. A zero-duration slide checks only the starting pose. {name Gamelib.Assembly.firstSlideContact_boundary}`firstSlideContact_boundary` proves the fraction belongs to the reported tick. {name Gamelib.Assembly.firstSlideContact_spec}`firstSlideContact_spec` rules out earlier contact. The search uses the {ref "assets-slide-contact"}[linear joint model] and reports negative limits before placement errors.
+
 # Budget overlapping particle effects
 %%%
 tag := "assets-budget-overlapping-particle-effects"

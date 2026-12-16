@@ -704,5 +704,80 @@ theorem slideContactTicks_spec (ticks : Nat) {result : Option (Nat × Nat)}
   simp only [eq]
   split <;> rename_i h _ <;> simp only [phase] at spec <;> rw [h] at spec <;> exact spec
 
+private def contactThrough (d e : Vector3) (limit u : Rat) (ticks n : Nat) : Option Rat :=
+  let t := min u (slideFraction ticks n)
+  if (d.lerp e t).normSq ≤ limit then some t else none
+
+/-- First tick by which contact has occurred, even if it ended between ticks.
+The returned fraction witnesses contact in that tick and need not be the
+entry time. Initial contact belongs to tick zero. Later ticks include their
+right endpoint only. A zero-duration slide tests only its starting pose. -/
+def firstSlideContact (ticks : Nat) : Except (ContactIssue I S) (Option (Nat × Rat)) :=
+  if c.maxGap < 0 then .error (.negativeLimit c.maxGap) else
+  match a.mountOffset root c (slideFrames slides 0) with
+  | .error err => .error err
+  | .ok d =>
+    match a.mountOffset root c (slideFrames slides 1) with
+    | .error err => .error err
+    | .ok e =>
+      .ok (Threshold.findWith? (contactThrough d e (c.maxGap*c.maxGap)
+        (d.closestFraction e) ticks) ticks)
+
+/-- The reported fraction witnesses contact by the earliest possible tick.
+A successful search returning `none` rules out contact throughout the slide. -/
+theorem firstSlideContact_spec (ticks : Nat) {result : Option (Nat × Rat)}
+    (ok : a.firstSlideContact root c slides ticks = .ok result) (world : Rigid3) :
+    let hit := fun n t => 0 ≤ t ∧ t ≤ slideFraction ticks n ∧
+      a.MeetsContact root c (slideFrames slides t) world
+    match result with
+    | none => ∀ n, n ≤ ticks → ¬ ∃ t, hit n t
+    | some (n,t) => hit n t ∧ n ≤ ticks ∧ ∀ k, (∃ u, hit k u) → n ≤ k := by
+  unfold firstSlideContact at ok
+  split at ok <;> try contradiction
+  rename_i valid
+  split at ok <;> try contradiction
+  rename_i d first
+  split at ok <;> try contradiction
+  rename_i e last
+  cases ok
+  let hit := fun n t => 0 ≤ t ∧ t ≤ slideFraction ticks n ∧
+    a.MeetsContact root c (slideFrames slides t) world
+  let run := contactThrough d e (c.maxGap*c.maxGap) (d.closestFraction e) ticks
+  have correct (n : Nat) : match run n with
+      | none => ∀ u, ¬ hit n u
+      | some u => hit n u := by
+    obtain ⟨lo,hi,best⟩ := d.closestPrefix_spec e
+      (fraction_bounds ticks n).1 (fraction_bounds ticks n).2
+    have eq (u : Rat) := a.mountOffset_contact root c
+      (a.offset_slide root c slides first last u) world
+    by_cases bound : (d.lerp e (min (d.closestFraction e) (slideFraction ticks n))).normSq ≤
+        c.maxGap*c.maxGap
+    · simp only [run,contactThrough,hit,eq,ite_eq_left bound]
+      exact ⟨lo,hi,Rat.not_lt.mp valid,bound⟩
+    · simp only [run,contactThrough,hit,eq,ite_eq_right bound]
+      rintro u ⟨l,h,_,le⟩
+      exact bound (Rat.le_trans (best u l h) le)
+  have mono : ∀ {i j t}, hit i t → i ≤ j → hit j t := by
+    rintro i j t ⟨l,h,yes⟩ le
+    exact ⟨l,Rat.le_trans h (slideFraction_mono ticks le),yes⟩
+  have spec := Threshold.findWith_valid run ticks hit (fun n => by
+    have h := correct n
+    cases hn : run n <;> rw [hn] at h <;> exact h) mono
+  split <;> rename_i h _ <;> unfold run at spec <;> rw [h] at spec <;> exact spec
+
+/-- No contact at the preceding boundary can be counted in this tick. -/
+theorem firstSlideContact_boundary (ticks : Nat) {n : Nat} {t : Rat}
+    (ok : a.firstSlideContact root c slides ticks = .ok (some (n,t))) :
+    (n = 0 ∧ t = 0) ∨
+      (0 < n ∧ slideFraction ticks (n-1) < t ∧ t ≤ slideFraction ticks n) := by
+  obtain ⟨⟨lo,hi,yes⟩,_,earliest⟩ := a.firstSlideContact_spec root c slides ticks ok {}
+  by_cases zero : n = 0
+  · subst n
+    simp [slideFraction,Rat.div_def] at hi
+    exact .inl ⟨rfl,Rat.le_antisymm hi lo⟩
+  · refine .inr ⟨by omega,Rat.not_le.mp (fun le => ?_),hi⟩
+    have := earliest (n-1) ⟨t,lo,le,yes⟩
+    omega
+
 end Assembly
 end Gamelib

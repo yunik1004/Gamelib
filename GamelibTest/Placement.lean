@@ -235,4 +235,44 @@ private def checkTicks (x y r : Rat) (ticks : Nat) : Bool := Id.run do
 example : ([-2,-1,0,1,2].all fun x => [-2,-1,0,1,2].all fun y =>
     [0,1/2,1,3].all fun r => (List.range 9).all (checkTicks x y r)) = true := by native_decide
 
+private def trigger (r : Rat) (n : Nat) :=
+  (parts.firstSlideContact "body" (range r) passBy n).toOption
+
+#guard trigger (1/4) 10 == some (some (4,1/3))
+#guard trigger (1/4) 12 == some (some (4,1/3))
+#guard trigger (1/4) 3000000001 == some (some (1000000001,1/3))
+#guard trigger (1/4) 0 == some none
+#guard trigger 2 0 == some (some (0,0))
+#guard trigger (1/5) 10 == some none
+#guard trigger (1/2) 10 == some (some (2,1/5))
+#guard (parts.firstSlideContact "body" {tips with maxGap := 0} slides 3).toOption ==
+  some (some (2,1/2))
+#guard match parts.firstSlideContact "missing" (range (-1)) passBy 10 with
+  | .error (.negativeLimit r) => r == -1
+  | _ => false
+#guard match parts.firstSlideContact "body" tips (fun _ _ _ => none) 10 with
+  | .error (.left (.missingJoint "body" "left" "arm")) => true
+  | _ => false
+
+-- On one axis a crossing has occurred iff the interval spanned by the
+-- initial and current positions intersects the trigger interval.
+private def checkTrigger (x y r : Rat) (ticks : Nat) : Bool := Id.run do
+  let motion := fun (_ slot _ : String) =>
+    if slot == "left" then some ({
+      start := {socket := {position := ⟨x,0,0⟩}}, socketEnd := ⟨y,0,0⟩} : JointSlide)
+    else some {start := {socket := {}}}
+  let .ok found := parts.firstSlideContact "body" (range r) motion ticks | return false
+  let atTime := fun t => x + (y-x)*t
+  let n : Rat := max 1 ticks
+  let expected := (List.range (ticks+1)).find? fun (i : Nat) =>
+    let z := atTime (i/n)
+    min x z ≤ r && -r ≤ max x z
+  if found.map Prod.fst != expected then return false
+  let some (k,t) := found | return true
+  return -r ≤ atTime t && atTime t ≤ r && t*n ≤ k &&
+    (if k == 0 then t == 0 else (k : Rat)-1 < t*n)
+
+example : ([-2,-1,0,1,2].all fun x => [-2,-1,0,1,2].all fun y =>
+    [0,1/3,1,3].all fun r => (List.range 9).all (checkTrigger x y r)) = true := by native_decide
+
 end GamelibTest.Placement

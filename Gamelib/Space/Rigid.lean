@@ -159,6 +159,21 @@ theorem lerp_normSq_between (a b : Vector3) {s t u bound : Rat}
   rw [← mix f (Rat.div_mul_cancel (Rat.ne_of_gt pos))]
   exact lerp_normSq_le _ _ lo hi left right
 
+/-- Restrict the closest point to the portion of a segment already traversed. -/
+theorem closestPrefix_spec (a b : Vector3) {stop : Rat} (lo : 0 ≤ stop) (hi : stop ≤ 1) :
+    let u := min (a.closestFraction b) stop
+    0 ≤ u ∧ u ≤ stop ∧ ∀ t : Rat, 0 ≤ t → t ≤ stop →
+      (a.lerp b u).normSq ≤ (a.lerp b t).normSq := by
+  obtain ⟨start,_,best⟩ := a.closestFraction_spec b
+  dsimp only
+  rw [Rat.min_def]
+  split
+  · rename_i le
+    exact ⟨start,le,fun t l h => best t l (Rat.le_trans h hi)⟩
+  · rename_i lt
+    refine ⟨lo,Rat.le_refl,fun t l h => ?_⟩
+    exact a.lerp_normSq_between b h (by grind) Rat.le_refl (best t l (Rat.le_trans h hi))
+
 end Vector3
 
 namespace Rotation3

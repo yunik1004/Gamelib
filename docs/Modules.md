@@ -300,7 +300,7 @@ Start with the [task index](../manual/Guide/Tasks.lean) to find an API by the qu
 | [ParticleBounds](../Gamelib/Presentation/ParticleBounds.lean) | Live particle bounds for one emitter and periodic copies |
 | [ParticlePeak](../Gamelib/Presentation/ParticlePeak.lean) | All-time peaks, earliest peaks in a window and interval bounds for looping effects |
 | [ParticleReport](../Gamelib/Presentation/ParticleReport.lean) | First particle budget excess with live counts, weighted costs and declaration indices |
-| [Placement](../Gamelib/Presentation/Placement.lean) | World poses, joint diagnostics, contact tick ranges and closest approach during linear slides |
+| [Placement](../Gamelib/Presentation/Placement.lean) | World poses, joint diagnostics, sampled contact ranges, crossings between ticks and closest approach during linear slides |
 | [Playback](../Gamelib/Presentation/Playback.lean) | Track changes, playback log audits and peak snapshots |
 | [RemoteView](../Gamelib/Presentation/RemoteView.lean) | Loading generations, live and cached results, offline fallback and duplicate callbacks |
 | [Representation](../Gamelib/Presentation/Representation.lean) | Assets, colors, visuals, audio, animation, cameras and layout |
@@ -599,6 +599,8 @@ For fixed local orientations and linearly moving sockets and pivots, `Assembly.s
 Use `Assembly.closestSlide` to find the minimum squared gap and its fraction of the segment. The measurement ignores `MountContact.maxGap`. `Assembly.closestSlide_contact_iff` checks whether the points come within that limit at least once. See the [sensor example](../manual/Guide/Assets.lean).
 
 `Gamelib.Presentation.Placement` imports `Gamelib.Core.Threshold` for `Assembly.slideContactTicks`. Two binary searches find the inclusive range of matching ticks. A zero-duration slide tests only its start. A valid slide can touch between ticks and return `.ok none`. See the [beacon example](../manual/Guide/Assets.lean).
+
+Use `Assembly.firstSlideContact` to trigger once on the earliest tick that includes contact, even if the points separate before the tick ends. The returned fraction gives a time in contact within that tick. Initial contact belongs to tick zero. Later ticks exclude their starting boundary. See the [gate example](../manual/Guide/Assets.lean).
 
 Read asset files in your project and pass measurements to `Inspection`. The results apply only to the values you supply.
 
