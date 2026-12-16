@@ -102,11 +102,66 @@ private def issuesAgree (code mask : Nat) : Bool :=
 
 #guard (List.range 81).all fun code => (List.range 16).all (issuesAgree code)
 
+-- Enumerate the opening and each state reachable in one input. With two states
+-- this covers every reachable source, even for a partial button list.
+private def availabilityAgrees (code mask : Nat) (keys : List Bool) : Bool :=
+  let game := graph code
+  let enabled := fun (s a : Bool) => mask.testBit (s.toNat * 2 + a.toNat)
+  let check := System.availabilityIssue (E := Bool) enabled
+  let mismatches := ([] :: keys.map (fun key => [key])).flatMap fun setup =>
+    keys.filterMap fun a => do
+      let c ← game.replay setup
+      let accepted := (game.step c.state a).isSome
+      if enabled c.state a == accepted then none
+      else
+        let reason : System.AvailabilityIssue Bool :=
+          if accepted then .unexpectedAcceptance a else .unexpectedRejection a
+        some (setup ++ [a],reason)
+  match game.findInputIssue check keys 2 with
+  | .unreachable => mismatches.isEmpty
+  | .found path =>
+    mismatches.head?.any (fun x => x.1.length == path.length) &&
+    (game.firstInputIssue check false path).any fun reason => mismatches.contains (path,reason)
+  | _ => false
+
+#guard (List.range 81).all fun code => (List.range 16).all fun mask =>
+  [[],[true],[false],[true,false]].all (availabilityAgrees code mask)
+
 private def menu : Gamelib.System Bool Bool (Timed Nat (Cue Nat Bool Nat)) where
   initial := false
   step shown openIt :=
     if shown == openIt then none
     else some ⟨openIt,if openIt then [⟨1,0,true,1⟩] else []⟩
+
+private def controls (shown key : Bool) := shown != key
+private def stale (shown key : Bool) := controls shown key || key
+private def locked (shown key : Bool) := !shown && key
+
+#guard menu.findInputIssue (System.availabilityIssue stale) [true,false] 1 == .cutoff
+#guard menu.findInputIssue (System.availabilityIssue stale) [true,false] 2 == .found [true,true]
+#guard menu.firstInputIssue (System.availabilityIssue stale) false [true,true,false] ==
+  some (.unexpectedRejection true)
+#guard menu.findInputIssue (System.availabilityIssue locked) [true,false] 2 == .found [true,false]
+#guard menu.firstInputIssue (System.availabilityIssue locked) false [true,false] ==
+  some (.unexpectedAcceptance false)
+#guard menu.firstInputIssue (System.availabilityIssue stale) false [false,true,true] == none
+#guard menu.findInputIssue (System.availabilityIssue locked) [true] 2 == .unreachable
+#guard menu.findInputIssue (System.availabilityIssue controls) [true,false] 2 == .unreachable
+
+-- A cutoff covers the first attempt, including a rejected close.
+example (key : Bool) :
+    System.availabilityIssue stale menu.initial key (menu.step menu.initial key) = none := by
+  apply menu.findInputIssue_clear_after (System.availabilityIssue stale)
+    (actions := [true,false]) (path := []) (limit := 1) (out := ⟨menu.initial,[]⟩)
+    _ (by simp) rfl (by cases key <;> simp)
+  native_decide
+
+example {s : Bool} (seen : menu.Reachable s) (key : Bool) :
+    controls s key = (menu.step s key).isSome := by
+  apply menu.availability_eq controls (actions := [true,false]) (limit := 2) _ _ seen
+  · native_decide
+  · intro _ _ a _
+    cases a <;> simp
 
 private def missing (checkRejection : Bool) (shown key : Bool)
     (result : Option (Change Bool (Timed Nat (Cue Nat Bool Nat)))) :=

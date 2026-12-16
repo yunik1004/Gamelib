@@ -22,6 +22,9 @@ tag := "tasks-rules-and-verification"
   * Task
   * API
 *
+  * {ref "verification-button-availability"}[Check that enabled buttons match the actions the game accepts]
+  * {name}`System.availabilityIssue`, {name}`System.availability_eq`, {name}`System.findInputIssue_clear_after`, {name}`System.findInputIssue_clear`
+*
   * {ref "verification-inspect-the-first-stop-in-a-recording"}[Locate the first rejected input or failed transition]
   * {name}`ReplayAudit.inspect`, {name}`ReplayReport`
 *

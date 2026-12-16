@@ -559,18 +559,18 @@ theorem findInputIssue_last [DecidableEq S] [Hashable S] [DecidableEq A]
   subst rest
   exact ⟨setup,a,out,d,rfl,run,reason,diag⟩
 
-
-theorem input_issue_at_end {s : S} {path : List A} {out c : Change S E} {a : A}
+/-- A fault on the final attempt makes the trace fail, whether the game accepts
+that attempt or rejects it. An earlier fault may be reported first. -/
+theorem input_issue_at_attempt {s : S} {path : List A} {out : Change S E} {a : A}
     (run : m.runFrom s path = some out)
-    (step : m.step out.state a = some c)
-    (failed : (issue out.state a (some c)).isSome) :
+    (failed : (issue out.state a (m.step out.state a)).isSome) :
     (m.firstInputIssue issue s (path ++ [a])).isSome := by
   induction path generalizing s out with
   | nil =>
     simp [runFrom] at run
     subst out
     obtain ⟨d,h⟩ := Option.isSome_iff_exists.mp failed
-    simp [firstInputIssue,step,h]
+    simp [firstInputIssue,h]
   | cons b rest ih =>
     cases first : m.step s b with
     | none => simp [runFrom,first] at run
@@ -580,9 +580,45 @@ theorem input_issue_at_end {s : S} {path : List A} {out c : Change S E} {a : A}
       | some last =>
         simp [runFrom,first,tail] at run
         subst out
-        have hit := ih tail step failed
+        have hit := ih tail failed
         cases check : issue s b (some next) <;>
           simp [firstInputIssue,first,check,hit]
+
+theorem input_issue_at_end {s : S} {path : List A} {out c : Change S E} {a : A}
+    (run : m.runFrom s path = some out)
+    (step : m.step out.state a = some c)
+    (failed : (issue out.state a (some c)).isSome) :
+    (m.firstInputIssue issue s (path ++ [a])).isSome :=
+  m.input_issue_at_attempt issue run (by rwa [step])
+
+/-- Check any listed attempt after an accepted prefix. The bound counts the
+attempt, including one that the game rejects. -/
+theorem findInputIssue_clear_after [DecidableEq S] [Hashable S] [DecidableEq A]
+    {actions path : List A} {limit : Nat}
+    (bound : (m.findInputIssue issue actions limit).ExcludesThrough limit (path.length + 1))
+    (allowed : ∀ b ∈ path, b ∈ actions) {out : Change S E} (run : m.replay path = some out)
+    {a : A} (listed : a ∈ actions) : issue out.state a (m.step out.state a) = none := by
+  cases h : issue out.state a (m.step out.state a) with
+  | none => rfl
+  | some d =>
+    have hit := m.input_issue_at_attempt issue run (a := a) (by simp [h])
+    apply False.elim
+    apply (m.findInputIssue_sound issue actions limit).excludes bound
+      (xs := path ++ [a]) (by simp)
+    exact ⟨List.forall_mem_append.mpr ⟨allowed,by simpa using listed⟩,hit⟩
+
+/-- With all enabled inputs covered, an exhaustive search clears each listed
+attempt at every reachable state. Rejected attempts must also be listed to qualify. -/
+theorem findInputIssue_clear [DecidableEq S] [Hashable S] [DecidableEq A]
+    {actions : List A} {limit : Nat}
+    (clear : m.findInputIssue issue actions limit = .unreachable)
+    (covers : ∀ s, m.Reachable s → ∀ a c, m.step s a = some c → a ∈ actions)
+    {s : S} (seen : m.Reachable s) {a : A} (listed : a ∈ actions) :
+    issue s a (m.step s a) = none := by
+  obtain ⟨xs,allowed,events,run⟩ := m.covered_trace covers seen
+  apply m.findInputIssue_clear_after issue (limit := limit) _ allowed run listed
+  rw [clear]
+  trivial
 
 /-- With complete input coverage, an exhaustive input check accepts every
 successful transition from a reachable state. -/
@@ -592,14 +628,45 @@ theorem findInputIssue_unreachable [DecidableEq S] [Hashable S] [DecidableEq A]
     (covers : ∀ s, m.Reachable s → ∀ a c, m.step s a = some c → a ∈ actions)
     {s : S} (seen : m.Reachable s) {a : A} {c : Change S E}
     (step : m.step s a = some c) : issue s a (some c) = none := by
-  have spec := m.findInputIssue_sound issue actions limit
-  rw [clear] at spec
-  obtain ⟨xs,allowed,events,run⟩ := m.covered_trace covers seen
-  cases h : issue s a (some c) with
-  | none => rfl
-  | some d =>
-    have hit := m.input_issue_at_end issue run (a := a) step (by simp [h])
-    exact (spec (xs ++ [a]) ⟨List.forall_mem_append.mpr
-      ⟨allowed,by simpa using covers s seen a c step⟩,hit⟩).elim
+  have checked := m.findInputIssue_clear issue clear covers seen (covers s seen a c step)
+  rwa [step] at checked
+
+/-- The input policy and the game disagree on whether an attempt should succeed. -/
+inductive AvailabilityIssue (A : Type) where
+  | unexpectedRejection (action : A)
+  | unexpectedAcceptance (action : A)
+  deriving DecidableEq, Repr
+
+/-- Compare an independent input policy, such as a button's enabled flag, with
+the game's actual response. Pass this check to `findInputIssue`. -/
+def availabilityIssue (enabled : S → A → Bool) (s : S) (a : A)
+    (out : Option (Change S E)) : Option (AvailabilityIssue A) :=
+  match enabled s a, out with
+  | true, none => some (.unexpectedRejection a)
+  | false, some _ => some (.unexpectedAcceptance a)
+  | _, _ => none
+
+theorem availabilityIssue_eq_none (enabled : S → A → Bool) (s : S) (a : A)
+    (out : Option (Change S E)) :
+    availabilityIssue enabled s a out = none ↔ enabled s a = out.isSome := by
+  cases h : enabled s a <;> cases out <;> simp [availabilityIssue,h]
+
+/-- Exhaustive agreement extends to every input when the search lists every
+action enabled by either side at reachable states. Inputs disabled by both sides
+need no representative in the search. -/
+theorem availability_eq [DecidableEq S] [Hashable S] [DecidableEq A]
+    (enabled : S → A → Bool) {actions : List A} {limit : Nat}
+    (clear : m.findInputIssue (availabilityIssue enabled) actions limit = .unreachable)
+    (covers : ∀ s, m.Reachable s → ∀ a,
+      enabled s a = true ∨ (m.step s a).isSome → a ∈ actions)
+    {s : S} (seen : m.Reachable s) (a : A) :
+    enabled s a = (m.step s a).isSome := by
+  by_cases listed : a ∈ actions
+  · apply (availabilityIssue_eq_none enabled s a _).mp
+    exact m.findInputIssue_clear _ clear
+      (fun t rt b c step => covers t rt b (.inr (by simp [step]))) seen listed
+  · have neither := mt (covers s seen a) listed
+    simp at neither
+    simp [neither]
 
 end Gamelib.System

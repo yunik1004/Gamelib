@@ -421,6 +421,63 @@ end VerificationExamples.SearchSeveralChecksInOnePass
 
 `combine_findIssue_spec` proves that a found path is shortest across the checks. `findIssue_last` identifies the failing transition or opening state. A cutoff excludes failures through the limit. If the listed inputs cover every enabled action, `findIssue_unreachable` establishes `Valid` for the opening and every reachable transition. Apply `combine_valid` to recover each component's guarantee.
 
+## Check button availability against game rules
+%%%
+tag := "verification-button-availability"
+%%%
+
+A player can collect one reward, then reset the round. The collect button stays enabled after collection. The game rejects the second press. A separate layout disables reset even when the game accepts it.
+
+Import `Gamelib.Verification.Observation`.
+
+```lean
+namespace VerificationExamples.RewardButtons
+open Gamelib
+
+inductive Button where
+  | collect | reset | preview
+  deriving DecidableEq
+
+def game : Gamelib.System Bool Button Unit where
+  initial := false
+  step
+    | false, .collect => some ⟨true,[]⟩
+    | true, .reset => some ⟨false,[]⟩
+    | _, _ => none
+
+def enabled (claimed : Bool) : Button → Bool
+  | .collect => !claimed
+  | .reset => claimed
+  | .preview => false
+
+def stale (claimed : Bool) (b : Button) := b == .collect || enabled claimed b
+def locked (claimed : Bool) (b : Button) := b != .reset && enabled claimed b
+def buttons : List Button := [.collect,.reset]
+
+#guard game.findInputIssue (System.availabilityIssue stale) buttons 1 == .cutoff
+#guard game.findInputIssue (System.availabilityIssue stale) buttons 2 ==
+  .found [.collect,.collect]
+#guard game.firstInputIssue (System.availabilityIssue stale) false [.collect,.collect] ==
+  some (.unexpectedRejection .collect)
+#guard game.firstInputIssue (System.availabilityIssue locked) false [.collect,.reset] ==
+  some (.unexpectedAcceptance .reset)
+
+example {s : Bool} (seen : game.Reachable s) (b : Button) :
+    enabled s b = (game.step s b).isSome := by
+  apply game.availability_eq enabled (actions := buttons) (limit := 2) _ _ seen
+  · native_decide
+  · intro claimed _ action h
+    cases action <;> cases claimed <;> simp [buttons,enabled,game] at *
+
+end VerificationExamples.RewardButtons
+```
+
+{name Gamelib.System.availabilityIssue}`System.availabilityIssue` compares the enabled flag before the input with the game's response. The flag must come from the policy you want to check. Deriving it from the game step would make both sides agree by construction.
+
+{name Gamelib.System.availability_eq}`System.availability_eq` uses an exhaustive result and a coverage proof. The list must include every action that either side allows at a reachable state. Both sides disable preview throughout the game, so the proof can omit it. Dropping reset would hide the locked layout's error.
+
+For a custom diagnostic, {name Gamelib.System.findInputIssue_clear_after}`System.findInputIssue_clear_after` checks a listed attempt after an accepted sequence within the certified length. The final attempt counts toward the limit even if the game rejects it. {name Gamelib.System.findInputIssue_clear}`System.findInputIssue_clear` covers listed attempts at every reachable state when the search is exhaustive and includes all inputs the game accepts.
+
 ## Inspect the first stop in a recording
 %%%
 tag := "verification-inspect-the-first-stop-in-a-recording"
