@@ -466,6 +466,7 @@ Start with the [task index](../manual/Guide/Tasks.lean) to find an API by the qu
 | [FlowRepair](../Gamelib/Verification/FlowRepair.lean) | Least-cost additional transitions that preserve accepted traces and restore a route to a goal from every reachable state |
 | [FlowRoute](../Gamelib/Verification/FlowRoute.lean) | Shortest destination and trap traces, button availability via `Gamelib.Verification.Observation` and minimal button changes across reachable screens |
 | [Generation](../Gamelib/Verification/Generation.lean) | Playable starting states, rejected outcomes and conditional diversity |
+| [InputParity](../Gamelib/Verification/InputParity.lean) | Shortest key sequences exposing disagreements between confirm and click on the focused widget |
 | [Inquiry](../Gamelib/Verification/Inquiry.lean) | Adaptive question trees with minimum worst-case depth or cost |
 | [Inspection](../Gamelib/Verification/Inspection.lean) | Checks on image and mesh measurements |
 | [Ledger](../Gamelib/Verification/Ledger.lean) | Ordered exchanges, unexplained item counts and replay balances |

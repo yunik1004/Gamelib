@@ -1,0 +1,134 @@
+import Gamelib.Interaction.Pointer
+import Gamelib.Verification.Activation
+
+namespace Gamelib.Panel
+
+/-- The two probes run independently from one game state and focus position. -/
+structure InputMismatch (I K P A : Type) where
+  key : K
+  click : Input Unit P Point2
+  keyboard : KeyOutcome I A
+  pointer : ClickOutcome I A Unit
+  deriving Repr, DecidableEq
+
+variable {I K P A S E : Type} [DecidableEq I] [DecidableEq K]
+  (p : Panel I S P A) (game : System S A E) (plan : FocusPlan I S K A)
+
+/-- Both devices must activate the focused widget with the same action.
+Focus may move after activation. Two rejected attempts fail this requirement. -/
+def InputParity (x : S × I) (key : K) (click : Input Unit P Point2) : Prop :=
+  ∃ a target, p.keyOutcome game plan x key = .activate a target ∧
+    p.clickOutcome game (fun _ => ()) x.1 click = .activate x.2 a ()
+
+/-- The two activations produce the same game state and ordered signals.
+The focus plan restores focus from that game state. -/
+theorem InputParity.sameChange {p : Panel I S P A} {game : System S A E}
+    {plan : FocusPlan I S K A} {x : S × I} {key : K} {click : Input Unit P Point2}
+    (ok : p.InputParity game plan x key click) :
+    ∃ a out, plan.activate x.1 x.2 key = some a ∧ p.hit x.1 click.value = some x.2 ∧
+      p.binding.resolve x.1 click = some a ∧ game.step x.1 a = some out ∧
+      (p.binding.controller game id).step x.1 click = some out ∧
+      p.focusStep game plan x key =
+        .ok ⟨(out.state,plan.restore x.1 x.2 a out.state),out.signals⟩ := by
+  obtain ⟨a,target,hk,hp⟩ := ok
+  have k := p.keyOutcome_sound game plan x key
+  have c := p.clickOutcome_sound game (fun _ => ()) x.1 click
+  rw [hk] at k
+  rw [hp] at c
+  obtain ⟨_,act,out,step,restore,run⟩ := k
+  obtain ⟨hit,resolve,other,step',clicked,_⟩ := c
+  have same := Option.some.inj (step'.symm.trans step)
+  subst other
+  exact ⟨a,out,act,hit,resolve,step,clicked,by rw [restore,run]⟩
+
+variable [DecidableEq A] (pairs : S → I → List (K × Input Unit P Point2))
+
+private def compareInputs (x : S × I) (key : K) (click : Input Unit P Point2) :
+    Option (InputMismatch I K P A) :=
+  let keyboard := p.keyOutcome game plan x key
+  let pointer := p.clickOutcome game (fun _ => ()) x.1 click
+  let agree : Bool := match keyboard with
+    | .activate a _ => pointer == .activate x.2 a ()
+    | _ => false
+  if agree then none else some ⟨key,click,keyboard,pointer⟩
+
+private theorem compareInputs_none (x : S × I) (key : K) (click : Input Unit P Point2) :
+    p.compareInputs game plan x key click = none ↔ p.InputParity game plan x key click := by
+  cases h : p.keyOutcome game plan x key <;> simp [compareInputs,InputParity,h]
+
+/-- Check each key and click pair from the same position in declaration order. -/
+def firstInputMismatch (x : S × I) : Option (InputMismatch I K P A) :=
+  (pairs x.1 x.2).findSome? fun (k,i) => p.compareInputs game plan x k i
+
+theorem firstInputMismatch_eq_none (x : S × I) :
+    p.firstInputMismatch game plan pairs x = none ↔
+      ∀ k i, (k,i) ∈ pairs x.1 x.2 → p.InputParity game plan x k i := by
+  simp [firstInputMismatch,List.findSome?_eq_none_iff,Prod.forall,compareInputs_none]
+
+theorem firstInputMismatch_spec {x : S × I} {issue : InputMismatch I K P A}
+    (found : p.firstInputMismatch game plan pairs x = some issue) :
+    issue.keyboard = p.keyOutcome game plan x issue.key ∧
+    issue.pointer = p.clickOutcome game (fun _ => ()) x.1 issue.click ∧
+    ¬ p.InputParity game plan x issue.key issue.click ∧
+    ∃ prior rest, pairs x.1 x.2 = prior ++ (issue.key,issue.click) :: rest ∧
+      ∀ k i, (k,i) ∈ prior → p.InputParity game plan x k i := by
+  obtain ⟨prior,⟨k,i⟩,rest,eq,fail,passed⟩ := List.findSome?_eq_some_iff.mp found
+  have bad := mt (p.compareInputs_none game plan x k i).mpr (by simp [fail])
+  simp [compareInputs] at fail
+  obtain ⟨_,rfl⟩ := fail
+  exact ⟨rfl,rfl,bad,prior,rest,eq,by simpa [Prod.forall,compareInputs_none] using passed⟩
+
+variable [Hashable I] [BEq S] [Hashable S] (start : I) (keys : List K) (limit : Nat)
+
+/-- Find a shortest accepted key sequence reaching a disagreement. The final
+key and click are probes and do not count toward the setup length. -/
+def diagnoseInputMismatch :
+    Except (FocusIssue I) (RouteReport (S × I) K (InputMismatch I K P A)) := do
+  let ui ← p.controller game plan start
+  return ui.findStateIssue (p.firstInputMismatch game plan pairs) keys limit
+
+variable {start keys limit} {ui : System (S × I) K E}
+  {report : RouteReport (S × I) K (InputMismatch I K P A)}
+
+private theorem report_eq (built : p.controller game plan start = .ok ui)
+    (checked : p.diagnoseInputMismatch game plan pairs start keys limit = .ok report) :
+    ui.findStateIssue (p.firstInputMismatch game plan pairs) keys limit = report := by
+  unfold diagnoseInputMismatch at checked
+  rw [built] at checked
+  exact Except.ok.inj checked
+
+theorem diagnoseInputMismatch_found {path : List K} {x : S × I} {issue : InputMismatch I K P A}
+    (built : p.controller game plan start = .ok ui)
+    (found : p.diagnoseInputMismatch game plan pairs start keys limit =
+      .ok (.found path x issue)) :
+    ui.endpoint ui.initial path = some x ∧ p.firstInputMismatch game plan pairs x = some issue :=
+  ui.findStateIssue_found _ _ _ (p.report_eq game plan pairs built found)
+
+variable [LawfulBEq S]
+
+theorem diagnoseInputMismatch_spec
+    (built : p.controller game plan start = .ok ui)
+    (checked : p.diagnoseInputMismatch game plan pairs start keys limit = .ok report) :
+    RouteResult.Spec (fun path => (∀ k ∈ path, k ∈ keys) ∧
+      ∃ out, ui.replay path = some out ∧
+        ∃ k i, (k,i) ∈ pairs out.state.1 out.state.2 ∧
+          ¬ p.InputParity game plan out.state k i) limit report.route := by
+  rw [← p.report_eq game plan pairs built checked]
+  apply RouteResult.Spec.transfer (ui.findStateIssue_sound _ _ _)
+  intro path
+  simp [System.Reaches,Option.isSome_iff_ne_none,firstInputMismatch_eq_none]
+
+theorem diagnoseInputMismatch_clear
+    (built : p.controller game plan start = .ok ui)
+    (checked : p.diagnoseInputMismatch game plan pairs start keys limit = .ok report)
+    {path : List K} (bound : report.route.ExcludesThrough limit path.length)
+    (allowed : ∀ k ∈ path, k ∈ keys)
+    {out : Change (S × I) E} (run : ui.replay path = some out)
+    {k : K} {i : Input Unit P Point2} (listed : (k,i) ∈ pairs out.state.1 out.state.2) :
+    p.InputParity game plan out.state k i := by
+  apply Classical.byContradiction
+  intro bad
+  exact (p.diagnoseInputMismatch_spec game plan pairs built checked).excludes bound
+    (Nat.le_refl _) ⟨allowed,out,run,k,i,listed,bad⟩
+
+end Gamelib.Panel

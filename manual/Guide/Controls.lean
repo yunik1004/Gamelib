@@ -28,6 +28,7 @@ import Gamelib.Interaction.Stick
 import Gamelib.Interaction.StickTuning
 import Gamelib.Time.Cadence
 import Gamelib.Verification.Activation
+import Gamelib.Verification.InputParity
 import Gamelib.Verification.Modal
 import Gamelib.Verification.Observation
 import Gamelib.Verification.Response
@@ -2591,6 +2592,53 @@ end ControlsExamples.PreviewKeys
 With the binding fixed, the silent game accepts the music action but emits no cue. {name Gamelib.Panel.diagnoseKeyMismatchBy}`Panel.diagnoseKeyMismatchBy` compares the action and its ordered signals together. The callback sees only the final press. Include `out.state` to check a setting change, or select one field to ignore unrelated changes.
 
 The model checks cue requests. To check playback, supply a recording to a {ref "audio-check-feedback-on-accepted-and-rejected-inputs"}[feedback check].
+
+## Compare a confirm key with a click on the focused button
+%%%
+tag := "controls-input-parity"
+%%%
+
+The ticket kiosk sells day and weekend passes. After moving right, confirm buys a weekend pass but a click on the same button buys a day pass. Both actions end the sale and request the same chime.
+
+Import `Gamelib.Verification.InputParity`.
+
+```lean
+namespace ControlsExamples.Kiosk
+open Gamelib
+
+def kiosk : Gamelib.System Bool String String :=
+  ⟨false,fun closed _ => if closed then none else some ⟨true,["chime"]⟩⟩
+
+def buttons (fixed : Bool) : Panel Nat Bool Unit String where
+  viewport := ⟨0,0,100,30⟩
+  widgets := [0,1].map fun i =>
+    {id := i, frame := ⟨50*i,0,50,30⟩,
+     handle := fun _ _ => some (if fixed && i == 1 then "weekend" else "day")}
+
+def keys : FocusPlan Nat Bool String String where
+  moves _ := [⟨0,"right",1⟩]
+  activate _ i k :=
+    if k == "confirm" then some (if i == 1 then "weekend" else "day") else none
+  restore _ _ _ _ := 0
+
+def center (i : Nat) : Input Unit Unit Point2 := ⟨(),(),(50*i+25,15)⟩
+def pairs (closed : Bool) (i : Nat) := if closed then [] else [("confirm",center i)]
+
+def audit (fixed : Bool) (depth : Nat) :=
+  ((buttons fixed).diagnoseInputMismatch kiosk keys pairs 0 ["right"] depth).toOption
+
+#guard audit false 0 == some .cutoff
+#guard audit false 1 == some (.found ["right"] (false,1)
+  ⟨"confirm",center 1,.activate "weekend" 0,.activate 1 "day" ()⟩)
+#guard audit true 1 == some .unreachable
+end ControlsExamples.Kiosk
+```
+
+{name Gamelib.Panel.diagnoseInputMismatch}`Panel.diagnoseInputMismatch` finds a shortest setup using the supplied keys. The report gives the setup, game state and focus, then the paired inputs and their outcomes. Here the key restores focus to button 0. The click hits button 1.
+
+{name Gamelib.Panel.InputParity}`Panel.InputParity` requires two successful activations from the same starting position. The click must hit the focused widget and send the same action as the key. {name Gamelib.Panel.InputParity.sameChange}`Panel.InputParity.sameChange` proves that the game state and ordered signals agree. If both bindings send the same wrong action, use an {ref "controls-key-outcomes"}[explicit action expectation] to catch it.
+
+Only the listed pairs count. Skip closed screens and controls that intentionally reject both inputs. For coordinates beyond the button center, add a pair for each point you want to check.
 
 ## Keep focus after deleting a row
 %%%
