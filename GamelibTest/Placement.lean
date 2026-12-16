@@ -150,4 +150,52 @@ example : (transforms.all fun pose =>
     [[],["left"],["right"],tips.left,tips.right].all fun path =>
       (List.range 17).all fun n => checkSlide pose path (n/16)) = true := by native_decide
 
+#guard (parts.closestSlide "body" tips slides).toOption == some ⟨1/2,0⟩
+#guard (parts.closestSlide "body" tips (fun p s k => (joint p s k).map fun j => {start := j})).toOption
+  == some ⟨0,16⟩
+#guard match parts.closestSlide "body" {tips with right := ["unknown"]} slides with
+  | .error (.right (.missingSlot "body" "unknown")) => true
+  | _ => false
+#guard match parts.closestSlide "body" tips (fun _ _ _ => none) with
+  | .error (.left (.missingJoint "body" "left" "arm")) => true
+  | _ => false
+
+private def passBy (_ slot _ : String) : Option JointSlide :=
+  if slot == "left" then some {
+    start := {socket := {position := ⟨-1,0,1/4⟩}}, socketEnd := ⟨2,0,1/4⟩}
+  else some {start := {socket := {}}}
+
+private def range (r : Rat) : MountContact String :=
+  ⟨["left"],⟨0,0,0⟩,["right"],⟨0,0,0⟩,r⟩
+
+#guard (parts.closestSlide "body" (range (-1)) passBy).toOption == some ⟨1/3,1/16⟩
+#guard parts.contactIssue "body" (range (1/4)) (Assembly.slideFrames passBy (1/3)) == none
+#guard parts.contactIssue "body" (range (1/5)) (Assembly.slideFrames passBy (1/3)) ==
+  some (.separated (1/16))
+
+example (world : Rigid3) (r : Rat) :
+    (∃ t : Rat, 0 ≤ t ∧ t ≤ 1 ∧
+      parts.MeetsContact "body" (range r) (Assembly.slideFrames passBy t) world) ↔
+      0 ≤ r ∧ 1/16 ≤ r*r := by
+  have ok : parts.closestSlide "body" (range r) passBy = .ok ⟨1/3,1/16⟩ := by
+    change parts.closestSlide "body" (range 0) passBy = _
+    have found : (parts.closestSlide "body" (range 0) passBy).toOption = some ⟨1/3,1/16⟩ := by
+      decide +kernel
+    cases h : parts.closestSlide "body" (range 0) passBy <;> simp_all [Except.toOption]
+  exact parts.closestSlide_contact_iff "body" (range r) passBy ok world
+
+-- On this grid the squared displacement is 0, 1, 2, 4, 5 or 8.
+-- A grid of fortieths includes every minimizer with a unique fraction.
+private def offsets : List Vector3 :=
+  [-1,0,1].flatMap fun x => [-1,0,1].map fun y => ⟨x,y,1/4⟩
+
+private def checkClosest (a b : Vector3) : Bool :=
+  let sq := fun t => (a.lerp b t).normSq
+  let best := (List.range 41).foldl (fun u (i : Nat) =>
+    let t := (i : Rat)/40
+    if sq t < sq u then t else u) 0
+  a.closestFraction b == best
+
+example : (offsets.all fun a => offsets.all (checkClosest a)) = true := by native_decide
+
 end GamelibTest.Placement

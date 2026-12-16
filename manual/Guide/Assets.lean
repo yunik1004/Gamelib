@@ -2117,6 +2117,45 @@ end AssetsExamples.Rail
 
 {name Gamelib.Assembly.slideContact_iff}`Assembly.slideContact_iff` proves that passing both endpoint checks covers every rational fraction from zero through one, including nested mounts. The root may move and rotate freely. In the rotating example the tip follows an arc while the marker follows a straight line. Their endpoints coincide, but they are one unit apart halfway through the turn.
 
+## Find the closest approach between keyframes
+%%%
+tag := "assets-closest-slide"
+%%%
+
+A trolley passes a sensor on a rail. The sensor activates when its center is within 1/4 unit of the trolley's center. Both keyframes are out of range. Does the sensor activate during the slide?
+
+Import `Gamelib.Presentation.Placement`.
+
+```lean
+namespace AssetsExamples.Sensor
+open Gamelib
+
+def rail : Assembly String String Unit :=
+  [⟨⟨"rail","",()⟩,[⟨"track","trolley"⟩,⟨"fixed","sensor"⟩]⟩,
+   ⟨⟨"trolley","",()⟩,[]⟩,⟨⟨"sensor","",()⟩,[]⟩]
+
+def motion : String → String → String → Option JointSlide
+  | "rail","track","trolley" => some {
+      start := {socket := {position := ⟨-1,0,0⟩}}, socketEnd := ⟨2,0,0⟩ }
+  | "rail","fixed","sensor" => some {
+      start := {socket := {position := ⟨0,1/4,0⟩}} }
+  | _,_,_ => none
+
+def sensor : MountContact String :=
+  ⟨["track"],⟨0,0,0⟩,["fixed"],⟨0,0,0⟩,1/4⟩
+def frames := Assembly.slideFrames motion
+
+#guard (rail.contactIssue "rail" sensor (frames 0)).isSome
+#guard (rail.contactIssue "rail" sensor (frames 1)).isSome
+#guard (rail.closestSlide "rail" sensor motion).toOption == some ⟨1/3,1/16⟩
+#guard rail.contactIssue "rail" sensor (frames (1/3)) == none
+end AssetsExamples.Sensor
+```
+
+The sensor activates at exactly 1/3 of the slide. {name Gamelib.Assembly.closestSlide}`Assembly.closestSlide` returns the minimizing fraction and the squared distance. Compare the latter with the squared activation radius. The minimizing fraction can differ from the first time the trolley enters a larger radius. Constant relative positions return fraction zero.
+
+{name Gamelib.Assembly.closestSlide_contact_iff}`closestSlide_contact_iff` proves that a nonnegative limit covers the measured minimum exactly when the points come within range at least once. The measurement ignores the limit and reports placement errors separately. The proof uses the {ref "assets-slide-contact"}[same linear motion assumptions] as the check for contact throughout a segment. For spherical bounds, use the sum of the radii as the limit.
+
 # Budget overlapping particle effects
 %%%
 tag := "assets-budget-overlapping-particle-effects"

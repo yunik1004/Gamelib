@@ -56,6 +56,15 @@ theorem lerp_sub (a b c d : Vector3) (t : Rat) :
   simp only [lerp,sub_eq,mk.injEq]
   grind
 
+private theorem square_nonneg (x : Rat) : 0 ≤ x*x := by
+  rcases (show 0 ≤ x ∨ x ≤ 0 from Rat.le_total) with h|h
+  · exact Rat.mul_nonneg h h
+  · have h' : 0 ≤ -x := by grind
+    have := Rat.mul_nonneg h' h'; grind
+
+theorem normSq_nonneg (a : Vector3) : 0 ≤ a.normSq :=
+  Rat.add_nonneg (Rat.add_nonneg (square_nonneg _) (square_nonneg _)) (square_nonneg _)
+
 /-- The squared length along a segment never exceeds a common endpoint bound. -/
 theorem lerp_normSq_le (a b : Vector3) {t bound : Rat} (lo : 0 ≤ t) (hi : t ≤ 1)
     (left : a.normSq ≤ bound) (right : b.normSq ≤ bound) :
@@ -64,18 +73,65 @@ theorem lerp_normSq_le (a b : Vector3) {t bound : Rat} (lo : 0 ≤ t) (hi : t �
       (1-t)*a.normSq + t*b.normSq - t*(1-t)*(a-b).normSq := by
     simp only [normSq,lerp,sub_eq]
     grind
-  have sq (x : Rat) : 0 ≤ x*x := by
-    rcases (show 0 ≤ x ∨ x ≤ 0 from Rat.le_total) with h|h
-    · exact Rat.mul_nonneg h h
-    · have h' : 0 ≤ -x := by grind
-      have := Rat.mul_nonneg h' h'; grind
-  have pos : 0 ≤ (a-b).normSq := Rat.add_nonneg (Rat.add_nonneg (sq _) (sq _)) (sq _)
+  have pos := normSq_nonneg (a-b)
   have rev : 0 ≤ 1-t := by grind
   have := Rat.mul_nonneg (Rat.mul_nonneg lo rev) pos
   have l := Rat.mul_le_mul_of_nonneg_left left rev
   have r := Rat.mul_le_mul_of_nonneg_left right lo
   rw [eq]
   grind
+
+/-- Fraction of the segment from `a` to `b` closest to the origin.
+Use relative offsets for the closest approach of two moving points.
+A constant offset returns zero. -/
+def closestFraction (a b : Vector3) : Rat :=
+  let d := (b-a).normSq
+  let k := a.x*(a.x-b.x) + a.y*(a.y-b.y) + a.z*(a.z-b.z)
+  if k ≤ 0 then 0 else if d ≤ k then 1 else k/d
+
+private theorem quadratic_min (d k : Rat) (hd : 0 ≤ d) :
+    let u := if k ≤ 0 then 0 else if d ≤ k then 1 else k/d
+    0 ≤ u ∧ u ≤ 1 ∧ ∀ t : Rat, 0 ≤ t → t ≤ 1 →
+      d*u*u - 2*k*u ≤ d*t*t - 2*k*t := by
+  dsimp only
+  split
+  · rename_i h
+    refine ⟨by decide,by decide,fun t lo _ => ?_⟩
+    have := Rat.mul_nonneg (Rat.mul_nonneg hd lo) lo
+    have := Rat.mul_nonneg (show 0 ≤ -k by grind) lo
+    grind
+  split
+  · rename_i h
+    refine ⟨by decide,by decide,fun t _ hi => ?_⟩
+    have h1 : 0 ≤ 1-t := by grind
+    have := Rat.mul_nonneg hd (Rat.mul_nonneg h1 h1)
+    have := Rat.mul_nonneg (show 0 ≤ k-d by grind) h1
+    grind
+  have pos : 0 < d := by grind
+  have lo : 0 < k/d := by rw [Rat.lt_div_iff pos,Rat.zero_mul]; grind
+  have hi : k/d < 1 := by rw [Rat.div_lt_iff pos,Rat.one_mul]; grind
+  refine ⟨Rat.le_of_lt lo,Rat.le_of_lt hi,fun t _ _ => ?_⟩
+  have eq : k/d*d = k := Rat.div_mul_cancel (Rat.ne_of_gt pos)
+  have := Rat.mul_nonneg hd (square_nonneg (t-k/d))
+  suffices aux : ∀ u : Rat, u*d = k → 0 ≤ d*((t-u)*(t-u)) →
+      d*u*u - 2*k*u ≤ d*t*t - 2*k*t from aux _ eq this
+  intro u hu hn
+  subst k
+  grind
+
+theorem closestFraction_spec (a b : Vector3) :
+    let u := a.closestFraction b
+    0 ≤ u ∧ u ≤ 1 ∧ ∀ t : Rat, 0 ≤ t → t ≤ 1 →
+      (a.lerp b u).normSq ≤ (a.lerp b t).normSq := by
+  let d := (b-a).normSq
+  let k := a.x*(a.x-b.x) + a.y*(a.y-b.y) + a.z*(a.z-b.z)
+  have eq (t : Rat) : (a.lerp b t).normSq = a.normSq + (d*t*t - 2*k*t) := by
+    simp only [d,k,lerp,normSq,sub_eq]
+    grind
+  obtain ⟨lo,hi,best⟩ := quadratic_min d k (normSq_nonneg _)
+  refine ⟨lo,hi,fun t l h => ?_⟩
+  rw [eq,eq]
+  exact Rat.add_le_add_left.mpr (best t l h)
 
 end Vector3
 

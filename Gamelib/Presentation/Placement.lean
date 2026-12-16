@@ -521,5 +521,90 @@ theorem slideContact_iff [Hashable S] :
     simp at mem
     rcases mem with rfl | rfl <;> exact all _ (by decide) (by decide)
 
+/-- A minimizing fraction of a slide and the squared distance at that fraction. -/
+structure ClosestApproach where
+  fraction : Rat
+  gapSq : Rat
+  deriving DecidableEq, Repr
+
+/-- Relative position of the two points in root space. This measurement
+uses the paths and local points independently of the contact limit. -/
+def mountOffset (frames : I → S → I → Option Joint3) : Except (ContactIssue I S) Vector3 :=
+  match a.placeAt frames root {} c.left, a.placeAt frames root {} c.right with
+  | .error e, _ => .error (.left e)
+  | _, .error e => .error (.right e)
+  | .ok (_,p), .ok (_,q) => .ok (p.point c.leftPoint - q.point c.rightPoint)
+
+private theorem mountOffset_ok {frames : I → S → I → Option Joint3} {d : Vector3}
+    (ok : a.mountOffset root c frames = .ok d) :
+    ∃ x p y q, a.placeAt frames root {} c.left = .ok (x,p) ∧
+      a.placeAt frames root {} c.right = .ok (y,q) ∧
+      d = p.point c.leftPoint - q.point c.rightPoint := by
+  unfold mountOffset at ok
+  split at ok <;> grind
+
+theorem mountOffset_contact {frames : I → S → I → Option Joint3} {d : Vector3}
+    (ok : a.mountOffset root c frames = .ok d) (world : Rigid3) :
+    a.MeetsContact root c frames world ↔ 0 ≤ c.maxGap ∧ d.normSq ≤ c.maxGap*c.maxGap := by
+  obtain ⟨x,p,y,q,l,r,rfl⟩ := a.mountOffset_ok root c ok
+  rw [← contactIssue_iff,contactIssue,l,r,compareContact]
+  simp <;> grind
+
+private theorem offset_slide {d e : Vector3}
+    (first : a.mountOffset root c (slideFrames slides 0) = .ok d)
+    (last : a.mountOffset root c (slideFrames slides 1) = .ok e) (t : Rat) :
+    a.mountOffset root c (slideFrames slides t) = .ok (d.lerp e t) := by
+  obtain ⟨x,p,y,q,l,r,rfl⟩ := a.mountOffset_ok root c first
+  obtain ⟨x',p',y',q',l',r',rfl⟩ := a.mountOffset_ok root c last
+  obtain ⟨u,left,hu⟩ := a.point_slide root slides l l' t c.leftPoint
+  obtain ⟨v,right,hv⟩ := a.point_slide root slides r r' t c.rightPoint
+  simp only [mountOffset,left,right,hu,hv,Vector3.lerp_sub]
+
+/-- Measure the smallest gap during a linear slide, irrespective of the
+contact limit. Report a placement failure before computing any distance.
+A constant relative offset gives fraction zero. -/
+def closestSlide : Except (ContactIssue I S) ClosestApproach :=
+  match a.mountOffset root c (slideFrames slides 0) with
+  | .error e => .error e
+  | .ok d =>
+    match a.mountOffset root c (slideFrames slides 1) with
+    | .error err => .error err
+    | .ok e =>
+      let u := d.closestFraction e
+      .ok ⟨u,(d.lerp e u).normSq⟩
+
+/-- The reported minimum is attained and bounds every gap on the segment. -/
+theorem closestSlide_spec {m : ClosestApproach} (ok : a.closestSlide root c slides = .ok m) :
+    0 ≤ m.fraction ∧ m.fraction ≤ 1 ∧
+    ∀ t : Rat, 0 ≤ t → t ≤ 1 → ∃ d,
+      a.mountOffset root c (slideFrames slides t) = .ok d ∧
+      m.gapSq ≤ d.normSq ∧ (t = m.fraction → m.gapSq = d.normSq) := by
+  unfold closestSlide at ok
+  split at ok <;> try contradiction
+  rename_i d first
+  split at ok <;> try contradiction
+  rename_i e last
+  cases ok
+  obtain ⟨lo,hi,best⟩ := d.closestFraction_spec e
+  exact ⟨lo,hi,fun t l h => ⟨_,a.offset_slide root c slides first last t,
+    best t l h,fun eq => by rw [eq]⟩⟩
+
+/-- Compare the measured gap with the limit to decide whether contact
+occurs at least once, including a single instant of tangency. -/
+theorem closestSlide_contact_iff {m : ClosestApproach}
+    (ok : a.closestSlide root c slides = .ok m) (world : Rigid3) :
+    (∃ t : Rat, 0 ≤ t ∧ t ≤ 1 ∧ a.MeetsContact root c (slideFrames slides t) world) ↔
+      0 ≤ c.maxGap ∧ m.gapSq ≤ c.maxGap*c.maxGap := by
+  obtain ⟨lo,hi,best⟩ := a.closestSlide_spec root c slides ok
+  constructor
+  · rintro ⟨t,l,h,hit⟩
+    obtain ⟨d,found,le,_⟩ := best t l h
+    obtain ⟨limit,bound⟩ := (a.mountOffset_contact root c found world).mp hit
+    exact ⟨limit,Rat.le_trans le bound⟩
+  · rintro ⟨limit,bound⟩
+    obtain ⟨d,found,_,eq⟩ := best m.fraction lo hi
+    exact ⟨_,lo,hi,(a.mountOffset_contact root c found world).mpr
+      ⟨limit,by rw [← eq rfl]; exact bound⟩⟩
+
 end Assembly
 end Gamelib
