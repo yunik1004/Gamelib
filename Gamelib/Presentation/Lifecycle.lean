@@ -1,3 +1,4 @@
+import Gamelib.Core.History
 import Gamelib.Presentation.Playback
 import Gamelib.Logic.Contract
 import Gamelib.Space.Navigation
@@ -101,6 +102,72 @@ theorem contract_iff (label : String) (s : S) (a : A) (out : Change S (Playback 
     (p.contract label).test s a out = true ↔
       p.ready s a out.state = true ∧ out.signals = p.expected s a out.state := by
   simp [contract]
+
+/-- Where the design refers to a track during a transition. -/
+inductive Stage where
+  | before | after | cue
+  deriving Repr, DecidableEq
+
+/-- A duplicate persistent track, an invalid catalog binding or the first command difference. -/
+inductive Issue (C I : Type) where
+  | duplicate (stage : Stage) (track : Track C I)
+  | binding (stage : Stage) (track : Track C I) (reason : BindingIssue)
+  | command (diff : TraceDiff (Playback C I))
+  deriving Repr, DecidableEq
+
+private def duplicate (stage : Stage) (tracks : List (Track C I)) : List (Issue C I) :=
+  ((tracks.find? fun t => tracks.count t > 1).map (Issue.duplicate stage)).toList
+
+private theorem duplicate_eq_nil (stage : Stage) (tracks : List (Track C I)) :
+    duplicate stage tracks = [] ↔ tracks.Nodup := by
+  simp only [duplicate, Option.toList_eq_nil_iff, Option.map_eq_none_iff,
+    List.find?_eq_none, decide_eq_true_eq, Nat.not_lt, List.nodup_iff_count]
+  constructor
+  · intro h t
+    by_cases mem : t ∈ tracks
+    · exact h t mem
+    · simp [List.count_eq_zero.mpr mem]
+  · exact fun h t _ => h t
+
+private def bindings (stage : Stage) (tracks : List (Track C I)) : List (Issue C I) :=
+  tracks.filterMap fun t => (p.catalog.issue t.asset t.channel).map (Issue.binding stage t)
+
+/-- Report the earliest track with multiple occurrences at each endpoint, then all invalid bindings in
+source, target and cue order. Finish with the first differing command, indexed from zero. -/
+def issues (s : S) (a : A) (out : Change S (Playback C I)) : List (Issue C I) :=
+  let before := p.active s
+  let after := p.active out.state
+  let cues := p.cues s a out.state
+  let diff := TraceDiff.find (Playback.transition before after cues) out.signals
+  duplicate .before before ++ duplicate .after after ++
+    p.bindings .before before ++ p.bindings .after after ++ p.bindings .cue cues ++
+    (diff.map Issue.command).toList
+
+/-- The report is empty exactly when the presentation contract accepts this step. -/
+theorem issues_eq_nil_iff (label : String) (s : S) (a : A) (out : Change S (Playback C I)) :
+    p.issues s a out = [] ↔ (p.contract label).test s a out = true := by
+  rw [contract_iff]
+  simp [issues,duplicate_eq_nil,bindings,List.filterMap_eq_nil_iff,
+    TraceDiff.find_none_iff,ready,expected,List.all_append,and_assoc]
+  intros
+  exact eq_comm
+
+theorem command_mem_issues (s : S) (a : A) (out : Change S (Playback C I))
+    (diff : TraceDiff (Playback C I)) :
+    Issue.command diff ∈ p.issues s a out ↔
+      TraceDiff.find (p.expected s a out.state) out.signals = some diff := by
+  simp [issues,duplicate,bindings,expected,List.mem_filterMap]
+
+/-- All earlier commands agree. A missing side means that command list ended. -/
+theorem command_spec {s : S} {a : A} {out : Change S (Playback C I)}
+    {diff : TraceDiff (Playback C I)} (h : Issue.command diff ∈ p.issues s a out) :
+    let planned := p.expected s a out.state
+    planned.take diff.index = out.signals.take diff.index ∧
+      planned[diff.index]? = diff.expected ∧ out.signals[diff.index]? = diff.actual ∧
+      diff.expected ≠ diff.actual := by
+  have spec := TraceDiff.find_spec (p.expected s a out.state) out.signals
+  rw [(p.command_mem_issues s a out diff).mp h] at spec
+  exact spec
 
 variable (game : System S A (Playback C I)) {rules : List (Contract S A (Playback C I))}
   {label : String}

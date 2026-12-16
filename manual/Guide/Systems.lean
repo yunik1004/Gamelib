@@ -1669,6 +1669,41 @@ end SystemsExamples.ChestFeedback
 
 For a transition table, pass {name Gamelib.Transitions.system}`Transitions.system` to the search and supply all table actions. Use {name Gamelib.Presentation.missingCues}`Presentation.missingCues` to inspect every declared row, including unreachable rows and rows hidden by earlier matches.
 
+## Locate the first incorrect playback command
+%%%
+tag := "systems-playback-command-difference"
+%%%
+
+A pickup should flash the HUD and play a chime. The game plays the error tone instead. Both sounds have valid catalog entries for the sound channel, so checking channel coverage alone passes.
+
+Import `Gamelib.Presentation.Lifecycle`, `Gamelib.Verification.Branch`.
+
+```lean
+namespace SystemsExamples.PickupTone
+open Gamelib
+
+def design : Presentation Unit Unit String String where
+  catalog := ⟨[("flash", ["hud"]), ("chime", ["sound"]), ("error", ["sound"])]⟩
+  active := fun _ => []
+  cues := fun _ _ _ => [⟨"hud","flash"⟩, ⟨"sound","chime"⟩]
+
+def output : Change Unit (Playback String String) :=
+  ⟨(), [.once ⟨"hud","flash"⟩, .once ⟨"sound","error"⟩]⟩
+def game : Gamelib.System Unit Unit (Playback String String) :=
+  ⟨(), fun _ _ => some output⟩
+
+#guard design.playbackGaps (fun _ => ["hud","sound"]) () () output == []
+#guard game.findStepIssues design.issues [()] 1 == .found [()]
+#guard game.inspectLast [] design.issues [()] ==
+  some [.command ⟨1, some (.once ⟨"sound","chime"⟩), some (.once ⟨"sound","error"⟩)⟩]
+#guard design.issues () () ⟨(), design.expected () () ()⟩ == []
+end SystemsExamples.PickupTone
+```
+
+The command index starts at zero within the final step. A missing actual value means the game stopped emitting commands early. A missing expected value marks an extra command. {name Gamelib.Presentation.command_spec}`Presentation.command_spec` proves that all earlier commands on that step agree.
+
+{name Gamelib.Presentation.issues}`Presentation.issues` also checks duplicate persistent tracks and invalid catalog bindings, even if the game follows the design exactly. {name Gamelib.Presentation.issues_eq_nil_iff}`Presentation.issues_eq_nil_iff` proves that the report is empty exactly when the presentation contract passes. To check channel coverage without requiring the same asset or order, use the {ref "systems-find-missing-feedback-channel"}[channel checks].
+
 ## Check a complete feedback recording
 %%%
 tag := "systems-check-a-complete-feedback-recording"

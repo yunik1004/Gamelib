@@ -303,7 +303,7 @@ Tests are grouped by the first `Gamelib` module they import. Integration tests i
 | [Inquiry](Inquiry.lean) | Adaptive follow-ups, repeated and unavailable questions, missing branches, shared secrets and multiway replies. Check minimum depth and ambiguity witnesses on all 4,096 binary reply tables for three questions and four guests. Test 32 guests with indistinguishable replies or a 31-question worst case. Check lower bounds with shared secrets and free questions. Compare 512 price tables and test free clues, branch costs, exact budgets and a trillion-unit price. |
 | [Inspection](Inspection.lean) | Image and mesh measurements, skeletons and keyframes |
 | [Ledger](Ledger.lean) | Item count mismatches, ordered grants and costs, rejected actions, 1,280 transfers and 1,024 signed balance comparisons |
-| [Lifecycle](Lifecycle.lean) | Material paths, missing planned and emitted cues, shadowed transitions, multi-turn replay, same-state overloads and peak snapshots |
+| [Lifecycle](Lifecycle.lean) | Material paths, missing cues, command mismatches, duplicate tracks, invalid bindings, shadowed transitions, multi-turn replay, same-state overloads and peak snapshots |
 | [LinearTime](LinearTime.lean) | Fairness, rank certificates, budgets, all three-state graphs and replay against CTL at every loop position |
 | [LoopRoute](LoopRoute.lean) | Repeatable loops, longest consecutive runs, a 40-step run at discovery depth one, cycles beside infinite branches and 324 comparisons at each of two discovery depths and 972 consecutive input cap checks |
 | [Markov](Markov.lean) | Competing outcomes on 343 chains, deadline probabilities, conditional times, traps and periodic chains |

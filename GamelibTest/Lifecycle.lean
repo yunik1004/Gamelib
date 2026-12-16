@@ -160,4 +160,33 @@ example {s : Bool} (r : (rows.system true).Reachable s) {out : Change Bool Unit}
   (rows.system true).findStepIssues_clear (showScene.plannedGaps changed)
     (actions := [()]) (limit := 1) (by native_decide) (by simp) r step
 
+#guard showScene.issues false () ⟨true,events⟩ == []
+#guard showScene.issues false () ⟨true,events.tail⟩ ==
+  [.command ⟨0,some (.stop music),some (.stop dust)⟩]
+#guard showScene.issues false () ⟨true,events.dropLast⟩ ==
+  [.command ⟨3,some (.once ⟨.animation,2⟩),none⟩]
+#guard showScene.issues false () ⟨true,events ++ [.once ⟨.animation,2⟩]⟩ ==
+  [.command ⟨4,none,some (.once ⟨.animation,2⟩)⟩]
+#guard bad.findStepIssues showScene.issues [()] 1 == .found [()]
+#guard bad.inspectLast [] showScene.issues [()] ==
+  some [.command ⟨0,some (.stop music),some (.stop dust)⟩]
+
+private def broken : Presentation Bool Unit Channel Nat where
+  catalog := ⟨[(0,[.music]),(1,[.music]),(2,[.animation]),(2,[.animation])]⟩
+  active := fun s => if s then [theme,theme] else [music,dust,dust,music]
+  cues := fun _ _ _ => [⟨.animation,2⟩]
+
+-- The commands agree with the design, but the design itself violates the contract.
+#guard broken.issues false () ⟨true,broken.expected false () true⟩ ==
+  [.duplicate .before music, .duplicate .after theme,
+   .binding .before dust .wrongChannel, .binding .before dust .wrongChannel,
+   .binding .after theme .missing, .binding .after theme .missing,
+   .binding .cue ⟨.animation,2⟩ .ambiguous]
+
+private def sound : Presentation Bool Unit Channel Nat :=
+  { showScene with active := fun _ => [], cues := fun _ _ _ => [music] }
+#guard sound.playbackGaps (fun _ => [.music]) false () ⟨true,[.once theme]⟩ == []
+#guard sound.issues false () ⟨true,[.once theme]⟩ ==
+  [.command ⟨0,some (.once music),some (.once theme)⟩]
+
 end GamelibTest.Lifecycle
