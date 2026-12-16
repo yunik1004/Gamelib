@@ -790,6 +790,11 @@ tag := "tasks-saves-and-sessions"
 tag := "tasks-assets-and-constraints"
 %%%
 
+## Animation and particles
+%%%
+tag := "tasks-animation-and-particles"
+%%%
+
 :::table +header
 *
   * Task
@@ -854,6 +859,17 @@ tag := "tasks-assets-and-constraints"
 *
   * {ref "assets-layer-a-landing-over-a-walk-cycle"}[Layer a masked animation over a loop and interrupt it]
   * {name}`Animation.prepare`, {name}`Animation.Layer`, {name}`Animation.poseAt`
+:::
+
+## Asset edits and equipment
+%%%
+tag := "tasks-asset-edits-and-equipment"
+%%%
+
+:::table +header
+*
+  * Task
+  * API
 *
   * {ref "assets-keep-mounted-assets-in-one-theme"}[Rank themes by the cost of unmet preferences]
   * {name}`Assembly.preferVariants`, {name}`Assembly.VariantReport`
@@ -986,6 +1002,17 @@ tag := "tasks-assets-and-constraints"
 *
   * {ref "assets-bring-equipment-into-and-out-of-the-party"}[Declare equipment on arrival or departure]
   * {name}`Loadout`, {name}`RosterEdit.joinWith`, {name}`RosterEdit.leaveWith`
+:::
+
+## Catalog selection and budgets
+%%%
+tag := "tasks-catalog-selection-and-budgets"
+%%%
+
+:::table +header
+*
+  * Task
+  * API
 *
   * {ref "assets-require-a-matching-asset-in-either-hand"}[Count matching slots or distinct asset IDs across alternatives]
   * {name}`MountQuota`, {name}`Assembly.auditQuotas`, {name}`Assembly.explainQuota`
