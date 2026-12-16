@@ -8,6 +8,7 @@ import Gamelib.Time.Agenda
 import Gamelib.Time.AgendaPlan
 import Gamelib.Verification.CostRoute
 import Gamelib.Verification.Flow
+import Gamelib.Verification.FlowRepair
 import Gamelib.Verification.FlowRoute
 import Gamelib.Verification.LoopRoute
 import Gamelib.Verification.Orbit
@@ -1061,6 +1062,45 @@ end PlanningExamples.Lift
 {name Gamelib.Transitions.findStranded}`Transitions.findStranded` bounds the number of inputs to reach the trap. It considers escape paths of any finite length. The repaired pit remains safe even though climbing out and returning to the lobby takes two inputs. The search checks the start before consuming input and breaks ties in table order.
 
 {name Gamelib.Transitions.findStranded_sound}`Transitions.findStranded_sound` proves that a returned trace is shortest and admits no continuation to a goal. A cutoff rules out traces through the inclusive limit. An unreachable result rules them out at every depth. An invalid certificate gives no guarantee. Use {name Gamelib.Transitions.findRoute}`Transitions.findRoute` with a state predicate to search for a specific destination. Both searches require a hashable state type.
+
+## Repair escape routes within a budget
+%%%
+tag := "planning-repair-escapes"
+%%%
+
+A lift drops the player into a pit. A direct return costs five units of level design work. Two smaller changes cost one each. A free shortcut from the lobby opens a second trap.
+
+Import `Gamelib.Verification.FlowRepair`.
+
+```lean
+namespace PlanningExamples.EscapeRepair
+open Gamelib
+
+def current : Transitions String String := [⟨"lobby", "lift", "pit"⟩]
+def options : Transitions String String :=
+  [⟨"pit", "warp", "lobby"⟩, ⟨"pit", "climb", "hall"⟩,
+   ⟨"hall", "walk", "lobby"⟩, ⟨"lobby", "slide", "cellar"⟩]
+
+def cost (row : Edge String String) : Nat :=
+  match row.action with
+  | "warp" => 5
+  | "slide" => 0
+  | _ => 1
+
+def repair := current.repairEscapes? "lobby" ["lobby"] options cost
+#guard (repair 1).isNone
+#guard (repair 5).map (List.map Edge.action) == some ["climb", "walk"]
+#guard (repair 2).any fun rows =>
+  (current ++ rows).follow "lobby" ["lift", "climb", "walk"] == some "lobby"
+#guard ((current ++ options).audit [] "lobby" ["lobby"]).stranded == ["cellar"]
+end PlanningExamples.EscapeRepair
+```
+
+Append the returned rows in order. {name Gamelib.Transitions.follow_append_rows}`Transitions.follow_append_rows` proves that every previously accepted trace keeps its endpoint. An existing row takes priority over a proposed row with the same source and action.
+
+{name Gamelib.Transitions.repairEscapes_spec}`Transitions.repairEscapes_spec` guarantees minimum total cost among the supplied subsequences. Ties favor skipping the first row where two choices differ. The budget includes its endpoint. An empty list means the current table already works. A result of `none` rules out affordable repairs using these proposals. With no goals, even the empty trace has no continuation to a goal.
+
+Keep the candidate list small. The search can check exponentially many subsequences because adding another row can create a new trap. Use {ref "planning-shortest-trap"}[the shortest trap search] to investigate an unsuccessful design.
 
 # Check for an escape from every reachable state
 %%%

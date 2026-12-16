@@ -178,6 +178,9 @@ tag := "tasks-rules-and-verification"
   * {ref "planning-shortest-trap"}[Reproduce a trap with the fewest inputs]
   * {name}`Transitions.findStranded`, {name}`Transitions.Strands`, {name}`Transitions.findStranded_sound`
 *
+  * {ref "planning-repair-escapes"}[Add escape routes at minimum cost]
+  * {name}`Transitions.repairEscapes?`, {name}`Transitions.repairEscapes_spec`, {name}`Transitions.follow_append_rows`
+*
   * {ref "planning-shortest-trap"}[Find a shortest input sequence to a destination]
   * {name}`Transitions.findRoute`, {name}`Transitions.findRoute_sound`
 *

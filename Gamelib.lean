@@ -296,6 +296,7 @@ import Gamelib.Verification.DialogueText
 import Gamelib.Verification.Disclosure
 import Gamelib.Verification.Economy
 import Gamelib.Verification.Flow
+import Gamelib.Verification.FlowRepair
 import Gamelib.Verification.FlowRoute
 import Gamelib.Verification.Generation
 import Gamelib.Verification.Inquiry

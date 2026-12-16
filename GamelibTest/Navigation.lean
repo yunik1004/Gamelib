@@ -1,5 +1,6 @@
 import Gamelib.Verification.Allocation
 import Gamelib.Verification.Flow
+import Gamelib.Verification.FlowRepair
 import Gamelib.Verification.FlowRoute
 
 namespace GamelibTest.Navigation
@@ -149,5 +150,34 @@ private def shortestTrap (mask start goal : Nat) : Bool :=
 example : (List.range 512).all (fun mask =>
     nodes.all fun start => nodes.all (shortestTrap mask start)) = true := by
   native_decide
+
+private def drop : Transitions Nat Nat := [⟨0,1,1⟩, ⟨1,2,1⟩]
+private def proposals : Transitions Nat Nat :=
+  [⟨1,2,0⟩, ⟨1,3,0⟩, ⟨1,4,2⟩, ⟨2,5,0⟩, ⟨0,6,3⟩]
+private def price (e : Edge Nat Nat) :=
+  if e.action == 3 then 5 else if e.action == 4 || e.action == 5 then 1 else 0
+
+private def chosen (budget : Nat) :=
+  (drop.repairEscapes? 0 [0] proposals price budget).map (List.map Edge.action)
+
+-- A free shadowed exit cannot help. Another free edge would open a new trap.
+#guard chosen 1 == none
+#guard chosen 2 == some [4,5]
+#guard chosen 5 == some [4,5]
+#guard (drop.repairEscapes? 0 [] proposals price 10).isNone
+#guard (drop.repairEscapes? 0 [0] [] price 10).isNone
+#guard (drop.repairEscapes? 0 [1] proposals price 0).any List.isEmpty
+#guard (drop.repairEscapes? 0 [0] [⟨1,3,0⟩,⟨1,7,0⟩] (fun _ => 0) 0).map
+  (List.map Edge.action) == some [7]
+#guard ((drop ++ proposals).audit [] 0 [0]).stranded == [3]
+
+example (xs : List Nat) (s : Nat) (h : drop.follow 0 xs = some s) :
+    (drop ++ proposals).follow 0 xs = some s :=
+  drop.follow_append_rows proposals h
+
+example (rows : Transitions Nat Nat) (sub : rows.Sublist proposals)
+    (ok : (drop ++ rows).Recoverable 0 [0]) : 2 ≤ (rows.map price).sum := by
+  have no := (drop.repairEscapes_none_iff 0 [0] proposals price 1).mp (by decide)
+  exact Nat.lt_of_not_ge (fun le => no rows sub le ok)
 
 end GamelibTest.Navigation
