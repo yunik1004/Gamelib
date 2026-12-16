@@ -1270,6 +1270,9 @@ tag := "tasks-controls-and-focus"
   * {ref "controls-measure-the-largest-usable-button"}[Measure the largest usable button]
   * {name}`Panel.largestActionArea`, {name}`RegionPanel.largestActionArea`, {name}`Rect.largestRegionPatch`, {name}`Threshold.greatest?`, {name}`Threshold.greatestAmong?`
 *
+  * {ref "controls-pointer-availability"}[Find a game action with no clickable point or a click the game rejects]
+  * {name}`Panel.pointerFor`, {name}`Panel.pointerMismatch`, {name}`Panel.HasPointer`, {name}`Panel.PointerCover.pointerMismatch_sound`
+*
   * {ref "controls-sample-rectangular-controls-at-their-edges"}[Check a hit area across neighboring regions]
   * {name}`RegionPanel.actionArea`, {name}`RegionPanel.actionWorks`, {name}`Rect.findRegionPatch`
 *

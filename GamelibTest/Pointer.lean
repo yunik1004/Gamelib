@@ -1,3 +1,4 @@
+import Gamelib.Verification.Observation
 import Gamelib.Interaction.PointerArea
 import Gamelib.Interaction.Pointer
 
@@ -56,6 +57,13 @@ private def compare (mask : Nat) :=
   small.length ≤ 4 &&
     (all.all fun i => small.any fun j =>
       [0,1,2].all fun s => p.binding.resolve s i == p.binding.resolve s j) &&
+    ([0,1,2].all fun s => [0,1,2,3].all fun a =>
+      let attempt := game.step s a
+      let expected := match all.find? (fun i => p.binding.resolve s i == some a), attempt with
+        | none, some _ => some (Panel.PointerMismatch.unbound a)
+        | some i, none => some (.rejected a i)
+        | _, _ => none
+      p.pointerMismatch small s a attempt == expected) &&
     p.findPointerIssue game [()] tests 2 == p.findActionIssue game tests all 2
 
 example : (List.range 4096).all compare = true := by native_decide
@@ -72,6 +80,22 @@ private def layout : RegionPanel Nat Nat Bool Nat := ⟨panel.viewport,[
 #guard layout.pointerInputs [] == []
 #guard ({layout with viewport := ⟨10,20,0,2⟩}.pointerInputs [true]).isEmpty
 #guard ({layout with viewport := ⟨10,20,4,0⟩}.pointerInputs [true]).isEmpty
+
+-- At state one, the final pixel accepts action two only with the second control.
+private def audit (keys : List Bool) :=
+  layout.panel.pointerMismatch (E := Nat) (layout.pointerInputs keys)
+
+#guard layout.panel.pointerFor (layout.pointerInputs [false,true]) 1 2 ==
+  some ⟨(),true,(13,21)⟩
+#guard game.findInputIssue (audit [false]) [1,2] 1 == .cutoff
+#guard game.findInputIssue (audit [false]) [1,2] 2 == .found [1,2]
+#guard game.firstInputIssue (audit [false]) 0 [1,2] == some (.unbound 2)
+#guard game.firstInputIssue (audit []) 0 [1] == some (.unbound 1)
+#guard game.firstInputIssue (audit [true]) 0 [1,0] ==
+  some (.rejected 0 ⟨(),true,(10,20)⟩)
+#guard game.firstInputIssue (audit [true]) 0 [1,2] == none
+#guard game.firstInputIssue (audit [true]) 0 [2] == none
+#guard blocked.pointerFor (blocked.pointerInputs [()]) false 0 == some ⟨(),(),(1,0)⟩
 
 -- Neither axis of an empty viewport requires a coordinate list.
 #guard ({panel with viewport := ⟨0,0,0,1000000000⟩}).pointerInputs [true] == []

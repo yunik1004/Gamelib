@@ -29,6 +29,7 @@ import Gamelib.Interaction.StickTuning
 import Gamelib.Time.Cadence
 import Gamelib.Verification.Activation
 import Gamelib.Verification.Modal
+import Gamelib.Verification.Observation
 import Gamelib.Verification.Response
 
 open Verso.Genre Manual InlineLean
@@ -1654,6 +1655,68 @@ Use `layout.findPointerIssue game controls probes limit` for a shortest replay. 
 `RegionPanel.actionArea` tests one point per cell and keeps the failing points. It tries rectangle origins at the cell corners and rejects any candidate containing a failing point. A target can span several regions if the same widget sends the expected action throughout. With M sample points, the search evaluates at most M point tests and can make up to M² containment checks.
 
 `RegionPanel.actionArea_spec` proves that the result meets the same requirements as {ref "modeling-find-a-region-that-triggers-one-action"}[`Panel.actionArea`]. A missing result rules out every qualifying rectangle. The underlying `Rect.findRegionPatch` requires a test that depends only on membership in the supplied rectangles. `Rect.findRegionPatch_spec` takes a proof of this condition, which the region panel supplies automatically.
+
+## Match clickable actions to game rules
+%%%
+tag := "controls-pointer-availability"
+%%%
+
+A chest opens on the left. Its reward becomes available on the right. A disabled overlay can intercept every click on the reward. A stale button can send the collect action before the chest opens.
+
+Import `Gamelib.Interaction.Pointer`, `Gamelib.Verification.Observation`.
+
+```lean
+namespace ControlsExamples.ChestPanel
+open Gamelib
+
+inductive Action where
+  | unlock | collect
+  deriving DecidableEq, Hashable
+
+def game : Gamelib.System Bool Action Unit where
+  initial := false
+  step
+    | false, .unlock => some ⟨true,[]⟩
+    | true, .collect => some ⟨false,[]⟩
+    | _, _ => none
+
+def layout (blocked stale : Bool) : RegionPanel Nat Bool Unit Action :=
+  ⟨⟨0,0,200,50⟩,[
+    {id := 0, frame := ⟨0,0,100,50⟩, enabled := (!·), fallback := fun _ => some .unlock},
+    {id := 1, frame := ⟨100,0,100,50⟩, enabled := fun s => stale || s,
+      fallback := fun _ => some .collect},
+    {id := 2, frame := ⟨100,0,100,50⟩, visible := fun _ => blocked,
+      enabled := fun _ => false, fallback := fun _ => none}]⟩
+
+def check (p : RegionPanel Nat Bool Unit Action) :=
+  p.panel.pointerMismatch (E := Unit) (p.pointerInputs [()])
+
+def actions : List Action := [.unlock,.collect]
+#guard game.findInputIssue (check (layout true false)) actions 2 == .found [.unlock,.collect]
+#guard game.firstInputIssue (check (layout true false)) false [.unlock,.collect] ==
+  some (.unbound .collect)
+#guard game.firstInputIssue (check (layout false true)) false [.collect] ==
+  some (.rejected .collect ⟨(),(),(100,0)⟩)
+
+def fixed := layout false false
+
+example {s : Bool} (seen : game.Reachable s) (a : Action) :
+    fixed.panel.HasPointer [()] s a ↔ (game.step s a).isSome := by
+  apply ((fixed.pointerInputs_complete [()]).pointerMismatch_eq_none s a _).mp
+  refine game.findInputIssue_clear (check fixed) (actions := actions) (limit := 2) ?_ ?_ seen ?_
+  · native_decide
+  · intro _ _ key _ _
+    cases key <;> simp [actions]
+  · cases a <;> simp [actions]
+
+end ControlsExamples.ChestPanel
+```
+
+Compute the representative inputs once per layout and control list. {name Gamelib.Panel.pointerFor}`Panel.pointerFor` returns the first representative that sends the requested action. {name Gamelib.Panel.pointerMismatch}`Panel.pointerMismatch` checks the binding before the game responds. The disabled overlay blocks the lower widget even though the overlay has no action of its own.
+
+The search counts game actions, including the final attempt. It can reach screens by any listed game action, even if a particular control cannot send it. Use {ref "controls-sample-rectangular-controls-at-their-edges"}[pointer replay] when every setup step must come from the panel.
+
+{name Gamelib.Panel.PointerCover.pointerMismatch_sound}`Panel.PointerCover.pointerMismatch_sound` proves that an unbound action has no matching point for any listed control and that a rejected input really sends the action. One pixel suffices. Use {name Gamelib.RegionPanel.actionArea}`RegionPanel.actionArea` to require a larger target.
 
 ## Measure the largest usable button
 %%%

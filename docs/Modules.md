@@ -175,7 +175,7 @@ Start with the [task index](../manual/Guide/Tasks.lean) to find an API by the qu
 | [Loop](../Gamelib/Interaction/Loop.lean) | Coordinate sustained channels, order commands around game events and compare recordings |
 | [Pagination](../Gamelib/Interaction/Pagination.lean) | Page capacity, cyclic navigation, preferred slots, stable ID lookup and list partition proofs |
 | [Palette](../Gamelib/Interaction/Palette.lean) | Shared color roles, per-pair contrast audits and minimum edit count or cost |
-| [Pointer](../Gamelib/Interaction/Pointer.lean) | Viewport scans, shared hit areas across layouts, replay preservation and shortest paths to failed action probes |
+| [Pointer](../Gamelib/Interaction/Pointer.lean) | Viewport scans, clickable actions and rejected coordinates, shared hit areas across layouts, replay preservation and shortest paths to failed action probes |
 | [PointerArea](../Gamelib/Interaction/PointerArea.lean) | Fixed hit rectangles, shortest pointer replays and unreachable handler regions |
 | [Policy](../Gamelib/Interaction/Policy.lean) | Online key selection, shortest replay gaps and cumulative effort budgets |
 | [Rebinding](../Gamelib/Interaction/Rebinding.lean) | Shared controls, conflicts, missing actions, weighted key changes and minimum distinct key cost |

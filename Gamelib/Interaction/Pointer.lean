@@ -168,6 +168,86 @@ def PointerCover (inputs : List (Input Unit K Point2)) : Prop :=
 theorem pointerInputs_complete : p.PointerCover controls (p.pointerInputs controls) :=
   ⟨fun _ => p.pointerInputs_mem controls,p.pointerInputs_cover controls⟩
 
+/-- A game action has no pointer binding, or a concrete input invokes an action
+that the game rejects. -/
+inductive PointerMismatch (K A : Type) where
+  | unbound (action : A)
+  | rejected (action : A) (input : Input Unit K Point2)
+  deriving Repr, DecidableEq
+
+omit [Hashable A] in
+/-- Find the first supplied input that resolves to this action on the current panel.
+Pass a precomputed pointer cover to check every in-bounds position. -/
+def pointerFor (inputs : List (Input Unit K Point2)) (s : S) (a : A) :=
+  inputs.find? fun i => p.binding.resolve s i == some a
+
+omit [Hashable A] in
+/-- Compare a binding with one attempted game action. Use as a check for
+`System.findInputIssue` with a list of game actions. -/
+def pointerMismatch (inputs : List (Input Unit K Point2)) (s : S) (a : A)
+    (out : Option (Change S E)) : Option (PointerMismatch K A) :=
+  match p.pointerFor inputs s a, out with
+  | none, some _ => some (.unbound a)
+  | some i, none => some (.rejected a i)
+  | _, _ => none
+
+/-- Some supplied control resolves to the action inside the viewport. This
+includes the panel's visibility, stacking and enabled checks. -/
+def HasPointer (s : S) (a : A) : Prop :=
+  ∃ i : Input Unit K Point2, i.control ∈ controls ∧ p.viewport.contains i.value ∧
+    p.binding.resolve s i = some a
+
+section
+variable {p controls} {inputs : List (Input Unit K Point2)}
+omit [Hashable A]
+
+theorem PointerCover.pointerFor_spec (cover : p.PointerCover controls inputs)
+    {s : S} {a : A} {i : Input Unit K Point2} (found : p.pointerFor inputs s a = some i) :
+    i.control ∈ controls ∧ p.viewport.contains i.value ∧ p.binding.resolve s i = some a := by
+  have valid := cover.1 i (List.mem_of_find?_eq_some found)
+  exact ⟨valid.1,valid.2,by simpa using List.find?_some found⟩
+
+theorem PointerCover.pointerFor_iff (cover : p.PointerCover controls inputs) (s : S) (a : A) :
+    (p.pointerFor inputs s a).isSome ↔ p.HasPointer controls s a := by
+  constructor
+  · intro hit
+    obtain ⟨i,found⟩ := Option.isSome_iff_exists.mp hit
+    exact ⟨i,cover.pointerFor_spec found⟩
+  · rintro ⟨i,key,inside,hit⟩
+    obtain ⟨j,mem,same⟩ := cover.2 i key inside
+    cases h : p.pointerFor inputs s a with
+    | some _ => rfl
+    | none =>
+      have miss := List.find?_eq_none.mp h j mem
+      simp [same s,hit] at miss
+
+/-- A clear check exactly matches action acceptance to the existence of a
+pointer binding anywhere in the viewport for the listed controls. -/
+theorem PointerCover.pointerMismatch_eq_none (cover : p.PointerCover controls inputs)
+    (s : S) (a : A) (out : Option (Change S E)) :
+    p.pointerMismatch inputs s a out = none ↔ (p.HasPointer controls s a ↔ out.isSome) := by
+  rw [← cover.pointerFor_iff]
+  unfold pointerMismatch
+  cases p.pointerFor inputs s a <;> cases out <;> simp
+
+/-- An unbound report excludes every permitted coordinate. A rejected report
+identifies a concrete in-bounds input that invokes the rejected action. -/
+theorem PointerCover.pointerMismatch_sound (cover : p.PointerCover controls inputs)
+    (s : S) (a : A) (out : Option (Change S E)) :
+    match p.pointerMismatch inputs s a out with
+    | none => p.HasPointer controls s a ↔ out.isSome
+    | some (.unbound b) => b = a ∧ out.isSome ∧ ¬ p.HasPointer controls s a
+    | some (.rejected b i) => b = a ∧ out = none ∧ i.control ∈ controls ∧
+        p.viewport.contains i.value ∧ p.binding.resolve s i = some a := by
+  have has := cover.pointerFor_iff s a
+  cases found : p.pointerFor inputs s a with
+  | none => cases out <;> simp [pointerMismatch,found,← has]
+  | some i =>
+    have ok := cover.pointerFor_spec found
+    cases out <;> simp [pointerMismatch,found,← has,ok]
+
+end
+
 section
 variable {p controls}
 
