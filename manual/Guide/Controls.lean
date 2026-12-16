@@ -2640,6 +2640,65 @@ end ControlsExamples.Kiosk
 
 Only the listed pairs count. Skip closed screens and controls that intentionally reject both inputs. For coordinates beyond the button center, add a pair for each point you want to check.
 
+## Open a dialog by click and close it by key
+%%%
+tag := "controls-mixed-dialog"
+%%%
+
+A click opens a settings dialog. The close key should return focus to the settings button. A background button stays visible and enabled while the dialog is open. Only the dialog can receive input.
+
+Import `Gamelib.Verification.InputParity`.
+
+```lean
+namespace ControlsExamples.MixedDialog
+open Gamelib
+
+def panel : Panel Nat Bool Unit Bool where
+  viewport := ⟨0,0,120,30⟩
+  widgets := [0,1,2].map fun i =>
+    {id := i, frame := ⟨40*i,0,40,30⟩, visible := fun s => i != 2 || s,
+     handle := fun _ _ => some (i == 1)}
+
+def game : Gamelib.System Bool Bool String :=
+  ⟨false,fun s a => if s == a then none else some ⟨a,[if a then "open" else "close"]⟩⟩
+
+def plan (fixed : Bool) : FocusPlan Nat Bool String Bool where
+  moves _ := []
+  activate s _ k := if s && k == "back" then some (!fixed) else none
+  inScope s i := !s || i == 2
+  restore _ _ _ after := if after then 2 else 1
+
+abbrev Event := PanelInput String Unit
+def click (x : Nat) : Input Unit Unit Point2 := ⟨(),(),(x,15)⟩
+def settings : Event := .click (click 60)
+def ui (fixed : Bool) := (panel.mixedController game (plan fixed) 0).toOption
+
+def play (inputs : List Event) := do
+  let controller ← ui true
+  let out ← controller.replay inputs
+  return (out.state,out.signals)
+
+#guard play [settings,.key "back"] == some ((false,1),["open","close"])
+#guard play [settings,.click (click 20)] == none
+
+def pairs (opened : Bool) (_ : Nat) := if opened then [("back",click 100)] else []
+def audit (fixed : Bool) (inputs : List Event) :=
+  (ui fixed).map fun controller =>
+    controller.findStateIssue (panel.firstInputMismatch game (plan fixed) pairs) inputs 2
+
+#guard audit false [.key "back"] == some .unreachable
+#guard audit false [settings,.key "back"] == some (.found [settings] (true,2)
+  ⟨"back",click 100,.error .rejected,.activate 2 false ()⟩)
+#guard audit true [settings,.key "back"] == some .unreachable
+end ControlsExamples.MixedDialog
+```
+
+{name Gamelib.Panel.mixedController}`Panel.mixedController` checks the layout and starting focus. A click must reach an enabled top widget in the current scope. The restore function receives the clicked widget, which can differ from the previous focus. A blocked click, rejected action or unavailable restore target rejects the recording.
+
+The broken key tries to open the dialog again. The key alone cannot reach the dialog, so the first search reports `.unreachable`. Adding the settings click exposes the failure after one input. The search covers the listed inputs. Include each click position you need. Two widgets that send the same action can restore different focus targets.
+
+{name Gamelib.Panel.mixedController_replay}`Panel.mixedController_replay` relates each accepted recording to a game replay with the same final game state and ordered signals. For a {ref "controls-input-parity"}[matching key and click], {name Gamelib.Panel.InputParity.replaceKey}`Panel.InputParity.replaceKey` also preserves the outcome of every subsequent input sequence.
+
 ## Keep focus after deleting a row
 %%%
 tag := "controls-keep-focus-after-deleting-a-row"

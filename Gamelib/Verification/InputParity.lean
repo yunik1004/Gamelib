@@ -41,6 +41,39 @@ theorem InputParity.sameChange {p : Panel I S P A} {game : System S A E}
   subst other
   exact ⟨a,out,act,hit,resolve,step,clicked,by rw [restore,run]⟩
 
+/-- A matching click restores the same focus as the key. The two inputs
+can replace each other even when later inputs depend on that focus. -/
+theorem InputParity.mixedStep_eq {p : Panel I S P A} {game : System S A E}
+    {plan : FocusPlan I S K A} {x : S × I} {key : K} {click : Input Unit P Point2}
+    (ok : p.InputParity game plan x key click) :
+    p.mixedStep game plan x (.key key) = p.mixedStep game plan x (.click click) := by
+  obtain ⟨a,out,_,hit,resolve,step,_,run⟩ := ok.sameChange
+  have live := (p.focusStep_sound game plan run).1
+  have scope : plan.inScope x.1 x.2 := by
+    unfold focusStep at run
+    dsimp only at run
+    split at run
+    · contradiction
+    · rename_i h
+      simp [mem_focusScope] at h
+      exact h.2
+  rw [mixedStep,run]
+  exact ((p.mixedStep_click_iff game plan x click _).mpr
+    ⟨x.2,a,out,hit,scope,resolve,step,live,rfl⟩).symm
+
+/-- The same suffix gives the same state, focus and signals or the same rejection. -/
+theorem InputParity.replaceKey {p : Panel I S P A} {game : System S A E}
+    {plan : FocusPlan I S K A} {x : S × I} {key : K} {click : Input Unit P Point2}
+    (ok : p.InputParity game plan x key click)
+    {start : I} {ui : System (S × I) (PanelInput K P) E}
+    (built : p.mixedController game plan start = .ok ui) (rest : List (PanelInput K P)) :
+    ui.runFrom x (.key key :: rest) = ui.runFrom x (.click click :: rest) := by
+  unfold mixedController at built
+  cases h : p.controller game plan start <;> rw [h] at built
+  · contradiction
+  · cases built
+    simp only [System.runFrom,ok.mixedStep_eq]
+
 variable [DecidableEq A] (pairs : S → I → List (K × Input Unit P Point2))
 
 private def compareInputs (x : S × I) (key : K) (click : Input Unit P Point2) :

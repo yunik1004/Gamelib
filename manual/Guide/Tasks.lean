@@ -1393,6 +1393,9 @@ tag := "tasks-controls-and-focus"
   * {ref "controls-follow-controller-focus-across-screens"}[Find the shortest setup for a broken controller key and inspect its cause]
   * {name}`Panel.diagnoseRequiredKeys`, {name}`Panel.firstKeyIssue`, {name}`Panel.diagnoseRequiredKeys_found`, {name}`Panel.diagnoseRequiredKeys_clear`
 *
+  * {ref "controls-mixed-dialog"}[Search a recording that switches between clicks and keys]
+  * {name}`PanelInput`, {name}`Panel.mixedController`, {name}`Panel.mixedStep_click_iff`, {name}`Panel.InputParity.replaceKey`
+*
   * {ref "controls-input-parity"}[Compare confirm and click on the focused widget]
   * {name}`Panel.InputParity`, {name}`Panel.InputParity.sameChange`, {name}`Panel.firstInputMismatch`, {name}`Panel.diagnoseInputMismatch`
 *

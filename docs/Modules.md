@@ -161,7 +161,7 @@ Start with the [task index](../manual/Guide/Tasks.lean) to find an API by the qu
 | [DragRoute](../Gamelib/Interaction/DragRoute.lean) | Shortest paths to infeasible drag requirements and concrete pointer recordings |
 | [EditPreview](../Gamelib/Interaction/EditPreview.lean) | Timed draft previews, rollback, dialog IDs and save confirmation |
 | [EditSession](../Gamelib/Interaction/EditSession.lean) | Tabbed drafts, discard confirmation, pending writes, save acknowledgements and first-error diagnostics |
-| [Focus](../Gamelib/Interaction/Focus.lean) | Controller replay, modal focus scopes, first failing required key and focus restoration |
+| [Focus](../Gamelib/Interaction/Focus.lean) | Mixed key and click replay, modal focus scopes, first failing required key and focus restoration |
 | [FocusScroll](../Gamelib/Interaction/FocusScroll.lean) | Shortest focus replays that expose scroll failures and their causes |
 | [HeldReplay](../Gamelib/Interaction/HeldReplay.lean) | Fresh presses, rest exclusions and complete replay proofs for held inputs |
 | [Hold](../Gamelib/Interaction/Hold.lean) | Timed taps, holds, repeat schedules and cancellation across simultaneous keys |
@@ -466,7 +466,7 @@ Start with the [task index](../manual/Guide/Tasks.lean) to find an API by the qu
 | [FlowRepair](../Gamelib/Verification/FlowRepair.lean) | Least-cost additional transitions that preserve accepted traces and restore a route to a goal from every reachable state |
 | [FlowRoute](../Gamelib/Verification/FlowRoute.lean) | Shortest destination and trap traces, button availability via `Gamelib.Verification.Observation` and minimal button changes across reachable screens |
 | [Generation](../Gamelib/Verification/Generation.lean) | Playable starting states, rejected outcomes and conditional diversity |
-| [InputParity](../Gamelib/Verification/InputParity.lean) | Shortest key sequences exposing disagreements between confirm and click on the focused widget |
+| [InputParity](../Gamelib/Verification/InputParity.lean) | Shortest key sequences exposing disagreements between confirm and click, substitution of matching inputs in mixed recordings |
 | [Inquiry](../Gamelib/Verification/Inquiry.lean) | Adaptive question trees with minimum worst-case depth or cost |
 | [Inspection](../Gamelib/Verification/Inspection.lean) | Checks on image and mesh measurements |
 | [Ledger](../Gamelib/Verification/Ledger.lean) | Ordered exchanges, unexplained item counts and replay balances |
