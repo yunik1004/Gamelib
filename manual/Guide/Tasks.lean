@@ -1393,6 +1393,9 @@ tag := "tasks-controls-and-focus"
   * {ref "controls-follow-controller-focus-across-screens"}[Find the shortest setup for a broken controller key and inspect its cause]
   * {name}`Panel.diagnoseRequiredKeys`, {name}`Panel.firstKeyIssue`, {name}`Panel.diagnoseRequiredKeys_found`, {name}`Panel.diagnoseRequiredKeys_clear`
 *
+  * {ref "controls-exposed-pixels"}[Find unbound pixels and wrong actions on a focused button]
+  * {name}`Panel.HitParity`, {name}`Panel.firstHitIssue`, {name}`Panel.HitCover.firstHitIssue_sound`, {name}`Panel.HitCover.findHitIssue_sound`
+*
   * {ref "controls-mixed-dialog"}[Search key sequences and clicks across the viewport]
   * {name}`PanelInput`, {name}`Panel.mixedController`, {name}`Panel.mixedStep_click_iff`, {name}`Panel.InputParity.replaceKey`, {name}`Panel.diagnoseMixedMismatch`, {name}`Panel.HitCover.mixed`
 *

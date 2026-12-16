@@ -2638,7 +2638,55 @@ end ControlsExamples.Kiosk
 
 {name Gamelib.Panel.InputParity}`Panel.InputParity` requires two successful activations from the same starting position. The click must hit the focused widget and send the same action as the key. {name Gamelib.Panel.InputParity.sameChange}`Panel.InputParity.sameChange` proves that the game state and ordered signals agree. If both bindings send the same wrong action, use an {ref "controls-key-outcomes"}[explicit action expectation] to catch it.
 
-Only the listed pairs count. Skip closed screens and controls that intentionally reject both inputs. For coordinates beyond the button center, add a pair for each point you want to check.
+Only the listed pairs count. Skip closed screens and controls that intentionally reject both inputs. To cover an entire button, check {ref "controls-exposed-pixels"}[every exposed pixel].
+
+## Check every exposed pixel of a focused button
+%%%
+tag := "controls-exposed-pixels"
+%%%
+
+A settings menu has two buttons. The last column of the second button still sends the first button's action. Checking the center misses this error. Both actions leave the menu open.
+
+Import `Gamelib.Verification.InputParity`.
+
+```lean
+namespace ControlsExamples.ButtonEdge
+open Gamelib
+
+def view (fixed : Bool) : RegionPanel Nat Unit Unit String :=
+  ⟨⟨0,0,100,30⟩,[
+    {id := 0,frame := ⟨0,0,50,30⟩,fallback := fun _ => some "audio"},
+    {id := 1,frame := ⟨50,0,50,30⟩,fallback := fun _ => some "video",
+     regions := if fixed then [] else [(⟨99,0,1,30⟩,fun _ => some "audio")]}]⟩
+
+def game : Gamelib.System Unit String Unit := ⟨(),fun _ _ => some ⟨(),[]⟩⟩
+def plan : FocusPlan Nat Unit String String where
+  moves _ := [⟨0,"right",1⟩]
+  activate _ i k :=
+    if k == "ok" then some (if i == 0 then "audio" else "video") else none
+
+def confirm (_ : Unit) (_ : Nat) := ["ok"]
+
+def audit (fixed : Bool) :=
+  let layout := view fixed
+  let clicks := layout.pointerInputs [()]
+  let check := layout.panel.firstHitIssue game plan confirm clicks
+  (layout.panel.mixedController game plan 0).toOption.map fun ui =>
+    ui.findStateIssue check (PanelInput.choices ["right"] clicks) 1
+
+#guard (view false).panel.firstInputMismatch game plan
+  (fun _ _ => [("ok",⟨(),(),(75,15)⟩)]) ((),1) == none
+#guard audit false == some (.found [.key "right"] ((),1)
+  (.mismatch ⟨"ok",⟨(),(),(99,0)⟩,.activate "video" 1,.activate 1 "audio" ()⟩))
+#guard audit true == some .unreachable
+end ControlsExamples.ButtonEdge
+```
+
+{name Gamelib.Panel.firstHitIssue}`Panel.firstHitIssue` checks required keys in order. For each key it compares all representative clicks that hit the focused widget. The first mismatch reports both responses and a concrete click. Here the bad column starts at (99, 0).
+
+An overlay removes covered pixels from the check. If no click hits the widget, the first required key gets a `.noHit` report. An exposed pixel with no binding counts as a mismatch. Return an empty key list for a widget that needs no confirmation check. Use {ref "controls-input-parity"}[explicit pairs] for buttons with intentionally different actions across regions.
+
+{name Gamelib.Panel.HitCover.findHitIssue_sound}`Panel.HitCover.findHitIssue_sound` covers every allowed setup and every exposed destination pixel within the search guarantee. To open a menu with a secondary click and verify only primary clicks, supply the secondary representatives to `PanelInput.choices` and the primary representatives to `Panel.firstHitIssue`. Use {name Gamelib.RegionPanel.pointerInputs_hitCover}`RegionPanel.pointerInputs_hitCover` for each list.
 
 ## Open a dialog by click and close it by key
 %%%

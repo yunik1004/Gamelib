@@ -168,4 +168,76 @@ private def compareSearch (mask : Nat) : Bool := Id.run do
 
 example : (List.range 512).all compareSearch = true := by native_decide
 
+-- Each of four pixels can send the right action, send the wrong one, be
+-- unbound, or sit behind a disabled overlay.
+private def surface (mask : Nat) : RegionPanel Nat Unit Unit Bool :=
+  let code := fun x => mask / 4^x % 4
+  ⟨⟨0,0,4,1⟩,
+    {id := 0,frame := ⟨0,0,4,1⟩,regions := (List.range 4).map fun x =>
+      (⟨x,0,1,1⟩,fun _ => if code x ≥ 2 then none else some (code x == 1))} ::
+    (List.range 4).map fun x =>
+      {id := x+1,frame := ⟨x,0,1,1⟩,visible := fun _ => code x == 3,enabled := fun _ => false}⟩
+
+private def confirms (_ : Unit) (_ : Nat) := ["ok"]
+private def inspectSurface (mask : Nat) :=
+  let view := surface mask
+  view.panel.firstHitIssue game plan confirms (view.pointerInputs [()]) ((),0)
+
+#guard inspectSurface 0 == none
+#guard inspectSurface 63 == none
+#guard inspectSurface 255 == some (.noHit "ok")
+#guard inspectSurface 64 == some (.mismatch ⟨"ok",atX 3,.activate false 0,.activate 0 true ()⟩)
+#guard inspectSurface 128 == some (.mismatch ⟨"ok",atX 3,.activate false 0,.unbound 0⟩)
+#guard (surface 255).panel.firstHitIssue game plan (fun _ _ => []) [] ((),0) == none
+#guard (surface 0).panel.firstHitIssue game plan confirms [] ((),0) == some (.noHit "ok")
+#guard (surface 0).panel.firstHitIssue game plan (fun _ _ => ["ok","bad","next"])
+  [(atX 2),(atX 0)] ((),0) ==
+    some (.mismatch ⟨"bad",atX 2,.error .unbound,.activate 0 false ()⟩)
+
+private def compareSurface (mask : Nat) : Bool :=
+  let code := fun x => mask / 4^x % 4
+  let exposed := (List.range 4).filter fun x => code x != 3
+  let want : Option (Panel.HitIssue Nat String Unit Bool) :=
+    if exposed.isEmpty then some (.noHit "ok")
+    else (exposed.find? fun x => code x != 0).map fun x =>
+      .mismatch ⟨"ok",atX x,.activate false 0,
+        if code x == 1 then .activate 0 true () else .unbound 0⟩
+  let p := (surface mask).panel
+  inspectSurface mask == want &&
+    p.firstHitIssue game plan confirms (p.pointerInputs [()]) ((),0) == want
+
+example : (List.range 256).all compareSurface = true := by native_decide
+
+private def lastOnly (_ : Unit) (i : Nat) := if i == 2 then ["ok"] else []
+private def hitReport (depth : Nat) :=
+  let view := row 1000000
+  let inputs := view.pointerInputs [()]
+  (view.panel.mixedController game forward 0).toOption.map fun ui =>
+    ui.findStateIssue (view.panel.firstHitIssue game forward lastOnly inputs)
+      (PanelInput.choices ["next"] inputs) depth
+#guard hitReport 1 == some .cutoff
+#guard hitReport 2 == some (.found [.click (atX 1000000),.key "next"] ((),2)
+  (.mismatch ⟨"ok",atX 2000000,.activate false 2,.unbound 2⟩))
+
+-- Opening requires a secondary click. Only primary clicks should confirm.
+private def twoButtons : Panel Nat Bool Bool Bool where
+  viewport := ⟨0,0,2,1⟩
+  widgets := [false,true].map fun s =>
+    {id := s.toNat,frame := ⟨0,0,2,1⟩,visible := (· == s),
+     handle := fun secondary pt =>
+       if s then some (secondary || pt.1 == 1) else if secondary then some true else none}
+private def switchPlan : FocusPlan Nat Bool String Bool where
+  moves _ := []
+  activate _ _ _ := some false
+  restore _ _ _ s := s.toNat
+private def dual (setup : List Bool) :=
+  let inspect := twoButtons.firstHitIssue toggle switchPlan
+    (fun s _ => if s then ["confirm"] else []) (twoButtons.pointerInputs [false])
+  (twoButtons.mixedController toggle switchPlan 0).toOption.map fun ui =>
+    ui.findStateIssue inspect (PanelInput.choices [] (twoButtons.pointerInputs setup)) 1
+
+#guard dual [false] == some .unreachable
+#guard dual [true] == some (.found [.click ⟨(),true,(0,0)⟩] (true,1)
+  (.mismatch ⟨"confirm",⟨(),false,(1,0)⟩,.activate false 0,.rejected 1 true⟩))
+
 end GamelibTest.InputParity

@@ -261,3 +261,151 @@ theorem HitCover.diagnoseMixedMismatch_sound [LawfulBEq S]
 
 end Panel
 end Gamelib
+
+namespace Gamelib.Panel
+
+/-- A required confirmation has no exposed target, or a hit disagrees with the key. -/
+inductive HitIssue (I K P A : Type) where
+  | noHit (key : K)
+  | mismatch (issue : InputMismatch I K P A)
+  deriving Repr, DecidableEq
+
+variable {I S K P A E : Type} (p : Panel I S P A) (game : System S A E)
+
+/-- Successful click outcomes depend only on the hit, binding and game step. -/
+theorem clickOutcome_activate_iff {R : Type} (observe : Change S E → R)
+    (s : S) (i : Input Unit P Point2) (w : I) (a : A) (r : R) :
+    p.clickOutcome game observe s i = .activate w a r ↔
+      p.hit s i.value = some w ∧ p.binding.resolve s i = some a ∧
+      ∃ out, game.step s a = some out ∧ observe out = r := by
+  cases top : p.top s i.value with
+  | none => simp [clickOutcome,hit,top]
+  | some widget =>
+    cases enabled : widget.enabled s with
+    | false => simp [clickOutcome,hit,top,enabled,guard,failure]
+    | true =>
+      cases action : widget.handle i.control i.value with
+      | none => simp [clickOutcome,hit,binding,top,enabled,guard,action]
+      | some b =>
+        cases step : game.step s b <;>
+          simp [clickOutcome,hit,binding,top,enabled,guard,action,step] <;> grind
+
+variable [DecidableEq I] [DecidableEq K] (plan : FocusPlan I S K A)
+  (confirm : S → I → List K) (probes : List (Input Unit P Point2))
+
+/-- Each required key must have a target. Every allowed click that hits the
+focused widget must activate the same action as that key. -/
+def HitParity (controls : List P) (x : S × I) : Prop :=
+  ∀ k ∈ confirm x.1 x.2,
+    (∃ i : Input Unit P Point2, i.control ∈ controls ∧ p.viewport.contains i.value ∧
+      p.hit x.1 i.value = some x.2) ∧
+    ∀ i : Input Unit P Point2, i.control ∈ controls → p.viewport.contains i.value →
+      p.hit x.1 i.value = some x.2 → p.InputParity game plan x k i
+
+private def hitsAt (x : S × I) :=
+  probes.filter fun i => p.hit x.1 i.value == some x.2
+
+variable [DecidableEq A]
+
+/-- Check required keys in order, then the exposed clicks in probe order for
+each key. An empty requirement list skips this position. -/
+def firstHitIssue (x : S × I) : Option (HitIssue I K P A) :=
+  if (confirm x.1 x.2).isEmpty then none else
+  let hits := p.hitsAt probes x
+  if hits.isEmpty then (confirm x.1 x.2).head?.map HitIssue.noHit
+  else (confirm x.1 x.2).findSome? fun k =>
+    (hits.findSome? (p.compareInputs game plan x k)).map HitIssue.mismatch
+
+variable {p probes} {controls : List P}
+
+omit [DecidableEq A] in
+private theorem HitCover.parity_iff (cover : p.HitCover controls probes) (x : S × I) :
+    p.HitParity game plan confirm controls x ↔
+    ∀ k ∈ confirm x.1 x.2, p.hitsAt probes x ≠ [] ∧
+      ∀ i ∈ p.hitsAt probes x, p.InputParity game plan x k i := by
+  have hit : ∀ i, i ∈ p.hitsAt probes x ↔ i ∈ probes ∧ p.hit x.1 i.value = some x.2 :=
+    fun i => by simp [hitsAt]
+  constructor
+  · intro h k mem
+    obtain ⟨⟨i,key,inside,active⟩,all⟩ := h k mem
+    obtain ⟨j,hj,same⟩ := cover.2 i key inside
+    refine ⟨List.ne_nil_of_mem ((hit j).mpr ⟨hj,(same x.1).1.trans active⟩),?_⟩
+    intro c hc
+    obtain ⟨hp,live⟩ := (hit c).mp hc
+    exact all c (cover.1 c hp).1 (cover.1 c hp).2 live
+  · intro h k mem
+    obtain ⟨nonempty,all⟩ := h k mem
+    obtain ⟨i,hi⟩ := List.exists_mem_of_ne_nil _ nonempty
+    obtain ⟨hp,live⟩ := (hit i).mp hi
+    refine ⟨⟨i,(cover.1 i hp).1,(cover.1 i hp).2,live⟩,?_⟩
+    intro c key inside active
+    obtain ⟨j,hj,same⟩ := cover.2 c key inside
+    obtain ⟨a,target,keyOk,clickOk⟩ := all j ((hit j).mpr ⟨hj,(same x.1).1.trans active⟩)
+    refine ⟨a,target,keyOk,?_⟩
+    rwa [clickOutcome_activate_iff,(same x.1).1,(same x.1).2,← clickOutcome_activate_iff] at clickOk
+
+theorem HitCover.firstHitIssue_eq_none (cover : p.HitCover controls probes) (x : S × I) :
+    p.firstHitIssue game plan confirm probes x = none ↔
+      p.HitParity game plan confirm controls x := by
+  rw [cover.parity_iff game plan confirm x]
+  by_cases skip : confirm x.1 x.2 = []
+  · simp [firstHitIssue,skip]
+  by_cases empty : p.hitsAt probes x = []
+  · simp [firstHitIssue,empty,skip,← List.eq_nil_iff_forall_not_mem]
+  · simp [firstHitIssue,empty,skip,List.findSome?_eq_none_iff,compareInputs_none]
+
+/-- A reported mismatch names a real hit and the two responses. A missing
+target means that no allowed click can hit the focused widget. -/
+theorem HitCover.firstHitIssue_sound (cover : p.HitCover controls probes)
+    {x : S × I} {issue : HitIssue I K P A}
+    (found : p.firstHitIssue game plan confirm probes x = some issue) :
+    match issue with
+    | .noHit k => (confirm x.1 x.2).head? = some k ∧
+        ∀ i : Input Unit P Point2, i.control ∈ controls → p.viewport.contains i.value →
+          p.hit x.1 i.value ≠ some x.2
+    | .mismatch d => d.key ∈ confirm x.1 x.2 ∧ d.click.control ∈ controls ∧
+        p.viewport.contains d.click.value ∧ p.hit x.1 d.click.value = some x.2 ∧
+        d.keyboard = p.keyOutcome game plan x d.key ∧
+        d.pointer = p.clickOutcome game (fun _ => ()) x.1 d.click ∧
+        ¬ p.InputParity game plan x d.key d.click := by
+  unfold firstHitIssue at found
+  split at found
+  · contradiction
+  dsimp only at found
+  split at found
+  · rename_i empty
+    obtain ⟨k,hk,rfl⟩ := Option.map_eq_some_iff.mp found
+    refine ⟨hk,?_⟩
+    intro i key inside hit
+    obtain ⟨j,mem,same⟩ := cover.2 i key inside
+    have hj : j ∈ p.hitsAt probes x := by simp [hitsAt,mem,(same x.1).1,hit]
+    simp at empty
+    simp [empty] at hj
+  · obtain ⟨prior,k,rest,keys,fail,_⟩ := List.findSome?_eq_some_iff.mp found
+    obtain ⟨d,err,rfl⟩ := Option.map_eq_some_iff.mp fail
+    obtain ⟨before,i,after,inputs,ne,_⟩ := List.findSome?_eq_some_iff.mp err
+    have hi : i ∈ p.hitsAt probes x := by rw [inputs]; simp
+    simp [hitsAt] at hi
+    have bad := mt (p.compareInputs_none game plan x k i).mpr (by simp [ne])
+    simp [compareInputs] at ne
+    obtain ⟨_,rfl⟩ := ne
+    exact ⟨by simp [keys],(cover.1 i hi.1).1,(cover.1 i hi.1).2,hi.2,rfl,rfl,bad⟩
+
+variable [Hashable I] [BEq S] [LawfulBEq S] [Hashable S] [DecidableEq P]
+  {start : I} {ui : System (S × I) (PanelInput K P) E}
+  {setupControls : List P} {clicks : List (Input Unit P Point2)}
+
+/-- Search all mixed setups for a failure anywhere on the exposed widget.
+Setup clicks and confirmation clicks may use different controls. -/
+theorem HitCover.findHitIssue_sound (cover : p.HitCover controls probes)
+    (setup : p.HitCover setupControls clicks) (built : p.mixedController game plan start = .ok ui)
+    (keys : List K) (limit : Nat) :
+    RouteResult.Spec (fun path => (∀ i ∈ path, p.MixedAllowed keys setupControls i) ∧
+      ∃ out, ui.replay path = some out ∧ ¬ p.HitParity game plan confirm controls out.state)
+      limit (ui.findStateIssue (p.firstHitIssue game plan confirm probes)
+        (PanelInput.choices keys clicks) limit).route := by
+  apply RouteResult.Spec.transfer ((setup.mixed built keys).findStateIssue_sound _ _)
+  intro path
+  simp [Option.isSome_iff_ne_none,cover.firstHitIssue_eq_none]
+
+end Gamelib.Panel
