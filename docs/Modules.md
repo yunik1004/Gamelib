@@ -283,7 +283,7 @@ Start with the [task index](../manual/Guide/Tasks.lean) to find an API by the qu
 | [Hierarchy.Paths](../Gamelib/Presentation/Hierarchy/Paths.lean) | Missing parents, path completion and optional branches under limits |
 | [Hierarchy.Rebuild](../Gamelib/Presentation/Hierarchy/Rebuild.lean) | Minimum cost of changing an existing assembly |
 | [Hierarchy.Repair](../Gamelib/Presentation/Hierarchy/Repair.lean) | Minimize preference penalties across layouts before pricing edits or other costs |
-| [Lifecycle](../Gamelib/Presentation/Lifecycle.lean) | Playback, catalog checks, transition contracts and mounted appearance |
+| [Lifecycle](../Gamelib/Presentation/Lifecycle.lean) | Playback, catalog checks, planned and emitted one-shot channel gaps, transition contracts and mounted appearance |
 | [TimerCue](../Gamelib/Presentation/TimerCue.lean) | Countdown threshold crossings, starting cues and simultaneous event order |
 | [Timer](../Gamelib/Presentation/Timer.lean) | Elapsed and remaining time, countdown changes across pauses and character counts |
 | [ProbabilityText](../Gamelib/Presentation/ProbabilityText.lean) | Reward label audits and exact character limits for fractions in translated text |
@@ -450,7 +450,7 @@ Start with the [task index](../manual/Guide/Tasks.lean) to find an API by the qu
 | [Assignment.Path](../Gamelib/Verification/Assignment/Path.lean) | Minimum-cost paths through rows with forbidden transitions |
 | [Assignment.Shared](../Gamelib/Verification/Assignment/Shared.lean) | Shared resource costs, distinct key limits and keys forced by candidate rows |
 | [Balance](../Gamelib/Verification/Balance.lean) | Repeatable gains, startup costs, growth limits and payoff comparisons |
-| [Branch](../Gamelib/Verification/Branch.lean) | Peak transition scores, shortest paths and priority checks for reachable decision rows |
+| [Branch](../Gamelib/Verification/Branch.lean) | Peak transition scores, shortest traces to step issues and priority checks for reachable decision rows |
 | [CostRoute](../Gamelib/Verification/CostRoute.lean) | Dijkstra search, replay costs and checked lower bounds |
 | [Cover](../Gamelib/Verification/Cover.lean) | Rotated footprints, exact covers and inventory packing with optional spare cells |
 | [Cues](../Gamelib/Verification/Cues.lean) | Signal positions, feedback diagnostics, live cue windows and recording consistency across inputs |

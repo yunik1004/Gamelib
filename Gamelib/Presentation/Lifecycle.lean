@@ -18,6 +18,21 @@ structure Presentation (S A C I : Type) where
   active : S → List (Track C I)
   cues : S → A → S → List (Track C I) := fun _ _ _ => []
 
+namespace Catalog
+variable {C I : Type} [DecidableEq C] [DecidableEq I] (catalog : Catalog I C)
+
+/-- Required channels without a uniquely bound cue, in first request order. -/
+def missingChannels (required : List C) (tracks : List (Track C I)) : List C :=
+  required.eraseDups.filter fun ch =>
+    !tracks.any (fun x => x.channel == ch && (catalog.issue x.asset ch).isNone)
+
+theorem mem_missingChannels (required : List C) (tracks : List (Track C I)) (ch : C) :
+    ch ∈ catalog.missingChannels required tracks ↔ ch ∈ required ∧
+      ¬ ∃ x ∈ tracks, x.channel = ch ∧ catalog.issue x.asset ch = none := by
+  simp [missingChannels]
+
+end Catalog
+
 namespace Presentation
 variable {S A C I : Type} [DecidableEq C] [DecidableEq I] (p : Presentation S A C I)
 
@@ -52,12 +67,31 @@ def ready (s : S) (a : A) (t : S) : Bool :=
   decide before.Nodup && decide after.Nodup &&
     (before ++ after ++ p.cues s a t).all fun x => (p.catalog.issue x.asset x.channel).isNone
 
+/-- Check one-shot channels in the design for the transition that actually ran. -/
+def plannedGaps {E : Type} (required : Edge S A → List C) (s : S) (a : A)
+    (out : Change S E) : List C :=
+  p.catalog.missingChannels (required ⟨s,a,out.state⟩) (p.cues s a out.state)
+
+/-- Check one-shot commands emitted by this step. Starts and stops never count as cues. -/
+def playbackGaps (required : Edge S A → List C) (s : S) (a : A)
+    (out : Change S (Playback C I)) : List C :=
+  p.catalog.missingChannels (required ⟨s,a,out.state⟩) (out.signals.filterMap fun
+    | .once track => some track
+    | _ => none)
+
+/-- When the game emits the expected commands, its channel gaps match the design. -/
+theorem playbackGaps_eq_plannedGaps (required : Edge S A → List C) (s : S) (a : A)
+    (out : Change S (Playback C I)) (h : out.signals = p.expected s a out.state) :
+    p.playbackGaps required s a out = p.plannedGaps required s a out := by
+  have skip (xs : List (Track C I)) : xs.filterMap (fun _ => (none : Option (Track C I))) = [] := by simp
+  simp [playbackGaps, plannedGaps, h, expected, Playback.transition, List.filterMap_map,
+    Function.comp_def, skip]
+
 /-- Check the one-shot channels required by each declared transition, including unplayed edges. -/
 def missingCues (edges : Transitions S A) (required : Edge S A → List C) :=
   edges.filterMap fun e =>
     let planned := p.cues e.source e.action e.target
-    let missing := (required e).eraseDups.filter fun ch =>
-      !planned.any (fun x => x.channel == ch && (p.catalog.issue x.asset ch).isNone)
+    let missing := p.catalog.missingChannels (required e) planned
     if missing.isEmpty then none else some (e,missing)
 
 def contract (label : String) : Contract S A (Playback C I) :=

@@ -1845,6 +1845,12 @@ tag := "tasks-feedback-timing-and-playback"
   * {ref "systems-catch-a-conflict-that-every-pair-misses"}[Locate conflicting feedback rules given a fixed recording]
   * {name}`CuePlan.diagnoseCompletion`, {name}`CuePlan.completionWitness?`
 *
+  * {ref "systems-find-missing-feedback-channel"}[Find missing HUD, sound or effect cues on a playable transition]
+  * {name}`Presentation.plannedGaps`, {name}`Presentation.playbackGaps`, {name}`Catalog.missingChannels`
+*
+  * {ref "systems-find-missing-feedback-channel"}[Find the shortest trace ending in a nonempty issue report]
+  * {name}`System.findStepIssues`, {name}`System.findStepIssues_sound`, {name}`System.findStepIssues_clear`
+*
   * {ref "systems-check-response-delays-and-repeated-flashes"}[Check timing and repetition of feedback]
   * {name}`CueRule.satisfied`, {name}`Quota.violations`
 *

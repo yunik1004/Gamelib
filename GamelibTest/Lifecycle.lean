@@ -1,5 +1,6 @@
 import Gamelib.Verification.Branch
 import Gamelib.Presentation.Lifecycle
+import Gamelib.Verification.FlowRoute
 import Gamelib.Verification.Search
 
 namespace GamelibTest.Lifecycle
@@ -122,5 +123,41 @@ example {path : List Bool} {value : Playback.Load}
     (musicScene.explainLoad crossfade voices path).map Playback.summary = some value := by
   rw [Presentation.explainLoad_summary]
   exact ((crossfade.stepScore_iff_inspectLast _ _ _ _ _).mp h).2
+
+private def needs : Edge Bool Unit → List Channel :=
+  fun _ => [.animation,.particles,.animation]
+private def press : Gamelib.System Bool Unit (Playback Channel Nat) :=
+  ⟨false, fun s _ => some ⟨true, if s then [.start ⟨.particles,1⟩, .once ⟨.animation,1⟩]
+    else [.once ⟨.particles,1⟩, .once ⟨.animation,2⟩]⟩⟩
+
+#guard press.findStepIssues (showScene.playbackGaps needs) [()] 1 == .cutoff
+#guard press.findStepIssues (showScene.playbackGaps needs) [()] 2 == .found [(),()]
+#guard press.findStepIssues (showScene.playbackGaps needs) [] 5 == .unreachable
+#guard press.inspectLast [] (showScene.playbackGaps needs) [] == some []
+#guard press.inspectLast [] (showScene.playbackGaps needs) [()] == some []
+#guard press.inspectLast [] (showScene.playbackGaps needs) [(),()] ==
+  some [.animation,.particles]
+#guard press.findStepIssues (showScene.plannedGaps needs) [()] 1 == .found [()]
+#guard press.inspectLast [] (showScene.plannedGaps needs) [()] == some [.particles]
+
+private def ambiguous : Catalog Nat Channel := ⟨[(1,[.animation]),(1,[.animation])]⟩
+#guard ambiguous.missingChannels [.animation] [⟨.animation,1⟩] == [.animation]
+#guard showScene.catalog.missingChannels [.animation] [⟨.animation,4⟩,⟨.animation,2⟩] == []
+
+-- The second row is shadowed and the third cannot be reached from the start.
+private def rows : Transitions Bool Unit := [⟨true,(),true⟩,⟨true,(),false⟩,⟨false,(),true⟩]
+private def changed : Edge Bool Unit → List Channel :=
+  fun e => if e.source == e.target then [] else [.particles]
+#guard (showScene.missingCues rows changed).length == 2
+#guard (rows.system true).findStepIssues (showScene.plannedGaps changed) [()] 1 == .unreachable
+#guard (rows.system true).findStepIssues (showScene.plannedGaps needs) [()] 1 == .found [()]
+#guard (Transitions.system ([] : Transitions Bool Unit) true).inspectLast []
+  (showScene.plannedGaps needs) [()] == none
+
+example {s : Bool} (r : (rows.system true).Reachable s) {out : Change Bool Unit}
+    (step : (rows.system true).step s () = some out) :
+    showScene.plannedGaps changed s () out = [] :=
+  (rows.system true).findStepIssues_clear (showScene.plannedGaps changed)
+    (actions := [()]) (limit := 1) (by native_decide) (by simp) r step
 
 end GamelibTest.Lifecycle

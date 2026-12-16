@@ -226,6 +226,55 @@ theorem findTransition_sound [LawfulBEq S] {actions : List A} {limit : Nat}
     (limit := limit) h
   exact RouteResult.Spec.transfer ok (m.track_iff test actions)
 
+section StepIssues
+
+variable {Issue : Type} (issues : S → A → Change S E → List Issue)
+
+/-- Search for the shortest accepted input sequence whose final step has at least one issue.
+The inclusive limit counts the failing step. An empty trace cannot report a step issue. -/
+def findStepIssues (actions : List A) (limit : Nat) : RouteResult A :=
+  m.findTransition (fun s a out => !(issues s a out).isEmpty) actions limit
+
+/-- A witness replays to a nonempty report. Rejected inputs produce no report.
+The shortest-path and exclusion guarantees range over the supplied actions. -/
+theorem findStepIssues_sound [LawfulBEq S] {actions : List A} {limit : Nat}
+    {result : RouteResult A} (h : m.findStepIssues issues actions limit = result) :
+    RouteResult.Spec (fun path => (∀ a ∈ path, a ∈ actions) ∧
+      ∃ report, m.inspectLast [] issues path = some report ∧ report ≠ []) limit result := by
+  apply RouteResult.Spec.transfer (m.findTransition_sound
+    (fun s a out => !(issues s a out).isEmpty) (actions := actions) (limit := limit) h)
+  intro path
+  constructor
+  · rintro ⟨allowed,prior,a,before,out,rfl,run,step,hit⟩
+    exact ⟨allowed,issues before.state a out,by simp [inspectLast_append,run,step],by simpa using hit⟩
+  · rintro ⟨allowed,report,run,nonempty⟩
+    have score := (m.stepScore_iff_inspectLast [] issues actions report path).mpr ⟨allowed,run⟩
+    rcases score.2 with ⟨_,eq⟩ | ⟨prior,a,before,out,eq,pre,step,hit⟩
+    · exact absurd eq.symm nonempty
+    · exact ⟨allowed,prior,a,before,out,eq,pre,step,by simp [hit,nonempty]⟩
+
+/-- With full action coverage, an unreachable result rules out issues on every
+enabled transition from every reachable state. -/
+theorem findStepIssues_clear [LawfulBEq S] {actions : List A} {limit : Nat}
+    (h : m.findStepIssues issues actions limit = .unreachable)
+    (covers : ∀ s, m.Reachable s → ∀ a c, m.step s a = some c → a ∈ actions)
+    {s : S} (reachable : m.Reachable s) {a : A} {out : Change S E}
+    (step : m.step s a = some out) : issues s a out = [] := by
+  obtain ⟨xs,allowed,events,run⟩ := m.covered_trace covers reachable
+  by_cases empty : issues s a out = []
+  · exact empty
+  exfalso
+  apply m.findStepIssues_sound issues h (xs ++ [a])
+  refine ⟨?_,issues s a out,?_,empty⟩
+  · intro b hb
+    rcases List.mem_append.mp hb with hb | hb
+    · exact allowed b hb
+    · cases List.mem_singleton.mp hb
+      exact covers s reachable a out step
+  · simp [inspectLast_append,replay,run,step]
+
+end StepIssues
+
 end System
 
 inductive BranchResult (A : Type) where

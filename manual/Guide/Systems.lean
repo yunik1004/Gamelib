@@ -1624,6 +1624,51 @@ end SystemsExamples.PickupFlash
 
 {name Gamelib.CueRule.satisfied}`CueRule.satisfied` counts the flash at tick 12 and ignores the late flash at tick 13. To check repetition, sample one Boolean per frame from tick 10 through tick 14. Both flashes fall in the three-frame windows starting at ticks 11 and 12. {name Gamelib.Quota.violations}`Quota.violations` reports their zero-based offsets, 1 and 2. Two frames alone form no complete window.
 
+## Find the first missing feedback channel
+%%%
+tag := "systems-find-missing-feedback-channel"
+%%%
+
+Opening a chest should flash the HUD, play a chime and emit sparks. The design lists all three cues. The playback log starts a persistent sound instead of playing the chime once.
+
+Import `Gamelib.Presentation.Lifecycle`, `Gamelib.Verification.Branch`.
+
+```lean
+namespace SystemsExamples.ChestFeedback
+open Gamelib
+
+def design : Presentation Bool String String String where
+  catalog := ⟨[("flash", ["hud"]), ("chime", ["sound"]), ("sparks", ["fx"])]⟩
+  active := fun _ => []
+  cues := fun _ action _ =>
+    if action == "open" then [⟨"hud","flash"⟩, ⟨"sound","chime"⟩, ⟨"fx","sparks"⟩] else []
+
+def required (e : Edge Bool String) :=
+  if e.action == "open" then ["hud", "sound", "fx"] else []
+
+def game : Gamelib.System Bool String (Playback String String) where
+  initial := false
+  step s a :=
+    if a == "unlock" then some ⟨true, []⟩
+    else if s && a == "open" then
+      some ⟨true, [.once ⟨"hud","flash"⟩, .start ⟨"sound","chime"⟩, .once ⟨"fx","sparks"⟩]⟩
+    else none
+
+def inputs := ["unlock", "open"]
+#guard game.findStepIssues (design.plannedGaps required) inputs 2 == .unreachable
+#guard game.findStepIssues (design.playbackGaps required) inputs 1 == .cutoff
+#guard game.findStepIssues (design.playbackGaps required) inputs 2 == .found ["unlock", "open"]
+#guard game.inspectLast [] (design.playbackGaps required) inputs == some ["sound"]
+#guard game.inspectLast [] (design.playbackGaps required) ["open"] == none
+end SystemsExamples.ChestFeedback
+```
+
+{name Gamelib.System.findStepIssues}`System.findStepIssues` finds a shortest accepted trace ending in a nonempty report. The limit includes the final action. An unreachable result rules out failures using the supplied inputs. A cutoff covers only the given depth. An invalid certificate gives no guarantee.
+
+{name Gamelib.Presentation.plannedGaps}`Presentation.plannedGaps` checks the design for the executed transition. {name Gamelib.Presentation.playbackGaps}`Presentation.playbackGaps` counts only one-shot commands from that step. A channel needs at least one asset with a unique catalog entry that supports the channel. The report lists each missing channel once, in request order. These checks do not enforce exact cue counts or timing.
+
+For a transition table, pass {name Gamelib.Transitions.system}`Transitions.system` to the search and supply all table actions. Use {name Gamelib.Presentation.missingCues}`Presentation.missingCues` to inspect every declared row, including unreachable rows and rows hidden by earlier matches.
+
 ## Check a complete feedback recording
 %%%
 tag := "systems-check-a-complete-feedback-recording"
