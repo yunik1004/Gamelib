@@ -679,6 +679,9 @@ tag := "tasks-saves-and-sessions"
   * Task
   * API
 *
+  * {ref "systems-checkpoint-diagnosis"}[Find a retry that refunds elapsed time]
+  * {name}`Checkpoint.findFailure`, {name}`Checkpoint.diagnose`, {name}`Checkpoint.findFailure_clear`
+*
   * {ref "systems-partial-checkpoint"}[Restore a checkpoint without refunding retry costs]
   * {name}`Checkpoint.first`, {name}`Checkpoint.system`, {name}`Checkpoint.run_record`, {name}`Checkpoint.saved_origin`
 *

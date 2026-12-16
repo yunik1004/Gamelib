@@ -287,6 +287,7 @@ import Gamelib.Verification.Assignment.Path
 import Gamelib.Verification.Assignment.Shared
 import Gamelib.Verification.Balance
 import Gamelib.Verification.Branch
+import Gamelib.Verification.Checkpoint
 import Gamelib.Verification.CostRoute
 import Gamelib.Verification.Cover
 import Gamelib.Verification.Cues

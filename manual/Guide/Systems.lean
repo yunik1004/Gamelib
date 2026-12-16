@@ -35,6 +35,7 @@ import Gamelib.Simulation.StandingIndex
 import Gamelib.Time.TimeTrial
 import Gamelib.Time.TrialClock
 import Gamelib.Verification.Branch
+import Gamelib.Verification.Checkpoint
 import Gamelib.Verification.CueWindow
 import Gamelib.Verification.Cues
 import Gamelib.Verification.Matching
@@ -151,6 +152,45 @@ end SystemsExamples.RetryClock
 {name Gamelib.Checkpoint.first}`Checkpoint.first` saves the first component of a pair. For a custom state, supply a capture function and a restore function that takes the live state and saved data. Keep spent lives, claimed rewards or elapsed time outside the restored fields when the design requires them to persist.
 
 {name Gamelib.Checkpoint.run_record}`Checkpoint.run_record` proves the timer formula for every accepted input sequence. The proof needs two facts. Restoring a checkpoint leaves the timer untouched, and each accepted step adds the input cost. {name Gamelib.Checkpoint.saved_origin}`Checkpoint.saved_origin` characterizes where a reachable checkpoint can come from.
+
+## Find a retry that refunds elapsed time
+%%%
+tag := "systems-checkpoint-diagnosis"
+%%%
+
+Crossing a gate takes one tick and saves the new position. A retry costs three ticks. The faulty restore resets the clock only after the player has crossed a gate, so retrying from the start misses the bug.
+
+Import `Gamelib.Verification.Checkpoint`.
+
+```lean
+namespace SystemsExamples.RetryAudit
+open Gamelib
+
+def course : Gamelib.System (Nat × Nat) Bool Unit where
+  initial := (0,0)
+  step s gate := some ⟨(s.1 + 1, s.2 + (if gate then 1 else 3)),[]⟩
+
+def mode (_ : Nat × Nat) (gate : Bool) (_ : Change (Nat × Nat) Unit) : Checkpoint.Mode :=
+  if gate then .save else .retry
+
+def faulty : Checkpoint (Nat × Nat) Nat :=
+  ⟨Prod.fst,fun live saved => (saved, if saved == 0 then live.2 else 0)⟩
+
+#guard faulty.findFailure Prod.snd course mode [true,false] 1 == .cutoff
+#guard faulty.findFailure Prod.snd course mode [true,false] 2 == .found [true,false]
+#guard faulty.diagnose Prod.snd course mode [true,false] == some [.retained 4 0]
+
+def fixed : Checkpoint (Nat × Nat) Nat := .first
+#guard fixed.diagnose Prod.snd course mode [true,false] == some []
+
+end SystemsExamples.RetryAudit
+```
+
+{name Gamelib.Checkpoint.findFailure}`Checkpoint.findFailure` counts the retry in the depth limit. The shortest failure here takes two inputs. The clock should read four ticks after the penalty, but the restore returns zero.
+
+{name Gamelib.Checkpoint.diagnose}`Checkpoint.diagnose` checks the last input. Rejection anywhere returns `none`. An empty trace, a non-retry or a successful check returns `some []`. To collect every mismatch, replay the trace with {name Gamelib.Checkpoint.audit}`Checkpoint.audit`. It replaces game signals with diagnostics and preserves the final state and rejection behavior.
+
+An `.unreachable` result covers the supplied inputs. If they include every enabled input at each reachable state, {name Gamelib.Checkpoint.findFailure_clear}`Checkpoint.findFailure_clear` proves that every reachable retry restores the saved fields and preserves the selected live fields. Neither `.cutoff` nor `.invalidCertificate` establishes that guarantee.
 
 ## Save a time trial after the final lap
 %%%

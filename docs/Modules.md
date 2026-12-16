@@ -453,6 +453,7 @@ Start with the [task index](../manual/Guide/Tasks.lean) to find an API by the qu
 | [Balance](../Gamelib/Verification/Balance.lean) | Repeatable gains, startup costs, growth limits and payoff comparisons |
 | [Branch](../Gamelib/Verification/Branch.lean) | Peak transition scores, shortest traces to step issues and priority checks for reachable decision rows |
 | [CostRoute](../Gamelib/Verification/CostRoute.lean) | Dijkstra search, replay costs and checked lower bounds |
+| [Checkpoint](../Gamelib/Verification/Checkpoint.lean) | Shortest retry traces with incorrect saved or retained fields and proofs for covered inputs |
 | [Cover](../Gamelib/Verification/Cover.lean) | Rotated footprints, exact covers and inventory packing with optional spare cells |
 | [Cues](../Gamelib/Verification/Cues.lean) | Signal positions, feedback diagnostics, live cue windows and recording consistency across inputs |
 | [CueWindow](../Gamelib/Verification/CueWindow.lean) | Relative feedback deadlines, ID reuse and bounded window counts |

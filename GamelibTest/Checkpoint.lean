@@ -1,5 +1,6 @@
 import Gamelib.Simulation.Checkpoint
 import Gamelib.Verification.Branch
+import Gamelib.Verification.Checkpoint
 
 namespace GamelibTest.Checkpoint
 open Gamelib
@@ -58,4 +59,30 @@ private def lostCost {D : Type} (s : State × D) (a : Input) (out : Change (Stat
 
 #guard (refund.system stage mode).findStepIssues lostCost [.gate,.retry] 1 == .found [.retry]
 #guard game.findStepIssues lostCost [.retry] 2 == .unreachable
+
+private def retained (s : State) := s.2
+
+#guard cp.diagnose retained stage mode [] == some []
+#guard cp.diagnose retained stage mode [.retry,.retry] == some []
+#guard cp.diagnose retained stage mode [.retry,.retry,.retry] == none
+#guard cp.diagnose retained stage mode [.retry,.retry,.retry,.gate] == none
+#guard cp.findFailure retained stage mode [.retry] 2 == .unreachable
+#guard refund.diagnose retained stage mode [.retry] == some [.retained (3,1) (0,2)]
+
+private def shifted : Gamelib.Checkpoint State Nat :=
+  ⟨Prod.fst,fun live saved => (saved+1,live.2)⟩
+#guard shifted.diagnose retained stage mode [.retry] == some [.saved 0 1]
+
+private def broken : Gamelib.Checkpoint State Nat :=
+  ⟨Prod.fst,fun live saved => if saved == 0 then (saved,live.2) else (saved+1,0,2)⟩
+
+#guard broken.findFailure retained stage mode [.retry] 2 == .unreachable
+#guard broken.findFailure retained stage mode [.gate,.retry] 1 == .cutoff
+#guard broken.findFailure retained stage mode [.gate,.retry] 2 == .found [.gate,.retry]
+#guard broken.diagnose retained stage mode [.gate,.retry] ==
+  some [.saved 1 2,.retained (4,1) (0,2)]
+#guard broken.diagnose retained stage mode [.gate,.retry,.move 0] == some []
+#guard ((broken.audit retained stage mode).replay [.gate,.retry,.move 0]).map Change.signals ==
+  some [.saved 1 2,.retained (4,1) (0,2)]
+
 end GamelibTest.Checkpoint
