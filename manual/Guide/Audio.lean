@@ -7,6 +7,7 @@ import Gamelib.Presentation.Feedback
 import Gamelib.Presentation.LoopMix
 import Gamelib.Presentation.LoopPlayback
 import Gamelib.Presentation.Merge
+import Gamelib.Presentation.SpatialAudio
 import Gamelib.Time.Allocation
 import Gamelib.Time.Capacity
 import Gamelib.Time.Channels
@@ -1683,6 +1684,43 @@ end AudioExamples.FindTheRangeThatPreservesRequiredSounds
 `sliderRange` checks the budget inside the query window. It counts qualifying ticks across each entire played occurrence, including ticks outside that window. Supply a duration entry for every required booking, even when it played for zero ticks. A zero requirement skips the duration check for that booking. A zero threshold counts silent playback.
 
 `sliderRange_spec` proves both endpoints are inclusive and every valid setting lies between them. In `.tooQuiet high index next`, booking `index` misses its duration at every budget-safe setting. The optional tick shows where the next step exceeds the budget. It is absent when even full volume falls short. An `.overBudget` tick exceeds the limit at every setting.
+
+## Set distance gain for a passing sound
+%%%
+tag := "audio-distance-gain"
+%%%
+
+A tram bell plays at its authored gain through one metre and falls silent at three metres. The listener stands two metres from the track. The tram moves from X = -2 to X = 4. How loud does the bell get?
+
+Import `Gamelib.Presentation.SpatialAudio`.
+
+```lean
+namespace AudioExamples.Tram
+open Gamelib
+
+def curve : DistanceGain := ⟨1,3,by decide,by decide⟩
+def bell : Audio String String Rat := ⟨"bell","street",4/5⟩
+#guard (bell.spatial curve ⟨0,2,0⟩ ⟨0,0,0⟩).gain == 1/2
+
+def scene : Assembly String String Unit :=
+  [⟨⟨"listener","",()⟩,[⟨"track","tram"⟩]⟩,⟨⟨"tram","",()⟩,[]⟩]
+
+def motion : String → String → String → Option JointSlide
+  | "listener","track","tram" => some {
+      start := {socket := {position := ⟨-2,2,0⟩}}, socketEnd := ⟨4,2,0⟩ }
+  | _,_,_ => none
+
+def path : SpatialAudio String := {curve, source := ["track"], listener := []}
+#guard (path.sample scene "listener" (Assembly.slideFrames motion 0)).toOption == some (1/8)
+#guard (path.peak scene "listener" motion).toOption == some (1/3,5/8)
+end AudioExamples.Tram
+```
+
+{name Gamelib.DistanceGain}`DistanceGain` uses linear gain multipliers. Between the two radii the multiplier decreases linearly with squared distance. At two metres it equals (9 − 4) / (9 − 1) = 5/8. {name Gamelib.Audio.spatial}`Audio.spatial` multiplies the authored gain by this factor and preserves the clip and bus. Use {name Gamelib.DistanceGain.check}`DistanceGain.check` for runtime inputs. The inner radius must be nonnegative and smaller than the outer radius.
+
+{name Gamelib.SpatialAudio.sample}`SpatialAudio.sample` resolves both paths under the same root. The local points default to the model origins. A left placement error identifies the source path and a right error identifies the listener path.
+
+{name Gamelib.SpatialAudio.peak}`SpatialAudio.peak` returns a fraction of the {ref "assets-slide-contact"}[linear slide] and the distance multiplier there. The bell reaches a gain of 1/2 one third of the way through. If several fractions share the peak, the result selects the closest approach. {name Gamelib.SpatialAudio.reaches_iff}`SpatialAudio.reaches_iff` checks a threshold on the multiplier. Fades, occlusion and bus volume are separate inputs to the final mix.
 
 ## Require playback above a gain threshold
 %%%

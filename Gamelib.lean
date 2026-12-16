@@ -172,6 +172,7 @@ import Gamelib.Presentation.Selection.Budgets
 import Gamelib.Presentation.Selection.Counts
 import Gamelib.Presentation.Selection.Preferences
 import Gamelib.Presentation.Sequence
+import Gamelib.Presentation.SpatialAudio
 import Gamelib.Presentation.Template
 import Gamelib.Presentation.Wrapping
 import Gamelib.Simulation.Bulletin

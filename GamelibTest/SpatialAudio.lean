@@ -1,0 +1,62 @@
+import Gamelib.Presentation.SpatialAudio
+
+namespace GamelibTest.SpatialAudio
+open Gamelib
+
+private def curve : DistanceGain := {inner := 1, outer := 3}
+#guard (DistanceGain.check 0 (1/2)).isSome
+#guard (DistanceGain.check (-1) 3).isNone
+#guard (DistanceGain.check 1 1).isNone
+#guard (DistanceGain.check 2 1).isNone
+#guard curve.atSq 1 == 1
+#guard curve.atSq 9 == 0
+#guard curve.atSq 10 == 0
+#guard curve.atSq (9/4) == 27/32
+
+private def clip : Audio Nat String Rat := ⟨42,"ambience",4/5⟩
+#guard clip.spatial curve ⟨1,2,3⟩ ⟨1,2,5⟩ == ⟨42,"ambience",1/2⟩
+
+private def scene : Assembly String String Unit :=
+  [⟨⟨"map","",()⟩,[⟨"emit","actor"⟩,⟨"hear","actor"⟩]⟩,⟨⟨"actor","",()⟩,[]⟩]
+private def path : SpatialAudio String :=
+  {curve, source := ["emit"], listener := ["hear"],
+   sourcePoint := ⟨1,0,0⟩, listenerPoint := ⟨0,1,0⟩}
+
+-- Both mounts rise one unit. The local offsets leave a relative position
+-- of (x,0,z) initially and (y,0,z) at the end.
+private def move (x y z : Rat) (_ slot _ : String) : Option JointSlide :=
+  if slot == "emit" then some {
+    start := {socket := {position := ⟨x-1,1,z⟩}}, socketEnd := ⟨y-1,2,z⟩ }
+  else some {start := {socket := {}}, socketEnd := ⟨0,1,0⟩}
+
+#guard (path.peak scene "map" (move (-2) 4 2)).toOption == some (1/3,5/8)
+#guard (path.peak scene "map" (move (-2) 2 0)).toOption == some (1/2,1)
+#guard (path.peak scene "map" (move 0 0 3)).toOption == some (0,0)
+#guard match path.peak scene "map" (fun _ _ _ => none) with
+  | .error (.left (.missingJoint "map" "emit" "actor")) => true
+  | _ => false
+#guard match path.sample scene "map" (fun _ slot _ =>
+    if slot == "emit" then some {socket := {}} else none) with
+  | .error (.right (.missingJoint "map" "hear" "actor")) => true
+  | _ => false
+
+-- Twelfths contain every zero crossing for these integer endpoints.
+private def check (x y z : Rat) : Bool := Id.run do
+  let slides := move x y z
+  let .ok (u,peak) := path.peak scene "map" slides | return false
+  let sample := fun t => (path.sample scene "map" (Assembly.slideFrames slides t)).toOption
+  if sample u != some peak then return false
+  let mut best : Rat := 0
+  for i in [:13] do
+    let t := (i : Rat)/12
+    let p := x*(1-t)+y*t
+    let d := p*p+z*z
+    let gain := if d ≤ 1 then 1 else if d ≥ 9 then 0 else (9-d)/8
+    if sample t != some gain then return false
+    best := max best gain
+  return peak == best
+
+example : ([-2,-1,0,1,2].all fun x => [-2,-1,0,1,2].all fun y =>
+    [0,1,2,3,4].all (check x y)) = true := by native_decide
+
+end GamelibTest.SpatialAudio
