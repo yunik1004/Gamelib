@@ -1,3 +1,4 @@
+import Gamelib.Core.Radical
 import Gamelib.Space.Rigid
 
 /-! Blend local bone transforms and solve two-link targets in world space. -/
@@ -116,37 +117,66 @@ namespace TwoBone
 
 private def scale (v : Vector3) (t : Rat) : Vector3 := ⟨v.x*t,v.y*t,v.z*t⟩
 
-private def dot (a b : Vector3) := a.x*b.x + a.y*b.y + a.z*b.z
+def dot (a b : Vector3) := a.x*b.x + a.y*b.y + a.z*b.z
 
-private def root? (x : Rat) : Option Rat :=
-  let r := (Nat.sqrt x.num.natAbs : Rat) / Nat.sqrt x.den
-  if r*r = x then some r else none
+/-- Exact world-space joint position, center + direction times the principal
+square root of radicand. Keep this form until a numeric sample is needed. -/
+structure Bend where
+  center : Vector3
+  direction : Vector3
+  radicand : Rat
+  deriving Repr, DecidableEq
 
--- The intersection circle has its center on the root-to-target axis.
--- Project the pole onto the perpendicular plane to choose a bend direction.
-private def bend? (a b : Rat) (axis pole : Vector3) : Option Vector3 := do
+def Bend.atScale (b : Bend) (r : Rat) := b.center + scale b.direction r
+
+/-- The constant term of the squared distance equals the requested value
+and its square-root coefficient vanishes. -/
+def Bend.matches (b : Bend) (p : Vector3) (sq : Rat) : Prop :=
+  (b.center - p).normSq + b.radicand*b.direction.normSq = sq ∧
+    dot (b.center - p) b.direction = 0
+
+instance (b : Bend) (p : Vector3) (sq : Rat) : Decidable (b.matches p sq) := by
+  unfold Bend.matches
+  infer_instance
+
+-- Intersect the two spheres and project the pole onto the bend plane.
+private def candidate? (root : Vector3) (a b : Rat) (axis pole : Vector3) : Option Bend := do
   if axis.normSq = 0 then
     if a ≠ b then none
-    else if a = 0 then some ⟨0,0,0⟩
+    else if a = 0 then some ⟨root,⟨0,0,0⟩,0⟩
     else if pole.normSq = 0 then none
-    else return scale pole (← root? (a / pole.normSq))
+    else some ⟨root,pole,a / pole.normSq⟩
   else
-    let center := scale axis ((a - b + axis.normSq) / (2 * axis.normSq))
-    let radiusSq := a - center.normSq
-    if radiusSq = 0 then some center
+    let offset := scale axis ((a - b + axis.normSq) / (2 * axis.normSq))
+    let radiusSq := a - offset.normSq
+    if radiusSq = 0 then some ⟨root + offset,⟨0,0,0⟩,0⟩
     else
       let dir := pole - scale axis (dot pole axis / axis.normSq)
       if dir.normSq = 0 then none
-      else return center + scale dir (← root? (radiusSq / dir.normSq))
+      else some ⟨root + offset,dir,radiusSq / dir.normSq⟩
 
-/-- Exact positional inverse kinematics. Bend toward the world-space pole.
-Return none for an unreachable target, an ambiguous bend direction or a
-required square root outside the rationals. Straight limbs need no pole offset. -/
-def solve? (chain : TwoBone) (target pole : Vector3) : Option TwoBone := do
+/-- Solve for a joint without rounding. Reject unreachable targets and
+ambiguous bends. Straight limbs need no pole offset. -/
+def solveRadical? (chain : TwoBone) (target pole : Vector3) : Option Bend := do
   let a := (chain.joint - chain.root).normSq
   let b := (chain.tip - chain.joint).normSq
-  let joint := chain.root + (← bend? a b (target - chain.root) (pole - chain.root))
-  guard ((joint - chain.root).normSq = a ∧ (target - joint).normSq = b)
+  let joint ← candidate? chain.root a b (target - chain.root) (pole - chain.root)
+  guard (0 ≤ joint.radicand ∧ joint.matches chain.root a ∧ joint.matches target b)
+  return joint
+
+theorem solveRadical?_spec {chain : TwoBone} {target pole : Vector3} {b : Bend}
+    (h : chain.solveRadical? target pole = some b) :
+    0 ≤ b.radicand ∧ b.matches chain.root (chain.joint - chain.root).normSq ∧
+      b.matches target (chain.tip - chain.joint).normSq := by
+  simp [solveRadical?,guard,Option.bind_eq_some_iff] at h
+  grind
+
+/-- Return an exact rational pose. Use solveRadical? to keep irrational joints. -/
+def solve? (chain : TwoBone) (target pole : Vector3) : Option TwoBone := do
+  let bend ← chain.solveRadical? target pole
+  let joint := bend.atScale (← Radical.sqrtRat? bend.radicand)
+  guard ((joint - chain.root).normSq = (chain.joint - chain.root).normSq ∧
+    (target - joint).normSq = (chain.tip - chain.joint).normSq)
   return ⟨chain.root,joint,target⟩
 
 /-- Every result pins the root, reaches the target and preserves both link lengths. -/
@@ -156,6 +186,35 @@ theorem solve?_spec (chain : TwoBone) (target pole : Vector3) {out : TwoBone}
       (out.joint - out.root).normSq = (chain.joint - chain.root).normSq ∧
       (out.tip - out.joint).normSq = (chain.tip - chain.joint).normSq := by
   simp [solve?,guard,Option.bind_eq_some_iff] at hit
+  grind
+
+/-- Check both link lengths in squared world units. -/
+def Within (expected actual tolerance : Rat) : Prop :=
+  expected - tolerance ≤ actual ∧ actual ≤ expected + tolerance
+
+instance (x y t : Rat) : Decidable (Within x y t) := by unfold Within; infer_instance
+
+/-- Sample the middle of the root enclosure. The precision controls the
+scalar root interval. The separate tolerance bounds the absolute error of
+each squared link length. Return none for invalid inputs, missing bends or
+excess error. Increase precision to tighten the enclosure. -/
+def solveApprox? (chain : TwoBone) (target pole : Vector3) (precision : Nat)
+    (tolerance : Rat) : Option TwoBone := do
+  let bend ← chain.solveRadical? target pole
+  let (lo,hi) ← Radical.sqrtBounds? bend.radicand precision
+  let joint := bend.atScale ((lo+hi)/2)
+  guard (0 ≤ tolerance ∧
+    Within (chain.joint - chain.root).normSq (joint - chain.root).normSq tolerance ∧
+    Within (chain.tip - chain.joint).normSq (target - joint).normSq tolerance)
+  return ⟨chain.root,joint,target⟩
+
+theorem solveApprox?_spec {chain out : TwoBone} {target pole : Vector3}
+    {precision : Nat} {tolerance : Rat}
+    (h : chain.solveApprox? target pole precision tolerance = some out) :
+    out.root = chain.root ∧ out.tip = target ∧ 0 ≤ tolerance ∧
+    Within (chain.joint - chain.root).normSq (out.joint - out.root).normSq tolerance ∧
+    Within (chain.tip - chain.joint).normSq (out.tip - out.joint).normSq tolerance := by
+  simp [solveApprox?,guard,Option.bind_eq_some_iff] at h
   grind
 
 end TwoBone

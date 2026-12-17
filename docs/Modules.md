@@ -108,7 +108,7 @@ The example runner uses six workers by default. On a machine with limited memory
 
 ## Verify real bounds
 
-The [optional proof project](../proofs/lakefile.toml) uses mathlib to verify exponential damping and sRGB contrast over the reals. The root package and its tests have no mathlib dependency. Run these commands from the repository root to fetch the relevant mathlib cache and check the proofs and [examples](../proofs/GamelibProofsTest.lean).
+The [optional proof project](../proofs/lakefile.toml) uses mathlib to verify real-valued geometry, exponential damping and sRGB contrast. The root package and its tests have no mathlib dependency. Run these commands from the repository root to fetch the relevant mathlib cache and check the proofs and [examples](../proofs/GamelibProofsTest.lean).
 
 ```sh
 (cd proofs && lake exe cache get Mathlib.Analysis.SpecialFunctions.Exp Mathlib.Analysis.SpecialFunctions.Pow.Real && lake build && lake test)
@@ -117,6 +117,16 @@ The [optional proof project](../proofs/lakefile.toml) uses mathlib to verify exp
 The proof tests inspect the transitive axiom dependencies of every declaration defined in the imported `GamelibProofs` modules, including private helpers. Only `propext`, `Classical.choice` and `Quot.sound` are allowed. The check excludes examples in the test driver and unrelated mathlib declarations.
 
 When adding a proof file, import it directly or indirectly from `GamelibProofsTest.lean`. Run `(cd manual && lake test)` to check that these imports reach every source file under `proofs/GamelibProofs/`. This check reads import headers without loading mathlib. Run the proof tests above to check the compiled declarations.
+
+### Verify joint positions and root intervals
+
+Use [GamelibProofs.InverseKinematics](../proofs/GamelibProofs/InverseKinematics.lean) for real inputs. In `Gamelib.Animation.TwoBone`, `RealPose.solve?` accepts real coordinates for the initial pose, target and pole. Its specification proves that a successful pose reaches the target and preserves both link lengths.
+
+Import [GamelibProofs.TwoBone](../proofs/GamelibProofs/TwoBone.lean) to connect executable poses to real geometry. `solveRadical?_real` interprets the symbolic joint using the principal real square root. `Gamelib.Radical.sqrtBounds?_real` bounds the root and the width of the returned interval.
+
+[GamelibProofs.UnitDirection](../proofs/GamelibProofs/UnitDirection.lean) proves that `RootRatio.atLeast` agrees with the real comparison for either sign and that the real value lies within the computed bounds.
+
+[GamelibProofs.ContactTime](../proofs/GamelibProofs/ContactTime.lean) proves that a quadratic gap starting above zero reaches zero in the returned window. The gap stays positive at every earlier nonnegative real time. If the search returns `none`, the gap stays positive throughout the search interval.
 
 ### Verify exponential damping
 
@@ -257,6 +267,7 @@ Append the linked name to the section name. For example, under **Time modules**,
 | [Probability.Rates](../Gamelib/Core/Probability/Rates.lean) | List positive outcome probabilities and check when a nonnegative score has zero mean |
 | [Probability.RatesIndexed](../Gamelib/Core/Probability/RatesIndexed.lean) | Merge hashable outcomes and list exact positive probabilities in first occurrence order |
 | [Quadratic](../Gamelib/Core/Quadratic.lean) | Exact minimum times on closed intervals starting at zero and first integer deadlines with a nonpositive value |
+| [Radical](../Gamelib/Core/Radical.lean) | Extract rational square roots or enclose the principal real root with a requested width |
 | [Ramp](../Gamelib/Core/Ramp.lean) | Exact rational interpolation and clamped tick fractions |
 | [Rate](../Gamelib/Core/Rate.lean) | Apply and compose rational rates with distinct input and output units |
 | [Resources](../Gamelib/Core/Resources.lean) | Resource spending, balance conservation, batch settlement, minimum reserves and distributions with integer weights |
@@ -591,6 +602,7 @@ Each occurrence contributes its own weight. A zero weight contributes nothing. A
 | Module | Features |
 |---|---|
 | [Capsule](../Gamelib/Physics/Capsule.lean) | Closest-axis direction and continuous contact for translating 3D capsules |
+| [ContactTime](../Gamelib/Physics/ContactTime.lean) | Bracket the first nonpositive quadratic gap at sub-tick precision |
 | [Contact](../Gamelib/Physics/Contact.lean) | 2D box normals, overlap depth and axial separation |
 | [Drag](../Gamelib/Physics/Drag.lean) | Rational bounds, interval refinement and sufficient orders for exponential damping |
 | [Drag.Auto](../Gamelib/Physics/Drag/Auto.lean) | First Taylor order that meets a damping tolerance |
@@ -782,7 +794,7 @@ Each occurrence contributes its own weight. A zero weight contributes nothing. A
 | [Playback](../Gamelib/Presentation/Playback.lean) | Track changes, playback log audits and peak snapshots |
 | [RemoteView](../Gamelib/Presentation/RemoteView.lean) | Loading generations, live and cached results, offline fallback and duplicate callbacks |
 | [RGB](../Gamelib/Presentation/RGB.lean) | Byte colors, squared RGB distances, nearest swatches and relative luminance |
-| [PoseBlend](../Gamelib/Presentation/PoseBlend.lean) | Blend local bone transforms and solve two-link poses with exact rational coordinates |
+| [PoseBlend](../Gamelib/Presentation/PoseBlend.lean) | Blend local bone transforms and solve two-link poses with exact radicals or checked squared-length tolerances |
 | [Representation](../Gamelib/Presentation/Representation.lean) | Assets, colors, visual rules, audio, animation and spatial requirements |
 | [Representation.Basic](../Gamelib/Presentation/Representation/Basic.lean) | Define assets, visual rules, audio clips and animation frames |
 | [Representation.Color](../Gamelib/Presentation/Representation/Color.lean) | Closest RGB satisfying all visual rules with identity, geometry and material fixed |
@@ -1008,6 +1020,7 @@ Import `Gamelib.Simulation.Dynamics` for all system operations and the shared ch
 | [Reverse](../Gamelib/Space/Reverse.lean) | Search backward from all listed goals and keep nodes with no escape in input order |
 | [Rigid](../Gamelib/Space/Rigid.lean) | Rigid transforms, socket alignment, relative poses, distance preservation, interpolation bounds, closest points and segment clipping against closed boxes |
 | [Rotation](../Gamelib/Space/Rotation.lean) | Rational quaternion rotations, composition, inversion and sign-aligned interpolation |
+| [UnitDirection](../Gamelib/Space/UnitDirection.lean) | Rotate directions and compare signed cosines without rounding square roots |
 | [Route](../Gamelib/Space/Route.lean) | Find a shortest route within an edge limit and locate the first blocked move during replay |
 | [ScreenBox](../Gamelib/Space/ScreenBox.lean) | Unrounded screen edges and positive-area overlap in rational pixels |
 | [Space3](../Gamelib/Space/Space3.lean) | 3D boxes, intersections, contact, penetration and attachment points |

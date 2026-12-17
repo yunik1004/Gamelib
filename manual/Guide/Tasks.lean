@@ -429,6 +429,9 @@ tag := "tasks-routes-and-ai"
   * {ref "planning-detect-a-routine-that-keeps-running"}[Distinguish a running cycle from a search cutoff]
   * {name}`Routine.inspect`, {name}`Orbit.scan`
 *
+  * {ref "planning-contact-window"}[Bracket a collision between ticks]
+  * {name Gamelib.Quadratic.contactWindow}`Quadratic.contactWindow`, {name Gamelib.Quadratic.contactWindow_spec}`Quadratic.contactWindow_spec`, {name Gamelib.Quadratic.contactWindow_none_iff}`Quadratic.contactWindow_none_iff`
+*
   * {ref "planning-patrol"}[Share a sighting and regroup a patrol]
   * {name Gamelib.Sight.sees}`Sight.sees`, {name Gamelib.Sight.shared}`Sight.shared`, {name Gamelib.Flock.step}`Flock.step`
 *
@@ -1381,6 +1384,12 @@ tag := "tasks-asset-edits-and-equipment"
 *
   * {ref "assets-inspect-mounted-loadout"}[Check mounted revisions and compare the measured colors of a blade and its HUD icon]
   * {name Gamelib.AssetEvidence}`AssetEvidence`, {name Gamelib.Inspection.evidenceIssue?}`Inspection.evidenceIssue?`, {name Gamelib.Assembly.evidenceIssue?}`Assembly.evidenceIssue?`, {name Gamelib.AssetEvidence.index}`AssetEvidence.index`, {name Gamelib.Assembly.Index.evidenceIssue?}`Assembly.Index.evidenceIssue?`, {name Gamelib.Assembly.index_evidenceIssue?}`Assembly.index_evidenceIssue?`, {name Gamelib.Assembly.pairEvidenceIssue?}`Assembly.pairEvidenceIssue?`, {name Gamelib.Assembly.Index.pairEvidenceIssue?}`Assembly.Index.pairEvidenceIssue?`, {name Gamelib.Assembly.index_pairEvidenceIssue?}`Assembly.index_pairEvidenceIssue?`
+*
+  * {ref "assets-radical-joint"}[Keep an irrational elbow position or bound the error]
+  * {name Gamelib.Animation.TwoBone.solveRadical?}`Animation.TwoBone.solveRadical?`, {name Gamelib.Animation.TwoBone.solveApprox?}`Animation.TwoBone.solveApprox?`, {name Gamelib.Radical.sqrtBounds?}`Radical.sqrtBounds?`
+*
+  * {ref "assets-unit-direction"}[Check a spotlight cone without rounding directions]
+  * {name Gamelib.UnitDirection.ofVector}`UnitDirection.ofVector`, {name Gamelib.UnitDirection.cosine}`UnitDirection.cosine`, {name Gamelib.RootRatio.atLeast}`RootRatio.atLeast`, {name Gamelib.RootRatio.bounds?}`RootRatio.bounds?`
 *
   * {ref "assets-sword-strike"}[Check a sword material, reach the grip and sample sparks at the blade tip]
   * {name Gamelib.Surface.issues}`Surface.issues`, {name Gamelib.Animation.BlendTree.sample}`Animation.BlendTree.sample`, {name Gamelib.Animation.TwoBone.solve?}`Animation.TwoBone.solve?`, {name Gamelib.Particle.Emitter.sample?}`Particle.Emitter.sample?`

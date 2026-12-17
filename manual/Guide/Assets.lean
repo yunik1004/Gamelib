@@ -46,6 +46,7 @@ import Gamelib.Time.CycleIndices
 import Gamelib.Time.PausePlan
 import Gamelib.Time.PlaybackRate
 import Gamelib.Time.WindowPeak
+import Gamelib.Space.UnitDirection
 import Gamelib.Verification.Assignment.CountAudit
 import Gamelib.Verification.Assignment.Shared
 import Gamelib.Verification.Inspection.Evidence
@@ -369,12 +370,41 @@ for each bone. Here both poses use the same world frame.
 {name Gamelib.Animation.TwoBone.solve?}`TwoBone.solve?` bends the elbow toward
 the pole above the shoulder. Both links have length five, so a grip eleven units
 away is out of reach. A reachable grip can also give `none` if the bend direction
-is ambiguous or the calculation needs an irrational square root.
+is ambiguous or the calculation needs an irrational square root. For the latter,
+{ref "assets-radical-joint"}[keep the exact bend or request a numeric pose].
 
 {name Gamelib.Particle.Emitter.sample?}`Emitter.sample?` selects birth tick 15 and
 ordinal 0. At tick 16 the spark has moved for one tick under constant acceleration.
 Size, linear RGB and opacity are halfway between the two keys. At tick 18
 the spark has expired.
+
+## Keep an irrational joint position
+%%%
+tag := "assets-radical-joint"
+%%%
+
+Two links of length five reach a point two units from the shoulder. The elbow lies one unit along the target axis and √24 units above it. {name Gamelib.Animation.TwoBone.solveRadical?}`TwoBone.solveRadical?` keeps the center, direction and radicand separately.
+
+Import `Gamelib.Presentation.PoseBlend`.
+
+```lean
+namespace AssetsExamples.Elbow
+open Gamelib
+
+def arm : Animation.TwoBone := ⟨⟨0,0,0⟩,⟨5,0,0⟩,⟨10,0,0⟩⟩
+def grip : Vector3 := ⟨2,0,0⟩
+def up : Vector3 := ⟨0,1,0⟩
+
+#guard arm.solveRadical? grip up == some ⟨⟨1,0,0⟩,up,24⟩
+#guard Radical.sqrtBounds? 24 1000 == some (2449/500,4899/1000)
+#guard (arm.solveApprox? grip up 100 (1/200)).isNone
+#guard (arm.solveApprox? grip up 1000 (1/200)).map (·.joint) == some ⟨1,9797/2000,0⟩
+#guard (arm.solveRadical? ⟨11,0,0⟩ up).isNone
+
+end AssetsExamples.Elbow
+```
+
+{name Gamelib.Radical.sqrtBounds?}`Radical.sqrtBounds?` encloses the root in an interval at most `1/1000` wide here. {name Gamelib.Animation.TwoBone.solveApprox?}`TwoBone.solveApprox?` uses the midpoint and checks both squared link lengths against 25. The first sample exceeds the allowed error of `1/200` squared units. Increasing the precision gives a pose within that limit.
 
 ## Check impact timing across animation, sound and visual effects
 %%%
@@ -5279,3 +5309,37 @@ The result includes the winning `paths`, assembled `parts` and combined `total`.
 For repeated scoring, `old.prepareChangeCost price paths` saves the old sources for one layout. `old.prepareEditCost price remove layouts` shares the saved sources across layouts and charges removals for the assignment under review. Both objectives resolve unlisted paths directly. The equalities `prepareChangeCost_eq` and `prepareEditCost_eq` cover both the final score and the lower bound used during search.
 
 See the example in {ref "assets-rebuild-a-costume-after-a-rule-change"}[Rebuild a costume after a rule change].
+
+# Check a spotlight cone without rounding directions
+%%%
+tag := "assets-unit-direction"
+%%%
+
+A helmet lamp points along positive X. A target at offset `(1, -1, 0)` has a cosine of `1 / √2` with the beam axis. The lamp lights the target at a minimum cosine of `7/10` and misses at `71/100`.
+
+Import `Gamelib.Space.UnitDirection`.
+
+```lean
+namespace AssetExamples.HelmetLamp
+open Gamelib
+
+def beam : UnitDirection := {axis := ⟨1,0,0⟩}
+def target : UnitDirection := {axis := ⟨1,-1,0⟩}
+def alignment := beam.cosine target
+
+#guard (UnitDirection.ofVector ⟨0,0,0⟩).isNone
+#guard alignment.toRat? == none
+#guard alignment.square == 1/2
+#guard alignment.atLeast (7/10)
+#guard !alignment.atLeast (71/100)
+#guard alignment.bounds? 10 == some (7/10,3/4)
+
+def turn : Rotation3 := {q := ⟨1,0,0,1⟩}
+#guard !((beam.rotate turn).cosine target).atLeast 0
+
+example (r : Rotation3) : (beam.rotate r).cosine (target.rotate r) = alignment :=
+  beam.cosine_rotate target r
+end AssetExamples.HelmetLamp
+```
+
+{name Gamelib.UnitDirection.cosine}`UnitDirection.cosine` keeps the square root in the denominator. {name Gamelib.RootRatio.atLeast}`RootRatio.atLeast` checks the sign as well as the square, so turning the lamp away excludes the target. Use {name Gamelib.RootRatio.bounds?}`RootRatio.bounds?` for a display interval. The interval above spans both thresholds, so it cannot resolve the two lighting decisions.

@@ -29,6 +29,7 @@ import Gamelib.Core.LinearLimit
 import Gamelib.Core.Slider
 import Gamelib.Core.Probability
 import Gamelib.Core.Quadratic
+import Gamelib.Core.Radical
 import Gamelib.Core.Variation
 import Gamelib.Core.Resources
 import Gamelib.Core.Ramp
@@ -124,6 +125,7 @@ import Gamelib.Logic.RankRewards
 import Gamelib.Logic.Specification
 import Gamelib.Logic.Unlock
 import Gamelib.Physics.Capsule
+import Gamelib.Physics.ContactTime
 import Gamelib.Physics.Contact
 import Gamelib.Physics.Drag.Auto
 import Gamelib.Physics.Flight
@@ -264,6 +266,7 @@ import Gamelib.Space.Passage.Dash
 import Gamelib.Space.PhasePlan
 import Gamelib.Space.Space3
 import Gamelib.Space.Rotation
+import Gamelib.Space.UnitDirection
 import Gamelib.Space.Route
 import Gamelib.Space.Rigid
 import Gamelib.Space.Traffic

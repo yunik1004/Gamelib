@@ -1,8 +1,11 @@
 import Lean.Util.CollectAxioms
 import GamelibProofs.Drag
 import GamelibProofs.SRGB
+import GamelibProofs.TwoBone
+import GamelibProofs.UnitDirection
+import GamelibProofs.ContactTime
 
-/-! Check real error bounds for damping and real contrast verdicts for sRGB colors. -/
+/-! Check real geometry, contact times, damping bounds and sRGB contrast. -/
 
 open Gamelib.Motion Gamelib.SRGB
 
@@ -24,7 +27,11 @@ run_cmd do
   for decl in [``dragBounds_real, ``damp_error_real, ``dampAuto_error_real,
       ``channel_real, ``luminance_real, ``contrast_real, ``inkContrast_real, ``rampContrast_real,
       ``worstRatioReal_min, ``iterationsFor_real, ``contrast_eventually, ``inkContrast_eventually,
-      ``rampContrast_eventually] do
+      ``rampContrast_eventually, ``Gamelib.Animation.TwoBone.solveReal?_spec,
+      ``Gamelib.Animation.TwoBone.solveRadical?_real, ``Gamelib.Radical.sqrtBounds?_real,
+      ``Gamelib.RootRatio.atLeast_real, ``Gamelib.RootRatio.bounds?_real,
+      ``Gamelib.Quadratic.contactWindow_real, ``Gamelib.Quadratic.contactWindow_clear_real,
+      ``Gamelib.Quadratic.contactWindow_none_real] do
     unless checked.contains decl do
       throwError "Expected proof declaration {decl} in GamelibProofs"
 
@@ -114,3 +121,73 @@ example : |ratioReal (blendReal (luminanceReal (gray 118)) (9/10) (luminanceReal
   have bound := inkContrast_uncertain h
   norm_num at bound ⊢
   exact bound
+
+namespace LimbTest
+open Gamelib Gamelib.Animation Gamelib.Animation.TwoBone Gamelib.RealGeometry
+
+private def arm : TwoBone := ⟨⟨0,0,0⟩,⟨5,0,0⟩,⟨10,0,0⟩⟩
+
+-- Two five-unit links reaching two units forward need a bend height of √24.
+example : arm.solveReal? ⟨2,0,0⟩ ⟨0,1,0⟩ =
+    some ⟨(0,0,0),(1,√24,0),(2,0,0)⟩ := by
+  norm_num [arm,solveReal?,toReal,point,RealPose.solve?,poleOffset?,lengthSq,dotReal]
+
+example : arm.solveReal? ⟨2,0,0⟩ ⟨0,-1,0⟩ =
+    some ⟨(0,0,0),(1,-√24,0),(2,0,0)⟩ := by
+  norm_num [arm,solveReal?,toReal,point,RealPose.solve?,poleOffset?,lengthSq,dotReal]
+
+example : arm.solveReal? ⟨0,0,0⟩ ⟨0,0,1⟩ =
+    some ⟨(0,0,0),(0,0,5),(0,0,0)⟩ := by
+  norm_num [arm,solveReal?,toReal,point,RealPose.solve?,poleOffset?,lengthSq,dotReal]
+  rw [show (25 : ℝ) = 5^2 by norm_num, Real.sqrt_sq (by norm_num)]
+
+example : arm.solveReal? ⟨10,0,0⟩ ⟨0,0,0⟩ = some arm.toReal := by
+  norm_num [arm,solveReal?,toReal,point,RealPose.solve?,poleOffset?,lengthSq,dotReal]
+
+example : arm.solveReal? ⟨11,0,0⟩ ⟨0,1,0⟩ = none ∧
+    arm.solveReal? ⟨2,0,0⟩ ⟨1,0,0⟩ = none ∧
+    arm.solveReal? ⟨0,0,0⟩ ⟨0,0,0⟩ = none := by
+  norm_num [arm,solveReal?,toReal,point,RealPose.solve?,poleOffset?,lengthSq,dotReal]
+
+private def bend : Bend := ⟨⟨1,0,0⟩,⟨0,1,0⟩,24⟩
+
+example : bend.jointReal = (1,√24,0) ∧
+    lengthSq (bend.jointReal - point arm.root) = 25 ∧
+    lengthSq (bend.jointReal - point ⟨2,0,0⟩) = 25 := by
+  have h : arm.solveRadical? ⟨2,0,0⟩ ⟨0,1,0⟩ = some bend := by decide +kernel
+  refine ⟨by norm_num [bend,Bend.jointReal,point], ?_⟩
+  have result := solveRadical?_real h
+  norm_num [arm,Vector3.normSq,Vector3.sub_eq] at result ⊢
+  exact result
+
+example : 4898/1000 ≤ √(24 : ℝ) ∧ √(24 : ℝ) ≤ 4899/1000 := by
+  have h : Radical.sqrtBounds? 24 1000 = some (4898/1000,4899/1000) := by decide +kernel
+  have bounds := Radical.sqrtBounds?_real h
+  norm_num at bounds ⊢
+  exact bounds
+
+example : ({arm with tip := ⟨9,0,0⟩}).solveReal? ⟨0,0,0⟩ ⟨0,0,1⟩ = none := by
+  norm_num [arm,solveReal?,toReal,point,RealPose.solve?,poleOffset?,lengthSq,dotReal]
+
+example : (RealPose.mk 0 0 0).solve? 0 0 = some ⟨0,0,0⟩ := by
+  norm_num [RealPose.solve?,poleOffset?,lengthSq,dotReal]
+
+end LimbTest
+
+namespace RealGeometryTest
+open Gamelib
+
+private def diagonal : RootRatio := ⟨1,2,by decide⟩
+example : (7/10 : ℝ) ≤ diagonal.value := by
+  have h := (diagonal.atLeast_real (7/10)).mp (by decide +kernel)
+  norm_num at h ⊢
+  exact h
+
+private def gap : Quadratic := ⟨-1,0,2⟩
+example : ∃ t ∈ Set.Icc (181/128 : ℝ) (2897/2048), gap.valueReal t = 0 := by
+  have h : gap.contactWindow 2 12 = some (181/128,2897/2048) := by decide +kernel
+  have hit := gap.contactWindow_real (by decide +kernel) h
+  norm_num at hit ⊢
+  exact hit
+
+end RealGeometryTest

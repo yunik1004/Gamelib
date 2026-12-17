@@ -44,4 +44,21 @@ private def chain : TwoBone := ⟨zero,⟨5,0,0⟩,⟨10,0,0⟩⟩
   arm.solve? ⟨6,2,0⟩ ⟨1,3,0⟩ == some ⟨arm.root,⟨14/5,22/5,0⟩,⟨6,2,0⟩⟩ &&
     (arm.solve? arm.root zero).isNone
 
+private def target : Vector3 := ⟨2,0,0⟩
+private def up : Vector3 := ⟨0,1,0⟩
+#guard chain.solveRadical? target up == some ⟨⟨1,0,0⟩,up,24⟩
+#guard (chain.solveRadical? target zero).isNone
+#guard (chain.solveRadical? ⟨11,0,0⟩ up).isNone
+#guard chain.solveApprox? target up 1000 (1/200) ==
+  some ⟨zero,⟨1,9797/2000,0⟩,target⟩
+#guard (chain.solveApprox? target up 100 (1/200)).isNone
+#guard (chain.solveApprox? target up 0 1).isNone
+#guard (chain.solveApprox? chain.tip zero 1 (-1)).isNone
+#guard chain.solveApprox? chain.tip zero 1 0 == some chain
+#guard chain.solveApprox? ⟨6,0,0⟩ up 1 0 == chain.solve? ⟨6,0,0⟩ up
+
+-- Every integral distance in reach has a radical solution.
+#guard (List.range 12).all fun d =>
+  (chain.solveRadical? ⟨d,0,0⟩ up).isSome == (d ≤ 10)
+
 end GamelibTest.PoseBlend

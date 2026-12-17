@@ -7,6 +7,7 @@ import Gamelib.AI.Planning
 import Gamelib.AI.Routine
 import Gamelib.Logic.Decision
 import Gamelib.Logic.Ranking
+import Gamelib.Physics.ContactTime
 import Gamelib.Simulation.Bulletin
 import Gamelib.Simulation.Claims
 import Gamelib.Space.Navigation
@@ -2324,3 +2325,37 @@ def opening (depth : Nat) :=
 
 end PlanningExamples.Gate
 ```
+
+# Bound a landing time between ticks
+%%%
+tag := "planning-contact-window"
+%%%
+
+A falling crate starts two units above the floor. Its gap at time `t` is `2 − t²`. The crate touches the floor at √2 ticks. Use {name}`Gamelib.Quadratic.firstNonpositive` for the first whole tick by which it has landed. For a tighter bound, pass a deadline and a bit count to {name}`Gamelib.Quadratic.contactWindow`.
+
+Import `Gamelib.Physics.ContactTime`.
+
+```lean
+namespace PlanningExamples.Crate
+open Gamelib
+
+def gap : Quadratic := ⟨-1,0,2⟩
+def low : Rat := 181/128
+def high : Rat := 2897/2048
+
+#guard gap.firstNonpositive 2 == some (2,2)
+#guard gap.contactWindow 2 12 == some (low,high)
+#guard low*low < 2 && 2 < high*high
+#guard high - low == 1/2048
+#guard gap.contactWindow low 12 == none
+
+example {lo hi : Rat} (bits : Nat) (found : gap.contactWindow 2 bits = some (lo,hi)) :
+    (hi-lo) * 2^bits ≤ 2 :=
+  (gap.contactWindow_spec found).2.2.2.2.2
+
+end PlanningExamples.Crate
+```
+
+With a deadline of two ticks, twelve refinements give a window at most `1/2048` tick wide. The squared endpoints above put √2 inside that window.
+
+{name}`Gamelib.Quadratic.contactWindow_spec` quantifies over rational times. It guarantees a nonpositive gap at the upper endpoint and positive gaps at all nonnegative rational times before the lower endpoint. For a nonnegative deadline, {name}`Gamelib.Quadratic.contactWindow_none_iff` rules out contact at any rational time through that deadline. A negative deadline also returns `none`.
