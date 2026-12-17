@@ -100,4 +100,28 @@ private def firstOnly := {done with rows := done.rows.take 1}
     (words.checkedResumeWide fuel 2 seed tables candidate).toOption ==
       (if expected == candidate then some longer else none)
 
+private def sevens : TicketSource Nat 8 := ⟨fun n => (7,n+1)⟩
+
+-- Two sevens make ticket 63 in base eight. The table of weight nine rejects that block.
+private def longRun (n : Nat) : Bool :=
+  let tables : List (Distribution Nat) := (List.range n).map fun i => ⟨[(i,64)],by simp⟩
+  let rows := (List.range n).map fun i => TicketSource.Row.mk i 63 2
+  let complete := sevens.runWide 1 0 tables
+  let failed := sevens.runWide 1 0 (tables ++ [⟨[(n,9)],by simp⟩,⟨[(n+1,1)],by simp⟩])
+  complete == ⟨rows,2*n,.complete⟩ && failed == ⟨rows,2*n+2,.exhausted 2⟩ &&
+    complete.consumed == 2*n && failed.consumed == 2*n+2
+
+#guard longRun 100000
+
+-- Resuming after an exhausted draw recovers the budget from the original table.
+private def retrySparse (n : Nat) : Bool :=
+  let table : Distribution String := ⟨List.replicate n ("skip",0) ++ [("key",6)], by simp⟩
+  let tables := [table, small]
+  let saved := stream.runWide 1 0 tables
+  let expected : TicketSource.Trace Nat String := ⟨[⟨"key",0,4⟩,⟨"map",0,1⟩],5,.complete⟩
+  saved == ⟨[],2,.exhausted 2⟩ && stream.resumeWide 1 tables saved == expected &&
+    (stream.checkedResumeWide 1 1 0 tables saved).toOption == some expected
+
+#guard retrySparse 100000
+
 end GamelibTest.TicketSourceWide

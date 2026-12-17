@@ -71,6 +71,13 @@ private def odds (steps : List Nat) (s : Nat) :=
 #guard odds [1] 0 == some (8/9)
 #guard odds [1,2] 0 == some (1/2)
 #guard odds [0] 4 == none
+#guard posteriorProbability? clues identityOf prior [0] 4 (· == 0) == none
+#guard posteriorProbability? clues identityOf prior [1,1] 3 (· == 0) == some 0
+#guard posteriorProbability? clues identityOf prior [] 0 (· == 0) == some (1/2)
+
+-- The secret can be a function. A single event needs no equality on secrets.
+#guard posteriorProbability? clues (fun s n => s + n) prior [1] 0 (fun f => f 0 % 2 == 0)
+  == some (8/9)
 #guard firstRisk? clues identityOf prior [1,2] 0 (3/4) == some (1,.above 0 (8/9))
 #guard firstRisk? clues identityOf prior [1,2] 0 (8/9) == none
 #guard firstRisk? clues identityOf prior [1,2,3] 0 (8/9) == some (3,.above 0 1)
@@ -84,7 +91,8 @@ private def compareOdds (mask s : Nat) :=
   let kept := ((List.range 16).filterMap prior.draw?).filter fun x => see () x == see () s
   let hits := kept.countP fun x => identityOf x == 0
   let expected := if kept.isEmpty then none else some ((hits : Rat) / kept.length)
-  ((posterior see identityOf prior [()] s).map fun d => d.probability (· == 0)) == expected
+  ((posterior see identityOf prior [()] s).map fun d => d.probability (· == 0)) == expected &&
+    posteriorProbability? see identityOf prior [()] s (· == 0) == expected
 
 #guard (List.range 32).all fun m => (List.range 5).all (compareOdds m)
 

@@ -1,4 +1,5 @@
-import Gamelib.Time.Spacetime
+import Gamelib.Core.Foundation.Types
+import Gamelib.Time.Spacetime.Basic
 import Gamelib.Verification.Progress
 
 namespace Gamelib

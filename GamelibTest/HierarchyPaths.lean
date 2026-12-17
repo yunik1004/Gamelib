@@ -5,6 +5,11 @@ open Gamelib
 
 private def single := [[],[0],[0,2]]
 
+#guard AssetPlan.validLayout single.reverse
+#guard !AssetPlan.validLayout ([] : List (List Nat))
+#guard !AssetPlan.validLayout [[],[0,2]]
+#guard !AssetPlan.validLayout (single ++ [[]])
+
 #guard AssetPlan.missingPath? ([] : List (List Nat)) == some []
 #guard AssetPlan.missingPath? [[0,2]] == some []
 #guard AssetPlan.missingPath? [[],[1,2],[0,2]] == some [1]

@@ -1,5 +1,6 @@
+import Gamelib.Core.Foundation.Lists
 import Gamelib.Interaction.Loop
-import Gamelib.Time.Fade
+import Gamelib.Time.Fade.Basic
 
 namespace Gamelib
 

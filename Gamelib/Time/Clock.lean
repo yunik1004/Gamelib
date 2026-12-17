@@ -1,4 +1,4 @@
-import Gamelib.Core.Scale
+import Gamelib.Core.Ramp
 
 namespace Gamelib
 
@@ -21,6 +21,14 @@ def phase (c : Cursor) (period : Nat) (positive : 0 < period := by decide) : Fin
 
 def sample (c : Cursor) (fade : Ramp) (since : Nat) :=
   fade.sample ((c.ticks - since : Nat) : Rat)
+
+/-- A ramp with an integral duration uses the cursor's local elapsed ticks.
+Ticks before `since` sample the starting value. -/
+theorem sample_ticks (c : Cursor) (fade : Ramp) (since : Nat) {duration : Nat}
+    (h : fade.duration = duration) :
+    c.sample fade since =
+      fade.start + (fade.finish - fade.start) * Ramp.fraction duration (c.ticks - since) :=
+  fade.sample_ticks h _
 
 @[simp] theorem frozen (c : Cursor) (d : Nat) : c.pause.advance d = c.pause := rfl
 

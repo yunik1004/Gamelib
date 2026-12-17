@@ -53,6 +53,13 @@ private def cols : StackLayout := ⟨.horizontal,3⟩
 #guard cols.fitGap view [8,16] == some 0
 #guard cols.fitGap view [8,17] == none
 
+#guard
+  let sizes := List.replicate 100000 1
+  let frame : Rect := ⟨0,0,2,299998⟩
+  rows.required sizes == frame.height &&
+    rows.fitGap {frame with height := frame.height - 1} sizes == some 1 &&
+    (rows.place frame sizes).map List.length == some 100000
+
 -- Compare gap selection with trying each permitted spacing on small viewports.
 private def compareGaps (axis : StackAxis) (n : Nat) :=
   let stack : StackLayout := ⟨axis,n % 6⟩
@@ -82,9 +89,39 @@ private def c := notice 2 2
 #guard !(hud 63).check [a] []
 #guard !(hud 63).check [] [true]
 #guard (hud 63).check [] []
+-- The first pair by index collides later than the last pair.
+#guard (hud 63).firstIssue? [c,c,a,a] [false,false,false,false] == some (.incompatible 0 1)
+#guard (hud 63).firstIssue? [a,b,c] [false,true,false] == none
+#guard (hud 63).issues [] [] == []
+#guard (hud 63).issues [a] [] == [.count 1 0]
+#guard (hud 0).issues [] [true] == [.count 0 1]
+#guard (hud 0).issues [a,b] [true] == [.count 2 1]
+#guard (hud 63).issues [a,b,c] [false,true,false] == []
+#guard (hud 63).issues [a,a,a,a] [false,false,false,false] ==
+  [.incompatible 0 1,.incompatible 0 2,.incompatible 0 3,
+   .incompatible 1 2,.incompatible 1 3,.incompatible 2 3]
 #guard ((hud 63).place [a,a,a]).isNone
 #guard ((hud 6).conflict [a,b]).map (·.map Booking.task) == some [0,1]
 #guard ((hud 63).conflict [a,b,c]).isNone
+
+-- A late start between two overlapping bookings must not hide their collision.
+#guard (hud 63).issues [a,c,a] [false,false,false] == [.incompatible 0 2]
+#guard (hud 63).firstIssue? [a,c,a] [false,false,false] == some (.incompatible 0 2)
+#guard !(hud 63).check [a,c,a] [false,false,false]
+
+private def sparse (n : Nat) :=
+  let xs := (List.range n).map fun i => notice 0 (2*i)
+  let cs := List.replicate n false
+  let layout := hud 63
+  (layout.place xs).map (List.map Prod.snd) == some cs &&
+    (layout.placeOrConflict xs).toOption.map (List.map Prod.snd) == some cs &&
+    (layout.conflict xs).isNone &&
+    layout.check xs cs && (layout.issues xs cs).isEmpty &&
+    (layout.firstIssue? xs cs).isNone &&
+    layout.firstIssue? (xs ++ [notice 0 (2*n-1)]) (false :: cs) ==
+      some (.incompatible (n-1) n)
+
+#guard sparse 50000
 
 private def edge (r : Rect) : TimedLayout Unit Nat Bool :=
   {hud 63 with frame := fun _ _ => r}
@@ -94,6 +131,34 @@ private def edge (r : Rect) : TimedLayout Unit Nat Bool :=
 #guard (edge ⟨0,0,4,2⟩).check [a] [false]
 #guard (hud 63).collision? (notice 0 (10^30),true) (notice 1 (10^30+1),false) ==
   some (10^30+1,2,0)
+
+private def agrees (result : Except (List Notice) (List (Notice × Bool)))
+    (plan : Option (List (Notice × Bool))) (conflict : Option (List Notice)) :=
+  let key := fun b : Notice => (b.task,b.slot.start,b.slot.stop)
+  let entry := fun e : Notice × Bool => (key e.1,e.2)
+  match result with
+  | .ok ps => conflict.isNone &&
+      plan.map (List.map entry) == some (ps.map entry)
+  | .error core => plan.isNone && conflict.map (List.map key) == some (core.map key)
+
+-- Skip an unsafe leading option, keep the first eligible one, and backtrack
+-- when that placement would block the only option of the next booking.
+private def preferred : TimedLayout Unit Nat Nat where
+  safe := ⟨0,0,2,1⟩
+  options item := if item.task == 0 then [2,0,1] else [0]
+  frame _ x := ⟨x,0,1,1⟩
+
+#guard (preferred.place [a,c]).map (List.map Prod.snd) == some [0,0]
+#guard (preferred.place [a,b]).map (List.map Prod.snd) == some [1,0]
+
+#guard (hud 63).placeOrConflict [] matches .ok []
+#guard (hud 63).placeOrConflict [a,a,a] matches .error [_,_,_]
+#guard (hud 0).placeOrConflict [a] matches .error [_]
+
+-- Only the last notice has no allowed slot.
+#guard ((hud 3).conflict (List.replicate 50000 a ++ [b])).map (List.map Booking.task) ==
+  some [1]
+#guard ((hud 3).conflict [b,a,a,a]).map (List.map Booking.task) == some [0,0,0]
 
 private def pixelsFit (mask : Nat) (xs : List Notice) (slots : List Bool) :=
   let ps := xs.zip slots
@@ -106,7 +171,14 @@ private def compareTimed (mask code : Nat) :=
   let xs := (List.range 3).map fun i => notice i (code / (3^i) % 3)
   let layout := hud mask
   let cases := (List.range 8).map fun bits => (List.range 3).map bits.testBit
-  (cases.all fun cs => layout.check xs cs == pixelsFit mask xs cs) &&
+  (cases.all fun cs =>
+    let errors := layout.issues xs cs
+    layout.firstIssue? xs cs == errors.head? &&
+    errors.isEmpty == layout.check xs cs &&
+    layout.check xs cs == pixelsFit mask xs cs) &&
+    agrees (Assignment.solveOrConflict layout.clear layout.choices xs)
+      (layout.place xs) (layout.conflict xs) &&
+    agrees (layout.placeOrConflict xs) (layout.place xs) (layout.conflict xs) &&
     match layout.place xs with
     | none => !(cases.any (pixelsFit mask xs))
     | some ps => ps.map (·.1.task) == [0,1,2] && pixelsFit mask xs (ps.map Prod.snd)
@@ -130,6 +202,11 @@ private def spans (ws : List Window) := ws.map fun w => (w.start,w.stop)
 #guard !moving.check [left,right] [false,false]
 #guard moving.check [left,right] [false,true]
 #guard !moving.check [left,right] [false]
+#guard moving.issues [left,right] [false,false] == [.incompatible 0 1]
+#guard moving.firstIssue? [left,right,left] [false,false,true] == some (.unavailable 2)
+#guard moving.firstIssue? [left,right] [false,false] == some (.incompatible 0 1)
+#guard moving.issues [left,right] [false,true] == []
+#guard moving.issues [left,right,left] [false,false,true] == [.unavailable 2]
 #guard (moving.place [left,right]).map (·.map Prod.snd) == some [false,true]
 #guard (({moving with safe := ⟨0,0,5,1⟩}).conflict [left,right]).map List.length == some 2
 #guard (moving.collisionRuns (a,false) (right,false)).isEmpty
@@ -146,6 +223,8 @@ private def spans (ws : List Window) := ws.map fun w => (w.start,w.stop)
 #guard ({moving with safe := ⟨0,0,4,2⟩}).firstUnsafe? (notice 0 (10^30),false) == some (10^30)
 
 private def wide := {moving with frame := fun _ _ p => Rect.mk p.1 p.2 5 3}
+#guard wide.issues [left,right,left] [true,false,false] ==
+  [.unavailable 0,.rejected 1,.rejected 2]
 -- The top-left shared pixel moves left after the initial collision.
 #guard wide.collision? (left,true) (right,false) == some (0,4,1)
 #guard wide.collision? (notice 0 2,true) (right,false) == some (2,2,1)
@@ -162,7 +241,14 @@ private def motionCheck (n : Nat) :=
       active.all (fun p => layout.safe.fits (layout.frameAt p t)) &&
         (List.range 5).all fun x => (List.range 2).all fun y =>
           (active.countP fun p => (layout.frameAt p t).contains (x,y)) ≤ 1
-  (slots.all fun cs => layout.check xs cs == direct cs) &&
+  (slots.all fun cs =>
+    let errors := layout.issues xs cs
+    layout.firstIssue? xs cs == errors.head? &&
+    errors.isEmpty == layout.check xs cs &&
+    layout.check xs cs == direct cs) &&
+    agrees (Assignment.solveOrConflict layout.clear layout.choices xs)
+      (layout.place xs) (layout.conflict xs) &&
+    agrees (layout.placeOrConflict xs) (layout.place xs) (layout.conflict xs) &&
     match layout.place xs with
     | none => !(slots.any direct)
     | some ps => slots.contains (ps.map Prod.snd) && direct (ps.map Prod.snd)

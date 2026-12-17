@@ -1,5 +1,3 @@
-import Gamelib.Core.Foundation
-
 namespace Gamelib
 
 /-- A scalar coordinate in which adding one period preserves the position. -/

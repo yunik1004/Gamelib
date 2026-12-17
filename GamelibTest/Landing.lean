@@ -14,6 +14,9 @@ private def hits (x : Nat → Int) (deadline : Nat) :=
   (arc.landings x deadline room).map fun (p,t) => (p.id,t)
 
 #guard (List.range 8).map turn == [0,4,8,12,10,8,6,4]
+#guard
+  let path := steer (-2) (List.replicate 100000 (1,3))
+  path 100000 == 300000 && path 100002 == 299996
 #guard hits turn 5 == []
 #guard hits turn 6 == [(3,6),(1,6)]
 #guard hits turn 7 == [(3,6),(1,6)]

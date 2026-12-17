@@ -1,4 +1,4 @@
-import Gamelib.Simulation.Dynamics
+import Gamelib.Simulation.Dynamics.Basic
 import Std.Data.HashMap
 
 namespace Gamelib

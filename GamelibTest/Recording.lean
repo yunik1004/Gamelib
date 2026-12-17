@@ -133,10 +133,12 @@ private def forecast := (Gamelib.System.Clock.Cues.restored pool).forecast
 
 #guard (List.range 8).all fun delay =>
   (timed.resume [⟨0,1⟩,⟨delay,1⟩,⟨delay+4,1⟩]).toOption.any fun r =>
-    let sparse := r.sparseReader restored forecast
-    let dense := r.signalReader restored
+    let reader := r.prepare
+    let sparse := reader.sparseSignals restored forecast
+    let dense := reader.signals restored
     (List.range 19).all fun a =>
-      (List.range 19).all fun b => sparse a b == dense a b
+      (List.range 19).all fun b =>
+        sparse a b == dense a b && dense a b == r.signalReader restored a b
 
 -- An early estimate still makes progress and preserves ties and duplicates.
 private def pulse (t : Nat) (_ _ : Nat) := [t,t]

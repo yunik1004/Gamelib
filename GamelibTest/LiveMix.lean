@@ -40,7 +40,13 @@ private def spans := liveRuns (fun _ => {}) level 1 splitLevels (voice,10) (1/2)
 #guard Window.totalTicks spans == 6
 #guard Window.continuous spans 3
 #guard !Window.continuous spans 4
+#guard Window.meetsDuration spans 6 3
+#guard !Window.meetsDuration spans 6 4
+#guard !Window.meetsDuration spans 7 3
 #guard Window.continuous [] 0
+#guard Window.meetsDuration [] 0 0
+#guard !Window.meetsDuration [] 1 0
+#guard !Window.meetsDuration [] 0 1
 #guard Window.totalTicks (liveRuns fade level 0 [] (voice,10) 0 w) == 10
 #guard Window.totalTicks (liveRuns fade level 1 [] (voice,0) 0 w) == 0
 #guard Window.totalTicks (liveRuns fade level 1 updates (voice,10) (3/4) ⟨7,11,by decide⟩) == 3

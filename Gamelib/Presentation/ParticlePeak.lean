@@ -1,3 +1,4 @@
+import Gamelib.Time.WindowPeak
 import Gamelib.Presentation.ParticleBounds
 
 namespace Gamelib.Particle
@@ -169,141 +170,10 @@ theorem loopWindowLoad_bound (a b t : Nat) (lo : a ≤ t) (hi : t < b) :
   Nat.le_trans (loopLoadAt_le_peakBound w markers templates cost a b t lo hi)
     (loopPeakBound_le_window w markers templates cost a b)
 
-private def scan (score : Nat → Nat) (best : Nat × Nat) (a : Nat) : Nat → Nat × Nat
-  | 0 => best
-  | n+1 =>
-    let v := score a
-    scan score (if best.2 < v then (a,v) else best) (a+1) n
-
-private theorem scan_spec (score : Nat → Nat) (best : Nat × Nat)
-    (valid : best.2 = score best.1) (a n : Nat) :
-    let r := scan score best a n
-    r.2 = score r.1 ∧ best.2 ≤ r.2 ∧ ∀ t ∈ List.range' a n, score t ≤ r.2 := by
-  induction n generalizing a best with
-  | zero => simp [scan, valid]
-  | succ n ih =>
-    simp only [scan, List.mem_range'_1] at *
-    split
-    · rename_i higher
-      have h := ih (a,score a) rfl (a+1)
-      refine ⟨h.1, Nat.le_trans (Nat.le_of_lt higher) h.2.1, ?_⟩
-      intro t inside
-      by_cases eq : t = a
-      · subst t; exact h.2.1
-      · exact h.2.2 t (by omega)
-    · rename_i lower
-      have h := ih best valid (a+1)
-      refine ⟨h.1, h.2.1, ?_⟩
-      intro t inside
-      by_cases eq : t = a
-      · subst t; exact Nat.le_trans (Nat.le_of_not_gt lower) h.2.1
-      · exact h.2.2 t (by omega)
-
-private theorem scan_split (score : Nat → Nat) (best : Nat × Nat) (a n m : Nat) :
-    scan score best a (n+m) = scan score (scan score best a n) (a+n) m := by
-  induction n generalizing a best with
-  | zero => simp [scan]
-  | succ n ih =>
-    rw [Nat.succ_add, scan, scan, ih, show a+1+n = a+(n+1) by omega]
-
-private theorem scan_skip (score : Nat → Nat) (best : Nat × Nat) (a n : Nat)
-    (safe : ∀ t, a ≤ t → t < a+n → score t ≤ best.2) : scan score best a n = best := by
-  induction n generalizing a with
-  | zero => rfl
-  | succ n ih =>
-    rw [scan, ite_eq_right (Nat.not_lt.mpr (safe a (Nat.le_refl _) (by omega)))]
-    exact ih _ fun t lo hi => safe t (by omega) (by omega)
-
--- If the scan must beat both initial scores, their timestamps cannot affect ties.
-private theorem scan_forget (score : Nat → Nat) (t : Nat) (a n : Nat) (x y : Nat × Nat)
-    (lo : a ≤ t) (hi : t < a+n) (hx : x.2 < score t) (hy : y.2 < score t) :
-    scan score x a n = scan score y a n := by
-  induction n generalizing a x y with
-  | zero => omega
-  | succ n ih =>
-    rw [scan, scan]
-    by_cases high : score t ≤ score a
-    · rw [ite_eq_left (by omega), ite_eq_left (by omega)]
-    have lt : a < t := by
-      by_cases eq : a = t
-      · subst t; exact False.elim (high (Nat.le_refl _))
-      · omega
-    apply ih (a+1) _ _ lt (by omega)
-    · split <;> omega
-    · split <;> omega
-
--- A probe can raise the rejection threshold, but an equal earlier score must still win.
-private def seed (score : Nat → Nat) (best : Nat × Nat) (a n : Nat) :=
-  let v := max (score (a+n/2)) (score (a+n-1))
-  if best.2 < v then (best.1,v-1) else best
-
-private theorem seed_eq (score : Nat → Nat) (best : Nat × Nat) (a n : Nat) (pos : 0 < n) :
-    scan score (seed score best a n) a n = scan score best a n := by
-  unfold seed
-  dsimp only
-  split
-  · by_cases left : score (a+n-1) ≤ score (a+n/2)
-    · exact scan_forget score (a+n/2) a n _ _ (by omega) (by omega) (by simp only; omega) (by omega)
-    · exact scan_forget score (a+n-1) a n _ _ (by omega) (by omega) (by simp only; omega) (by omega)
-  · rfl
-
--- Small leaves use the direct scan to avoid computing a bound at every tick.
-private def prune (score : Nat → Nat) (cap : Nat → Nat → Nat) (best : Nat × Nat) (a n : Nat) :=
-  if n ≤ 8 then scan score best a n
-  else if cap a (a+n) ≤ best.2 then best
-  else
-    let mid := n/2
-    let left := prune score cap (seed score best a n) a mid
-    prune score cap left (a+mid) (n-mid)
-termination_by n
-decreasing_by all_goals omega
-
-private theorem prune_eq (score : Nat → Nat) (cap : Nat → Nat → Nat)
-    (bound : ∀ a b t, a ≤ t → t < b → score t ≤ cap a b)
-    (best : Nat × Nat) (a n : Nat) :
-    prune score cap best a n = scan score best a n := by
-  rw [prune]
-  split
-  · rfl
-  split
-  · rename_i small
-    exact (scan_skip score best a n fun t lo hi => Nat.le_trans (bound a _ t lo hi) small).symm
-  · dsimp only
-    rw [prune_eq score cap bound _ a (n/2), prune_eq score cap bound _ (a+n/2) (n-n/2),
-      ← scan_split, Nat.add_sub_of_le (by omega), seed_eq score best a n (by omega)]
-termination_by n
-decreasing_by all_goals omega
-
-private theorem scan_first (score : Nat → Nat) (best : Nat × Nat) (a n : Nat)
-    (before : best.1 < a) (valid : best.2 = score best.1) :
-    let r := scan score best a n
-    best.1 ≤ r.1 ∧ r.1 < a+n ∧ (r.2 = best.2 → r.1 = best.1) ∧
-      ∀ t, a ≤ t → t < a+n → score t = r.2 → r.1 ≤ t := by
-  induction n generalizing a best with
-  | zero => simp [scan, before]; intros; omega
-  | succ n ih =>
-    simp only [scan]
-    split
-    · rename_i higher
-      have h := ih (a,score a) (a+1) (Nat.lt_succ_self _) rfl
-      have le := (scan_spec score (a,score a) rfl (a+1) n).2.1
-      simp only at h le
-      refine ⟨by omega, by omega, by omega, ?_⟩
-      intro t lo hi hit
-      by_cases eq : t = a
-      · subst t; have := h.2.2.1 hit.symm; omega
-      · exact h.2.2.2 t (by omega) (by omega) hit
-    · rename_i lower
-      have h := ih best (a+1) (by omega) valid
-      have le := (scan_spec score best valid (a+1) n).2.1
-      refine ⟨h.1, by omega, h.2.2.1, ?_⟩
-      intro t lo hi hit
-      by_cases eq : t = a
-      · subst t; have := h.2.2.1 (by omega); omega
-      · exact h.2.2.2 t (by omega) (by omega) hit
-
-private def sampleStop (span : Window) :=
-  min span.stop (max span.start (settled (sources markers templates)) + (w.stop-w.start))
+private def sampleWindow (span : Window) : Window where
+  start := span.start
+  stop := min span.stop (max span.start (settled (sources markers templates)) + (w.stop-w.start))
+  ordered := by have := span.ordered; have := w.ordered; omega
 
 private theorem repeats_after (t : Nat) (late : settled (sources markers templates) ≤ t) :
     loopLoadAt w markers templates cost (t+(w.stop-w.start)) =
@@ -314,56 +184,26 @@ private theorem repeats_after (t : Nat) (late : settled (sources markers templat
     List.mem_cons_of_mem _ (List.mem_map_of_mem mem)
   exact Nat.le_trans (List.le_max_of_mem hit) late
 
-private def scoredPeak (scale : Nat → Nat) (span : Window) :=
-  let score := fun t => scale (loopLoadAt w markers templates cost t)
-  prune score (fun a b => scale (loopPeakBound w markers templates cost a b)) (span.start,score span.start)
-    (span.start+1) (sampleStop w markers templates span-(span.start+1))
-
-private theorem scoredPeak_spec (scale : Nat → Nat) (mono : ∀ {x y}, x ≤ y → scale x ≤ scale y)
-    (span : Window) :
-    let peak := scoredPeak w markers templates cost scale span
-    span.start ≤ peak.1 ∧ peak.1 < span.stop ∧
-      peak.2 = scale (loopLoadAt w markers templates cost peak.1) ∧
-      ∀ t, span.start ≤ t → t < span.stop →
-        scale (loopLoadAt w markers templates cost t) ≤ peak.2 ∧
-        (scale (loopLoadAt w markers templates cost t) = peak.2 → peak.1 ≤ t) := by
-  let score := fun t => scale (loopLoadAt w markers templates cost t)
-  let best := (span.start,score span.start)
-  let last := sampleStop w markers templates span
-  let n := last-(span.start+1)
-  have bounds : span.start < last ∧ last ≤ span.stop := by
-    unfold last sampleStop
-    have := span.ordered
-    have := w.ordered
-    omega
-  have stop : span.start+1+n = last := Nat.add_sub_of_le bounds.1
-  have info := scan_first score best (span.start+1) n (Nat.lt_succ_self _) rfl
-  have spec := scan_spec score best rfl (span.start+1) n
-  have eq : scoredPeak w markers templates cost scale span = scan score best (span.start+1) n :=
-    prune_eq score (fun a b => scale (loopPeakBound w markers templates cost a b))
-      (fun a b t lo hi => mono (loopLoadAt_le_peakBound w markers templates cost a b t lo hi)) _ _ _
-  rw [eq]
-  refine ⟨info.1, by have := info.2.1; omega, spec.1, ?_⟩
-  intro t lo hi
+-- Every later tick has an earlier representative with the same load.
+private theorem sample_tick (span : Window) (t : Nat) (lo : span.start ≤ t) (hi : t < span.stop) :
+    ∃ u, span.start ≤ u ∧ u < (sampleWindow w markers templates span).stop ∧ u ≤ t ∧
+      loopLoadAt w markers templates cost u = loopLoadAt w markers templates cost t := by
   induction t using Nat.strongRecOn with
   | ind t ih =>
-    by_cases within : t < last
-    · by_cases start : t = span.start
-      · subst t
-        exact ⟨spec.2.1, fun hit => Nat.le_of_eq (info.2.2.1 hit.symm)⟩
-      · exact ⟨spec.2.2 t (List.mem_range'_1.mpr (by omega)), info.2.2.2 t (by omega) (by omega)⟩
-    unfold last sampleStop at within
+    by_cases within : t < (sampleWindow w markers templates span).stop
+    · exact ⟨t,lo,within,Nat.le_refl _,rfl⟩
+    simp only [sampleWindow] at within
     have := w.ordered
     let u := t-(w.stop-w.start)
-    have prior := ih u (by unfold u; omega) (by unfold u; omega) (by unfold u; omega)
+    obtain ⟨v,left,right,le,eq⟩ := ih u (by unfold u; omega) (by unfold u; omega) (by unfold u; omega)
     have same := repeats_after w markers templates cost u (by unfold u; omega)
     rw [show u+(w.stop-w.start) = t by unfold u; omega] at same
-    rw [same]
-    exact ⟨prior.1, fun hit => Nat.le_trans (prior.2 hit) (Nat.sub_le _ _)⟩
+    exact ⟨v,left,right,Nat.le_trans le (Nat.sub_le _ _),eq.trans same.symm⟩
 
 /-- Earliest maximum in an elapsed playback window. Earlier repeats still contribute. -/
 def loopPeakIn (span : Window) :=
-  scoredPeak w markers templates cost id span
+  (sampleWindow w markers templates span).peakBy (loopLoadAt w markers templates cost)
+    (loopPeakBound w markers templates cost) (loopLoadAt_le_peakBound w markers templates cost)
 
 theorem loopPeakIn_spec (span : Window) :
     let peak := loopPeakIn w markers templates cost span
@@ -371,22 +211,31 @@ theorem loopPeakIn_spec (span : Window) :
       peak.2 = loopLoadAt w markers templates cost peak.1 ∧
       ∀ t, span.start ≤ t → t < span.stop →
         loopLoadAt w markers templates cost t ≤ peak.2 ∧
-        (loopLoadAt w markers templates cost t = peak.2 → peak.1 ≤ t) :=
-  scoredPeak_spec w markers templates cost id (fun h => h) span
+        (loopLoadAt w markers templates cost t = peak.2 → peak.1 ≤ t) := by
+  obtain ⟨lo,hi,eq,top⟩ := (sampleWindow w markers templates span).peakBy_spec
+    (loopLoadAt w markers templates cost) (loopPeakBound w markers templates cost)
+    (loopLoadAt_le_peakBound w markers templates cost)
+  refine ⟨lo,Nat.lt_of_lt_of_le hi (Nat.min_le_left _ _),eq,?_⟩
+  intro t left right
+  obtain ⟨u,start,stop,le,same⟩ := sample_tick w markers templates cost span t left right
+  rw [← same]
+  have best := top u start stop
+  exact ⟨best.1,fun h => Nat.le_trans (best.2 h) le⟩
 
-private def search (score : Nat → Nat) (cap : Nat → Nat → Nat) (best : Nat × Nat) (ps : List (Nat × Emitter I)) :=
-  ps.foldl (fun b p => prune score cap b (lossRange w p).1 (lossRange w p).2) best
+private def search (score : Nat → Nat) (cap : Nat → Nat → Nat)
+    (bound : ∀ a b t, a ≤ t → t < b → score t ≤ cap a b)
+    (best : Nat × Nat) (ps : List (Nat × Emitter I)) :=
+  ps.foldl (fun b p => Window.improvePeak score cap bound b (lossRange w p).1 (lossRange w p).2) best
 
 private theorem search_spec (score : Nat → Nat) (cap : Nat → Nat → Nat)
     (bound : ∀ a b t, a ≤ t → t < b → score t ≤ cap a b) (best : Nat × Nat)
     (valid : best.2 = score best.1) (ps : List (Nat × Emitter I)) :
-    let r := search w score cap best ps
+    let r := search w score cap bound best ps
     r.2 = score r.1 ∧ best.2 ≤ r.2 ∧ ∀ t ∈ ps.flatMap (lossTicks w), score t ≤ r.2 := by
   induction ps generalizing best with
   | nil => simp [search, valid]
   | cons p ps ih =>
-    have h := scan_spec score best valid (lossRange w p).1 (lossRange w p).2
-    rw [← prune_eq score cap bound] at h
+    have h := Window.improvePeak_spec score cap bound best valid (lossRange w p).1 (lossRange w p).2
     have rest := ih _ h.1
     refine ⟨rest.1, Nat.le_trans h.2.1 rest.2.1, ?_⟩
     intro t mem
@@ -399,8 +248,9 @@ def loopPeak : Nat × Nat :=
   let ps := sources markers templates
   let score := fun t => loopLoadAt w markers templates cost t
   let cap := loopPeakBound w markers templates cost
-  let steady := prune score cap (0,score 0) (settled ps) (w.stop-w.start)
-  if ps.isEmpty then (0,0) else search w score cap steady ps
+  let bound := loopLoadAt_le_peakBound w markers templates cost
+  let steady := Window.improvePeak score cap bound (0,score 0) (settled ps) (w.stop-w.start)
+  if ps.isEmpty then (0,0) else search w score cap bound steady ps
 
 private theorem bounded (f : Nat → Nat) (base period limit : Nat) (pos : 0 < period)
     (steady : ∀ t ≥ base, f (t+period) = f t)
@@ -429,10 +279,9 @@ theorem loopPeak_spec :
       ∀ t, loopLoadAt w markers templates cost t ≤ peak.2 := by
   let ps := sources markers templates
   let score := fun t => loopLoadAt w markers templates cost t
-  have first := scan_spec score (0,score 0) rfl (settled ps) (w.stop-w.start)
   let cap := loopPeakBound w markers templates cost
   have bound := loopLoadAt_le_peakBound w markers templates cost
-  rw [← prune_eq score cap bound] at first
+  have first := Window.improvePeak_spec score cap bound (0,score 0) rfl (settled ps) (w.stop-w.start)
   have last := search_spec w score cap bound _ first.1 ps
   change (loopPeak w markers templates cost).2 = score (loopPeak w markers templates cost).1 ∧
     ∀ t, score t ≤ (loopPeak w markers templates cost).2
@@ -472,28 +321,24 @@ theorem loopPeak_cuts_iff (limit : Nat) :
 /-- Earliest strict budget excess in a half-open playback window. Capping
 scores at limit + 1 makes every excess a tie for the maximum. -/
 def firstLoopOverloadIn (span : Window) (limit : Nat) : Option Nat :=
-  let peak := scoredPeak w markers templates cost (min (limit+1)) span
-  if limit < peak.2 then some peak.1 else none
+  (sampleWindow w markers templates span).firstAbove (loopLoadAt w markers templates cost)
+    (loopPeakBound w markers templates cost) (loopLoadAt_le_peakBound w markers templates cost) limit
 
 theorem firstLoopOverloadIn_spec (span : Window) (limit : Nat) :
     match firstLoopOverloadIn w markers templates cost span limit with
     | none => ∀ t, span.start ≤ t → t < span.stop → loopLoadAt w markers templates cost t ≤ limit
     | some t => span.start ≤ t ∧ t < span.stop ∧ limit < loopLoadAt w markers templates cost t ∧
         ∀ u, span.start ≤ u → u < t → loopLoadAt w markers templates cost u ≤ limit := by
-  obtain ⟨lo,hi,eq,top⟩ := scoredPeak_spec w markers templates cost (min (limit+1))
-    (fun h => by omega) span
+  have spec := (sampleWindow w markers templates span).firstAbove_spec
+    (loopLoadAt w markers templates cost) (loopPeakBound w markers templates cost)
+    (loopLoadAt_le_peakBound w markers templates cost) limit
   unfold firstLoopOverloadIn
-  dsimp only
-  by_cases high : limit < (scoredPeak w markers templates cost (min (limit+1)) span).2
-  · rw [ite_eq_left high]
-    refine ⟨lo,hi,by omega,?_⟩
-    intro u inside early
-    have := (top u inside (by omega)).2
-    omega
-  · rw [ite_eq_right high]
-    intro t left right
-    have := (top t left right).1
-    omega
+  cases h : Window.firstAbove _ _ _ _ _ <;> rw [h] at spec
+  · intro t left right
+    obtain ⟨u,start,stop,_,same⟩ := sample_tick w markers templates cost span t left right
+    rw [← same]
+    exact spec u start stop
+  · exact ⟨spec.1,Nat.lt_of_lt_of_le spec.2.1 (Nat.min_le_left _ _),spec.2.2⟩
 
 /-- Earliest strict excess across the intro and all repeats. The unrestricted
 peak supplies a finite search endpoint if the budget ever fails. -/

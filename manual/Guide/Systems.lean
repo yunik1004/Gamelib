@@ -1,10 +1,11 @@
 import VersoManual
-import Gamelib
 import Gamelib.Interaction.Contrast
+import Gamelib.Interaction.Feedback
 import Gamelib.Interaction.LightLayer
 import Gamelib.Interaction.Palette
 import Gamelib.Interaction.SRGB
 import Gamelib.Interaction.TextFade
+import Gamelib.Logic.Bands.Diff
 import Gamelib.Logic.Leaderboard
 import Gamelib.Logic.RankRewards
 import Gamelib.Logic.Unlock
@@ -21,27 +22,48 @@ import Gamelib.Presentation.CuePool
 import Gamelib.Presentation.CuePricing
 import Gamelib.Presentation.Feedback
 import Gamelib.Presentation.Lifecycle
+import Gamelib.Presentation.Markers.Seek
 import Gamelib.Presentation.Playback
 import Gamelib.Presentation.RemoteView
 import Gamelib.Simulation.Checkpoint
 import Gamelib.Simulation.Claims
+import Gamelib.Simulation.Combat
+import Gamelib.Simulation.Combat.Feedback
+import Gamelib.Simulation.Combat.Sequence
 import Gamelib.Simulation.Milestone
 import Gamelib.Simulation.Outbox
 import Gamelib.Simulation.ReceiptBook
 import Gamelib.Simulation.Recording
 import Gamelib.Simulation.Season
+import Gamelib.Simulation.StackBag.Pickup
 import Gamelib.Simulation.Standing
 import Gamelib.Simulation.StandingIndex
+import Gamelib.Time.Schedule.Quota
 import Gamelib.Time.TimeTrial
 import Gamelib.Time.TrialClock
 import Gamelib.Verification.Branch
 import Gamelib.Verification.Checkpoint
 import Gamelib.Verification.CueWindow
 import Gamelib.Verification.Cues
-import Gamelib.Verification.Matching
+import Gamelib.Verification.DialogueReward
+import Gamelib.Verification.FlowRoute.Search
+import Gamelib.Verification.Matching.Minimum
+import Gamelib.Verification.Matching.Pairs
+import Gamelib.Verification.Matching.Solve
 import Gamelib.Verification.Migration
+import Gamelib.Verification.Mounts.Slots
 import Gamelib.Verification.Save
+import Gamelib.Verification.Save.Batch
+import Gamelib.Verification.Save.Conversion
+import Gamelib.Verification.Save.Envelope
+import Gamelib.Verification.Save.Recovery
+import Gamelib.Verification.Save.Slots
+import Gamelib.Verification.Save.Index
+import Gamelib.Verification.Save.Storage
+import Gamelib.Verification.Save.Upgrade
+import Gamelib.Verification.Save.UpgradeSearch
 import Gamelib.Verification.Search
+import Gamelib.Verification.Search.Trace
 import Gamelib.Verification.TableAudit
 import Gamelib.Verification.Temporal
 
@@ -66,7 +88,7 @@ tag := "systems-replay-a-failing-input"
 
 Suppose a counter can reach three but the display can show at most one. Search for the shortest input that violates the display constraint.
 
-Import `Gamelib`.
+Import `Gamelib.Verification.Search.Trace`.
 
 ```lean
 namespace SystemsExamples.ReplayAFailingInput
@@ -97,6 +119,214 @@ tag := "systems-scope-and-cost"
 
 - `counterexample_sound` proves that replay reproduces the outcome and the predicate fails.
 - `safe_replay` proves that a clean search covers every successful replay within the bound over the given actions. Rejected actions lie outside that guarantee.
+
+## Count one hit per target during a sword swing
+%%%
+tag := "systems-combat-hits"
+%%%
+
+A swing takes two ticks to start. The blade can hit on ticks 2, 3 and 4. Recovery takes ticks 5 and 6. The player can cancel on ticks 3 or 4. A cancel takes effect before contact on the same tick.
+
+Import `Gamelib.Simulation.Combat`.
+
+```lean
+namespace SystemsExamples.CombatHits
+open Gamelib Gamelib.Combat
+
+def swing : Action :=
+  { startup := 2, active := 3, recovery := 2, cancels := [{start := 3, stop := 5}] }
+
+def blade : Rect := ⟨1,2,3,1⟩
+def pair (tick : Nat) (target : String) (x : Nat) : Timed Nat (Contact String) :=
+  ⟨tick,target,blade,⟨x,2,1,1⟩⟩
+
+def samples :=
+  [pair 4 "guard" 2, pair 2 "scout" 4, pair 2 "guard" 3,
+   pair 3 "scout" 3, pair 5 "archer" 2]
+
+#guard swing.phase 2 == .active
+#guard swing.phase 5 == .recovery
+#guard swing.phase 7 == .done
+#guard swing.hits samples == [pair 2 "guard" 3, pair 3 "scout" 3]
+#guard swing.hits samples (some 3) == [pair 2 "guard" 3]
+#guard !swing.canCancel 2
+#guard swing.hits samples (some 2) == swing.hits samples
+end SystemsExamples.CombatHits
+```
+
+Supply one {name Gamelib.Combat.Contact}`Contact` per candidate hitbox and hurtbox pair in a common grid. At tick 2, the scout touches the blade’s right edge at x = 4. The two boxes share no cell until tick 3. The guard overlaps twice. {name Gamelib.Combat.Action.hits}`Action.hits` keeps the tick 2 sample even though tick 4 appears first in the recording. At equal ticks, input order breaks ties.
+
+Use one call per swing with ticks relative to its start. A new swing can hit the same target again. The check covers the supplied samples and skips motion between them. {name Gamelib.Combat.Action.canCancel}`canCancel` tests whether a request falls inside a cancel window before the action ends. An invalid request leaves the swing unchanged. {name Gamelib.Combat.Action.hits_of_valid_cancel}`hits_of_valid_cancel` proves that a valid request keeps the prefix of the uncancelled hit list strictly before the cancel tick. It drops every hit on that tick, including ties.
+
+## Update the HUD and schedule three cues for each hit
+%%%
+tag := "systems-combat-feedback"
+%%%
+
+A sword hit adds one to the combo counter, starts a flinch animation and shows sparks. The impact sound follows one tick later. Bind all three assets once and use the same {ref "systems-combat-hits"}[hit selection] for the counter and the cues.
+
+Import `Gamelib.Simulation.Combat.Feedback`.
+
+```lean
+namespace SystemsExamples.CombatFeedback
+open Gamelib Gamelib.Combat
+
+inductive Channel where
+  | animation | effect | audio
+  deriving DecidableEq
+
+def assets : Catalog String Channel :=
+  ⟨[("flinch",[.animation]),("sparks",[.effect]),("impact",[.audio])]⟩
+
+def response : HitFeedback assets String Nat where
+  update combo _ := combo + 1
+  responses _ :=
+    [.on .animation {id := "flinch"},.on .effect {id := "sparks"},.on .audio {id := "impact"} 1]
+
+def swing : Action :=
+  { startup := 2, active := 3, recovery := 2, cancels := [{start := 3, stop := 5}] }
+def touch (t : Nat) (target : String) : Timed Nat (Contact String) :=
+  ⟨t,target,⟨1,2,3,1⟩,⟨2,2,1,1⟩⟩
+def samples := [touch 2 "guard",touch 2 "guard",touch 3 "scout"]
+def full := swing.feedback samples response 4
+#guard full.state == 6
+#guard full.hud == [⟨2,"guard",5⟩,⟨3,"scout",6⟩]
+
+def stopped := swing.feedback samples response 4 (some 3)
+#guard stopped.hud == [⟨2,"guard",5⟩]
+#guard stopped.cues ==
+  [⟨2,"guard",.animation,"flinch"⟩,⟨2,"guard",.effect,"sparks"⟩,⟨3,"guard",.audio,"impact"⟩]
+
+def first := stopped.atStart 10 "swing-1"
+def nextSwing := (swing.feedback samples response first.state).atStart 13 "swing-2"
+#guard first.hud == [⟨12,("swing-1","guard"),5⟩]
+#guard nextSwing.hud == [⟨15,("swing-2","guard"),6⟩,⟨16,("swing-2","scout"),7⟩]
+#guard (first.cues ++ nextSwing.cues).filter (fun c => c.event.channel == .audio) ==
+  [⟨13,("swing-1","guard"),.audio,"impact"⟩,⟨16,("swing-2","guard"),.audio,"impact"⟩,
+   ⟨17,("swing-2","scout"),.audio,"impact"⟩]
+end SystemsExamples.CombatFeedback
+```
+
+{name Gamelib.Combat.Response.on}`Response.on` requires a reference for the chosen channel. Putting `"impact"` on the animation channel would fail the binding check. Use a slot from {name Gamelib.Catalog.bindSlots}`Catalog.bindSlots` for assets chosen at runtime.
+
+{name Gamelib.Combat.Action.feedback}`Action.feedback` updates the HUD once for the guard despite the repeated contact. Canceling on tick 3 prevents the scout’s hit. The guard’s sound remains scheduled for tick 3. Cues at the same tick follow hit order, then declaration order. Each cue uses the target as its cause within this swing.
+
+Use {name Gamelib.Combat.HitReport.atStart}`HitReport.atStart` to add the start tick to both timelines and pair each target with a unique activation ID. The guard takes another hit on tick 15. Pass the first swing’s final counter into the second swing to continue the combo. Here the first swing’s last sound precedes the next swing’s first cue. If cue times overlap, use {name Gamelib.TimeOrder.sort}`TimeOrder.sort` with `Timed.atTime` on the combined list.
+
+Overlapping actions can change the HUD in different ways. A sweep adds one point per hit. A second attack triples the current score. Starting from one point, the guard takes the first hit on tick 12. The second attack lands on tick 13, before the sweep hits the scout on tick 14.
+
+Import `Gamelib.Simulation.Combat.Sequence`.
+
+```lean
+namespace SystemsExamples.OverlappingHits
+open Gamelib Gamelib.Combat
+
+def sounds : Catalog String String := ⟨[("clang",["audio"])]⟩
+def contact (tick : Nat) (name : String) : Timed Nat (Contact String) :=
+  ⟨tick,name,⟨0,0,3,2⟩,⟨2,1,1,1⟩⟩
+def sweep : Activation sounds String Nat where
+  start := 10
+  action := {startup := 2, active := 3, recovery := 2}
+  samples := [contact 2 "guard",contact 4 "scout"]
+  binding :=
+    { update := fun score _ => score + 1
+      responses := fun _ => [.on "audio" {id := "clang"} 1] }
+def triple : Activation sounds String Nat where
+  start := 11
+  action := sweep.action
+  samples := [contact 2 "guard"]
+  binding := {update := fun score _ => score * 3}
+
+def result := Activation.feedback [sweep,triple] 1
+#guard result.hud ==
+  [⟨12,(0,"guard"),2⟩,⟨13,(1,"guard"),6⟩,⟨14,(0,"scout"),7⟩]
+#guard result.state == 7
+#guard result.cues == [⟨13,(0,"guard"),"audio","clang"⟩,⟨15,(0,"scout"),"audio","clang"⟩]
+end SystemsExamples.OverlappingHits
+```
+
+{name Gamelib.Combat.Activation.feedback}`Activation.feedback` orders hits on the shared clock before applying any score updates. Finishing the sweep first would give nine points. Each action keeps its own cancellation rules and passes relative ticks to its callbacks. The first number in each cause is the action’s zero-based list position. At the same tick, hits follow that list order and then the order of contact samples. Delayed cues with the same due tick follow hit order and then response order.
+
+## Find a stale equipment icon
+%%%
+tag := "systems-find-stale-equipment"
+%%%
+
+Removing the lamp clears the character's hand but leaves its icon on the HUD.
+Both slots should be empty. Use {name Gamelib.Assembly.findSlotIssue}`Assembly.findSlotIssue`
+to find a shortest sequence of inputs that exposes the stale icon.
+
+Import `Gamelib.Verification.Mounts.Slots`.
+
+```lean
+namespace SystemsExamples.StaleEquipment
+open Gamelib
+
+inductive Input where
+  | equip | remove
+  deriving DecidableEq
+
+structure Gear where
+  equipped : Bool := false
+  icon : Bool := false
+  deriving DecidableEq, Hashable
+
+def game : Gamelib.System Gear Input Unit where
+  initial := {}
+  step s
+    | .equip => some ⟨⟨true,true⟩,[]⟩
+    | .remove => some ⟨{s with equipped := false},[]⟩
+
+def parts (s : Gear) : Assembly String String Unit :=
+  [⟨⟨"hero","",()⟩,if s.equipped then [⟨"hand","lamp"⟩] else []⟩,
+   ⟨⟨"hud","",()⟩,if s.icon then [⟨"hand","lamp-icon"⟩] else []⟩,
+   ⟨⟨"lamp","",()⟩,[]⟩,⟨⟨"lamp-icon","",()⟩,[]⟩]
+
+def requirements (s : Gear) : List (SlotExpectation String String String) :=
+  [⟨⟨"hero",[]⟩,"hand",if s.equipped then some "lamp" else none⟩,
+   ⟨⟨"hud",[]⟩,"hand",if s.equipped then some "lamp-icon" else none⟩]
+
+def search := Assembly.findSlotIssue parts Asset.id requirements game [.equip,.remove]
+#guard search 1 == .cutoff
+#guard search 2 == .found [.equip,.remove] ⟨false,true⟩
+  (⟨⟨"hud",[]⟩,"hand",none⟩,.mismatch 1 none (some "lamp-icon"))
+
+def stale : Gear := ⟨false,true⟩
+#guard (parts stale).index.firstSlotFailure? Asset.id (requirements stale) ==
+  (search 2).diagnostic
+
+example (limit : Nat) :
+    Assembly.Index.findSlotIssue (fun s => (parts s).index) Asset.id requirements game
+      [.equip,.remove] limit = search limit :=
+  Assembly.index_findSlotIssue parts Asset.id requirements game [.equip,.remove] limit
+end SystemsExamples.StaleEquipment
+```
+
+The search checks the opening state and explores paths up to the inclusive limit.
+It stops early if it finds a failure or exhausts the reachable states for the supplied inputs.
+One input leaves the search at `.cutoff`. With two inputs, the first requirement
+passes and the second fails. Index 1 identifies the HUD requirement in the final
+state. The report includes the parent path, slot, expected absence and actual icon ID.
+A missing parent or dangling link yields `.broken` even when the slot should be empty.
+
+{name Gamelib.Assembly.findSlotIssue_sound}`Assembly.findSlotIssue_sound` proves
+shortest length among the supplied inputs.
+{name Gamelib.Assembly.findSlotIssue_found}`Assembly.findSlotIssue_found` ties the
+diagnostic to the first failed requirement at the replay endpoint.
+With coverage of every accepted input, `.unreachable` establishes that all
+reachable states pass, as in {name Gamelib.Assembly.slots_of_unreachable}`Assembly.slots_of_unreachable`.
+A `.cutoff` excludes failures only through the limit for the supplied inputs.
+An `.invalidCertificate` result gives no guarantee about the slots.
+Slot lookup uses the first matching declaration. Check duplicate slots and cycles separately.
+
+For many slot checks, build `parts.index` once and call
+{name Gamelib.Assembly.Index.firstSlotFailure?}`Index.firstSlotFailure?` on the result.
+Pass a state-to-index function to {name Gamelib.Assembly.Index.findSlotIssue}`Index.findSlotIssue`.
+Rebuild the index when IDs, links or declaration order change. If only the payload
+changes, apply the same edit with {name Gamelib.Assembly.Index.mapContent}`Index.mapContent`.
+An old index can hide a new color or model mismatch.
+{name Gamelib.Assembly.index_findSlotIssue}`Assembly.index_findSlotIssue` proves that indexing
+each state's assembly preserves the entire report, including the choice between equally short paths.
 
 ## Restore a checkpoint without resetting the timer
 %%%
@@ -373,7 +603,7 @@ tag := "systems-rank-personal-bests-and-display-ties"
 
 Ada and Zoe share first place. The display has room for one player, so it shows Ada first by ID. Zoe still sees her own first-place rank. Sam ranks third because two players scored higher.
 
-Import `Gamelib.Logic.Leaderboard`.
+Import `Gamelib.Logic.Leaderboard.Basic`.
 
 ```lean
 namespace SystemsExamples.RankPersonalBestsAndDisplayTies
@@ -383,6 +613,7 @@ def scores : List (String × Int) :=
   [("Zoe",8), ("Sam",5), ("Ada",10), ("Zoe",10), ("Sam",4)]
 
 #guard rows scores == [⟨"Ada",10,1⟩, ⟨"Zoe",10,1⟩, ⟨"Sam",5,3⟩]
+#guard rankSorted (ordered scores) == rows scores
 #guard view scores 1 "Zoe" == ⟨[⟨"Ada",10,1⟩],some ⟨"Zoe",10,1⟩⟩
 #guard (view scores 0 "Sam").me == some ⟨"Sam",5,3⟩
 #guard (view scores 5 "Pat").me == none
@@ -391,6 +622,8 @@ end SystemsExamples.RankPersonalBestsAndDisplayTies
 
 Pass accepted results for one competition. `best` keeps the largest signed integer score per ID. `ordered` sorts by descending score and then ascending ID. `rows` assigns each player one plus the number of players with strictly higher scores. `view` limits the display by row count, even through a tie, and looks up the requested ID on the full board. `rows_perm` proves that changing submission order preserves the entire board.
 
+If you already have one result per player in best-to-worst order, `rankSorted` assigns ranks in one pass. It preserves the supplied order within each tie. It does not sort, remove repeated IDs or check the order. `Direction.rankSorted_eq` proves the ranks agree with counting strictly better results when the input follows the scoring direction.
+
 ## Rank lower times first
 %%%
 tag := "systems-rank-lower-times-first"
@@ -398,7 +631,7 @@ tag := "systems-rank-lower-times-first"
 
 Pass completed runs to `Leaderboard.lower.rows` in their original units. Lee improves from 13 ticks to 11. Jo never finishes, so the board has no entry for Jo.
 
-Import `Gamelib.Time.TimeTrial`, `Gamelib.Logic.Leaderboard`.
+Import `Gamelib.Time.TimeTrial`, `Gamelib.Logic.Leaderboard.Basic`.
 
 ```lean
 namespace SystemsExamples.RankLowerTimesFirst
@@ -426,7 +659,7 @@ tag := "systems-reuse-a-leaderboard-across-player-queries"
 
 Build an index from accepted scores. Reuse it for personal lookups, pages and the rows around a player. {ref "systems-merge-a-batch-of-new-scores"}[Merge new scores] when more results arrive.
 
-Import `Gamelib.Logic.Leaderboard`.
+Import `Gamelib.Logic.Leaderboard.Index`.
 
 ```lean
 namespace SystemsExamples.ReuseALeaderboardAcrossPlayerQueries
@@ -458,7 +691,7 @@ tag := "systems-include-every-player-tied-at-a-cutoff"
 
 The podium has room for two names. The prize goes to everyone ranked first or second. Three players share second place, so four players qualify.
 
-Import `Gamelib.Logic.Leaderboard`.
+Import `Gamelib.Logic.Leaderboard.Range`.
 
 ```lean
 namespace SystemsExamples.IncludeEveryPlayerTiedAtACutoff
@@ -469,13 +702,15 @@ def scores : List (String × Nat) :=
 def board := higher.index scores
 #guard (board.page 0 2).map Row.player == ["Zoe","Ada"]
 #guard (board.ranks 1 2).map Row.player == ["Zoe","Ada","Pat","Sam"]
+#guard board.rankCount 1 2 == 4
+#guard board.rankCount 3 4 == 0
 #guard board.rankOffset 3 == 4
 #guard board.ranks 3 4 == []
 #guard board.ranks 5 5 == [⟨"Kim",8,5⟩]
 end SystemsExamples.IncludeEveryPlayerTiedAtACutoff
 ```
 
-`ranks lo hi` includes both endpoints and keeps global competition ranks. A reversed interval or a range containing only skipped ranks returns no rows. Both boundaries use binary search. To count qualifiers without copying rows, use `rankOffset (hi + 1) - rankOffset lo`. Each offset counts players strictly above that rank in the standings.
+`ranks lo hi` includes both endpoints and keeps global competition ranks. A reversed interval or a range containing only skipped ranks returns no rows. Both boundaries use binary search. To count qualifiers without copying rows, use `rankCount lo hi`. It subtracts the offset at `lo` from the offset at `hi + 1`. Each offset counts players strictly above that rank in the standings. `Direction.rankCount_eq` proves the count equals the number of rows that pass the same rank filter.
 
 `Direction.ranks_eq` proves that the slice equals filtering the full standings by rank in either scoring direction. `Index.rankOffset_eq` gives the count for any index with nondecreasing ranks.
 
@@ -627,7 +862,7 @@ tag := "systems-merge-a-batch-of-new-scores"
 
 Use `Index.update` when new results arrive for the same competition. Keep the returned index for the next batch. The index remembers whether higher or lower values win.
 
-Import `Gamelib.Logic.Leaderboard`.
+Import `Gamelib.Logic.Leaderboard.Index`.
 
 ```lean
 namespace SystemsExamples.MergeABatchOfNewScores
@@ -656,7 +891,7 @@ tag := "systems-count-a-submitted-run-only-once"
 
 Give each run a stable key. Here the key combines the player ID and a run number, so two players can both submit run one. The check accepts a claimed score only when it matches a replayed score. The example supplies both numbers directly to illustrate the decision.
 
-Import `Gamelib.Simulation.ReceiptBook`, `Gamelib.Logic.Leaderboard`.
+Import `Gamelib.Simulation.ReceiptBook`, `Gamelib.Logic.Leaderboard.Index`.
 
 ```lean
 namespace SystemsExamples.CountASubmittedRunOnlyOnce
@@ -728,12 +963,35 @@ def reply := (posted.1.submit check job).2
 #guard reply = .replayed 7 80
 #guard current.resolve saved 1 reply = ({ticket := 2},none)
 #guard current.resolve (some (8,90)) 1 reply = ({ticket := 2},some (8,90))
+
+def pending := current.enqueue (8,90)
+def batch := [(7,99),(9,60),(8,10),(9,70),(10,50)]
+#guard pending.enqueueMany batch ==
+  {current with jobs := [(7,80),(8,90),(9,60),(10,50)]}
+#guard (pending.enqueueMany batch).jobs.lookup 9 == some 60
+
+example (q : Outbox Nat Nat) (jobs : List (Nat × Nat)) :
+    q.system.replay (jobs.map Outbox.Action.enqueue) = some ⟨q.enqueueMany jobs,[]⟩ :=
+  q.replay_enqueueMany jobs
 end SystemsExamples.RetryATimedOutSubmission
 ```
 
 Use the ticket returned by `start` in the callback. A timeout calls `finish` and leaves the saved job alone. A reply calls `resolve` instead. Rejection releases the worker and keeps the saved job. The caller chooses when to enqueue it again. If callbacks survive a restart, preserve the next unused ticket or include a session identifier in the key.
 
-`Outbox.resolve_clears` gives the exact conditions for clearing the saved job. `finish_valid` proves that completing an attempt removes the head, preserves the order of the remaining keys and advances the ticket. `resolve_stale` rules out changes from older tickets. Use a pair of operation and run ID as the key when submitting and fetching the same run must occupy separate positions. The queue scans the list on insertion and suits short backlogs.
+`Outbox.resolve_clears` gives the exact conditions for clearing the saved job. `finish_valid` proves that completing an attempt removes the head, preserves the order of the remaining keys and advances the ticket. `resolve_stale` rules out changes from older tickets. Use a pair of operation and run ID as the key when submitting and fetching the same run must occupy separate positions. Compiled `finish` checks the running flag, ticket and head job without visiting waiting jobs. `enqueue` stops at the first matching key. A new key still requires a scan of the whole queue.
+
+When several submissions arrive together, use `enqueueMany` with hashable keys.
+Run 7 keeps its active score of 80, and run 8 keeps its place in line.
+The first score for run 9 wins. The worker keeps ticket 1.
+
+For two or more requests, `enqueueMany` indexes the existing keys once and appends
+the new jobs in one batch. {name Gamelib.Outbox.enqueueMany_eq}`Outbox.enqueueMany_eq`
+proves that the result matches repeated calls to `enqueue` in input order.
+{name Gamelib.Outbox.enqueueMany_append}`Outbox.enqueueMany_append` shows that splitting
+the batch preserves the result when no other operation intervenes.
+{name Gamelib.Outbox.replay_enqueueMany}`Outbox.replay_enqueueMany` proves that replaying
+the enqueue actions reaches the same queue without dispatching a job. Call `start`
+when the worker is idle to dispatch the head job.
 
 ## Resume a queue after a restart
 %%%
@@ -772,7 +1030,7 @@ tag := "systems-keep-late-results-off-the-current-panel"
 
 Run 8 starts loading while the worker is still fetching run 7. Run 7 supplies a personal rank but no top rows. Keep run 8 loading and save that rank for fallback. When run 8 times out, display the cached rank.
 
-Import `Gamelib.Presentation.RemoteView`, `Gamelib.Logic.Leaderboard`.
+Import `Gamelib.Presentation.RemoteView`, `Gamelib.Logic.Leaderboard.Index`.
 
 ```lean
 namespace SystemsExamples.KeepLateResultsOffTheCurrentPanel
@@ -808,7 +1066,7 @@ tag := "systems-merge-receipts-from-two-devices"
 
 Two devices record the same score for Lee's first run. Import the second device's new run once. If the devices disagree about an earlier score, inspect the conflicting values before applying any changes.
 
-Import `Gamelib.Simulation.ReceiptBook`, `Gamelib.Logic.Leaderboard`.
+Import `Gamelib.Simulation.ReceiptBook`, `Gamelib.Logic.Leaderboard.Index`.
 
 ```lean
 namespace SystemsExamples.MergeReceiptsFromTwoDevices
@@ -843,6 +1101,106 @@ Use `merge` on already validated books. On success, keep `merged.state` and appl
 
 For two batches from the same starting book with the same check, `ReceiptBook.merge_runs_iff` proves that merging succeeds exactly when both serial orders yield the same stored values. The order can still affect which request receives the first acceptance. `merge_retry` proves that importing the same book again emits no new rows. It cannot undo effects that both devices already applied independently.
 
+## Check which save survives a restart
+%%%
+tag := "systems-save-slot-restart"
+%%%
+
+The player saved at room 4. At room 5 the game can keep a copy only for this session.
+A later attempt to save room 6 fails. Check which room the player can load before and after a restart.
+
+Import `Gamelib.Verification.Save.Storage`, `Gamelib.Interaction.Feedback`.
+
+```lean
+namespace SystemsExamples.SaveSlotRestart
+open Gamelib
+
+def confirm : Feedback SaveSlot.Outcome String := ⟨(· == .persisted),fun _ => "Saved"⟩
+def attempt (slot : SaveSlot Nat) (room : Nat) (result : SaveSlot.Outcome) :=
+  (slot.write room result,respond [confirm] result)
+
+def saved := attempt {} 4 .persisted
+def fallback := attempt saved.1 5 .sessionOnly
+def failed := attempt fallback.1 6 .failed
+
+#guard fallback.2 == [] && failed.2 == []
+#guard failed.1 == fallback.1
+#guard failed.1.read == some 5
+#guard failed.1.restart.read == some 4
+
+def retry := attempt failed.1 6 .persisted
+#guard retry.2 == ["Saved"]
+#guard retry.1.temporary == none
+#guard retry.1.read == some 6
+#guard retry.1.restart.read == some 6
+end SystemsExamples.SaveSlotRestart
+```
+
+{name Gamelib.SaveSlot.read}`SaveSlot.read` prefers the session copy. A successful retry replaces the durable save and clears that copy.
+With the `confirm` rule, {name Gamelib.respond}`respond` emits “Saved” only for `.persisted`.
+The caller supplies each write outcome. This example checks the fallback policy without writing to disk.
+
+## Recover a prebattle save without changing the regular save
+%%%
+tag := "systems-recover-prebattle-save"
+%%%
+
+The player saved in room 4 and reached a battle in room 7.
+Keep the prebattle checkpoint in a separate slot. A later session copy contains room 0, outside the campaign's range of 1 through 10.
+
+Import `Gamelib.Verification.Save.Index`, `Gamelib.Verification.Save.Slots`, `Gamelib.Verification.Save.Recovery`, `Gamelib.Verification.Save.Basic`.
+
+```lean
+namespace SystemsExamples.PreBattleSave
+open Gamelib
+
+inductive Slot where
+  | regular | prebattle
+  deriving DecidableEq, Hashable
+
+def decodeRoom (room : Nat) : Except String Nat :=
+  if room == 0 then .error "missing room"
+  else if room > 10 then .error "unknown room"
+  else .ok room
+
+def start : SaveSlots Slot Nat := {}
+def regular := start.write .regular 4 .persisted
+def battle := regular.write .prebattle 7 .persisted
+def damaged := battle.write .prebattle 0 .sessionOnly
+
+#guard (regular.get .prebattle).recover decodeRoom == .empty
+#guard damaged.get .regular == regular.get .regular
+#guard (damaged.get .prebattle).read == some 0
+#guard (damaged.get .prebattle).recover decodeRoom == .fallback "missing room" 7
+#guard (damaged.restart.get .prebattle).recover decodeRoom == .loaded 7
+#guard (damaged.restart.get .regular).recover decodeRoom == .loaded 4
+
+def noBackup := regular.write .prebattle 0 .sessionOnly
+#guard (noBackup.get .prebattle).recover decodeRoom == .rejected (some "missing room") none
+
+def badBackup := (regular.write .prebattle 11 .persisted).write .prebattle 0 .sessionOnly
+#guard (badBackup.get .prebattle).recover decodeRoom ==
+  .rejected (some "missing room") (some "unknown room")
+def rooms : SaveCodec Nat Nat := ⟨id, fun room => (decodeRoom room).toOption⟩
+#guard (damaged.get .prebattle).recover rooms.readChecked == .fallback 0 7
+
+def indexed := battle.index.write .prebattle 0 .sessionOnly
+#guard indexed.get .prebattle == damaged.get .prebattle
+#guard (indexed.restart.get .prebattle).read == some 7
+#guard (indexed.restart.get .regular).read == some 4
+end SystemsExamples.PreBattleSave
+```
+
+{name Gamelib.SaveSlot.read}`read` returns the raw session value.
+When that value fails validation, {name Gamelib.SaveSlot.recover}`recover` tries the durable copy in the same slot and keeps the session error in the result. It leaves both copies untouched.
+With no prebattle backup, recovery fails even though the regular save is valid.
+For a plain codec, {name Gamelib.SaveCodec.readChecked}`readChecked` returns the rejected record itself as the error. Here the fallback contains room 0 and the restored room 7.
+{name Gamelib.SaveSlots.restart}`restart` clears the session copies across all slots.
+
+For frequent reads between writes, call {name Gamelib.SaveSlots.index}`index` before the stream begins.
+The index keeps one entry per changed slot and reads untouched slots from the original snapshot.
+{name Gamelib.SaveSlots.Index.toSlots_writes}`toSlots_writes` proves that applying a batch through the index gives the same snapshot as applying it directly.
+
 ## Check a save format for lost progress
 %%%
 tag := "systems-check-a-save-format-for-lost-progress"
@@ -852,7 +1210,7 @@ Supply a `SaveCodec` with an encoder and decoder for the data the game actually 
 
 This game saves a room number after leaving room 0. Keeping only the low bit restores room 2 as room 0. Rooms 1 and 3 also produce identical saves.
 
-Import `Gamelib.Verification.Save`.
+Import `Gamelib.Verification.Save.Loss`, `Gamelib.Verification.Save.Collision`.
 
 ```lean
 namespace SystemsExamples.CheckASaveFormatForLostProgress
@@ -866,6 +1224,11 @@ def oneBit : SaveCodec Nat Nat := ⟨(· % 2), some⟩
 
 #guard oneBit.findLoss rooms canSave [()] 2 == .found [(), ()]
 #guard oneBit.diagnose 2 == some (.changed 0 0)
+#guard oneBit.diagnoseLoss rooms canSave [()] 2 == .found [(),()] 2 (.changed 0 0)
+
+def menu (room : Nat) : List Unit := if room < 2 then [()] else []
+#guard oneBit.diagnoseLossBy rooms canSave menu 1 == .cutoff
+#guard oneBit.diagnoseLossBy rooms canSave menu 2 == .found [(),()] 2 (.changed 0 0)
 #guard oneBit.findCollision rooms canSave [()] 3 == .cutoff
 private def checkResult1 : Bool :=
   match oneBit.findCollisionIndexed rooms canSave [()] 4 with
@@ -883,27 +1246,91 @@ end SystemsExamples.CheckASaveFormatForLostProgress
 
 `findLoss_sound` proves that a found path is shortest. `diagnose` returns the encoded data and either the changed state or an unreadable-data error. States outside `canSave` can still appear on the way to a checkpoint.
 
+Use `diagnoseLoss` to see the failing checkpoint and the stored data alongside the shortest route. The report above shows that room 2 encodes as 0 and restores as room 0. An unreadable save yields `.unreadable data`. The limit counts inputs to the checkpoint. Saving there costs no extra input.
+
+`findLossBy` and `diagnoseLossBy` follow a menu at each state. Here the menu stops at room 2, so the check says nothing about room 3. To infer losslessness for unrestricted play from `.unreachable`, supply `lossless_of_unreachableBy` with a proof that the menu covers every accepted step at reachable states.
+
 Both collision searches minimize the *sum* of the two path lengths. A limit of three in this example can reach any room individually. It takes four inputs in total to exhibit the collision. `findCollision_sound` and `findCollisionIndexed_sound` prove the same guarantees. The order of the paths and the choice among ties can differ.
 
 - `findCollision` explores pairs of states and can stop at an early collision. It needs only equality on the stored representation. The number of pairs can grow quadratically.
 - `findCollisionIndexed` also requires `Hashable` for the stored representation. It explores the single game graph through the limit and keeps one nearest state per encoding. The number of stored entries grows linearly with the number of discovered states. The checker replays the winning paths and uses the recorded depths to exclude a shorter collision.
 
+`SaveCodec.collision_length_eq` proves that when both searches find a collision, their combined lengths agree even if the limits differ. `SaveCodec.collision_loss` proves that at least one of the two recordings reaches a checkpoint that fails exact restoration.
+
 Both searches compare encoded data only. An injective encoder can still have a faulty decoder, so check restoration too. If restoration already passes for every eligible state, `SaveCodec.injective` rules out collisions without running either search.
 
 For all three searches, `.unreachable` covers paths over the supplied actions. `.cutoff` covers only paths within the limit. `.invalidCertificate` gives no guarantee. With all reachable enabled actions listed, `lossless_of_unreachable`, `injective_of_unreachable` and `injective_of_indexed_unreachable` extend the guarantees to all permitted reachable saves.
 
-`Migration.convertSave` decodes the old data, upgrades the state and encodes the result in the target format. `Migration.resume_converted` proves that the new save supports the translated continuation when the migration is compatible and both codecs restore their respective states. The check covers data produced by the supplied encoder. Test corrupt files and external inputs separately.
+For an update that changes the save format, {ref "systems-check-converted-save"}[check the converted data before resuming play]. `Migration.resume_converted` proves that the new save supports the translated continuation when the migration is compatible and both codecs restore their respective states. The theorem covers saves produced by the supplied encoder.
+
+## Check a save version, checksum and restored progress
+%%%
+tag := "systems-save-envelope"
+%%%
+
+The game stores the number of completed rooms, from 0 through 12. On load it replaces the timestamp with the current tick. Require the same progress and allow the timestamp to change.
+
+Import `Gamelib.Verification.Save.Envelope`.
+
+```lean
+namespace SystemsExamples.SaveEnvelope
+open Gamelib
+
+structure Player where
+  rooms : Nat
+  timestamp : Nat
+  deriving DecidableEq
+
+def payload (now : Nat) : SaveCodec Player Nat :=
+  ⟨Player.rooms, fun n => if n ≤ 12 then some ⟨n,now⟩ else none⟩
+
+def digest (n : Nat) := n % 10
+def save := (payload 90).enveloped 3 digest
+def inspect := (payload 90).readEnvelope 3 digest
+def before : Player := ⟨2,50⟩
+def stored := save.encode before
+def progress (old loaded : Player) : Option String :=
+  if old.rooms = loaded.rooms then none else some "room count changed"
+
+#guard save.decode stored == some ⟨2,90⟩
+#guard save.checkRestore progress before == none
+#guard save.checkRestore SaveCodec.checkExact before == some (.rejected stored ⟨2,90⟩ ())
+#guard (save.decode {stored with version := 2}).isNone
+#guard (save.decode {stored with checksum := 7}).isNone
+#guard (save.decode ⟨3,13,3⟩).isNone
+#guard save.checkRestore progress ⟨13,50⟩ == some (.unreadable ⟨3,13,3⟩)
+#guard save.decode {stored with payload := 12} == some ⟨12,90⟩
+
+def failure (record : SaveCodec.Envelope Nat Nat Nat) :=
+  match inspect record with
+  | .ok _ => none
+  | .error issue => some issue
+
+#guard failure stored == none
+#guard failure {stored with version := 2} == some (.version 3 2)
+#guard failure {stored with checksum := 7} == some (.checksum 2 7)
+#guard failure ⟨3,13,3⟩ == some .unreadable
+end SystemsExamples.SaveEnvelope
+```
+
+Use `decode` to test an existing record. A version mismatch, a wrong checksum and an invalid room count all return `none`. Use `readEnvelope` to distinguish these failures. Version and checksum errors give the expected value first and the stored value second. The record with 13 rooms has a matching checksum, but the inner decoder rejects it.
+
+`checkRestore` encodes a fresh record and reports `.unreadable` if decoding fails or `.rejected` if the restored state fails the supplied check.
+
+The caller chooses the digest. Here 2 and 12 both give checksum 2, so changing the payload from 2 to 12 goes undetected. `SaveCodec.enveloped_restores_iff` covers records produced by the encoder. It gives no guarantee about later edits.
 
 ## Check gameplay after a partial save
 %%%
 tag := "systems-check-gameplay-after-a-partial-save"
 %%%
 
+Import `Gamelib.Verification.Save.Basic` for the codec alone. Use `Gamelib.Verification.Save.Reload` for explicit reload commands that replace the live state. To test a save after each input while continuing from the original state, {ref "assets-restore-equipped-icon"}[check permitted checkpoints].
+
 A save can omit a cache or a visual timer. Use `SaveCodec.findDrift` to test whether the omitted state changes later play. An `Observation` selects the state values and signals to compare. Its event function can omit an event with `[]` or translate one event into several.
 
 Here a counter cycles through three phases. Saving resets the counter. The first game uses the counter only for display. The second also grants a reward on every third tick.
 
-Import `Gamelib.Verification.Save`.
+Import `Gamelib.Verification.Save.Loss`, `Gamelib.Verification.Save.Drift`, `Gamelib.Verification.Save.Repair`.
 
 ```lean
 namespace SystemsExamples.CheckGameplayAfterAPartialSave
@@ -920,10 +1347,14 @@ def view : Observation Nat String Unit String := ⟨fun _ => (), fun event => [e
 def anywhere (_ : Nat) := true
 
 def logCommands : List (SaveCodec.Command Unit) := [.input (), .reload, .input (), .input ()]
+#guard reset.inspectReloads rewards anywhere [] == .passed 0
+#guard reset.inspectReloads rewards (· != 0) [.reload] == .rejected 0 0 .reload
+#guard reset.inspectReloads rewards anywhere logCommands ==
+  .failed 1 1 .reload 1 [] (.changed () 0)
+#guard reset.firstLoss rewards anywhere logCommands == some ⟨2,1,.changed () 0⟩
 #guard reset.singleRepairs rewards anywhere view logCommands == [2]
 #guard reset.repairRecord rewards anywhere view (· == 2) logCommands ==
   view.record (SaveCodec.reference rewards anywhere) logCommands
-#guard reset.firstLoss rewards anywhere logCommands == some ⟨2, 1, .changed () 0⟩
 #guard view.diagnose view (SaveCodec.reference rewards anywhere)
     (reset.withReload rewards anywhere) logCommands ==
   some (.step 4 (.input ()) (some ((), ["reward"])) (some ((), [])))
@@ -946,7 +1377,11 @@ The reference game leaves the state unchanged at a permitted reload. The other g
 
 `Observation.record` collects the initial observation and a separate entry for each accepted input up to the first rejection. Each entry contains the resulting state projection and that step's ordered events. A difference in acceptance, event timing or a projected value distinguishes two runs. Both games rejecting the same input ends the comparison.
 
-In `logCommands`, command two saves counter value 1 as `()` and restores 0. At command four only the reference game pays a reward. `SaveCodec.firstLoss` reports the first failed round trip on the supplied log, including the position, original state, stored data and restored state or decode failure. It stops at a rejected input or a disallowed reload. `findLoss` searches for a checkpoint across possible paths.
+In `logCommands`, command two saves counter value 1 as `()` and restores 0. At command four only the reference game pays a reward. `inspectReloads` reports the failure at zero-based index 1. The reference state stays at 1 and the reload emits no signals. The diagnostic `.changed () 0` gives the stored data and the actual restored state. A decoder that returns `none` produces `.unreadable`.
+
+Use `inspectReloads` to distinguish a completed log from a rejected input or disabled reload. A `.passed` report guarantees that both runs finish with the same state and ordered signals. A `.rejected` report stops at the first rejected command. The audit has no opening check.
+
+{name Gamelib.SaveCodec.firstLoss_eq_some_iff}`firstLoss_eq_some_iff` relates the two reports. For a failure at index `n`, `firstLoss` returns position `n + 1` with the same state and issue. It returns `none` for both completion and rejection. `SaveCodec.lossless_iff_firstLoss` relates exact restoration at every reachable save point to the absence of a failure on *every* finite log. Use `findLoss` to search across paths within a supplied limit.
 
 `record_eq_of_no_loss` proves that a log with no failed round trip preserves every observation. `loss_of_drift` places the first failed round trip at or before the first visible change. An earlier loss can be harmless, as in the timer example. The report alone cannot establish which reload caused a later change.
 
@@ -1016,6 +1451,167 @@ end SystemsExamples.CheckSavesAcrossGameVersions
 With full action coverage, `compatible_of_unreachable` establishes compatibility for all reachable saves. `Migration.resume` extends that guarantee to any accepted continuation. The proof concerns the conversion and progress checks you supplied. Include every field whose loss would matter to players.
 
 For two releases, `first.thenUpgrade second` composes the loaders, translations and progress checks. `compatible_chain` requires the first loader to produce states reachable in the intermediate game. `compatible_chain_initial` derives that condition when the first upgrade maps the initial state to the intermediate game's initial state.
+
+## Check a converted save before resuming play
+%%%
+tag := "systems-check-converted-save"
+%%%
+
+The player cleared four rooms and wears a hood. The old format stores a room count and a hood flag.
+The update stores the next room number and an optional cosmetic ID. Writing the count into the new room field
+would send the player back to room 4.
+
+Import `Gamelib.Verification.Save.Conversion`, `Gamelib.Verification.Save.Upgrade`, `Gamelib.Verification.Save.Batch`, `Gamelib.Verification.Save.UpgradeSearch`.
+
+```lean
+namespace SystemsExamples.ConvertedSave
+open Gamelib
+
+abbrev Legacy := Nat × Bool
+structure Player where
+  nextRoom : Nat
+  hat : Option String
+  deriving DecidableEq
+
+def source : SaveCodec Legacy Legacy := ⟨id,some⟩
+def target : SaveCodec Player (Nat × Option String) where
+  encode p := (p.nextRoom,p.hat)
+  decode data := if data.1 == 0 then none else some ⟨data.1,data.2⟩
+
+inductive Input where
+  | finish | showMap
+
+def cosmetic (hood : Bool) : Option String := if hood then some "hood" else none
+def upgrade : Migration Legacy Unit Unit Player Input String where
+  load old := some ⟨old.1 + 1,cosmetic old.2⟩
+  preserves old p := p.nextRoom == old.1 + 1 && p.hat == cosmetic old.2
+  action _ := [.finish,.showMap]
+  event _ := ["room-cleared","map-opened"]
+
+def saved : Legacy := (4,true)
+def offByOne := { target with encode := fun (p : Player) => (p.nextRoom - 1,p.hat) }
+
+def failure? {E V : Type} : Except E V → Option E
+  | .error e => some e
+  | .ok _ => none
+
+#guard upgrade.convertSave source offByOne saved == some (4,some "hood")
+#guard failure? (upgrade.checkedConvert source offByOne saved) ==
+  some (.changedTarget (4,some "hood") ⟨5,some "hood"⟩ ⟨4,some "hood"⟩)
+#guard failure? (upgrade.checkedConvert source offByOne (0,false)) ==
+  some (.unreadableTarget (0,none))
+
+def converted := upgrade.checkedConvert source target saved
+#guard converted.toOption == some (5,some "hood")
+
+def updated : Gamelib.System Player Input String where
+  initial := ⟨1,none⟩
+  step p input := some <| match input with
+    | .finish => ⟨{p with nextRoom := p.nextRoom + 1},["room-cleared"]⟩
+    | .showMap => ⟨p,["map-opened"]⟩
+
+def resume := do
+  let data ← converted.toOption
+  let player ← target.decode data
+  updated.runFrom player ([()].flatMap upgrade.action)
+
+#guard resume.any fun out =>
+  out.state == ⟨6,some "hood"⟩ && out.signals == [()].flatMap upgrade.event
+
+def roomsOnly : SaveCodec Legacy Nat := ⟨Prod.fst,fun n => some (n,false)⟩
+#guard (upgrade.checkedConvert roomsOnly target (roomsOnly.encode saved)).toOption == some (5,none)
+#guard upgrade.checkpointIssue? roomsOnly target saved ==
+  some (.source (.changed 4 (4,false)))
+end SystemsExamples.ConvertedSave
+```
+
+{name Gamelib.Migration.convertSave}`convertSave` returns the data that the target encoder wrote.
+{name Gamelib.Migration.checkedConvert}`checkedConvert` checks progress after loading the old state, then decodes the new data and compares the result with that upgrade.
+With no completed rooms, the faulty encoder writes room 0, which the new decoder rejects.
+
+`resume` replays one translated input from the restored save. The player keeps the hood, advances to room 6 and receives the room event before the map event.
+
+`roomsOnly` discards the hood flag before conversion. The converter sees a player without a hood and preserves that state.
+When the original state is available, use {name Gamelib.Migration.checkpointIssue?}`checkpointIssue?` to catch the loss in the old format.
+For arbitrary external saves, validate the source data separately. The source decoder here accepts every room count, including counts the old game might never reach.
+
+## Convert a batch of player saves
+%%%
+tag := "systems-batch-save-upgrades"
+%%%
+
+The old campaign ends after four rooms. Reject records that claim more progress.
+Two players have identical saves. Keep both records in their original positions.
+
+Continue in the same file.
+
+```lean
+namespace SystemsExamples.ConvertedSave
+open Gamelib
+
+def campaign : SaveCodec Legacy Legacy :=
+  { source with decode := fun data => if data.1 ≤ 4 then some data else none }
+
+def records : List Legacy := [(1,false),saved,saved]
+#guard (upgrade.checkedBatch campaign target records).toOption ==
+  some [(2,none),(5,some "hood"),(5,some "hood")]
+
+def damaged : List Legacy := [saved,(8,false),saved,(9,true)]
+#guard failure? (upgrade.checkedBatch campaign target damaged) == some (1,.unreadableSource)
+#guard upgrade.conversionIssues campaign target damaged ==
+  [(1,.unreadableSource),(3,.unreadableSource)]
+end SystemsExamples.ConvertedSave
+```
+
+{name Gamelib.Migration.checkedBatch}`checkedBatch` stops at the first error and returns its zero-based position.
+Use {name Gamelib.Migration.conversionIssues}`conversionIssues` to list every failure before requesting replacement records.
+Both checks start with stored data. Neither can recover a hood flag that the old encoder discarded.
+
+## Find a reachable save that loses an item
+%%%
+tag := "systems-search-save-upgrades"
+%%%
+
+Start a new campaign and award the hood when the player clears room 2.
+First allow saves after every room. Then allow saves only when the player has completed exactly three rooms.
+The search can still pass through rooms where saving is disabled.
+
+Continue in the same file.
+
+```lean
+namespace SystemsExamples.ConvertedSave
+open Gamelib
+
+def oldGame : Gamelib.System Legacy Unit Unit where
+  initial := (0,false)
+  step s _ :=
+    if s.1 < 4 then some ⟨(s.1 + 1,s.2 || s.1 == 1),[()]⟩ else none
+
+def afterEveryRoom (s : Legacy) := s.1 != 0
+def thirdOnly (s : Legacy) := s.1 == 3
+
+#guard upgrade.findCheckpointIssue roomsOnly target oldGame afterEveryRoom [()] 2 ==
+  .found [(),()] (2,true) (.source (.changed 2 (2,false)))
+#guard upgrade.findCheckpointIssue roomsOnly target oldGame thirdOnly [()] 2 == .cutoff
+#guard upgrade.findCheckpointIssue roomsOnly target oldGame thirdOnly [()] 3 ==
+  .found [(),(),()] (3,true) (.source (.changed 3 (3,false)))
+#guard upgrade.findCheckpointIssue campaign target oldGame afterEveryRoom [()] 4 == .unreachable
+
+example : ∀ s, oldGame.Reachable s → afterEveryRoom s →
+    upgrade.checkpointIssue? campaign target s = none := by
+  apply upgrade.checkpoints_of_unreachable campaign target oldGame afterEveryRoom
+    (actions := [()]) (limit := 4)
+  · native_decide
+  · intro _ _ a _ _
+    cases a
+    simp
+end SystemsExamples.ConvertedSave
+```
+
+{name Gamelib.Migration.findCheckpointIssue}`findCheckpointIssue` counts inputs from the initial state.
+Restricting saves moves the earliest failure from room 2 to room 3. A two-input cutoff misses that failure.
+With the full campaign format, the search exhausts the four-room game. The only input is `()`, so this result covers all reachable save points under `afterEveryRoom`.
+It says nothing about records from outside the game or gameplay after conversion.
 
 # Prerequisites and progress
 %%%
@@ -1102,7 +1698,7 @@ regaining access. Each key names a predicate over the whole state.
 In this example a scene requires both trust and rapport. The first scene
 raises both levels, the second lowers trust and the third restores it.
 
-Import `Gamelib.Simulation.Milestone`, `Gamelib.Simulation.StandingIndex`.
+Import `Gamelib.Simulation.Milestone`, `Gamelib.Simulation.StandingIndex.Basic`.
 
 ```lean
 namespace SystemsExamples.GrantARewardOnceAndTrackReEntry
@@ -1154,6 +1750,190 @@ form a list without duplicates after the initial keys are deduplicated.
 `Milestone.project` recovers the original run, including rejection and
 signal order. The game decides how to deliver a reward in response to an
 event.
+
+## Cancel a purchase if delivery fails
+%%%
+tag := "systems-batch-purchase"
+%%%
+
+Charge two coins, then check whether the player can carry the parcel. If delivery fails, the caller keeps the original balance and receives no receipt.
+
+Import `Gamelib.Simulation.Workflow`.
+
+```lean
+namespace SystemsExamples.Purchase
+open Gamelib
+
+def pay : List (Effect Nat String) :=
+  [.require (· ≥ 2), .update (· - 2), .emit "paid"]
+
+def deliver (space : Bool) : List (Effect Nat String) :=
+  [.require (fun _ => space), .emit "delivered"]
+
+def buy (coins : Nat) (space : Bool) :=
+  (Effect.batch (pay ++ deliver space) coins).map fun c => (c.state,c.signals)
+
+#guard buy 10 true == some (8,["paid","delivered"])
+#guard buy 10 false == none
+#guard buy 1 true == none
+end SystemsExamples.Purchase
+```
+
+Use `Effect.batch_append` to reason about payment and delivery separately. On success the signals from payment precede those from delivery. Commit the result only after both succeed. By `Effect.batch_flatten`, you can also group each stage into its own effect and run `Effect.batch [Effect.batch pay, Effect.batch (deliver space)]` with the same result.
+
+## Deliver a quest parcel and play its cues
+%%%
+tag := "systems-quest-parcel"
+%%%
+
+A courier offers two tokens. The player can collect both or leave the parcel for later. A single stack holds five tokens. Hide the collection reply when only one token fits.
+
+Use `Effect.focus` to run the inventory operation on the player's bag. The setter replaces that field and keeps the coin balance. Translate the accepted count into a delivery signal. A partial pickup fails the guard before the player receives either the updated bag or the signal.
+
+Import `Gamelib.Presentation.Markers.Seek`, `Gamelib.Simulation.StackBag.Pickup`, `Gamelib.Verification.DialogueReward`.
+
+```lean
+namespace SystemsExamples.QuestParcel
+open Gamelib Gamelib.Dialogue Gamelib.Animation
+
+abbrev Bag := List (Unit × Nat)
+structure Player where
+  bag : Bag
+  coins : Nat
+  deriving DecidableEq, Hashable
+
+inductive ReplyId where | collect | leave deriving DecidableEq
+inductive Signal where | delivered (count : Nat) | left deriving DecidableEq
+inductive Cue where | flash | chime deriving DecidableEq
+
+def parcel : Effect Bag Nat := fun items => do
+  let bag : StackBag Unit := ⟨1,fun _ => 5⟩
+  let (updated,part) ← (bag.applyPickup items () 2).toOption
+  guard (part.leftover == 0)
+  return ⟨updated,[part.accepted]⟩
+
+def collect : Effect Player Signal :=
+  Effect.focus Player.bag (fun p b => { p with bag := b }) Signal.delivered parcel
+
+inductive PageId where | desk | paid | exit deriving DecidableEq, Hashable
+
+def visit (held : Nat) : Script PageId Player ReplyId Unit String Bool Signal where
+  start := .desk
+  initial := ⟨[((),held)],7⟩
+  page
+    | .desk => .menu () "desk"
+        [⟨.collect,"collect",.paid,[collect]⟩,⟨.leave,"leave",.exit,[.emit .left]⟩]
+    | .paid => .ending () "thanks" true
+    | .exit => .ending () "later" false
+
+def checkVisit (held : Nat) (answer : ReplyId) :=
+  (visit held).inspectReward [.collect,.leave] (· == .delivered 2)
+    (fun paid _ => paid) [.choose answer]
+
+#guard checkVisit 3 .collect == .passed ((.paid,⟨[((),5)],7⟩),1)
+#guard checkVisit 4 .collect == .rejected 0 ((.desk,⟨[((),4)],7⟩),0) (.choose .collect)
+#guard checkVisit 4 .leave == .passed ((.exit,⟨[((),4)],7⟩),0)
+
+def preview (held : Nat) (answer : ReplyId) : Option (Timeline Nat Cue) := do
+  let out ← (visit held).system.replay [.choose answer]
+  unless out.signals.contains (.delivered 2) do return []
+  let pose : Animation Nat (Unit → Rat) := ⟨[⟨0,fun _ => 0⟩]⟩
+  let clip ← pose.prepare 4
+  let cues ← (clip.markers [⟨1,Cue.flash⟩,⟨1,.chime⟩]).toOption
+  let layer : Layer Unit := { clip, slot := ⟨10,14,by decide⟩, mode := .override }
+  return layer.eventSlice cues 10 14 0 2
+
+#guard preview 3 .collect == some [⟨11,.flash⟩,⟨11,.chime⟩]
+#guard preview 4 .collect == none
+#guard preview 4 .leave == some []
+end SystemsExamples.QuestParcel
+```
+
+With three tokens, the player receives two and keeps seven coins. Both cues play at tick 11 in declaration order. With four tokens, a recorded attempt to collect fails at input zero. Leaving still works and produces an empty timeline. An overfull starting bag also blocks collection. The player can still leave even when the collection check fails. In this example `none` also covers a clip or marker preparation failure.
+
+Use `Effect.focus_batch` to write back a whole batch at once. The getter must read back the last write. Writing the current value must leave the player unchanged, and two writes must have the same effect as the last write alone.
+
+See {ref "economy-partial-pickup"}[partial pickups], {ref "text-audit-grant"}[dialogue reward checks] and {ref "assets-seek-emission"}[marker slices].
+
+### Prove the parcel rule for every starting quantity
+%%%
+tag := "systems-quest-parcel-proof"
+%%%
+
+The six checks above sample two starting quantities. To cover every natural number, split the proof at four tokens. Four and five fit the bag but leave too little room for the parcel. Above five, the starting inventory itself exceeds capacity.
+
+Use `checkedParcel` to make the failure case reduce without evaluating the stack count for an unknown quantity. The equality `parcel_eq` justifies that substitution. For the animation, rewrite the slice as a portion of the full timeline before computing the cues.
+
+Continue in the same file.
+
+```lean
+namespace SystemsExamples.QuestParcel
+open Gamelib Gamelib.Dialogue Gamelib.Animation
+
+private theorem parcel_full (held : Nat) (full : 3 < held) : parcel [((),held)] = none := by
+  by_cases valid : held ≤ 5
+  · have h : held = 4 ∨ held = 5 := by omega
+    rcases h with rfl | rfl <;> rfl
+  let b : StackBag Unit := ⟨1,fun _ => 5⟩
+  have fails : ¬ ∃ used, b.occupancy [((),held)] = .ok used := by
+    rintro ⟨n,h⟩
+    obtain ⟨_,h₁,h₂⟩ := (b.occupancy_ok_iff _ _).mp h
+    have pos : 0 < held := by omega
+    rw [StackBag.pack_cons] at h₁
+    simp [Exchange.amount,show StackBag.pack ([] : Bag) = [] by rfl,b,pos] at h₁
+    have le : StackBag.stacks 5 held ≤ 1 := by rw [h₁]; exact h₂
+    exact valid ((StackBag.stacks_le_iff (by decide : 0 < 5) held 1).mp le)
+  cases h : b.occupancy [((),held)] with
+  | ok n => exact (fails ⟨n,h⟩).elim
+  | error f =>
+    have err := (b.applyPickup_error_iff [((),held)] () 2 f).mpr h
+    unfold parcel
+    dsimp only
+    rw [err]
+    rfl
+
+private def checkedParcel : Effect Bag Nat
+  | [(_, _+4)] => none
+  | items => parcel items
+
+private theorem parcel_eq : parcel = checkedParcel := by
+  funext items
+  unfold checkedParcel
+  split
+  · apply parcel_full
+    omega
+  · rfl
+
+private theorem openingCues :
+    preview 0 .collect = some [⟨11,.flash⟩,⟨11,.chime⟩] := by
+  simp only [preview,Layer.eventSlice_eq]
+  cbv
+
+theorem collect_all (held : Nat) :
+    (checkVisit held .collect =
+      if held ≤ 3 then .passed ((.paid,⟨[((),held+2)],7⟩),1)
+      else .rejected 0 ((.desk,⟨[((),held)],7⟩),0) (.choose .collect)) ∧
+    (preview held .collect =
+      if held ≤ 3 then some [⟨11,.flash⟩,⟨11,.chime⟩] else none) := by
+  match held with
+  | 0 | 1 | 2 | 3 => exact ⟨rfl,openingCues⟩
+  | n+4 =>
+    simp only [ite_eq_right (show ¬ n+4 ≤ 3 by omega)]
+    unfold checkVisit preview visit collect
+    rw [parcel_eq]
+    exact ⟨rfl,rfl⟩
+
+theorem leave_all (held : Nat) :
+    checkVisit held .leave = .passed ((.exit,⟨[((),held)],7⟩),0) ∧
+    preview held .leave = some [] := by
+  match held with
+  | 0 | 1 | 2 | 3 => exact ⟨rfl,rfl⟩
+  | n+4 =>
+    unfold checkVisit preview visit collect
+    rw [parcel_eq]
+    exact ⟨rfl,rfl⟩
+end SystemsExamples.QuestParcel
+```
 
 ## Retry a reward when inventory is full
 %%%
@@ -1257,27 +2037,75 @@ private def checkResult1 : Bool :=
 #guard checkResult1
 
 #guard (Standing.Index.load? rules [(3,⟨2,[6,6]⟩)]).isNone
+
+#guard (Standing.Index.loadIndexed? rules [(3,⟨2,List.range 9⟩),(4,⟨3,[6]⟩)]).isSome
+#guard (Standing.Index.loadIndexed? rules [(3,⟨2,List.range 9 ++ [6]⟩),(4,⟨3,[6]⟩)]).isNone
+
+example (rows : List (Nat × Standing.Entry Nat)) :
+    Standing.Index.loadIndexed? rules rows = Standing.Index.load? rules rows :=
+  Standing.Index.loadIndexed?_eq rules rows
+
+def checkSecond (key : Nat) (level : Int) : Option (Standing.Index.LoadIssue Nat Nat) :=
+  let rows : List (Nat × Standing.Entry Nat) := [(3,⟨2,[6,7]⟩),(key,⟨level,[6,7,6,7]⟩)]
+  match Standing.Index.loadChecked rules rows with
+  | .error issue => some issue
+  | .ok _ => none
+
+#guard checkSecond 3 8 == some (.duplicateKey 1 3)
+#guard checkSecond 4 8 == some (.invalidLevel 1 4 8 0 5)
+#guard checkSecond 4 3 == some (.duplicateCause 1 4 2 6)
+
+example (rows : List (Nat × Standing.Entry Nat)) :
+    (Standing.Index.loadChecked rules rows).toOption = Standing.Index.load? rules rows :=
+  Standing.Index.loadChecked_toOption rules rows
 end SystemsExamples.SaveAndResumeRelationshipHistory
 ```
 
 `save` returns rows in hash table order. Store them in any order and preserve
-the cause list within each row. `load?` rejects duplicate keys, repeated
-causes within a row and levels outside the key's bounds. A missing key
-starts at its initial level. These checks cannot detect a deleted row or
-prove that the supplied history produced the stored level.
+the cause list within each row. {name Gamelib.Standing.Index.load?}`load?`
+rejects duplicate keys, repeated causes within a row and levels outside
+the key's bounds. A missing key starts at its initial level. These checks
+cannot detect a deleted row or prove that the supplied history produced
+the stored level.
+
+The compiled `load?` uses a hash table to detect duplicate keys and keeps
+that table as the restored index on success. It scans each row's history
+for repeated causes. Only the row keys require a `Hashable` instance.
+
+For long histories with hashable cause IDs, use
+{name Gamelib.Standing.Index.loadIndexed?}`Standing.Index.loadIndexed?`.
+For each row with more than eight causes it calls
+{name Gamelib.nodupIndexed}`nodupIndexed` with a fresh hash set.
+Shorter histories use the list check.
+Keys 3 and 4 can both record cause 6. Recording it twice under key 3
+invalidates the save. {name Gamelib.Standing.Index.loadIndexed?_eq}`loadIndexed?_eq`
+proves that both loaders return the same result for any list of rows.
+
+Use {name Gamelib.Standing.Index.loadChecked}`Standing.Index.loadChecked`
+with hashable cause IDs to locate the first bad row. Within each row the loader checks the key
+for duplicates, the level against its bounds and the history for repeated
+causes, in that order. It returns the first failure as a
+{name Gamelib.Standing.Index.LoadIssue}`LoadIssue`.
+
+Row and cause positions start at zero. Once you fix the key and level in
+row 1, the error points to the second occurrence of cause 6 at position 2.
+Cause 7 repeats later, at position 3. {name Gamelib.Standing.Index.loadChecked_toOption}`loadChecked_toOption`
+proves that discarding the error gives the same result as `load?`.
+{name Gamelib.Standing.Index.loadChecked_evidence}`loadChecked_evidence`
+proves that all earlier rows pass validation. For a repeated cause,
+the history before the reported position contains that cause exactly once.
 
 `Index.run_eq` proves that the indexed replay agrees with `Standing.system`
 on every key and the ordered reports. Under the same rules, `Index.resume_eq`
 extends that guarantee to any continuation after a save and reload.
-The index avoids replaying old scenes on lookup. Each track still scans
-its own cause list for duplicates.
+Looking up a key in the restored index requires no replay of earlier scenes.
 
 ## Compare saved rows with a trusted checkpoint
 %%%
 tag := "systems-compare-saved-rows-with-a-trusted-checkpoint"
 %%%
 
-Use `TableAudit.diagnose` to compare a list of saved rows with an expected
+Use {name Gamelib.TableAudit.diagnose}`TableAudit.diagnose` to compare saved rows with an expected
 hash table. Pass the original rows directly. Converting them to a hash table
 first can hide duplicate keys.
 
@@ -1285,7 +2113,7 @@ Here two causes cancel for key 0. Its level stays at one, but the row must
 still record both causes. Rebuild the expected table from a trusted scene
 log without collecting the change reports.
 
-Import `Gamelib.Simulation.StandingIndex`, `Gamelib.Verification.TableAudit`.
+Import `Gamelib.Simulation.StandingIndex.Save`, `Gamelib.Verification.TableAudit`.
 
 ```lean
 namespace SystemsExamples.CompareSavedRowsWithATrustedCheckpoint
@@ -1305,6 +2133,18 @@ def checkRows := TableAudit.diagnose checkpoint.table
   some (.changed 1 0 ⟨1,[0,1]⟩ ⟨1,[]⟩)
 #guard checkRows checkpoint.save.reverse == none
 
+def ascending (a b : Nat) : Bool := a ≤ b
+def expected := checkpoint.saveSorted ascending
+
+#guard expected == [(0,⟨1,[0,1]⟩),(3,⟨2,[2]⟩)]
+#guard TableAudit.diagnoseOrdered expected [] == some (.missing 0 ⟨1,[0,1]⟩)
+#guard TableAudit.diagnoseOrdered (checkpoint.saveSorted (fun a b => b ≤ a)) [] ==
+  some (.missing 3 ⟨2,[2]⟩)
+#guard TableAudit.diagnoseOrdered expected expected.reverse == none
+
+example : (Standing.Index.load? rules expected).map Standing.Index.read = some checkpoint.read :=
+  checkpoint.load_saveSorted ascending
+
 example (rows : List (Nat × Standing.Entry Nat)) (ok : checkRows rows = none) :
     (Standing.Index.load? rules rows).map Standing.Index.read = some checkpoint.read :=
   checkpoint.load_perm ((TableAudit.diagnose_iff _ _).mp ok)
@@ -1317,6 +2157,27 @@ a duplicate. If all supplied rows match, the audit reports one missing key
 in hash table traversal order. An empty result means the rows are a
 permutation of the expected table (`diagnose_iff`). Values must match
 exactly, including the order of each cause list.
+
+For a repeatable choice among missing keys, sort the trusted rows with
+{name Gamelib.Standing.Index.saveSorted}`Standing.Index.saveSorted` and pass them
+first to {name Gamelib.TableAudit.diagnoseOrdered}`TableAudit.diagnoseOrdered`.
+Choose a total, transitive, antisymmetric order so distinct keys cannot tie.
+An empty save omits both keys. Ascending order reports 0 first and descending
+order reports 3. A complete save passes in either order.
+
+Sorting moves whole rows and preserves the cause history within each row.
+{name Gamelib.Standing.Index.saveSorted_perm}`saveSorted_perm` proves that sorting
+keeps all rows. After reload, {name Gamelib.Standing.Index.load_saveSorted}`load_saveSorted`
+preserves every lookup. For any sequence of later scenes,
+{name Gamelib.Standing.Index.resume_sorted_eq}`resume_sorted_eq` also preserves
+the final standings and the order of change reports.
+
+An absent key and a stored starting entry give the same reading. Their saved
+rows differ. With the key order above,
+{name Gamelib.Standing.Index.saveSorted_eq_iff}`saveSorted_eq_iff` compares the
+stored entries, including which keys are present.
+{name Gamelib.Standing.Index.saveSorted_load_perm}`saveSorted_load_perm` proves
+that loading the rows in any order and sorting again reproduces the same list.
 
 `diagnose_evidence` proves that the reported fault exists and that all
 preceding rows match distinct expected keys. `Index.rebuild_eq` proves
@@ -1395,6 +2256,30 @@ tag := "systems-check-assets-and-controls"
 - Supply a widget ID, control, point and action to `Panel.diagnose`. A disabled overlay can block another widget. `diagnose_sound` connects a passing probe to the real input binding. Use `Panel.accessible` to search for a state where a required target fails.
 - Use `Panel.unnamed` for blank labels and `Panel.focusAudit` for keyboard or controller routes. The audit respects first-match priority before excluding edges through hidden or disabled widgets. These checks cover the supplied probes, labels and focus graph. They leave screen reader behavior and rendered contrast for separate tests.
 
+## Decode linear RGB bytes
+%%%
+tag := "systems-linear-rgb-bytes"
+%%%
+
+Use `RGB.relativeLuminance` when the asset format specifies how to decode each byte to linear light in the sRGB primaries. For bytes already linear in intensity, divide by 255. For encoded sRGB bytes, use {ref "systems-check-opaque-srgb-colors"}[the sRGB decoder].
+
+Import `Gamelib.Presentation.RGB`.
+
+```lean
+namespace SystemsExamples.LinearRGBBytes
+open Gamelib
+
+def linear (v : UInt8) : Rat := (v.toNat : Rat) / 255
+def green : RGB := ⟨0,255,0⟩
+
+#guard green.relativeLuminance linear == some (7152/10000)
+#guard (RGB.mk 85 85 85).relativeLuminance linear == some (1/3)
+#guard green.relativeLuminance (fun v => (v.toNat : Rat) / 100) == none
+end SystemsExamples.LinearRGBBytes
+```
+
+The last decoder maps 255 above one. A single channel outside the closed unit interval rejects the color before weighting. `RGB.relativeLuminance_bounds` proves that every successful result lies between zero and one, inclusive.
+
 ## Check opaque sRGB colors
 %%%
 tag := "systems-check-opaque-srgb-colors"
@@ -1414,12 +2299,88 @@ def gray (v : UInt8) : RGB := ⟨v,v,v⟩
 #guard SRGB.contrast (gray 118) white (9/2) == .pass
 #guard SRGB.contrast (gray 119) white (9/2) == .fail
 #guard SRGB.contrast (gray 118) white (9/2) 2 == .uncertain
+#guard SRGB.iterationsFor (9/2) (1/1000) == some 17
+#guard SRGB.uncertaintyBound (9/2) 16 ≥ 1/1000
+#guard SRGB.uncertaintyBound (9/2) 17 < 1/1000
+def blue : RGB := ⟨55,114,210⟩
+#guard SRGB.rampContrast (gray 0) blue white (9/2) 17 == .uncertain
+#guard SRGB.rampContrast (gray 0) blue white (9/2) 26 == .fail
 end SystemsExamples.CheckOpaqueSrgbColors
 ```
 
 The last argument controls precision and defaults to 24 bisections. The [sRGB conversion in the W3C contrast definition](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html) raises a normalized value to the power 12/5. `SRGB.channel` bounds that result by comparing fifth powers against a twelfth power. `channel_spec` proves both bounds, and `luminance_width` bounds the width of the weighted interval by `1 / 2^iterations`.
 
 `SRGB.contrast_spec` proves that a pass or failure holds for every pair of rational luminances inside the computed intervals. Increase the iteration count if the result is `.uncertain`. An exact boundary may remain unresolved. A threshold below one returns `.invalid`. For a translucent backplate, use the linear-light model below.
+
+Use {name Gamelib.SRGB.iterationsFor}`iterationsFor` to choose a precision before checking a palette. It returns the least number of bisections that makes {name Gamelib.SRGB.uncertaintyBound}`uncertaintyBound` strictly smaller than the requested margin. A minimum below one or a nonpositive margin returns `none`. The margin uses contrast ratio units.
+
+For a minimum of `9/2`, an uncertain result after 17 bisections puts the exact ratio less than `1/1000` from the minimum. Many pairs resolve sooner. The same bound covers translucent ink and the lowest contrast over a linear-light background transition. The margin never changes the pass threshold. In the blue-to-white transition above, black text gets an uncertain verdict at 17 bisections and fails at 26.
+
+The optional mathlib project in `proofs/` checks the real contrast ratios. Import `GamelibProofs.SRGB` there. In the `Gamelib.SRGB` namespace, `contrast_real` proves that gray 118 on white reaches `9/2` and gray 119 falls below it when applied to the two definite verdicts above. `inkContrast_real` covers linear-light blending and `rampContrast_real` covers the full closed background interval. A failing transition can include a luminance that no rendered frame samples.
+
+### Decode a single channel
+%%%
+tag := "systems-srgb-channel"
+%%%
+
+Codes zero through ten and pure white have exact values at every precision. Each bisection halves the interval for other codes. The full `Gamelib.Interaction.SRGB` module also exports these channel definitions.
+
+Import `Gamelib.Interaction.SRGB.Channel`.
+
+```lean
+namespace SystemsExamples.ChannelBounds
+open Gamelib.SRGB
+
+#guard channel 0 0 == ⟨0,0⟩
+#guard channel 255 0 == ⟨1,1⟩
+#guard (channel 10).low == (channel 10).high
+#guard (channel 11 6).high - (channel 11 6).low == 1/64
+
+example (v : UInt8) :
+    (channel v 6).low ≤ (channel v 24).low ∧ (channel v 24).high ≤ (channel v 6).high :=
+  channel_refines v (by decide)
+end SystemsExamples.ChannelBounds
+```
+
+## Check translucent sRGB colors
+%%%
+tag := "systems-translucent-srgb"
+%%%
+
+A half-opacity white icon on black reaches a contrast ratio of 11. Reversing the colors gives only 21/11. Both pixels have the same blended luminance, but the background changes.
+
+Import `Gamelib.Interaction.SRGB`.
+
+```lean
+namespace SystemsExamples.TranslucentIcon
+open Gamelib
+
+def gray (v : UInt8) : RGB := ⟨v,v,v⟩
+#guard SRGB.inkContrast (gray 255) (gray 0) (1/2) 11 == .pass
+#guard SRGB.inkContrast (gray 0) (gray 255) (1/2) 2 == .fail
+#guard SRGB.inkContrast (gray 118) (gray 255) (9/10) 3 2 == .uncertain
+#guard SRGB.inkContrast (gray 118) (gray 255) (9/10) 3 == .pass
+#guard SRGB.inkContrast (gray 255) (gray 0) (3/2) 2 == .invalid
+
+-- The same pair straddles the threshold at 11 bisections.
+#guard SRGB.inkContrast (gray 118) (gray 255) (9/10) (67/20) 11 == .uncertain
+#guard SRGB.inkContrast (gray 118) (gray 255) (9/10) (67/20) 12 == .pass
+
+example (ink scene : RGB) (opacity ratio : Rat)
+    (ok : SRGB.inkContrast ink scene opacity ratio 6 = .pass) :
+    SRGB.inkContrast ink scene opacity ratio 24 = .pass := by
+  rw [SRGB.inkContrast_stable ink scene opacity ratio (show 6 ≤ 24 by decide)
+    (by simp [ok]),ok]
+end SystemsExamples.TranslucentIcon
+```
+
+Pass the foreground, opaque background, opacity and minimum ratio in that order. Use this check when the renderer blends in linear light. The same background luminance enters both the blend and the ratio. The minimum is inclusive. Opacity must lie between zero and one inclusive and the minimum must be at least one.
+
+Increase the final argument to narrow the luminance intervals. The default is 24 bisections. A threshold on an interval boundary can remain uncertain. {name Gamelib.SRGB.inkContrast_spec}`inkContrast_spec` proves definite results for every rational luminance pair in the intervals. At opacity one, {name Gamelib.SRGB.inkContrast_opaque}`inkContrast_opaque` gives the same verdict as `SRGB.contrast` at the same precision.
+
+With fixed colors, opacity and threshold, increasing precision preserves every verdict except that `uncertain` can become definite. The computed channel and luminance intervals can only shrink. See {name Gamelib.SRGB.contrast_stable}`contrast_stable`, {name Gamelib.SRGB.inkContrast_stable}`inkContrast_stable` and {name Gamelib.SRGB.rampContrast_stable}`rampContrast_stable`.
+
+For requests of 12 or more bisections, compiled checks try six first. An uncertain result triggers another comparison at the requested precision. The decoder stores intervals at six and 24 bisections for each byte on demand. For example, a request for 25 bisections starts from the 24-step interval and performs one more bisection. Lean proves that resuming and starting from scratch give the same bounds.
 
 ## Check a background transition behind a label
 %%%
@@ -1570,7 +2531,7 @@ private def checkResult3 : Bool :=
 end SystemsExamples.RepairASharedUiPalette
 ```
 
-Each requirement gives two roles and an inclusive minimum contrast ratio. Reuse a role to share one color across widgets or states. Include the original color in its choices to allow keeping it, or supply only that color to lock it. Roles absent from all pairs keep their original colors.
+Import `Gamelib.Interaction.Palette.Basic` to audit a fixed palette without loading the search algorithms. Each requirement gives two roles and an inclusive minimum contrast ratio. Reuse a role to share one color across widgets or states. Include the original color in its choices to allow keeping it, or supply only that color to lock it. Roles absent from all pairs keep their original colors.
 
 `Palette.issues` reports each failed, unresolved or invalid comparison in declaration order. `repair` selects only definite passes at the configured precision. A result of `none` excludes every assignment with definite passes among the supplied choices. Increasing `iterations` can resolve uncertain comparisons. Empty candidate lists for referenced roles and invalid thresholds also prevent a solution.
 
@@ -1597,6 +2558,48 @@ Use `Palette.choose` when some replacements cost more than others. In the exampl
 `choose_spec` proves that every selected pair passes and that the total is minimal among the declared choices. A result of `none` rules out all assignments with definite passes at the chosen precision.
 
 See the example in {ref "systems-repair-a-shared-ui-palette"}[Repair a shared UI palette].
+
+### Check a palette budget at low precision
+%%%
+tag := "systems-palette-budget-precision"
+%%%
+
+Gray text costs one unit and black costs four. The white background is free. With two iterations, the contrast check leaves gray unresolved. A budget of four buys a definite pass. A budget of one leaves a candidate to check again.
+
+Import `Gamelib.Interaction.Palette`.
+
+```lean
+namespace SystemsExamples.PaletteBudget
+open Gamelib
+
+def black : RGB := ⟨0,0,0⟩
+def white : RGB := ⟨255,255,255⟩
+
+def plan (v : UInt8) (n : Nat) : Palette Nat where
+  pairs := [(0,1,9/2)]
+  original := fun i => if i == 0 then ⟨v,v,v⟩ else white
+  choices := fun i => if i == 0 then [⟨v,v,v⟩,black] else [white]
+  iterations := n
+
+def price (i : Nat) (c : RGB) : Nat :=
+  if i == 1 then 0 else if c == black then 4 else 1
+
+#guard ((plan 118 2).choosePlausible price).map Prod.snd == some 1
+#guard ((plan 118 2).choose price).map Prod.snd == some 4
+#guard (plan 118 2).checkBudget price 4 == .within [(0,black),(1,white)] 4
+#guard (plan 118 2).checkBudget price 1 == .uncertain [(0,⟨118,118,118⟩),(1,white)] 1
+#guard (plan 118 24).checkBudget price 1 == .within [(0,⟨118,118,118⟩),(1,white)] 1
+#guard (plan 119 2).checkBudget price 1 == .uncertain [(0,⟨119,119,119⟩),(1,white)] 1
+#guard (plan 119 24).checkBudget price 1 == .impossible
+
+end SystemsExamples.PaletteBudget
+```
+
+`checkBudget` includes the limit and prefers the cheapest definite pass. If none fits, `.uncertain` returns the cheapest affordable selection with no failed or invalid comparisons. At 24 iterations gray 118 passes and gray 119 fails. An unresolved selection can also stay unresolved.
+
+`choose_bounds` proves that when both searches succeed, any definite minimum found after increasing only the iteration count lies between the prices from `choosePlausible` and `choose`, inclusive. The selected colors can change. `Palette.totalPrice` sums every listed choice, including unchanged colors.
+
+`checkBudget_impossible` rules out an affordable definite pass at every higher precision with the same inputs. Invalid thresholds and missing choices also yield `.impossible`. Use `diagnose` to check those inputs before raising the budget.
 
 ### Isolate conflicting palette requirements
 %%%
@@ -1659,9 +2662,9 @@ def style (backplate : Bool) (_ : String) :=
 end SystemsExamples.CheckHudContrastOverAChangingScene
 ```
 
-The four inputs are foreground luminance, darkest scene, brightest scene and minimum ratio. White text over a black backplate at opacity `49/60` reaches exactly `4.5` against the brightest scene. `firstOpacity` tries the supplied choices in order and skips invalid values. Supply ascending choices for the smallest passing value on that list.
+The four inputs are foreground luminance, darkest scene, brightest scene and minimum ratio. White text over a black backplate at opacity `49/60` reaches exactly `9/2` against the brightest scene. `firstOpacity` tries the supplied choices in order and skips invalid values. Supply ascending choices for the smallest passing value on that list.
 
-`Contrast.ratio` and `RGB.relativeLuminance` use the [W3C contrast and luminance formulas](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html). Supply a decoder from bytes to linear-light channels in the sRGB primaries. Dividing by 255 works only for bytes already in linear light. The ratio comparison uses exact fractions without rounding. Choose a threshold for each control.
+`Contrast.ratio` and `RGB.relativeLuminance` use the [W3C contrast and luminance formulas](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html). See {ref "systems-linear-rgb-bytes"}[Decode linear RGB bytes] for a custom decoder. The ratio comparison uses exact fractions without rounding. Choose a threshold for each control.
 
 `Panel.contrastIssues` reports missing styles, invalid ranges and low ratios for all visible widgets, including disabled ones. A low-ratio issue carries the widget ID, worst background, actual ratio and threshold. Use `Panel.readable` with `System.violation` to find actions that expose a failing state.
 
@@ -1674,7 +2677,7 @@ tag := "systems-check-text-opacity-during-a-fade"
 
 A white caption fades over a black panel. At panel opacity `9/10`, a scene ranging from black to white produces background luminances from `0` to `1/10`. The caption can fade to `7/12` opacity and still meet a contrast ratio of `9/2` throughout the scene.
 
-Import `Gamelib.Interaction.Contrast`.
+Import `Gamelib.Interaction.Contrast.Basic`.
 
 ```lean
 namespace SystemsExamples.CheckTextOpacityDuringAFade
@@ -1745,7 +2748,7 @@ tag := "systems-check-response-delays-and-repeated-flashes"
 
 A pickup at tick 10 needs one flash within two ticks. The HUD also allows at most one flash in any three consecutive frames.
 
-Import `Gamelib.Presentation.Feedback`.
+Import `Gamelib.Presentation.Feedback.Rules`, `Gamelib.Time.Schedule.Quota`.
 
 ```lean
 namespace SystemsExamples.PickupFlash
@@ -1762,13 +2765,18 @@ def flash (tick : Nat) : Timed Nat (Cue Nat String String) :=
 #guard rule.satisfied [flash 12, flash 13]
 
 def cap : Quota := ⟨3, ⟨0, 1, by decide⟩, by decide⟩
-#guard cap.violations id [false, false, true, true, false] == [1, 2]
+def frames := [false, false, true, true, false]
+#guard cap.violations id frames == [1, 2]
+#guard cap.blocks id frames == []
+#guard cap.blocks id [false, false, false, true, true, false] == [3]
 #guard cap.violations id [true, false, false, true] == []
 #guard cap.violations id [true, true] == []
 end SystemsExamples.PickupFlash
 ```
 
-{name Gamelib.CueRule.satisfied}`CueRule.satisfied` counts the flash at tick 12 and ignores the late flash at tick 13. To check repetition, sample one Boolean per frame from tick 10 through tick 14. Both flashes fall in the three-frame windows starting at ticks 11 and 12. {name Gamelib.Quota.violations}`Quota.violations` reports their zero-based offsets, 1 and 2. Two frames alone form no complete window.
+{name Gamelib.CueRule.satisfied}`CueRule.satisfied` counts the flash at tick 12 and ignores the late flash at tick 13. The five samples in `frames` cover ticks 10 through 14. The allowed count is the closed interval from zero to one, so either count passes.
+
+Both checks report zero-based start positions. {name Gamelib.Quota.violations}`Quota.violations` checks every complete three-frame window. The windows starting at positions 1 and 2 each contain both flashes. {name Gamelib.Quota.blocks}`Quota.blocks` checks disjoint blocks starting at positions 0, 3 and so on. The first block has one flash, and the last two frames form an incomplete block that the check skips. With six frames, a second complete block can fail at position 3.
 
 ## Find the first missing feedback channel
 %%%
@@ -1777,7 +2785,7 @@ tag := "systems-find-missing-feedback-channel"
 
 Opening a chest should flash the HUD, play a chime and emit sparks. The design lists all three cues. The playback log starts a persistent sound instead of playing the chime once.
 
-Import `Gamelib.Presentation.Lifecycle`, `Gamelib.Verification.Branch`.
+Import `Gamelib.Presentation.Lifecycle`, `Gamelib.Verification.Branch.Issues`.
 
 ```lean
 namespace SystemsExamples.ChestFeedback
@@ -1810,6 +2818,9 @@ def inputs := ["unlock", "open"]
 def logInputs := ["unlock", "open", "open", "close", "open"]
 #guard game.stepReports (design.playbackGaps required) logInputs ==
   [.issues 1 "open" ["sound"], .issues 2 "open" ["sound"], .rejected 3 "close"]
+#guard (game.stepReports (design.playbackGaps required) logInputs).map
+    (Gamelib.System.StepReport.map String.length) ==
+  [.issues 1 "open" [5], .issues 2 "open" [5], .rejected 3 "close"]
 #guard game.stepReports (design.plannedGaps required) logInputs ==
   [.rejected 3 "close"]
 
@@ -1840,7 +2851,7 @@ tag := "systems-playback-command-difference"
 
 A pickup should flash the HUD and play a chime. The game plays the error tone instead. Both sounds have valid catalog entries for the sound channel, so checking channel coverage alone passes.
 
-Import `Gamelib.Presentation.Lifecycle`, `Gamelib.Verification.Branch`.
+Import `Gamelib.Presentation.Lifecycle`, `Gamelib.Verification.Branch.Issues`.
 
 ```lean
 namespace SystemsExamples.PickupTone
@@ -1875,7 +2886,7 @@ tag := "systems-prepare-presentation"
 
 A menu uses the same catalog for every button. Build the index once before searching for a missing sound. Two rows claim asset 9, so selecting the second button fails the binding check.
 
-Import `Gamelib.Presentation.Lifecycle`, `Gamelib.Verification.Branch`.
+Import `Gamelib.Presentation.Lifecycle`, `Gamelib.Verification.Branch.Issues`.
 
 ```lean
 namespace SystemsExamples.MenuCatalog
@@ -1911,7 +2922,7 @@ end SystemsExamples.MenuCatalog
 tag := "systems-check-a-complete-feedback-recording"
 %%%
 
-Import `Gamelib.Presentation.Feedback`.
+Import `Gamelib.Presentation.Feedback.Plan`.
 
 ```lean
 namespace SystemsExamples.CheckACompleteFeedbackRecording
@@ -1937,7 +2948,7 @@ tag := "systems-find-a-shortest-feedback-recording"
 
 A reward should play once during ticks 10 through 12 and once during ticks 11 through 13. Both rules refer to the same reward. A single bell at tick 11 or 12 satisfies both. If tick 10 already contains a bell, the second bell must wait until tick 13 to avoid exceeding the first rule's cap.
 
-Import `Gamelib.Presentation.CueCompletion`.
+Import `Gamelib.Presentation.CueCompletion.Timing`.
 
 ```lean
 namespace SystemsExamples.FindAShortestFeedbackRecording
@@ -1984,7 +2995,7 @@ tag := "systems-limit-the-number-of-new-sounds"
 
 A reward needs a coin sound and a rank sound by tick 3. A combined jingle counts for both. A voice line starts at tick 1 and rules out the jingle until the deadline. With one playback left, the jingle must start at tick 0. With two, both short sounds can wait until tick 3.
 
-Import `Gamelib.Presentation.CueCompletion`.
+Import `Gamelib.Presentation.CueCompletion.Curve`.
 
 ```lean
 namespace SystemsExamples.LimitTheNumberOfNewSounds
@@ -1999,6 +3010,12 @@ def reward : CuePlan String String String :=
     [need ["coin","jingle"],need ["rank","jingle"],quiet]⟩
 def jingle : Timed Nat (Cue String String String) := ⟨0,"reward","audio","jingle"⟩
 
+#guard reward.unmetCount [] == 2
+#guard reward.completionLowerBound 0 [] == 1
+#guard reward.completionLowerBound 1 [] == 1
+#guard reward.completionWithin? 0 3 1 [] == some [jingle]
+#guard reward.completionWithin? 1 3 1 [] == none
+#guard reward.completionWithin? 1 3 0 [jingle] == some []
 #guard reward.latestCompletionWithin 0 3 1 [] == .latest 0 [jingle]
 #guard !(reward.canCompleteWithin 1 3 1 [])
 #guard reward.canCompleteWithin 1 3 2 []
@@ -2012,9 +3029,13 @@ private def checkResult1 : Bool :=
 end SystemsExamples.LimitTheNumberOfNewSounds
 ```
 
+`unmetCount` sums the missing outputs across rules. Here it returns two because the coin and rank rules each need one sound. A single jingle satisfies both at tick 0. The lower bound stays at one at tick 1 because the two rules still share a variant. The separate silence rule forbids that variant, so the search needs two sounds.
+
+`completionWithin? start through budget fixed` returns the same shortest additions as `completion?` if they fit, and `none` otherwise. An accepted recording needs zero additions, so it yields `some []` even at budget zero.
+
 `canCompleteWithin start through budget fixed` counts each new output once, even when several rules accept it. Fixed entries cost nothing. The budget covers the whole extension. It does not limit simultaneous voices.
 
-`latestCompletionWithin_spec` proves that the first addition plays as late as the budget permits and that the schedule uses the fewest additions at that tick. `completionCurve` includes budget zero and each increase that changes the result. `completionCurve_spec` proves the entries are in increasing budget order and include every change up to the sum of unmet minimum counts. Beyond that sum, `latestCompletionWithin_saturated` proves the result equals `latestCompletion`.
+`latestCompletionWithin_spec` proves that the first addition plays as late as the budget permits and that the schedule uses the fewest additions at that tick. `completionCurve` includes budget zero and each increase that changes the result. `completionCurve_spec` proves the entries are in increasing budget order and include every change up to the sum of unmet minimum counts. At or above that sum, the budget no longer changes feasibility, the shortest additions or the latest schedule. The proofs are `canCompleteWithin_saturated`, `completionWithin?_saturated` and `latestCompletionWithin_saturated`.
 
 ### Choose sounds under a simultaneous voice limit
 %%%
@@ -2023,7 +3044,7 @@ tag := "systems-choose-sounds-under-a-simultaneous-voice-limit"
 
 A pickup needs a chime and a spoken line by tick 2. Both clips last two ticks. A single voice can play the chime at tick 0 and start the line at tick 2. Starting the line at tick 1 would interrupt the chime.
 
-Import `Gamelib.Presentation.CuePool`.
+Import `Gamelib.Presentation.CuePool.Choice`.
 
 ```lean
 namespace SystemsExamples.ChooseSoundsUnderASimultaneousVoiceLimit
@@ -2071,7 +3092,7 @@ tag := "systems-identify-conflicting-pool-limits"
 
 A reward needs one sound. The chime uses two effects voices and the announcement uses two dialogue voices. Each bus has only one voice available. Both choices fit the master bus, so the conflict involves only effects and dialogue.
 
-Import `Gamelib.Presentation.CuePool`.
+Import `Gamelib.Presentation.CuePool.Diagnosis`.
 
 ```lean
 namespace SystemsExamples.IdentifyConflictingPoolLimits
@@ -2094,12 +3115,16 @@ def line : Timed Nat (Cue String String String) := ⟨2,"reward","audio","line"�
 def limits : List Bus := [.master,.effects,.dialogue]
 def offers := [chime,line]
 
+#guard !reward.canChooseCuesWithPools 2 bus limits [] offers
+#guard reward.canChooseCuesWithPools 2 bus [.master,.effects] [] offers
 #guard reward.diagnosePools 2 bus limits [] [] == .unavailable
 #guard reward.diagnosePools 2 bus [.master,.effects] [] offers == .chosen [line]
 #guard reward.diagnosePools 2 bus limits [] offers == .conflict [.effects,.dialogue]
 #guard reward.poolWitness? 2 bus [.effects,.dialogue] [] offers .dialogue == some ([line],2)
 end SystemsExamples.IdentifyConflictingPoolLimits
 ```
+
+Use `canChooseCuesWithPools` for a yes-or-no answer. Here the effects and dialogue limits together exclude both offers. Dropping the dialogue limit lets the line play. With no labels the cue rules still apply.
 
 `diagnosePools` keeps the fixed recording, offers and cue rules unchanged. It returns a shortest choice on success. The result `.unavailable` means even removing all pool limits leaves no valid choice among the offers. A conflict lists one group of labels that prevents every choice. `diagnosePools_spec` proves that every proper sublist of that group allows a choice. Label order can affect which group appears.
 
@@ -2112,7 +3137,7 @@ tag := "systems-size-one-pool-while-keeping-the-other-limits"
 
 A reward needs a coin sound and a rank sound. Each takes one voice for two ticks. A layered jingle meets both requirements at once but takes three voices. The individual sounds can share a single voice if the rank sound starts when the coin sound ends.
 
-Import `Gamelib.Presentation.CuePool`.
+Import `Gamelib.Presentation.CuePool.Sizing`.
 
 ```lean
 namespace SystemsExamples.SizeOnePoolWhileKeepingTheOtherLimits
@@ -2197,7 +3222,7 @@ tag := "systems-price-pool-upgrades"
 
 A reward can play two sounds in sequence or one layered jingle. The sequence needs one voice and the jingle needs three. If a block of three voices costs seven credits, both choices cost seven. The jingle wins because it needs only one play. With blocks of two, the jingle costs fourteen and the sequence wins.
 
-Import `Gamelib.Presentation.CuePricing`.
+Import `Gamelib.Presentation.CuePricing`, `Gamelib.Logic.Bands.Diff`.
 
 ```lean
 namespace SystemsExamples.PricePoolUpgrades
@@ -2484,7 +3509,7 @@ tag := "systems-check-feedback-in-a-repeating-game"
 
 Use `CueProgram.findTickIssue` when each accepted input advances one tick. The game below alternates between pressing a button and playing its sound. Each press requires one click by the following tick. The player can suppress the click with `false`.
 
-Import `Gamelib.Verification.CueWindow`.
+Import `Gamelib.Verification.CueWindow.Search`.
 
 ```lean
 namespace SystemsExamples.CheckFeedbackInARepeatingGame
@@ -2523,7 +3548,7 @@ tag := "systems-advance-several-feedback-ticks-per-input"
 
 A press starts a one-tick deadline. A pause advances no time. A long animation can miss the deadline before its sound plays.
 
-Import `Gamelib.Verification.CueWindow`.
+Import `Gamelib.Verification.CueWindow.Search`.
 
 ```lean
 namespace SystemsExamples.AdvanceSeveralFeedbackTicksPerInput
@@ -2560,16 +3585,25 @@ def pair : Tick := {triggers := [(0,()),(1,())]}
 #guard clicks.firstIssues [] [pair,quiet,sound] ==
   [.tick 1 (.response 0 [.count 0 0]),.tick 1 (.response 1 [.count 0 0])]
 #guard clicks.firstIssues [] [pair] true == [.unfinished 0,.unfinished 1]
+
+example {s : Bool} {ws : List (CueWindow Nat Unit Unit String)}
+    (seen : watched.Reachable (s,some ws)) : ws.length ≤ 1 := by
+  apply clicks.watchBatches_bound game frames (fun _ => false) 1 1 _ _ seen
+  · intro state a out _ tick m
+    cases state <;> cases a <;> simp [frames] at m <;> grind [press,quiet,sound]
+  · simp [clicks]
 end SystemsExamples.AdvanceSeveralFeedbackTicksPerInput
 ```
 
 Use `[]` for a pause and `[quiet]` for one tick without triggers or outputs. The monitor emits only the first problem and then stops accepting inputs. `ReplayAudit.firstSignal.inspect` gives the input index. The index in `.tick` counts from zero inside that input. Search limits and shortest paths count inputs, regardless of batch size.
 
-For direct checks, pass pending windows and a list of ticks to `CueProgram.runTicks`. Closing a batch with outstanding windows returns `.unfinished id`, even if the batch is empty. To split a recording, leave earlier batches open and pass the number of ticks already processed as the next offset. `runTicks_append` proves that this preserves the result and the original failure index. `runTicks_failure` identifies the successful prefix and the exact failing tick.
+Each tick in this game introduces at most one trigger. Its deadline is one tick later, so the monitor retains at most one window after a successful input. In general, `watchBatches_bound` bounds the retained count by the maximum triggers per tick times the maximum delay. Pauses preserve pending windows, and a long batch can open and retire many windows before it ends.
 
-Use `CueProgram.firstIssues` to inspect every diagnostic at the first failing tick. The two presses above both miss their deadline on tick 1. The later sound is never checked. If all ticks pass but the batch closes with pending requests, the result lists every unfinished ID in window order. `firstIssues_head` proves that the first entry agrees with `runTicks`.
+For direct checks, import `Gamelib.Verification.CueWindow.Batch` and pass pending windows and a list of ticks to `CueProgram.runTicks`. Closing a batch with outstanding windows returns `.unfinished id`, even if the batch is empty. To split a recording, leave earlier batches open and pass the number of ticks already processed as the next offset. `runTicks_append` proves that this preserves the result and the original failure index. `runTicks_failure` identifies the successful prefix and the exact failing tick.
 
-For one tick, `CueTick.issues` reports duplicate IDs first, once for each occurrence with a later copy. Orphan outputs follow in output order, then failed responses in window order. An output for a duplicated ID has no unique owner, so the check skips response rules for that ID. Other IDs still receive their checks. `issues_head` proves agreement with `CueTick.check`.
+Use `CueProgram.firstIssues` to inspect every diagnostic at the first failing tick. The two presses above both miss their deadline on tick 1. `firstIssues_append` proves that splitting the input preserves the full list in order when you carry over the windows and offset. The later sound is never checked. If all ticks pass but the batch closes with pending requests, the result lists every unfinished ID in window order. `firstIssues_head` proves that the first entry agrees with `runTicks`.
+
+For one tick, import `Gamelib.Verification.CueWindow.Tick`. `CueTick.issues` reports duplicate IDs first, once for each occurrence with a later copy. Orphan outputs follow in output order, then failed responses in window order. An output for a duplicated ID has no unique owner, so the check skips response rules for that ID. Other IDs still receive their checks. `issues_head` proves agreement with `CueTick.check`.
 
 ## Find the earliest failure in game time
 %%%
@@ -2578,7 +3612,7 @@ tag := "systems-find-the-earliest-failure-in-game-time"
 
 A long animation misses a click on its fifth tick. Two shorter actions miss it after two ticks. Searching by input count finds the long animation. Searching by elapsed ticks finds the earlier error.
 
-Import `Gamelib.Verification.CueWindow`.
+Import `Gamelib.Verification.CueWindow.Stall`, `Gamelib.Verification.CueWindow.Timing`, `Gamelib.Verification.ReplayAudit.Basic`.
 
 ```lean
 namespace SystemsExamples.FindTheEarliestFailureInGameTime
@@ -2629,6 +3663,11 @@ def watched := clicks.watchBatches game frames running
 #guard clicks.failureTime game frames running [.start,.pause,.finish] ==
   some (2,.tick 0 (.response 0 [.count 0 0]))
 
+def recording := [Input.start,.pause,.finish,.pause]
+#guard clicks.failureTime game frames running recording == none
+#guard clicks.firstFailureTime game frames running recording ==
+  some ⟨3,2,.tick 0 (.response 0 [.count 0 0])⟩
+
 private def checkResult1 : Bool :=
   match clicks.issueTradeoffs game frames running keys 10 with
     | .complete plans =>
@@ -2669,7 +3708,11 @@ Use `longestStall` to measure the maximum number of consecutive tickless inputs 
 
 For a fixed {ref "planning-check-a-limit-on-consecutive-inputs"}[cap on consecutive inputs], use `findStallOver`. The example permits three consecutive pauses while waiting for feedback. Start opens the response window, so the earliest violation takes five inputs. `findStallOver_sound` proves that a cutoff at four inputs rules out violations through length four.
 
-`failureTime` returns the elapsed ticks and diagnostic when the first failure occurs on the final input. It returns `none` for a clean path, a prior rejection or unused trailing inputs. A failure at local tick zero costs one tick. An unfinished recording costs the full closing batch, which can take zero ticks. Use `ReplayReport.trim` on longer recordings before pricing them.
+`failureTime` returns the elapsed ticks and diagnostic when the first failure occurs on the final input. It returns `none` for a clean path, a prior rejection or unused trailing inputs. A failure at local tick zero costs one tick. An unfinished recording costs the full closing batch, which can take zero ticks.
+
+For a recording that continues past a failure, import `Gamelib.Verification.CueWindow.Timing.Replay` and use `firstFailureTime`. It stops at the first failure. In the example, Start, Pause and Finish consume three inputs. Pause advances no ticks, so the failure occurs after two ticks. The diagnostic names tick zero within Finish. The final Pause goes unread.
+
+`TimedCueIssue.inputs` counts inputs through the failure. `firstFailureTime_take` proves that passing `recording.take hit.inputs` to `failureTime` reproduces the elapsed ticks and diagnostic. A rejected input stops the scan. A filter that misses the first failure also returns `none`, even if a later input would match. Set `simultaneous` to consider other diagnostics at that same tick or closing boundary.
 
 `earliestIssue` uses {ref "planning-find-the-cheapest-action-sequence"}[cost search]. The limit counts state expansions. A cutoff gives a lower bound in ticks. `earliestIssue_sound` proves minimal elapsed time among failing paths using the listed actions. It makes no promise about the number of inputs among equally fast paths.
 
@@ -2751,7 +3794,40 @@ A zero maximum forbids every matching cue, even when another rule could own it. 
 
 `CuePlan.assign_sound` proves that the owner list covers the recording in order, each assigned rule accepts its cue and each count meets its bounds. `assign_impossible` excludes every assignment for a reported shortage or overload. The owner list contains rule indices. Use {ref "systems-recover-missing-cause-ids"}[cause recovery] if the recording omits some labels.
 
-For other allocation problems, pass eligible bin indices and inclusive bin limits to `Matching.solve`. Each item needs exactly one owner. A bin with zero capacity takes no items. An item with no eligible bins produces an overload of the empty set when the minima are feasible. `Matching.solve_spec` checks the returned assignment or capacity inequality.
+## Check a matchmaker's role assignment
+%%%
+tag := "systems-check-match-result"
+%%%
+
+Use {name}`Gamelib.Matching.checkResult` to check a result from another service against your original roster. Each player needs one role. The party needs exactly one tank (role 0) and one healer (role 1). The first player can fill either role. The second can only tank. List the assigned roles in player order.
+
+Import `Gamelib.Verification.Matching.Solve`.
+
+```lean
+namespace SystemsExamples.CheckMatchResult
+open Gamelib
+
+def one : Interval Nat := ⟨1,1,by decide⟩
+def party : Matching := ⟨[[0,1],[0]],[one,one]⟩
+def solo : Matching := ⟨[[0,1]],[one,one]⟩
+
+#guard party.checkResult (.assigned [1,0])
+#guard !party.checkResult (.assigned [0,1])
+#guard !solo.checkResult (.shortage [0])
+#guard solo.checkResult (.shortage [0,1])
+#guard !solo.checkResult .invalidCertificate
+
+example (owners : List Nat) : solo.accepts owners = false :=
+  solo.checkResult_impossible (bins := [0,1]) (.inl (by decide)) owners
+
+end SystemsExamples.CheckMatchResult
+```
+
+After the second player leaves, the remaining player can cover either role alone. Both roles together require two players. Use {name}`Gamelib.Matching.checkResult_impossible` to rule out all assignments from a verified shortage or overload.
+
+To find an assignment yourself, call {name}`Gamelib.Matching.solve` with each player's eligible role indices and each role's inclusive count limits. A zero maximum excludes a role. When all role indices are valid, a player with no eligible roles makes `.overload []` a valid certificate.
+
+{name}`Gamelib.Matching.solve_spec` gives no guarantee for `.invalidCertificate`. By {name}`Gamelib.Matching.checkResult_solve`, the checker accepts every other result from the solver. It accepts `.invalidInput` exactly when a role index falls outside the list of limits.
 
 ## Recover missing cause IDs
 %%%
@@ -2774,6 +3850,11 @@ def alerts : CuePlan Nat Unit String :=
 
 def bell (tick : Nat) (cause : Option Nat := none) : Timed Nat (Cue (Option Nat) Unit String) :=
   ⟨tick,cause,(),"bell"⟩
+
+#guard alerts.causeChoices 11 (bell 11) == [(7,0),(8,1)]
+#guard !decide (alerts.Explains 12 [bell 11,bell 12] [(7,0),(8,1)])
+#guard decide (alerts.Explains 13 [bell 11,bell 12] [(7,0),(8,1)])
+#guard !decide (alerts.Explains 13 [bell 11,bell 12] [(7,0),(7,0)])
 
 private def checkResult1 : Bool :=
   match alerts.classifyCauses 13 [bell 11,bell 12] with
@@ -2802,6 +3883,8 @@ end SystemsExamples.RecoverMissingCauseIds
 ```
 
 Use `none` for an unknown cause and `some id` for a recorded one. Each solution lists pairs of cause ID and zero-based rule index in output order. `.unique` means all solutions agree on the cause of every output. Rules for the same cause can still exchange outputs. `.multiple` returns two witnesses with different cause sequences.
+
+To check a proposed assignment, pass one pair per output to `Explains`. Each pair gives the cause ID and the zero-based rule index. At tick 11 both rules can own the bell. The second window closes at tick 13, so the recording cannot establish the final counts at tick 12. Assigning both bells to rule 0 violates both counts.
 
 For a fully labeled recording, use `trace.map CuePlan.knownCause` to keep every ID. `CuePlan.explainWith_known_iff` proves that inference succeeds exactly when `synchronize` finds an assignment under the same deadline and offsets. The two checks may choose different rule indices.
 
@@ -2845,6 +3928,11 @@ def observed : Timeline Nat (Cue (Option Nat) String String) :=
 
 def lag : List CuePlan.Offset := [⟨0,1,⟨0,1,by decide⟩⟩,⟨2,3,⟨0,1,by decide⟩⟩]
 
+def swapped := [(7,0),(8,3),(8,2),(7,1)]
+#guard decide (menu.Explains 14 observed swapped)
+#guard !decide (menu.ExplainsWith 14 observed lag swapped)
+#guard decide (menu.ExplainsWith 14 observed lag [(7,0),(7,1),(8,2),(8,3)])
+
 #guard menu.causeSupport 14 observed == some [[7],[7,8],[8],[7,8]]
 #guard menu.causeSupportWith 14 observed lag == some [[7],[7],[8],[8]]
 #guard menu.classifyCausesWith 14 observed lag == .unique [(7,0),(7,1),(8,2),(8,3)]
@@ -2857,7 +3945,7 @@ Each offset uses zero-based source and target rule indices. Its inclusive interv
 
 `explainWith?` finds one assignment. `classifyCausesWith` checks whether the cause sequence is unique. `causeSupportWith` lists all feasible causes per output, and `fillCausesWith` labels only the positions where they agree. These checks preserve recorded IDs. An out-of-range rule index or an offset from a rule to itself makes the constraints invalid. Use `Offset.valid` to check the indices separately.
 
-`ExplainsWith` combines the original count and eligibility checks with offset validity and pairwise timing. `explainsWith_nil` proves that an empty offset list recovers the original conditions. If the initial assignment violates a timing constraint, the search may explore exponentially many alternatives.
+The swapped clicks meet both count limits. The click for confirmation 8 precedes its flash by one tick, and the click for confirmation 7 follows its flash by three ticks. Use `decide` on `ExplainsWith` to check the proposed assignment against the offsets. `explainsWith_nil` proves that an empty offset list recovers the original conditions. If the initial assignment violates a timing constraint, the search may explore exponentially many alternatives.
 
 ## Diagnose missing or excess outputs
 %%%
@@ -3055,7 +4143,7 @@ tag := "systems-trace-feedback-errors-to-replay-signals"
 
 Two confirmations at tick 5 each emit a confirmation signal followed by a log entry. The audio system should play one click per confirmation. Both clicks claim the second confirmation. The first rule reports a missing click for signal 0. The second reports two clicks for signal 2.
 
-Import `Gamelib.Simulation.Recording`, `Gamelib.Verification.Cues`.
+Import `Gamelib.Simulation.Recording`, `Gamelib.Verification.Cues.Recording`.
 
 ```lean
 namespace SystemsExamples.TraceFeedbackErrorsToReplaySignals
@@ -3135,7 +4223,7 @@ tag := "systems-synchronize-each-trigger-occurrence-separately"
 
 Two players press confirm at tick 100. Each press needs a highlight, a click and a flash within five ticks. The three responses to each press must start within one tick of each other. Grouping by trigger time would combine both presses. Use the occurrence ID to keep them separate.
 
-Import `Gamelib.Presentation.Attribution.Diagnosis`, `Gamelib.Presentation.Attribution.Slack`, `Gamelib.Verification.Cues`.
+Import `Gamelib.Presentation.Attribution.Diagnosis`, `Gamelib.Presentation.Attribution.Slack`, `Gamelib.Verification.Cues.Recording`.
 
 ```lean
 namespace SystemsExamples.SynchronizeEachTriggerOccurrenceSeparately
@@ -3403,7 +4491,7 @@ For a custom cost, use `Matching.minimizePairs link cost`. It returns `some (own
 
 If you have a lower bound on the cost of completing a prefix, pass it to `Matching.minimizePairsWith`. The proof must cover every suffix. Both functions receive owners in recording order. Here each item assigned to bin 1 costs one point.
 
-Import `Gamelib.Verification.Matching`.
+Import `Gamelib.Verification.Matching.Pairs`, `Gamelib.Verification.Matching.Minimum`.
 
 ```lean
 namespace SystemsExamples.MinimizeTheSumOfTimingChanges2
@@ -3414,11 +4502,14 @@ def bins : Matching :=
 
 def cost (xs : List Nat) := xs.count 1
 
+#guard bins.solveCounts?.any fun owners => bins.accepts owners
 #guard bins.minimizePairsWith (fun _ _ => true) cost cost (by
   intro pre rest
   simp [cost,List.count_append]) == some ([1,0,0],1)
 end SystemsExamples.MinimizeTheSumOfTimingChanges2
 ```
+
+Use `solveCounts?` to find any allocation that meets the counts. Here bin 0 holds at most two of the three items, so at least one must use bin 1. The minimum-cost result uses bin 1 exactly once.
 
 ## Check a playback log
 %%%
@@ -3490,7 +4581,7 @@ Use `System.stepPeak` when two actions can leave the game in the same state but 
 
 In this scene, input `true` briefly plays a second track. Both inputs leave the original track playing. Checking just the final state would count one voice every time.
 
-Import `Gamelib.Presentation.Lifecycle`, `Gamelib.Verification.Branch`.
+Import `Gamelib.Presentation.Lifecycle`, `Gamelib.Verification.Branch.Peak`.
 
 ```lean
 namespace SystemsExamples.FindTheHeaviestReachableTransition

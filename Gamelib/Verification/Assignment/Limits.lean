@@ -1,19 +1,13 @@
+import Gamelib.Core.Foundation.Sum
+import Gamelib.Verification.Assignment.Isolation
 import Gamelib.Core.Charge
-import Gamelib.Verification.Assignment.Optimization
+import Gamelib.Verification.Assignment.Optimization.Minimum
 
 namespace Gamelib.Assignment
 
 variable {A X : Type} (compatible : A → A → Bool)
 
 section Adjustments
-
-/-- Smallest increase that would admit this selection. -/
-def Limit.excess (b : Limit A) (xs : List A) := b.measure.score xs - b.maximum
-
-theorem Limit.excess_le_iff (b : Limit A) (xs : List A) (extra : Nat) :
-    b.excess xs ≤ extra ↔ b.measure.score xs ≤ b.maximum + extra := by
-  unfold excess
-  omega
 
 variable (cap : X → Limit A) (price : X → Nat) (charge : X → Charge) (flexible : List X)
 
@@ -37,15 +31,15 @@ theorem mem_increases (xs : List A) (x : X) (n : Nat) :
 
 /-- Price increases above a flexible cap. Repeated labels contribute separately. -/
 def Objective.overagesWith : Objective A where
-  score xs := (flexible.map fun x => (charge x).cost ((cap x).excess xs)).sum
-  bound rev rows := (flexible.map fun x =>
-    (charge x).cost ((cap x).measure.bound rev rows - (cap x).maximum)).sum
+  score xs := sumBy (fun x => (charge x).cost ((cap x).excess xs)) flexible
+  bound rev rows := sumBy (fun x =>
+    (charge x).cost ((cap x).measure.bound rev rows - (cap x).maximum)) flexible
   lower := by
     intro rev rows xs picks
     induction flexible with
     | nil => exact Nat.le_refl _
     | cons x rest ih =>
-      simp only [List.map_cons,List.sum_cons]
+      simp only [sumBy_eq,List.map_cons,List.sum_cons]
       exact Nat.add_le_add ((charge x).mono
         (Nat.sub_le_sub_right ((cap x).measure.lower rev picks) _)) ih
 

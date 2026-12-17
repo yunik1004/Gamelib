@@ -47,6 +47,25 @@ private def problems : List (CueTickIssue Nat String) :=
 #guard pair.issues [] program true ==
   [.response 0 [.unfinished 0 1],.response 1 [.unfinished 0 1]]
 
+-- Compare every split of a three-tick recording with its unsplit diagnostics.
+private def splitReports (ticks : List Tick) (cut : Nat) (closed : Bool) :=
+  let prior := ticks.take cut
+  match program.runTicks [] prior false 6 with
+  | .error _ => program.firstIssues [] prior false 6
+  | .ok next => program.firstIssues next (ticks.drop cut) closed (6 + prior.length)
+
+#guard Id.run do
+  let options := [press,sound,both,quiet,pair,mixed]
+  for a in options do
+    for b in options do
+      for c in options do
+        let ticks := [a,b,c]
+        for closed in [false,true] do
+          let expected := program.firstIssues [] ticks closed 6
+          for cut in [:4] do
+            if splitReports ticks cut closed != expected then return false
+  return true
+
 private def loopGame : System Bool Bool Unit := ⟨false,fun s _ => some ⟨!s,[]⟩⟩
 private def read (pending play : Bool) (_ : Change Bool Unit) :=
   if pending then (if play then sound else quiet) else press
@@ -130,6 +149,15 @@ private def frames (s : Bool) (a : Nat) (_ : Change Bool Unit) : List Tick :=
   else if a == 1 then [sound]
   else if a == 2 then [sound,press,quiet] else [quiet,sound]
 private def watched := program.watchBatches game frames openLoop
+
+example {s : Bool} {ws : List (CueWindow Nat Unit Unit String)}
+    (seen : watched.Reachable (s,some ws)) : ws.length ≤ 1 := by
+  apply program.watchBatches_bound game frames openLoop 1 1 _ _ seen
+  · intro state a out _ tick m
+    unfold frames at m
+    repeat
+      first | split at m | simp [press,sound,quiet] at m <;> grind
+  · simp [program]
 
 #guard ReplayAudit.firstSignal.findIssue watched [0,1] 3 == .unreachable
 #guard ReplayAudit.firstSignal.findIssue watched [1,2] 2 == .found [1,2]
@@ -290,6 +318,30 @@ private def second : CueBatchIssue Nat String → Bool
 #guard program.failureTime race paired id [2] second true == some (1,.unfinished 1)
 #guard program.earliestIssue race paired id [2,3] 10 second true == .found 1 [2]
 #guard program.earliestIssue race tied openLoop [1] 10 duplicateOne true == .unreachable
+
+#guard program.firstFailureTime race raceFrames openLoop [] == none
+#guard program.firstFailureTime race raceFrames openLoop [2,2,3] == none
+#guard program.firstFailureTime race raceFrames openLoop [2,0,3,3] == some ⟨3,2,.tick 0 missing⟩
+#guard program.firstFailureTime race raceFrames openLoop [1,2] == some ⟨1,5,.tick 4 missing⟩
+#guard program.firstFailureTime race endPaused (!·) [2,3,0] == some ⟨2,1,.unfinished 0⟩
+#guard program.firstFailureTime race paired openLoop [2,3,2] second == none
+#guard program.firstFailureTime race paired openLoop [2,3,2] second true ==
+  some ⟨2,2,.tick 0 (.response 1 [.count 0 0])⟩
+#guard program.firstFailureTime race raceFrames openLoop
+  (2 :: List.replicate 10000 0 ++ [3,0]) == some ⟨10002,2,.tick 0 missing⟩
+
+-- Check the one-pass result against every prefix of every four-input recording.
+#guard Id.run do
+  for code in [:256] do
+    let path := (List.range 4).map fun i => code / 4^i % 4
+    for closed in [openLoop,id] do
+      for simultaneous in [false,true] do
+        let expected := (List.range 5).findSome? fun n =>
+          (program.failureTime race paired closed (path.take n) second simultaneous).map
+            fun (elapsed,issue) => TimedCueIssue.mk n elapsed issue
+        if program.firstFailureTime race paired closed path second simultaneous != expected then
+          return false
+  return true
 
 -- Compare the single pass with the full report, including closing boundaries.
 #guard Id.run do

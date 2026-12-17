@@ -1,3 +1,4 @@
+import Gamelib.Simulation.Dynamics.Pipe
 import Gamelib.Interaction.StickTuning
 import Gamelib.Interaction.DoubleTap
 
@@ -22,6 +23,9 @@ example : ((List.range 5).all fun d => (List.range 8).all fun w =>
 
 private def threshold (_ : Direction) : Gate := {release := 2,press := 5}
 private def buttons := Analog.system [positive,negative,positive] threshold Direction.level
+
+#guard (buttons.replay [⟨2,some 5⟩,⟨2,none⟩]).isSome
+#guard (buttons.replay [⟨2,some 5⟩,⟨1,none⟩]).isNone
 
 private def changes (xs : Timeline Nat (Option Int)) :=
   (buttons.replay xs).map fun out => out.signals.map (fun x => (x.atTime,x.event))

@@ -24,6 +24,18 @@ private def panel : Panel Nat Bool Unit Nat :=
 #guard panel.conflicts true == [(1,2)] && (panel.conflicts false).isEmpty
 #guard panel.smallTargets true (2,3) == [1] && (panel.smallTargets true (2,2)).isEmpty
 
+private def cropped := panel.clip ⟨2,1,4,4⟩
+#guard cropped.hit false (1,1) == none
+#guard cropped.hit false (2,1) == some 1
+#guard cropped.hit true (2,1) == none
+#guard cropped.binding.resolve false ⟨(),(),(2,2)⟩ == some 1
+#guard cropped.binding.resolve true ⟨(),(),(2,2)⟩ == none
+#guard cropped.binding.resolve false ⟨(),(),(1,1)⟩ == none
+#guard cropped.viewport == ⟨2,1,1,2⟩
+#guard !cropped.valid && cropped.focusOrder true == [1]
+#guard ((cropped.clip ⟨0,0,2,2⟩).hit false (2,1)).isNone
+#guard (cropped.clip ⟨0,0,2,2⟩).focusOrder false == [1]
+
 private def closed : Interval Nat := ⟨1,3,by decide⟩
 private def slot : Window := ⟨1,3,by decide⟩
 #guard during closed (· == true) [⟨3,true⟩]

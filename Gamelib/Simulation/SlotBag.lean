@@ -1,5 +1,6 @@
-import Gamelib.Simulation.Exchange
-import Gamelib.Simulation.Dynamics
+import Gamelib.Core.Foundation.Lists
+import Gamelib.Simulation.Exchange.Basic
+import Gamelib.Simulation.Dynamics.Basic
 
 namespace Gamelib
 

@@ -1,5 +1,4 @@
-import Gamelib.Time.Capacity
-import Gamelib.Time.Schedule
+import Gamelib.Time.Admission.Fits
 import Std.Data.HashMap
 
 namespace Gamelib.Booking
@@ -12,8 +11,6 @@ structure Schedule (I T : Type) where
 variable {I T : Type} (value : Booking I T → Int)
 
 def total (xs : List (Booking I T)) := (xs.map value).sum
-
-def Compatible (a b : Booking I T) : Prop := a.slot.overlap b.slot = false
 
 private def After (t : Nat) (b : Booking I T) : Bool := t ≤ b.slot.start
 
@@ -216,25 +213,9 @@ theorem schedule_compatible : (schedule value owner bookings).entries.Pairwise C
 
 theorem schedule_single (t : Nat) :
     (Capacity.activeAt owner (schedule value owner bookings).entries t).length ≤ 1 := by
-  unfold Capacity.activeAt
-  rw [List.length_map]
-  have ok := schedule_compatible value owner bookings
-  generalize (schedule value owner bookings).entries = xs at ok ⊢
-  induction xs with
-  | nil => simp
-  | cons x xs ih =>
-    obtain ⟨avoid,tail⟩ := List.pairwise_cons.mp ok
-    rw [List.filter_cons]
-    split
-    · rename_i active
-      have empty : (xs.filter fun b => b.owner == owner && b.slot.active t) = [] := by
-        apply List.filter_eq_nil_iff.mpr
-        intro y mem hit
-        simp only [Bool.and_eq_true] at active hit
-        have both := (Window.shared x.slot y.slot).mpr
-          ⟨t,active.2,hit.2⟩
-        exact Bool.noConfusion ((avoid y mem).symm.trans both)
-      simp [empty]
-    · exact ih tail
+  have ok := (fits_one_iff _).mpr (schedule_compatible value owner bookings)
+  have bound := ok.sublist (List.filter_sublist (p := fun b => b.owner == owner)) t
+  simpa only [Capacity.activeAt,List.length_map,List.countP_eq_length_filter,List.filter_filter,
+    Bool.and_comm] using bound
 
 end Gamelib.Booking

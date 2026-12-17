@@ -1,3 +1,5 @@
+import Gamelib.Interaction.Focus.MixedReplay
+import Gamelib.Interaction.Pointer.Sampling
 import Gamelib.Verification.InputParity
 
 namespace GamelibTest.InputParity
@@ -56,7 +58,7 @@ private def compare : Bool := Id.run do
               let want := x / 2 == i && a == mouse.testBit i &&
                 allowedMask.testBit a.toNat && restore < 2
               let actual := p.firstInputMismatch g f (fun _ _ => [("ok",atX x)]) ((),i)
-              if actual.isNone != want then return false
+              if actual.isNone != want || actual != p.compareInputs g f ((),i) "ok" (atX x) then return false
   return true
 
 #guard compare
@@ -103,6 +105,124 @@ private def cover (enabled : Bool) : Panel Nat Bool Unit Bool :=
 #guard ((cover false).mixedStep toggle modal (false,0) openBox).isNone
 #guard ((cover true).mixedStep toggle modal (false,0) openBox).isNone
 #guard ((cover false).mixedStep toggle modal (false,0) (.click (atX 3))).isSome
+
+private def checkFailure (p : Panel Nat Bool Unit Bool) (f : FocusPlan Nat Bool String Bool)
+    (accepted : List Event) (input : Event) (state : Bool × Nat) (signals : List Nat)
+    (issue : MixedIssue Nat) : Bool :=
+  letI : Hashable Nat := ⟨fun _ => 0⟩
+  letI : Hashable String := ⟨fun _ => 0⟩
+  let inputs := accepted ++ [input,.key "unknown"]
+  let results := [p.replayMixed toggle f (false,0) inputs,
+    p.replayMixedIndexed toggle f (false,0) inputs]
+  match p.mixedStepChecked toggle f state input with
+  | .ok _ => false
+  | .error why => why == issue && results.all fun result =>
+    match result with
+    | .ok _ => false
+    | .error e => e.index == accepted.length && e.input == input && e.issue == issue &&
+        e.before.state == state && e.before.signals == signals
+
+#guard checkFailure (cover false) modal [] openBox (false,0) [] (.disabled 3)
+#guard checkFailure (cover true) modal [] openBox (false,0) [] (.unbound 3)
+#guard checkFailure dialog modal [] (.click (atX 0)) (false,0) [] (.rejected 0)
+#guard checkFailure dialog modal [openBox] (.click (atX 0)) (true,2) [1,2] (.outsideScope 0)
+#guard checkFailure dialog modal [openBox] (.key "unknown") (true,2) [1,2] (.key .unbound)
+#guard checkFailure dialog modal [openBox,.key "close",openBox] (.click (atX 6))
+  (true,2) [1,2,3,1,2] .miss
+#guard checkFailure dialog {modal with restore := fun _ _ _ _ => 0}
+  [] openBox (false,0) [] (.lostFocus 1 0)
+
+-- The initial focus is hidden. A click opens the dialog silently and makes
+-- the new movement binding available before the first key press.
+private def quiet : Gamelib.System Bool Bool Nat :=
+  {toggle with step := fun s a => if !s && a then some ⟨true,[]⟩ else toggle.step s a}
+private def cyclePlan : FocusPlan Nat Bool String Bool :=
+  {modal with moves := fun s => if s then [⟨2,"stay",2⟩,⟨2,"stay",1⟩] else []}
+
+#guard
+  letI : Hashable Nat := ⟨fun _ => 0⟩
+  letI : Hashable String := ⟨fun _ => 0⟩
+  let inputs := [openBox,.key "stay",.key "close",openBox,.click (atX 5)]
+  [dialog.replayMixed quiet cyclePlan (false,2) inputs,
+   dialog.replayMixedIndexed quiet cyclePlan (false,2) inputs].all fun result =>
+    match result with
+    | .ok out => out.state == (false,1) && out.signals == [3,3]
+    | .error _ => false
+
+#guard
+  let inputs := openBox :: List.replicate 100000 (.key "stay") ++ [.key "close",.click (atX 6)]
+  match dialog.replayMixedIndexed toggle cyclePlan (false,0) inputs with
+  | .error e => e.index == 100002 && e.input == .click (atX 6) && e.issue == .miss &&
+      e.before.state == (false,1) && e.before.signals == [1,2,3]
+  | .ok _ => false
+
+-- Try every pair of cuts, including empty chunks. Cache the closed screen before
+-- the silent open, then move on the new screen using the same key.
+#guard
+  let f := {cyclePlan with moves := fun s =>
+    if s then cyclePlan.moves s else [⟨0,"stay",1⟩]}
+  let inputs : List Event := [.key "stay",openBox,.key "stay",.key "close",openBox,.click (atX 5)]
+  let start := dialog.beginMixed quiet f (false,0)
+  (List.range (inputs.length+1)).all fun i =>
+    (List.range (inputs.length-i+1)).all fun j =>
+      let chunks := [inputs.take i, (inputs.drop i).take j, inputs.drop (i+j)]
+      match chunks.foldlM (fun cursor chunk => cursor.feed chunk) start with
+      | .error _ => false
+      | .ok cursor => cursor.position == inputs.length && cursor.current == (false,1) &&
+          cursor.finish.state == cursor.current && cursor.finish.signals == [3,3]
+
+-- A failed branch reports the accepted part of that chunk. Retrying from
+-- the saved cursor starts with just the signals from earlier chunks.
+#guard
+  let start := dialog.beginMixed toggle modal (false,2)
+  start.position == 0 && start.current == (false,2) && start.finish.signals.isEmpty &&
+    match start.feed [openBox] with
+    | .error _ => false
+    | .ok saved =>
+      match saved.feed [.key "close",openBox,.click (atX 0)], saved.feed [.click (atX 4)] with
+      | .error e,.ok retry =>
+        e.index == 3 && e.input == .click (atX 0) && e.issue == .outsideScope 0 &&
+          e.before.state == (true,2) && e.before.signals == [1,2,3,1,2] &&
+          retry.position == 2 && retry.current == (false,1) && retry.finish.signals == [1,2,3]
+      | _,_ => false
+
+#guard
+  let start := dialog.beginMixed toggle modal (false,0)
+  match start.feedUntil [.key "close",openBox] with
+  | .error (resume,e) => e.index == 0 && e.issue == .key .unbound &&
+      resume.position == 0 && resume.current == start.current && resume.finish.signals.isEmpty
+  | .ok _ => false
+
+-- Keep two inputs from the failed chunk. Replace the bad click and replay
+-- its suffix without repeating the earlier open and close.
+#guard
+  let start := dialog.beginMixed toggle cyclePlan (false,0)
+  match (start.feedUntil [openBox]).bind (fun c => c.feedUntil [.key "close"]) with
+  | .error _ => false
+  | .ok saved =>
+    match saved.feedUntil [openBox,.key "stay",.click (atX 0),openBox] with
+    | .ok _ => false
+    | .error (resume,e) =>
+      e.index == 4 && e.input == .click (atX 0) && e.issue == .outsideScope 0 &&
+        resume.position == e.index && resume.current == (true,2) &&
+        resume.finish.state == e.before.state && resume.finish.signals == [1,2,3,1,2] &&
+        resume.finish.signals == e.before.signals &&
+        match resume.feedUntil [.click (atX 4),openBox] with
+        | .error _ => false
+        | .ok repaired => repaired.position == 6 && repaired.current == (true,2) &&
+            repaired.finish.signals == [1,2,3,1,2,3,1,2]
+
+#guard
+  let ids := List.range 9999
+  let panel : Panel Nat Unit Unit Bool := ⟨⟨0,0,9999,1⟩,ids.map fun i =>
+    {id := i,frame := ⟨i,0,1,1⟩,handle := fun _ _ => none}⟩
+  let loop := {plan with moves := fun _ => ids.map fun i => ⟨i,"next",(i+1)%9999⟩}
+  let start := panel.beginMixed game loop ((),17)
+  let inputs : List Event := List.replicate 100000 (.key "next")
+  match inputs.foldlM (fun cursor input => cursor.feed [input]) start with
+  | .error _ => false
+  | .ok cursor => cursor.position == 100000 && cursor.current == ((),27) &&
+      cursor.finish.signals.isEmpty
 
 private def requirements (s : Bool) (_ : Nat) :=
   if s then [("close",atX 4)] else []
@@ -207,6 +327,29 @@ private def compareSurface (mask : Nat) : Bool :=
     p.firstHitIssue game plan confirms (p.pointerInputs [()]) ((),0) == want
 
 example : (List.range 256).all compareSurface = true := by native_decide
+
+-- A later click on the first key takes precedence over any failure on the next key.
+#guard (surface 64).panel.firstHitIssue game plan (fun _ _ => ["ok","bad"])
+  [atX 0,atX 0,atX 3] ((),0) ==
+    some (.mismatch ⟨"ok",atX 3,.activate false 0,.activate 0 true ()⟩)
+
+-- Compare the full diagnostic with an independent traversal of every pair.
+private def compareOrder (mask : Nat) : Bool := Id.run do
+  let p := (surface mask).panel
+  for clicks in [[atX 0,atX 1,atX 2,atX 3], [atX 4,atX 3,atX 3,atX 1,atX 0]] do
+    let hits := clicks.filter fun i => mask / 4^i.value.1 % 4 != 3 && i.value.1 < 4
+    for keys in [[], ["ok"], ["ok","ok"], ["ok","bad","next"], ["next","ok"]] do
+      let want := if hits.isEmpty then keys.head?.map Panel.HitIssue.noHit else
+        keys.findSome? fun k =>
+          (hits.findSome? fun i => p.compareInputs game plan ((),0) k i).map Panel.HitIssue.mismatch
+      if p.firstHitIssue game plan (fun _ _ => keys) clicks ((),0) != want then return false
+  return true
+
+example : (List.range 256).all compareOrder = true := by native_decide
+
+-- This passing case would require 100 million comparisons in a nested scan.
+example : (layout false).firstHitIssue game plan (fun _ _ => List.replicate 10000 "ok")
+    (List.replicate 10000 (atX 0)) ((),0) = none := by native_decide
 
 private def lastOnly (_ : Unit) (i : Nat) := if i == 2 then ["ok"] else []
 private def hitReport (depth : Nat) :=

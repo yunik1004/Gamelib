@@ -1,3 +1,4 @@
+import Gamelib.Core.Foundation.Types
 import Gamelib.Physics.Ride
 import Gamelib.Physics.Impact
 

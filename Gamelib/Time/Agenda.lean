@@ -1,5 +1,5 @@
-import Gamelib.Time.Schedule
-import Gamelib.Simulation.Dynamics
+import Gamelib.Time.Schedule.Window
+import Gamelib.Simulation.Dynamics.Reachability
 
 namespace Gamelib
 

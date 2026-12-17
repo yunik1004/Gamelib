@@ -16,6 +16,11 @@ private def initial : ReplayAudit Nat Bool Nat Nat where
   initial s := some s
   step _ _ _ := none
 
+#guard (late.map String.length).inspect game [false,true,false] == .failed 1 1 true 3 [1] 4
+#guard (initial.map Nat.succ).inspect game [] == .opening 0 1
+#guard (early.map Nat.succ).inspect {game with initial := 3} [true] == .rejected 0 3 true
+#guard (late.map String.length).inspect game [true] == .passed 2
+
 private def keys := [false,true]
 #guard (late.combine early).findIssue game keys 0 == .cutoff
 #guard (late.combine early).findIssue game keys 2 == .found [true]
@@ -270,9 +275,17 @@ private def compareKeyed (mask : Nat) : Bool :=
     (ys.map Prod.fst).count r.1 ≤ ((xs.takeWhile (· != r)).map Prod.fst).count r.1
   let expected : IssueDelta (Bool × Nat) := ⟨keep after before,keep before after⟩
   IssueDelta.betweenBy Prod.fst before after == expected &&
-    IssueDelta.indexedBy Prod.fst before after == expected
+    IssueDelta.indexedBy Prod.fst before after == expected &&
+    IssueDelta.addedBy Prod.fst before after == expected.added &&
+    IssueDelta.indexedAddedBy Prod.fst before after == expected.added
 
 example : (List.range 4096).all compareKeyed = true := by native_decide
+
+#guard IssueDelta.indexedAddedBy id [1,1] [1] == []
+#guard IssueDelta.addedBy id [] [3,3,2] == [3,3,2]
+#guard (IssueDelta.mk [1] []).toOption == some ⟨[1],[]⟩
+#guard (IssueDelta.mk [] [1]).toOption == some ⟨[],[1]⟩
+#guard (IssueDelta.mk (D := Nat) [] []).toOption == none
 
 -- Diagnostic records themselves need no equality instance.
 private def details (s : Nat) : List (Nat × (Nat → Nat)) :=
@@ -309,5 +322,33 @@ private def largeComparison : Bool :=
       ⟨[(0,99998),(1,99999)],[]⟩
 
 example : largeComparison = true := by native_decide
+
+private def repeatedKeys : Bool :=
+  let before := List.replicate 50000 (0 : Nat)
+  let after := List.replicate 50000 (1 : Nat)
+  let first := List.replicate 50000 (0,0)
+  let second := List.replicate 50000 (1,0)
+  let src := first ++ second ++ [(0,1)]
+  let dst := second ++ first ++ [(1,2),(1,3)]
+  IssueDelta.between before after == ⟨after,before⟩ &&
+    IssueDelta.betweenBy Prod.fst src dst == ⟨[(1,2),(1,3)],[(0,1)]⟩ &&
+    IssueDelta.addedBy Prod.fst src dst == [(1,2),(1,3)]
+
+#guard repeatedKeys
+
+private def longRecording : Bool :=
+  let counter : System Nat Bool Nat :=
+    ⟨0,fun n a => if a then some ⟨n+1,[n]⟩ else none⟩
+  let check : ReplayAudit Nat Bool Nat Nat :=
+    { step := fun n _ _ => if n ≥ 99999 then some n else none }
+  let accepted := List.replicate 100000 true
+  let path := accepted ++ [false,true]
+  let first := ReplayReport.failed 99999 99999 true 100000 [99999] 99999
+  check.inspect counter path == first &&
+    check.diagnose counter path == some 99999 &&
+    check.timeline counter path == [first,.rejected 100000 100000 false] &&
+    first.trim path == accepted
+
+#guard longRecording
 
 end GamelibTest.ReplayAudit

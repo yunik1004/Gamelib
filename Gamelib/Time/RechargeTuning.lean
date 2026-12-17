@@ -1,4 +1,4 @@
-import Gamelib.Logic.Bands
+import Gamelib.Logic.Bands.Basic
 import Gamelib.Time.RechargePeriod
 
 namespace Gamelib.Recharge

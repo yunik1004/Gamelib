@@ -1,3 +1,4 @@
+import Gamelib.Core.Foundation.Types
 import Gamelib.Core.LinearLimit
 import Gamelib.Core.Quadratic
 import Gamelib.Space.Rotation

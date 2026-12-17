@@ -37,6 +37,16 @@ private def place (path : List String) := parts.placeAt joint "body" world path
   | .error (.invalid (_ :: _)) => true
   | _ => false
 
+example (target : Rigid3) :
+    parts.placeAt joint "body" target ["right","other"] =
+      .error (.missingSlot "arm" "other") :=
+  (parts.placeAt_error_iff "body" joint ["right","other"] world target _).mp rfl
+
+#guard Assembly.slideFraction 0 0 == 0
+#guard Assembly.slideFraction 0 5 == 0
+#guard Assembly.slideFraction 3 1 == 1/3
+#guard Assembly.slideFraction 3 4 == 1
+
 private def transforms : List Rigid3 :=
   [{},world,⟨⟨-3,2/7,4⟩,pitch⟩,⟨⟨1,2,3⟩,{q := ⟨1,2,3,4⟩}⟩]
 

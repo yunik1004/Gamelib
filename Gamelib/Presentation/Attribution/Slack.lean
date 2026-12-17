@@ -1,5 +1,7 @@
-import Gamelib.Core.Threshold
+import Gamelib.Core.Foundation.Types
+import Gamelib.Core.Threshold.Witness
 import Gamelib.Presentation.Attribution.Adjustment
+import Gamelib.Presentation.Attribution.Search
 
 namespace Gamelib.CuePlan
 variable {E C I : Type} [DecidableEq E] [DecidableEq C] [DecidableEq I]

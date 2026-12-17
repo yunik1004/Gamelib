@@ -1,3 +1,4 @@
+import Gamelib.Core.Foundation.Lists
 import Gamelib.Verification.Assignment.Basic
 
 namespace Gamelib.Assignment
@@ -171,15 +172,6 @@ variable {R : Type} (rule : R → Restriction A)
 def ValidWith (rows : List (List A)) (requests : List R) (xs : List A) :=
   Valid compatible rows xs ∧ ∀ r ∈ requests, (rule r).Holds xs
 
-/-- Apply all requests, including multiple conditions on the same occurrence. -/
-def solveWith (rows : List (List A)) : List R → Option (List A)
-  | [] => solve compatible rows
-  | r :: rest =>
-    let req := rule r
-    if req.row < rows.length then
-      solveWith (rows.modify req.row (List.filter req.accepts)) rest
-    else none
-
 theorem validWith_cons (rows : List (List A)) (r : R) (rest : List R) (xs : List A)
     (lt : (rule r).row < rows.length) :
     ValidWith compatible rule rows (r :: rest) xs ↔
@@ -187,39 +179,97 @@ theorem validWith_cons (rows : List (List A)) (r : R) (rest : List R) (xs : List
   simp only [ValidWith,Valid,List.forall_mem_cons,picks_modify _ _ _ _ lt,Restriction.Holds]
   grind
 
+/-- Apply the requests in order, retaining the original order inside each row.
+A missing row fails the operation. A valid row may become empty. -/
+def restrictRows (rows : List (List A)) : List R → Option (List (List A))
+  | [] => some rows
+  | r :: rest =>
+    let req := rule r
+    if req.row < rows.length then
+      restrictRows (rows.modify req.row (List.filter req.accepts)) rest
+    else none
+
+theorem restrictRows_isSome (rows : List (List A)) (requests : List R) :
+    (restrictRows rule rows requests).isSome ↔ ∀ r ∈ requests, (rule r).row < rows.length := by
+  induction requests generalizing rows with
+  | nil => simp [restrictRows]
+  | cons r rest ih =>
+    simp only [restrictRows,List.forall_mem_cons]
+    split <;> simp_all <;> omega
+
+theorem validWith_iff (rows : List (List A)) (requests : List R) (xs : List A) :
+    ValidWith compatible rule rows requests xs ↔
+      ∃ reduced, restrictRows rule rows requests = some reduced ∧ Valid compatible reduced xs := by
+  induction requests generalizing rows with
+  | nil => simp [restrictRows,ValidWith]
+  | cons r rest ih =>
+    rw [restrictRows]
+    by_cases lt : (rule r).row < rows.length
+    · rw [ite_eq_left lt,validWith_cons _ _ _ _ _ _ lt,ih]
+    · rw [ite_eq_right lt]
+      refine iff_of_false (fun ok => ?_) (by simp)
+      obtain ⟨_,hit,_⟩ := ok.2 r (by simp)
+      exact lt (by rw [← ok.1.1.length_eq]; exact (List.getElem?_eq_some_iff.mp hit).choose)
+
+/-- Apply all requests before searching for one complete assignment. -/
+def solveWith (rows : List (List A)) : List R → Option (List A) :=
+  fun requests => (restrictRows rule rows requests).bind (solve compatible)
+
 theorem solveWith_valid {rows : List (List A)} {requests : List R} {xs : List A}
     (h : solveWith compatible rule rows requests = some xs) :
     ValidWith compatible rule rows requests xs := by
-  induction requests generalizing rows with
-  | nil => exact ⟨solve_valid compatible h,by simp⟩
-  | cons r rest ih =>
-    rw [solveWith] at h
-    split at h
-    · rename_i lt
-      exact (validWith_cons compatible rule rows r rest xs lt).mpr (ih h)
-    · contradiction
+  obtain ⟨reduced,hit,ok⟩ := Option.bind_eq_some_iff.mp h
+  exact (validWith_iff ..).mpr ⟨reduced,hit,solve_valid _ ok⟩
 
 theorem solveWith_iff (rows : List (List A)) (requests : List R) :
     (solveWith compatible rule rows requests).isSome ↔
       ∃ xs, ValidWith compatible rule rows requests xs := by
+  unfold solveWith
+  simp only [validWith_iff]
+  cases restrictRows rule rows requests with
+  | none => simp
+  | some reduced =>
+    simp only [Option.bind_some,Option.some.injEq]
+    cases h : solve compatible reduced with
+    | none => simp [(solve_none_iff _ _).mp h]
+    | some xs => exact iff_of_true rfl ⟨xs,reduced,rfl,solve_valid _ h⟩
+
+/-- Distinct keys at row `i` that extend to a full assignment under every request.
+Order follows first occurrence after filtering. Invalid indices give an empty list. -/
+def supportWith (rows : List (List A)) (requests : List R) (i : Nat) : List K :=
+  match restrictRows rule rows requests with
+  | none => []
+  | some reduced => support compatible key reduced i
+
+theorem mem_supportWith (rows : List (List A)) (requests : List R) (i : Nat) (k : K) :
+    k ∈ supportWith compatible key rule rows requests i ↔
+      ∃ xs, ValidWith compatible rule rows requests xs ∧ (xs.map key)[i]? = some k := by
+  simp only [supportWith,validWith_iff]
+  cases restrictRows rule rows requests <;> simp [mem_support]
+
+theorem supportWith_nodup (rows : List (List A)) (requests : List R) (i : Nat) :
+    (supportWith compatible key rule rows requests i).Nodup := by
+  unfold supportWith
+  split
+  · exact List.nodup_nil
+  · exact (eraseDups_nodup _).filter _
+
+/-- At an existing row, empty support rules out every complete assignment. -/
+theorem supportWith_empty_iff (rows : List (List A)) (requests : List R) (i : Nat)
+    (inside : i < rows.length) :
+    supportWith compatible key rule rows requests i = [] ↔
+      ¬∃ xs, ValidWith compatible rule rows requests xs := by
+  rw [List.eq_nil_iff_forall_not_mem]
   constructor
-  · intro h
-    obtain ⟨xs,eq⟩ := Option.isSome_iff_exists.mp h
-    exact ⟨xs,solveWith_valid compatible rule eq⟩
-  · rintro ⟨xs,h⟩
-    induction requests generalizing rows with
-    | nil =>
-      rw [solveWith]
-      cases eq : solve compatible rows with
-      | some => rfl
-      | none => exact ((solve_none_iff compatible _).mp eq xs h.1).elim
-    | cons r rest ih =>
-      obtain ⟨x,hit,_⟩ := h.2 r (by simp)
-      have lt : (rule r).row < rows.length := by
-        rw [← h.1.1.length_eq]
-        exact (List.getElem?_eq_some_iff.mp hit).choose
-      simp only [solveWith,lt,ite_true]
-      exact ih _ ((validWith_cons compatible rule rows r rest xs lt).mp h)
+  · rintro empty ⟨xs,ok⟩
+    have size : i < (xs.map key).length := by rw [List.length_map,ok.1.1.length_eq]; exact inside
+    exact empty _ ((mem_supportWith ..).mpr ⟨xs,ok,List.getElem?_eq_getElem size⟩)
+  · intro impossible k mem
+    obtain ⟨xs,ok,_⟩ := (mem_supportWith ..).mp mem
+    exact impossible ⟨xs,ok⟩
+
+@[simp] theorem supportWith_nil (rows : List (List A)) (i : Nat) :
+    supportWith compatible key rule rows [] i = support compatible key rows i := rfl
 
 inductive Diagnosis (A R : Type) where
   | assigned (xs : List A)

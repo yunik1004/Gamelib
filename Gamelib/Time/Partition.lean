@@ -1,4 +1,5 @@
-import Gamelib.Time.Schedule
+import Gamelib.Time.Order
+import Gamelib.Time.Schedule.Window
 
 namespace Gamelib.Window
 
@@ -12,6 +13,28 @@ private def divide (w : Window) : List Nat → List Window
 /-- Split a half-open window at the distinct interior cuts, in time order. -/
 def partition (w : Window) (cuts : List Nat) :=
   divide w (cuts.mergeSort (· ≤ ·))
+
+private def divideTR (acc : List Window) (w : Window) : List Nat → List Window
+  | [] => (w :: acc).reverse
+  | n :: ns =>
+    if h : w.start < n ∧ n < w.stop then
+      divideTR (⟨w.start,n,h.1⟩ :: acc) ⟨n,w.stop,h.2⟩ ns
+    else divideTR acc w ns
+
+private theorem divideTR_eq (acc : List Window) (w : Window) (cuts : List Nat) :
+    divideTR acc w cuts = acc.reverse ++ divide w cuts := by
+  induction cuts generalizing acc w with
+  | nil => simp [divideTR,divide]
+  | cons n ns ih =>
+    rw [divideTR,divide]
+    split <;> simp [ih]
+
+private def partitionFast (w : Window) (cuts : List Nat) :=
+  divideTR [] w (TimeOrder.sort id cuts)
+
+@[csimp] private theorem partition_fast : partition = partitionFast := by
+  funext w cuts
+  simp [partition,partitionFast,divideTR_eq,TimeOrder.sort]
 
 private theorem divide_spec (w : Window) (cuts : List Nat) (sorted : cuts.Pairwise (· ≤ ·))
     (t : Nat) :
@@ -68,6 +91,25 @@ theorem partition_stable {w s : Window} {cuts : List Nat} (hs : s ∈ w.partitio
   have := (divide_spec w _ (sorted cuts) t).2 s hs n (by simpa using hn)
   simp [active] at ht
   omega
+
+/-- Every piece ends at or before the start of each later piece. -/
+theorem partition_ordered (w : Window) (cuts : List Nat) :
+    (w.partition cuts).Pairwise (fun a b => a.stop ≤ b.start) := by
+  unfold partition
+  generalize cuts.mergeSort (· ≤ ·) = xs
+  suffices h : ∀ v, (∀ s ∈ divide v xs, v.start ≤ s.start) ∧
+      (divide v xs).Pairwise (fun a b => a.stop ≤ b.start) from (h w).2
+  induction xs with
+  | nil => simp [divide]
+  | cons n ns ih =>
+    intro v
+    rw [divide]
+    split
+    · rename_i h
+      obtain ⟨lower,rest⟩ := ih ⟨n,v.stop,h.2⟩
+      rw [List.forall_mem_cons,List.pairwise_cons]
+      exact ⟨⟨Nat.le_refl _,fun s m => Nat.le_trans (Nat.le_of_lt h.1) (lower s m)⟩,lower,rest⟩
+    · exact ih v
 
 /-- A tick belongs to exactly one piece of its original window, even with repeated cuts. -/
 theorem partition_count (w : Window) (cuts : List Nat) (t : Nat) :

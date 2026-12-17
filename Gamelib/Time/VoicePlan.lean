@@ -1,4 +1,5 @@
-import Gamelib.Time.Voices
+import Gamelib.Core.Foundation.Sum
+import Gamelib.Time.Voices.Planning
 
 namespace Gamelib.VoicePool
 
@@ -30,8 +31,8 @@ def prepareScore : (T → Nat) → Option Nat :=
   fun policy =>
     let played := play ⟨s.limit,policy⟩
     if (played.filter fun (v,n) => n < s.minimum v).isEmpty then
-      some (s.frequency * ((played.filter fun (v,n) => n < s.target v).map
-        fun (v,n) => s.weight v * (s.target v - n)).sum)
+      some (s.frequency * sumBy (fun (v,n) => s.weight v * (s.target v - n))
+        (played.filter fun (v,n) => n < s.target v))
     else none
 
 theorem prepareScore_iff (n : Nat) :
@@ -50,6 +51,28 @@ private def totalScore (policy : T → Nat) : List ((T → Nat) → Option Nat) 
   | check :: rest => do
     let n ← check policy
     return n + (← totalScore policy rest)
+
+private def accumulate (policy : T → Nat) (total : Nat) :
+    List ((T → Nat) → Option Nat) → Option Nat
+  | [] => some total
+  | check :: rest => do
+    let n ← check policy
+    accumulate policy (total + n) rest
+
+private theorem accumulate_eq (policy : T → Nat) (total : Nat)
+    (checks : List ((T → Nat) → Option Nat)) :
+    accumulate policy total checks = (totalScore policy checks).map (total + ·) := by
+  induction checks generalizing total with
+  | nil => simp [accumulate,totalScore]
+  | cons check rest ih =>
+    cases h : check policy <;> simp [accumulate,totalScore,h,ih,Function.comp_def,Nat.add_assoc]
+    cases totalScore policy rest <;> rfl
+
+private def totalScoreTR (policy : T → Nat) := accumulate policy 0
+
+@[csimp] private theorem totalScore_fast : @totalScore = @totalScoreTR := by
+  funext T policy checks
+  simp [totalScoreTR,accumulate_eq]
 
 variable (scenes : List (Scenario I T))
 

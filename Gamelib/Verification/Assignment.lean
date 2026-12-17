@@ -1,4 +1,9 @@
+import Gamelib.Verification.Assignment.Picks
+import Gamelib.Verification.Assignment.Isolation
+import Gamelib.Verification.Assignment.Prefix
+import Gamelib.Verification.Assignment.Deletion
 import Gamelib.Verification.Assignment.Basic
+import Gamelib.Verification.Assignment.Choices
 import Gamelib.Verification.Assignment.Constraints
 import Gamelib.Verification.Assignment.Path
 import Gamelib.Verification.Assignment.Optimization

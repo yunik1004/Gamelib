@@ -6,6 +6,14 @@ open Gamelib
 private def chest : Distribution String :=
   ⟨[("map",0),("coin",3),("map",2),("coin",1),("map",1)],by decide⟩
 
+#guard Distribution.countTickets ([] : List (Bool × Nat)) id == 0
+#guard Distribution.countTickets [(true,0),(false,0)] id == 0
+#guard Distribution.countTickets chest.entries (· == "map") == 3
+#guard Distribution.countTickets chest.entries (· != "map") == 4
+#guard Distribution.drawFrom? ([] : List (Bool × Nat)) 0 == none
+#guard Distribution.drawFrom? [(true,0),(false,0)] 0 == none
+#guard Distribution.drawFrom? chest.entries 0 == some "coin"
+#guard Distribution.drawFrom? chest.entries 7 == none
 #guard chest.draw? 0 == some "coin"
 #guard chest.draw? 6 == some "map"
 #guard chest.draw? 7 == none
@@ -20,6 +28,23 @@ private def huge : Distribution Bool := ⟨[(true,0),(false,10^80),(true,10^70)]
 #guard huge.ticketFor id (10^70-1) == some (10^80+10^70-1)
 #guard huge.draw? (10^80+10^70) == none
 #guard huge.ticketFor id (10^70) == none
+
+private def padded (n : Nat) : Distribution Bool :=
+  ⟨List.replicate n (false,1) ++ [(true,0),(false,2),(true,3),(true,0)],by simp⟩
+
+private def checkLongTable : Bool :=
+  let longTable := padded 99996
+  let starts := longTable.ticketStarts
+  starts.length == 99998 && starts.head? == some (0,false) &&
+    starts.drop 99996 == [(99996,false),(99998,true)] &&
+    longTable.draw? 0 == some false && longTable.draw? 99997 == some false &&
+    longTable.draw? 100000 == some true && longTable.draw? 100001 == none &&
+    Distribution.drawFrom? longTable.entries 99998 == some true &&
+    longTable.ticketsBefore id 0 == 0 && longTable.ticketsBefore id 99998 == 0 &&
+    longTable.ticketsBefore id 100000 == 2 && longTable.ticketsBefore id 100002 == 3 &&
+    longTable.ticketsBefore (!·) 100001 == 99998 && longTable.ticketFor id 2 == some 100000
+
+#guard checkLongTable
 
 -- Expand only these small tables to compare every ticket and rank independently.
 private def check (a b c d mask : Nat) : Bool :=

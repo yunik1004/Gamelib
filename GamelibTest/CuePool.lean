@@ -75,6 +75,7 @@ private def check (offers : Trace) (limit : Nat) (fixed : Trace) :=
     plan.accepts 2 all && (List.range 4).all fun t =>
       all.countP (fun x => x.atTime ≤ t && t < x.atTime + 2) ≤ limit
   let choices := (subsets offers).filter valid
+  (plan.canChooseCuesWithPools 2 id [voices limit 2] fixed offers == !choices.isEmpty) &&
   match plan.chooseCues? 2 [voices limit 2] fixed offers with
   | none => choices.isEmpty
   | some xs => choices.contains xs && choices.all fun ys => xs.length ≤ ys.length
@@ -83,6 +84,11 @@ private def check (offers : Trace) (limit : Nat) (fixed : Trace) :=
   [0,1,2].all fun limit => [[],[cue 0 1]].all fun fixed => check offers limit fixed
 
 private def bus (b : Bool) := if b then mono else voices 3 1
+
+#guard plan.canChooseCuesWithPools 2 bus [false,true,true] [] options
+#guard !plan.canChooseCuesWithPools 2 bus [true] [cue 0 1] [cue 1 2]
+#guard plan.canChooseCuesWithPools 2 bus [] [cue 0 1] [cue 1 2]
+#guard !plan.canChooseCuesWithPools 2 bus [] [] [cue 1 2]
 
 #guard plan.diagnosePools 2 bus [false,true] [] options == .chosen [cue 0 1,cue 2 2]
 #guard plan.diagnosePools 2 bus [true] [] [cue 0 1] == .unavailable

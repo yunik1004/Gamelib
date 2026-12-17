@@ -1,11 +1,17 @@
 import VersoManual
+import Gamelib.Core.Grouping.Distinct
 import Gamelib.Interaction.Loop
 import Gamelib.Interaction.Rhythm.Resources
 import Gamelib.Time.Acquisition
 import Gamelib.Time.Capacity
+import Gamelib.Time.Capacity.AuditIndex
 import Gamelib.Time.Preparation
-import Gamelib.Time.Transition
-import Gamelib.Verification.Residency
+import Gamelib.Time.Transition.Budget
+import Gamelib.Time.Transition.Delay
+import Gamelib.Verification.Assignment.Optimization.Minimum
+import Gamelib.Verification.Residency.Loading
+import Gamelib.Verification.Residency.Memory
+import Gamelib.Verification.Residency.Transitions
 
 open Verso.Genre Manual InlineLean
 
@@ -88,7 +94,7 @@ The game can switch at tick 5 or 9. The audio bus accepts one new clip in any si
 
 The graphics pool has eight MiB. Preparing a map takes two to four ticks. The result can wait up to four ticks for the cut. A request at tick 3 could finish at tick 5, when the four MiB map and five MiB preview would exceed the limit. A request at tick 4 keeps the three MiB staging buffer active at tick 5 and fits exactly.
 
-Import `Gamelib.Time.Preparation`.
+Import `Gamelib.Time.Preparation.Planning`, `Gamelib.Time.Transition.Budget`.
 
 ```lean
 namespace TransitionsExamples.ScheduleACutUnderAudioAndMemoryLimits
@@ -149,9 +155,72 @@ end TransitionsExamples.QueryOneCalendarAtManyTicks
 
 `Capacity.lookup_index` proves that each lookup returns the same list as `Capacity.activeAt`, preserving duplicates and input order. `Capacity.boundaries` keeps the first occurrence of each endpoint. Sort the endpoints if you need chronological order.
 
-For other event lists, import `Gamelib.Core.Grouping` and use `distinctFirst` to keep one copy of each value in encounter order. For example, `distinctFirst [2,5,5,8,4,6]` gives `[2,5,8,4,6]`. It uses a hash set. With lawful equality, `distinctFirst_eq` proves agreement with `List.eraseDups`. The theorems `find_distinctFirst` and `findSome_distinctFirst` preserve the first successful search result.
-
 The index splits the input into consecutive groups. A query skips a group if the tick precedes its earliest start or reaches its last stop. Grouping nearby times helps when few bookings overlap. A query can still visit the whole index if many groups span the requested tick. For a single lookup, `Capacity.activeAt` scans the list without building an index.
+
+For repeated checks over different windows, prepare the active tasks and sorted boundaries together. The two menu references below overlap from tick 4 to tick 5. A check starting at tick 5 sees the replacement task and the remaining menu reference.
+
+Import `Gamelib.Time.Capacity.AuditIndex`.
+
+```lean
+namespace TransitionsExamples.CheckCalendarWindows
+open Gamelib
+
+def slots : List (Booking String String) :=
+  [⟨"video", "menu", {start := 2, stop := 5}⟩,
+   ⟨"video", "next", {start := 5, stop := 8}⟩,
+   ⟨"video", "menu", {start := 4, stop := 6}⟩]
+
+def video := Capacity.auditIndex "video" slots
+def single (tasks : List String) := decide (tasks.length ≤ 1)
+
+#guard video.lookup 5 == ["next","menu"]
+#guard video.firstFailure? single == some 4
+#guard video.firstFailureDuring? single ⟨2,4,by decide⟩ == none
+#guard video.firstFailureDuring? single ⟨5,8,by decide⟩ == some 5
+#guard video.firstFailureAfter? (!·.isEmpty) 6 == some 8
+
+example (w : Window) :
+    video.firstFailureDuring? single w =
+      Capacity.firstFailureDuring? "video" slots single w :=
+  Capacity.auditIndex_firstFailureDuring "video" slots single w
+end TransitionsExamples.CheckCalendarWindows
+```
+
+The reader checks the starting tick, then seeks to the first later change and visits boundaries in time order until the check fails or the window ends. Each lookup preserves booking order and duplicates. You can change the predicate between queries. For one window, use `Capacity.firstFailureDuring?` directly to avoid preparing all boundaries up front.
+
+## Keep the first request for each asset
+%%%
+tag := "transitions-first-request"
+%%%
+
+Two scenes request the menu texture. The loader uses the first request in the list, even when a later request has an earlier deadline.
+
+Import `Gamelib.Core.Grouping.Distinct`.
+
+```lean
+namespace TransitionsExamples.FirstRequest
+open Gamelib
+
+def requests := [("menu",5),("font",3),("menu",2),("font",7)]
+def kept := distinctFirstBy Prod.fst requests
+
+#guard kept == [("menu",5),("font",3)]
+#guard distinctFirst (requests.map Prod.fst) == ["menu","font"]
+#guard kept.find? (fun r => r.1 == "menu") == some ("menu",5)
+#guard requests.find? (fun r => r.2 == 2) == some ("menu",2)
+#guard (kept.find? (fun r => r.2 == 2)).isNone
+
+example (rest : List (String × Nat)) :
+    distinctFirstBy Prod.fst (("menu",5) :: rest) =
+      ("menu",5) :: distinctFirstBy Prod.fst (rest.filter fun r => !(r.1 == "menu")) :=
+  distinctFirstBy_cons Prod.fst ("menu",5) rest
+
+end TransitionsExamples.FirstRequest
+```
+
+{name Gamelib.distinctFirstBy_cons}`distinctFirstBy_cons` lets you split off the first menu request and ignore later requests for that texture. `distinctFirstBy_sublist` proves that retained rows stay in input order. `find_distinctFirstBy` proves that a search based only on the key finds the same first row before and after removing duplicates. A deadline search can lose a match, as the last two checks show.
+
+Use `distinctFirst` when the entire value serves as the key. With lawful equality, `distinctFirst_eq` proves agreement with `List.eraseDups`. `distinctFirst` and `distinctFirstBy` use a hash set.
 
 ## Minimize peak memory across loading windows
 %%%
@@ -160,7 +229,7 @@ tag := "transitions-minimize-peak-memory-across-loading-windows"
 
 The menu texture stays loaded through tick 4. Both transition variants reuse it during the fade. The first variant loads the next texture at tick 3, while the second waits until tick 5. The two textures cost four and six units.
 
-Import `Gamelib.Verification.Residency`.
+Import `Gamelib.Verification.Residency.Memory`, `Gamelib.Time.Capacity.Limits`, `Gamelib.Verification.Assignment.Optimization.Minimum`.
 
 ```lean
 namespace TransitionsExamples.MinimizePeakMemoryAcrossLoadingWindows
@@ -190,9 +259,9 @@ private def checkResult1 : Bool :=
 
 def selected := [Scene.menu,.late].flatMap windows
 #guard (pool.sharedOverloadWindows () selected).isEmpty
-def tick := Capacity.peakTimeBy () selected pool.sharedLoad
-#guard tick == 5
-#guard (Capacity.activeAt () selected tick).eraseDups == ["next"]
+def peak := Capacity.peakPointBy () selected pool.sharedLoad
+#guard peak == (5,6)
+#guard (Capacity.activeAt () selected peak.1).eraseDups == ["next"]
 end TransitionsExamples.MinimizePeakMemoryAcrossLoadingWindows
 ```
 
@@ -200,7 +269,7 @@ The early transition exceeds the limit on ticks 3 and 4. The late transition fit
 
 A booking names the pool, resource key and half-open window. A key costs its full size whenever at least one booking for it is active in that pool. Releasing one reference leaves the resource loaded while another reference remains. Adjacent windows for different keys share no tick.
 
-`Capacity.peakBy` accepts a score on the active list. It checks tick zero and each start and stop, so the time horizon can span large gaps. `peakBy_spec` proves the maximum and earliest peak tick. Use `sharedLoad` to charge shared keys once. For a sum that charges every occurrence, `Capacity.peak` uses a faster sweep.
+`Capacity.peakPointBy` returns the earliest tick and the score at that tick. Here the next texture alone costs six units at tick 5. Use `Capacity.peakBy` for the score alone. It checks tick zero and each start and stop, so the time horizon can span large gaps. `peakBy_spec` proves the maximum and earliest peak tick. Use `sharedLoad` to charge shared keys once. For a sum that charges every occurrence, `Capacity.peak` uses a faster sweep.
 
 `Assignment.peakShared_le_iff` proves that the score fits a limit exactly when every tick fits. The search bounds peak memory using selected and forced keys at each boundary. It can still visit every assignment. Include loading delays and any time the engine keeps an unused resource in the booking windows.
 
@@ -211,7 +280,7 @@ tag := "transitions-minimize-cumulative-memory-under-a-peak-limit"
 
 Two loading plans peak at six MiB. Loading at tick 7 instead of tick 5 saves twelve MiB-ticks over the first ten ticks. A third plan uses fewer MiB-ticks but overlaps the menu and exceeds the peak limit.
 
-Import `Gamelib.Verification.Residency`.
+Import `Gamelib.Verification.Residency.Memory`, `Gamelib.Verification.Assignment.Optimization.Minimum`.
 
 ```lean
 namespace TransitionsExamples.MinimizeCumulativeMemoryUnderAPeakLimit
@@ -256,7 +325,7 @@ tag := "transitions-choose-between-keeping-and-reloading-an-asset"
 
 The map opens twice. Keeping its four MiB texture loaded between visits saves a second load and costs eight extra MiB-ticks. With a budget of 24 MiB-ticks the optimizer keeps the texture. At 23 it releases the texture between visits.
 
-Import `Gamelib.Verification.Residency`.
+Import `Gamelib.Verification.Residency.Loading`, `Gamelib.Verification.Residency.Memory`, `Gamelib.Verification.Assignment.Optimization.Minimum`.
 
 ```lean
 namespace TransitionsExamples.ChooseBetweenKeepingAndReloadingAnAsset
@@ -296,7 +365,7 @@ tag := "transitions-carry-assets-across-a-scene-transition"
 
 The previous scene ends with the map and title textures in memory. The next scene uses the map immediately, closes it for two ticks and reopens it. The title leaves memory at tick zero. The map loads once at tick 4.
 
-Import `Gamelib.Verification.Residency`.
+Import `Gamelib.Verification.Residency.Loading`, `Gamelib.Verification.Assignment.Optimization.Minimum`.
 
 ```lean
 namespace TransitionsExamples.CarryAssetsAcrossASceneTransition
@@ -332,7 +401,7 @@ tag := "transitions-limit-loading-costs-across-consecutive-ticks"
 
 A scene loads six MiB of terrain at tick 2 and needs four MiB of music by tick 2. The budget allows six MiB in any two consecutive ticks. Loading the music at tick 1 separates the loads but still exceeds the budget. Moving it to tick 0 works.
 
-Import `Gamelib.Verification.Residency`.
+Import `Gamelib.Verification.Residency.Loading`, `Gamelib.Verification.Residency.Memory`, `Gamelib.Time.Capacity.Overload`, `Gamelib.Verification.Assignment.Optimization.Minimum`.
 
 ```lean
 namespace TransitionsExamples.LimitLoadingCostsAcrossConsecutiveTicks
@@ -375,7 +444,7 @@ tag := "transitions-keep-a-rolling-budget-across-scene-transitions"
 
 A title card loads four MiB at tick 1 and leaves memory at tick 2. The game switches scenes just before tick 3. The card still counts against a three-tick loading budget for the first tick of the new scene. Delaying a six MiB terrain load by one tick keeps the peak at six MiB.
 
-Import `Gamelib.Verification.Residency`.
+Import `Gamelib.Verification.Residency.Loading`, `Gamelib.Verification.Assignment.Optimization.Minimum`.
 
 ```lean
 namespace TransitionsExamples.KeepARollingBudgetAcrossSceneTransitions
@@ -423,16 +492,20 @@ def budget : LoadBudget Unit String := .start () 4
 def original := budget.windows scene
 def resumed := (budget.advance scene 3).windows (Booking.suffixAt 3 scene)
 
-#guard pool.peakAfter () original 3 == 10
-#guard pool.peakTimeAfter () original 3 == 4
-#guard pool.peak () resumed == 10
-#guard pool.peakTime () resumed == 1
+#guard pool.peakPointAfter () original 3 == (4,10)
+#guard pool.peakPoint () resumed == (1,10)
 #guard pool.peakAfter () original 5 == 4
 #guard pool.peakTimeAfter () original 5 == 5
+
+example (t : Nat) (after : 5 ≤ t) : pool.loadAt () original t ≤ 4 :=
+  (pool.peakAfter_le_iff () original 5 4).mp (by cbv) t after
+
+example (cut : Nat) (after : 5 ≤ cut) : pool.peakAfter () original cut ≤ 4 :=
+  Nat.le_trans (pool.peakAfter_anti () original after) (by cbv)
 end TransitionsExamples.ResumeAScheduleAndFindItsRemainingPeak
 ```
 
-`Booking.suffixAt cut` discards bookings ending at or before the cut, clips ongoing bookings and shifts the remaining schedule to start at tick zero. Use `peakAfter` and `peakTimeAfter` on the original bookings to keep the original clock. They include the cut itself. If demand stays at zero, the earliest peak is the cut.
+`Booking.suffixAt cut` discards bookings ending at or before the cut, clips ongoing bookings and shifts the remaining schedule to start at tick zero. `peakPointAfter` includes the cut and keeps the original clock. The same peak occurs at tick 4 on that clock and tick 1 after resuming. Use `peakAfter` for the load or `peakTimeAfter` for the tick. If demand stays at zero, the earliest peak is the cut. The example uses `peakAfter_le_iff` to bound demand at every tick from tick 5 onward. Moving the cut later cannot raise the remaining peak (`peakAfter_anti`). Removing bookings also cannot raise that peak (`peakAfter_sublist`), though the earliest peak time can change.
 
 `LoadBudget.loadAt_advance_suffixAt` proves equal cost at every corresponding tick for any schedule and cut. `LoadBudget.peak_advance_suffixAt` proves that both calculations give the same maximum and that adding the cut to the resumed peak time recovers the earliest peak on the original clock.
 
@@ -448,7 +521,7 @@ tag := "transitions-find-the-earliest-affordable-transition"
 
 A title screen loads a four MiB card at ticks 0 and 5. The next scene loads five MiB of terrain immediately. The budget allows seven MiB in any four consecutive ticks. A cut at tick 4 works because the first card load has expired. Waiting until tick 6 brings the second card load into the budget, so the next opportunity is tick 9.
 
-Import `Gamelib.Time.Transition`.
+Import `Gamelib.Time.Transition.Budget`.
 
 ```lean
 namespace TransitionsExamples.FindTheEarliestAffordableTransition
@@ -461,10 +534,10 @@ def level : List (Booking Unit String) :=
 def pool : Capacity String := ⟨7,fun k => if k == "card" then 4 else 5⟩
 def budget : LoadBudget Unit String := .start () 4
 
-#guard budget.earliestTransition title level pool 1 10 == some 4
-#guard budget.earliestTransition title level pool 5 5 == some 5
-#guard budget.earliestTransition title level pool 6 8 == none
-#guard budget.earliestTransition title level pool 6 10 == some 9
+#guard budget.earliestTransition? title level pool 1 10 == some 4
+#guard budget.earliestTransition? title level pool 5 5 == some 5
+#guard budget.earliestTransition? title level pool 6 8 == none
+#guard budget.earliestTransition? title level pool 6 10 == some 9
 end TransitionsExamples.FindTheEarliestAffordableTransition
 ```
 
@@ -479,7 +552,7 @@ tag := "transitions-find-a-cut-that-fits-graphics-audio-and-cue-timing"
 
 Graphics can switch at tick 4, and audio can switch at tick 6. A second graphics load at tick 5 blocks ticks 6 through 8. The first common cut is tick 9. The cue allows the switch at tick 10.
 
-Import `Gamelib.Verification.Residency`.
+Import `Gamelib.Verification.Residency.Transitions`, `Gamelib.Time.Transition.Budget`.
 
 ```lean
 namespace TransitionsExamples.FindACutThatFitsGraphicsAudioAndCueTiming
@@ -524,7 +597,7 @@ tag := "transitions-allow-for-a-delayed-scene-change"
 
 A scene change can take effect up to two ticks after the request. The cue permits ticks 4 and 5, then ticks 9 through 11. A request at tick 4 can miss the first window if it takes effect at tick 6. Tick 9 is the earliest request that covers every possible delay.
 
-Import `Gamelib.Time.Transition`.
+Import `Gamelib.Time.Transition.Delay`.
 
 ```lean
 namespace TransitionsExamples.AllowForADelayedSceneChange
@@ -553,7 +626,7 @@ tag := "transitions-minimize-the-cost-of-missed-transition-cues"
 
 The player must finish reading before the scene changes. A music beat falls at tick 6 and a camera cut at tick 4. Missing the beat costs three points. Missing the camera cut costs one. The lowest-cost transition is at tick 6.
 
-Import `Gamelib.Verification.Residency`.
+Import `Gamelib.Verification.Residency.Transitions`.
 
 ```lean
 namespace TransitionsExamples.MinimizeTheCostOfMissedTransitionCues
@@ -604,7 +677,7 @@ tag := "transitions-reserve-memory-while-waiting-for-a-beat"
 
 The game needs a four MiB map texture ready for tick 9. Preparation takes two to four ticks, and the result can wait for up to four ticks. A request at tick 3 could finish at tick 5 while a five MiB preview still occupies memory. A request at tick 4 avoids that overlap and reuses the map already present at ticks 6 and 7.
 
-Import `Gamelib.Time.Preparation`.
+Import `Gamelib.Time.Preparation.Planning`, `Gamelib.Time.Capacity.Limits`.
 
 ```lean
 namespace TransitionsExamples.ReserveMemoryWhileWaitingForABeat
@@ -680,7 +753,7 @@ With the four-unit pool, request at tick 1 to cut at tick 4. Preparation finishe
 
 `Resources.cutRule` accepts a cut tick exactly when some request fits the timing and shared capacity constraints. It checks all possible preparation durations and the entire playback reservation, including ticks past the upper cut bound. An existing scene that already exceeds the limit rules out every cut.
 
-`Gamelib.Interaction.Rhythm.Resources` imports `Gamelib.Time.Preparation`. `Resources.planOnGrid?` applies the {ref "modeling-schedule-bars-and-subdivisions-across-tempo-changes"}[beat grid] to the feasible cuts. It minimizes the cut tick and then the request tick. `Resources.minimumHoldOnGrid?` minimizes the waiting allowance first. Both searches use inclusive cut bounds. See `cutRule_iff`, `planOnGrid_spec` and `minimumHoldOnGrid_spec`.
+`Resources.planOnGrid?` applies the {ref "modeling-schedule-bars-and-subdivisions-across-tempo-changes"}[beat grid] to the feasible cuts. It minimizes the cut tick and then the request tick. `Resources.minimumHoldOnGrid?` minimizes the waiting allowance first. Both searches use inclusive cut bounds. See `cutRule_iff`, `planOnGrid_spec` and `minimumHoldOnGrid_spec`.
 
 Use `Resources.minimumLimitOnGrid?` to size the pool for a fixed wait limit. Pass the cost function alone. At tick 4 with one tick of waiting, preparation can overlap the old scene and require six units. Allowing two ticks of waiting reduces the peak to four. Extending the cut deadline to tick 6 lets the two scenes use separate time slots, so three units suffice.
 
@@ -719,6 +792,24 @@ def beats : List Cycle := [⟨9,12,by decide⟩]
 def selectPlan (limit : Nat) :=
   phases.plan? () scene (pool limit) request cut duration beats 8 11 4
 
+#guard decide (phases.Fits () scene (pool 8) request cut duration beats 8 11 4 ⟨4,9⟩)
+#guard !decide (phases.Fits () scene (pool 7) request cut duration beats 8 11 4 ⟨4,9⟩)
+#guard phases.firstOverload? () scene duration (pool 2) ⟨3,9⟩ == some ⟨2,3,["staging"]⟩
+#guard phases.firstOverload? () scene duration (pool 9) ⟨3,9⟩ == none
+
+def overloadTick := (phases.firstOverload? () scene duration (pool 2) ⟨3,9⟩).map (·.tick)
+#guard !overloadTick.any (· < 3)
+#guard overloadTick.any (· ≤ 3)
+
+example (stop : Nat) :
+    overloadTick.any (· < stop) ↔ ∃ t < stop, ∃ d, duration.contains d ∧
+      (pool 2).limit < (pool 2).sharedLoad
+        (Capacity.activeAt () (scene ++ phases.bookings () ⟨3,9⟩ d) t) :=
+  (phases.firstOverload_first () scene duration (pool 2) ⟨3,9⟩ (by decide)).before stop
+
+#guard phases.firstFailure? () scene duration
+  (fun keys => !(keys.contains "preview" && keys.contains "staging")) ⟨3,9⟩ ==
+  some ⟨4,5,["preview","staging"]⟩
 #guard phases.requiredLimit () scene duration cost ⟨3,9⟩ == 9
 #guard phases.peakReport () scene duration cost ⟨3,9⟩ =
   ⟨2,5,["preview","map"],9⟩
@@ -731,6 +822,14 @@ end TransitionsExamples.BudgetAllThreeTransitionPhases
 ```
 
 A request at tick 3 can finish at tick 5, when holding the map alongside the preview would cost nine MiB. Moving the request to tick 4 saves one MiB without changing the cut.
+
+Use `decide` on `Buffered` to check the timing of a proposed plan or on `Fits` to check both timing and capacity. The request at tick 4 fits eight MiB and fails at seven.
+
+If even the longest preparation finishes by the cut, `firstOverload?` finds the earliest tick when any allowed duration exceeds the limit. It checks the existing scene from tick zero, including time before the request. For a request at tick 3, the staging buffer alone exceeds two MiB immediately. The peak comes two ticks later. A result of `none` says nothing about beat alignment or waiting time.
+
+The first overload occurs at tick 3. The interval `[0,3)` excludes it. An inclusive deadline of 3 catches it. Apply `before` or `by_deadline` to the proof from `firstOverload_first` to check either bound across all allowed durations.
+
+Use `firstFailure?` for a rule on the active keys. The report gives the preparation duration, tick and keys in booking order. Duplicate keys appear in the report even though shared memory charges each key once. If both endpoint durations fail at the first failing tick, the report uses the shorter duration. In the example, only the longer preparation still needs the staging buffer when the preview appears.
 
 Use `requiredLimit` for a fixed plan that finishes preparation by the cut for every allowed duration. It checks the shortest and longest durations. At each tick, any intermediate duration uses the same keys as one of those two schedules. `fits_iff_requiredLimit` proves that a plan fits exactly when it meets the timing rules and its required limit fits the budget.
 

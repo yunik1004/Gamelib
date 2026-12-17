@@ -1,3 +1,4 @@
+import Gamelib.Core.Foundation.Types
 import Gamelib.Interaction.Consumption
 import Gamelib.Interaction.Rhythm.Tempo
 

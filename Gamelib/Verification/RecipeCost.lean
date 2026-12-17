@@ -1,4 +1,5 @@
-import Gamelib.Verification.Production
+import Gamelib.Core.Foundation.Sum
+import Gamelib.Verification.Production.Planning
 
 namespace Gamelib.Exchange
 
@@ -6,6 +7,10 @@ variable {K : Type} (cost : Exchange K → Nat)
 
 /-- Additive cost of a sequence, such as elapsed ticks for sequential crafting. -/
 def totalCost (steps : List (Exchange K)) : Nat := (steps.map cost).sum
+
+private def totalCostTR (steps : List (Exchange K)) := sumBy cost steps
+
+@[csimp] private theorem totalCost_fast : @totalCost = @totalCostTR := rfl
 
 -- None is reserved for the budget. A recipe can spend it but never replenish it.
 private def tag (xs : List (K × Nat)) := xs.map fun (k,n) => (some k,n)

@@ -11,6 +11,10 @@ private def machine (code : Nat) : Gamelib.System Nat Bool Unit :=
 
 private def check (code : Nat) : Bool :=
   let game := machine code
+  -- Encode rejected inputs as missing choices on a system that accepts every input.
+  let total : Gamelib.System Nat Bool Unit :=
+    ⟨0,fun s a => some ⟨(code / 4 ^ (2*s + a.toNat)) % 4,[]⟩⟩
+  let choices := fun s => [false,true].filter fun a => (game.step s a).isSome
   let expand := fun states : List Nat =>
     (states ++ states.flatMap fun s => [false,true].filterMap fun a =>
       (game.step s a).map Change.state).eraseDups
@@ -22,6 +26,10 @@ private def check (code : Nat) : Bool :=
     let depths := game.checkedDepths [false,true] n
     let valid := fun rows : List (Nat × Nat) => rows.all fun (s,d) =>
       d == (if s == 0 then 0 else if one.contains s then 1 else 2)
+    let sortRows := fun rows : List (Nat × Nat) => rows.mergeSort (fun a b => a.1 ≤ b.1)
+    (total.checkedDepthsBy choices n).map sortRows == depths.map sortRows &&
+    (total.checkedStatesBy choices n).map (fun xs => xs.mergeSort) ==
+      (game.checkedStates [false,true] n).map (fun xs => xs.mergeSort) &&
     (match depths with
     | .exact rows | .throughLimit rows => valid rows
     | .invalidCertificate => false) &&
@@ -70,6 +78,9 @@ private def verifyTables (code : Nat) : Bool :=
   let game : Gamelib.System Nat Unit Unit := ⟨0,fun s _ =>
     let dest := code / 4 ^ s % 4
     if dest == 3 then none else some ⟨dest,[]⟩⟩
+  let total : Gamelib.System Nat Unit Unit :=
+    ⟨0,fun s _ => some ⟨code / 4 ^ s % 4,[]⟩⟩
+  let choices := fun s => if (game.step s ()).isSome then [()] else []
   [none,some 0,some 1,some 2].all fun bound =>
     let wanted := (List.range 3).filterMap fun s => do
       let d ← (List.range (bound.getD 2 + 1)).find? fun n =>
@@ -81,7 +92,9 @@ private def verifyTables (code : Nat) : Bool :=
         if d == 3 then none else some (s,d)
       let table := Std.HashMap.ofList rows
       let correct := rows == wanted
-      game.checkDepths [()] bound table == correct &&
+      total.checkDepthsBy choices bound table == correct &&
+        (total.depthIssuesBy choices bound table).isEmpty == correct &&
+        game.checkDepths [()] bound table == correct &&
         (game.depthIssues [()] bound table).isEmpty == correct
 
 example : ((List.range 64).all verifyTables) = true := by native_decide

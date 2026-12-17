@@ -1,6 +1,8 @@
+import Gamelib.Core.Grouping.Hashed
+import Gamelib.Simulation.Dynamics.Reachability
+import Gamelib.Verification.Reachability.Search
 import Std.Data.HashSet
 import Gamelib.Interaction.Interface
-import Gamelib.Verification.Reachability
 
 namespace Gamelib
 
@@ -42,6 +44,96 @@ private def scan (locale : L) : List (I × Except E String) → List (LabelIssue
 def audit (s : S) (ids : List I) : List (LabelIssue I L E) :=
   if plan.locales.isEmpty then [.noLocales]
   else plan.locales.flatMap fun l => scan l (ids.map fun i => (i,plan.label s l i))
+
+-- Walk backwards so the bucket for a label contains only its later occurrences.
+private def indexed {X : Type} (report : I → Except E String → List I → X → X) (empty : X)
+    (xs : List (I × Except E String)) : Std.HashMap (Option String) (List I) × X :=
+  xs.foldr (fun row acc =>
+    let key := row.2.toOption
+    let same := acc.1.getD key []
+    (acc.1.alter key (fun prior => some (row.1 :: prior.getD [])),
+      report row.1 row.2 same acc.2)) (∅,empty)
+
+private theorem indexed_keys {X : Type} (report : I → Except E String → List I → X → X)
+    (empty : X) (xs : List (I × Except E String)) :
+    (indexed report empty xs).1 = groupValuesByKey (fun x => x.2.toOption) Prod.fst xs := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih =>
+    unfold indexed groupValuesByKey at *
+    simp only [List.foldr_cons,ih]
+
+private def collect {X : Type} (locale : L) (empty : X)
+    (emit : LabelIssue I L E → X → X) (pairs : I → String → List I → X → X)
+    (xs : List (I × Except E String)) : X :=
+    (indexed (fun i result same tail =>
+      match result with
+      | .error e => emit (.invalid locale i e) tail
+      | .ok name => if name.trimAscii.isEmpty then emit (.blank locale i) tail
+        else pairs i name same tail) empty xs).2
+
+private theorem indexed_spec {X : Type} (locale : L)
+    (view : List (LabelIssue I L E) → X) (emit : LabelIssue I L E → X → X)
+    (pairs : I → String → List I → X → X)
+    (one : ∀ e tail, emit e (view tail) = view (e :: tail))
+    (many : ∀ i name same tail, pairs i name same (view tail) =
+      view (same.map (fun j => .collision locale i j name) ++ tail))
+    (xs : List (I × Except E String)) :
+    collect locale (view []) emit pairs xs = view (scan locale xs) := by
+  unfold collect
+  induction xs with
+  | nil => rfl
+  | cons row rest ih =>
+    obtain ⟨i,result⟩ := row
+    rw [show ∀ (r : I → Except E String → List I → X → X) (e : X),
+        (indexed r e ((i,result) :: rest)).2 =
+          r i result ((indexed r e rest).1.getD result.toOption []) (indexed r e rest).2
+        from fun _ _ => rfl]
+    rw [ih,indexed_keys,groupValuesByKey_lookup]
+    cases result with
+    | error e => simp [one,scan]
+    | ok name =>
+      cases h : name.trimAscii.isEmpty <;> simp [h,one,many,scan,Function.comp_def,Except.toOption]
+
+private def allIssues (l : L) (xs : List (I × Except E String)) : List (LabelIssue I L E) :=
+  collect l [] List.cons (fun i name same tail =>
+    same.map (fun j => .collision l i j name) ++ tail) xs
+
+private theorem allIssues_eq (l : L) (xs : List (I × Except E String)) :
+    allIssues l xs = scan l xs :=
+  indexed_spec l id List.cons _ (fun _ _ => rfl) (fun _ _ _ _ => rfl) xs
+
+private def auditIndexed (s : S) (ids : List I) : List (LabelIssue I L E) :=
+  if plan.locales.isEmpty then [.noLocales]
+  else plan.locales.flatMap fun l => allIssues l (ids.map fun i => (i,plan.label s l i))
+
+@[csimp] private theorem audit_fast : @audit = @auditIndexed := by
+  funext S I L E plan s ids
+  simp [audit,auditIndexed,allIssues_eq]
+
+private def firstIn (l : L) (xs : List (I × Except E String)) : Option (LabelIssue I L E) :=
+  collect l none (fun e _ => some e) (fun i name same tail =>
+    match same with
+    | [] => tail
+    | j :: _ => some (.collision l i j name)) xs
+
+private theorem firstIn_eq (l : L) (xs : List (I × Except E String)) :
+    firstIn l xs = (scan l xs).head? := by
+  unfold firstIn
+  apply indexed_spec l List.head? _ _ (fun _ _ => rfl) _ xs
+  intro i name same tail
+  cases same <;> rfl
+
+/-- The first issue in audit order. Inspect all controls in each visited locale,
+stopping at the first affected locale without enumerating collision pairs. -/
+def firstIssue? (s : S) (ids : List I) : Option (LabelIssue I L E) :=
+  if plan.locales.isEmpty then some .noLocales
+  else plan.locales.findSome? fun l => firstIn l (ids.map fun i => (i,plan.label s l i))
+
+theorem firstIssue_eq_head (s : S) (ids : List I) :
+    plan.firstIssue? s ids = (plan.audit s ids).head? := by
+  unfold firstIssue? audit
+  split <;> simp [firstIn_eq,List.head?_flatMap]
 
 /-- All labels render, remain nonblank after normalization and identify one occurrence each. -/
 def Valid (s : S) (ids : List I) : Prop :=
@@ -134,6 +226,10 @@ def passes (s : S) (ids : List I) : Bool :=
 theorem passes_iff (s : S) (ids : List I) :
     plan.passes s ids ↔ plan.Valid s ids := by
   simp [passes,Valid,distinct_iff]
+
+theorem firstIssue_eq_none_iff (s : S) (ids : List I) :
+    plan.firstIssue? s ids = none ↔ plan.Valid s ids := by
+  rw [firstIssue_eq_head,List.head?_eq_none_iff,audit_iff]
 
 variable {F Event : Type} [BEq S] [Hashable S] [DecidableEq A]
   (panel : Panel I S K F) (game : System S A Event)

@@ -44,7 +44,9 @@ private def compare (a b c : Nat) :=
     | none => expected.isSome
     | some (x,y) => expected.isNone && guests.contains x && guests.contains y && x != y &&
         qs.all (fun q => q.testBit x == q.testBit y)
-  valid && (minimum? Nat.testBit id qs guests).map Prod.fst == expected
+  let best := minimum? Nat.testBit id qs guests
+  valid && best.map Prod.fst == expected &&
+    best.all fun (n,t) => (firstIssue Nat.testBit id qs guests n t).isNone
 
 #guard (List.range 16).all fun a => (List.range 16).all fun b => (List.range 16).all (compare a b)
 
@@ -69,10 +71,55 @@ private def cheap := minimumCost? hint id menu charge guests
 #guard runWith hint menu charge 0 1 7 (.ask 0 [(0,.guess 0)]) == some 0
 #guard runWith hint menu (fun _ => 0) 0 0 0 (.ask 0 [(0,.guess 0)]) == none
 
+-- The duplicate reply must select the first guess. Room 3 lacks its final branch.
+private def draft : Tree Nat Nat Nat :=
+  .ask 1 [(0,.ask 2 [(0,.guess 0),(1,.guess 1),(1,.guess 9)]),
+          (1,.ask 2 [(0,.guess 2)])]
+
+#guard trace hint menu 1 2 draft == ⟨[(1,0),(2,1)],.guess 1⟩
+#guard firstIssueWith hint id menu charge [] 2 4 draft == some .empty
+#guard firstIssueWith hint id menu charge [1,1,0,2] 2 4 draft == none
+#guard firstIssueWith hint id menu charge [0,1,3,2,3] 2 4 draft ==
+  some (.failed 3 3 ⟨[(1,1),(2,1)],.missing 2 1⟩)
+#guard firstIssue hint id menu guests 2 draft ==
+  some (.failed 3 3 ⟨[(1,1),(2,1)],.missing 2 1⟩)
+#guard firstIssue hint id menu [1,0] 0 (.guess 1) ==
+  some (.failed 0 0 ⟨[],.guess 1⟩)
+#guard firstIssueWith hint id [] charge [0] 0 0 (.guess 0) == none
+#guard traceWith hint [] charge 2 0 0 draft == ⟨[],.depthLimit 1⟩
+#guard traceWith hint [] charge 2 2 0 draft == ⟨[],.unavailable 1⟩
+#guard traceWith hint [1] charge 2 2 2 draft == ⟨[(1,1)],.unavailable 2⟩
+#guard traceWith hint menu charge 3 2 3 draft == ⟨[(1,1)],.unaffordable 2 2 1⟩
+#guard traceWith hint menu (fun _ => 0) 3 1 0 draft == ⟨[(1,1)],.depthLimit 2⟩
+#guard (traceWith hint menu charge 3 2 4 draft).spent charge == 4
+#guard (traceWith hint menu charge 3 2 3 draft).spent charge == 2
+#guard (traceWith hint menu charge 1 2 4 draft).result == some 1
+
+-- Check the whole report against the two explicit decisions in the draft.
+private def checkDraft (price depth cash s : Nat) : Bool :=
+  let fee := fun _ : Nat => price
+  let path := traceWith hint menu fee s depth cash draft
+  let first := (1,s / 2)
+  let both := [first,(2,s % 2)]
+  let expected : Trace Nat Nat Nat :=
+    if depth == 0 then ⟨[],.depthLimit 1⟩
+    else if cash < price then ⟨[],.unaffordable 1 price cash⟩
+    else if depth == 1 then ⟨[first],.depthLimit 2⟩
+    else if cash < 2*price then ⟨[first],.unaffordable 2 price (cash-price)⟩
+    else if s == 3 then ⟨both,.missing 2 1⟩
+    else ⟨both,.guess s⟩
+  path == expected && path.spent fee == expected.answers.length * price &&
+    path.result == runWith hint menu fee s depth cash draft
+
+#guard (List.range 5).all fun price => (List.range 4).all fun depth =>
+  (List.range 10).all fun cash => guests.all (checkDraft price depth cash)
+
 -- The player can buy the answer or learn both independent bits.
 private def compareCosts (direct high low : Nat) :=
   let price := fun q : Nat => if q == 0 then direct else if q == 1 then high else low
-  (minimumCost? hint id menu price guests).map Prod.fst == some (min direct (high+low))
+  let best := minimumCost? hint id menu price guests
+  best.map Prod.fst == some (min direct (high+low)) &&
+    best.all fun (cash,t) => (firstIssueWith hint id menu price guests 3 cash t).isNone
 
 #guard (List.range 8).all fun a => (List.range 8).all fun b => (List.range 8).all (compareCosts a b)
 

@@ -1,3 +1,6 @@
+import Gamelib.Core.Foundation.Types
+import Gamelib.Time.Spacetime.Order
+import Gamelib.Interaction.Timing
 import Gamelib.Interaction.Consumption
 
 namespace Gamelib.InputCue
@@ -26,15 +29,6 @@ def tapTrace (xs : Timeline Nat K) : Timeline Nat (KeyChange K) :=
 def Spaced (gap : K → Nat) (xs : Timeline Nat K) : Prop :=
   xs.Pairwise fun x y => y.event = x.event →
     x.atTime + gap x.event ≤ y.atTime ∨ y.atTime + gap x.event ≤ x.atTime
-
-/-- Same-key timing in ticks. Recovery starts at release, gap at key-down. -/
-structure Timing where
-  hold : Nat := 0
-  recovery : Nat := 0
-  gap : Nat := 0
-  deriving Repr, DecidableEq
-
-def Timing.spacing (r : Timing) := max r.gap (r.hold + r.recovery)
 
 variable (timing : K → Timing)
 
@@ -105,6 +99,12 @@ theorem Matches.sublist {cs rows : List (InputCue K)} {xs : Timeline Nat K}
       | cons x xs =>
         obtain ⟨ys,h,ok⟩ := ih fit.2.2.2
         exact ⟨x::ys,h.cons_cons _,fit.1,fit.2.1,fun y m => fit.2.2.1 y (h.subset m),ok⟩
+
+theorem Fits.sublist {cs rows : List (InputCue K)} {xs : Timeline Nat K}
+    (fit : Fits cs xs) (sub : rows.Sublist cs) :
+    ∃ ys, ys.Sublist xs ∧ Fits rows ys := by
+  obtain ⟨ys,h,ok⟩ := fit.1.sublist sub
+  exact ⟨ys,h,ok,fun x m s row => fit.2 x (h.subset m) s (sub.subset row)⟩
 
 theorem HeldFits.sublist {timing : K → Timing} {cs rows : List (InputCue K)}
     {xs : Timeline Nat K} (fit : HeldFits timing cs xs) (sub : rows.Sublist cs) :

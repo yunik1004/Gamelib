@@ -1,8 +1,12 @@
-import Gamelib.Core.Threshold
+import Gamelib.Core.Foundation.Types
+import Gamelib.Core.Threshold.Pairs
+import Gamelib.Core.Threshold.Witness
 import Gamelib.Interaction.Rhythm.Tempo
 import Gamelib.Interaction.Rhythm.Transition
-import Gamelib.Time.Preparation
-import Gamelib.Time.Transition
+import Gamelib.Time.Preparation.Minimum
+import Gamelib.Time.Preparation.Planning
+import Gamelib.Time.Preparation.Demand
+import Gamelib.Time.Transition.Plan
 
 namespace Gamelib
 

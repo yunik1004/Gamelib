@@ -1,4 +1,6 @@
-import Gamelib.Simulation.Dynamics
+import Gamelib.Core.Foundation.Lists
+import Gamelib.Simulation.Dynamics.Audit
+import Gamelib.Simulation.Dynamics.Reachability
 
 namespace Gamelib
 

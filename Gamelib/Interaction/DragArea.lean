@@ -1,5 +1,5 @@
 import Gamelib.Interaction.DragDrop
-import Gamelib.Space.Clearance
+import Gamelib.Space.Clearance.Region
 
 namespace Gamelib.DragDrop
 

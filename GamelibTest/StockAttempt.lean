@@ -84,6 +84,13 @@ example : Exchange.affordablePrefix (fun _ => 1) longRoute = 10001 := by native_
 example : Exchange.affordablePrefix (fun k => if k == 2 then 0 else 1) longRoute = 10000 := by
   native_decide
 
+-- Only the final exchange reads balances after these distinct credits.
+#guard
+  let grants : List (Exchange Nat) := (List.range 100000).map fun k => ⟨[],[(k,2)]⟩
+  let route := grants ++ [⟨[(100000,1),(99999,3)],[]⟩]
+  (Exchange.run (fun _ => 1) route).any fun s =>
+    s 100000 == 0 && s 99999 == 0 && s 0 == 3 && s 100001 == 1
+
 private def chest : FirstHit.PayoutAttempt Nat Nat :=
   ⟨[(0,1),(0,1)],⟨[((0,[]),1),((1,[(0,1),(0,1)]),2),((2,[(1,5)]),1),
     ((2,[(0,100)]),0)],by decide⟩⟩
@@ -135,6 +142,22 @@ private def diagnose (n : Nat) (tickets : List Nat) :=
       r.attempts == 2 && r.remaining 0 == 0 && r.remaining 1 == 10
   | .error _ => false
 
+-- Zero-weight payouts do not affect the final ticket or the exclusive bound.
+private def sparseBonus (n : Nat) : FirstHit.PayoutAttempt Nat Nat :=
+  ⟨bonus.costs,⟨List.replicate n ((2,[(0,100)]),0) ++ bonus.table.entries,by
+    simp [bonus]⟩⟩
+
+private def replaySparse (t : Nat) :=
+  FirstHit.replayStock (· == 2) [chest,sparseBonus 99998] (fun _ => 2) [1,t]
+
+#guard match replaySparse 2 with
+  | .ok r => r.status == .missed && r.attempts == 2 && r.remaining 0 == 1 &&
+      r.drawn == [(1,[(0,1),(0,1)]),(0,[(0,1)])]
+  | .error _ => false
+#guard match replaySparse 3 with
+  | .error (.invalid 1 3 3) => true
+  | _ => false
+
 -- Enumerate all twelve pairs of tickets. Only a refund permits a second payment.
 private def agrees (n : Nat) :=
   let pairs := (List.range 4).flatMap fun i => (List.range 3).map fun j => (i,j)
@@ -149,9 +172,42 @@ private def agrees (n : Nat) :=
 
 #guard (List.range 8).all agrees
 
-example : (match FirstHit.replayStock (· == 2) (List.replicate 10000 chest)
-    (fun _ => 2) (List.replicate 10000 1) with
-  | .ok r => r.attempts == 10000 && r.remaining 0 == 2 && r.remaining 1 == 2
-  | .error _ => false) = true := by native_decide
+-- The last attempt charges a new kind. A lookup after replay reads another
+-- untouched kind, even when the final charge failed.
+private def longReplay (n available : Nat) : Bool :=
+  let final : FirstHit.PayoutAttempt Nat Nat :=
+    ⟨[(1,1)],.certain (2,[(0,1)])⟩
+  let stock := fun k => if k == 1 then available else 2
+  let tickets := List.replicate n 1 ++ if available == 0 then [] else [0]
+  match FirstHit.replayStock (· == 2) (List.replicate n chest ++ [final]) stock tickets with
+  | .ok r =>
+    r.attempts == tickets.length && r.remaining 1 == 0 && r.remaining 2 == 2 &&
+      if available == 0 then r.status == .shortfall && r.remaining 0 == 2
+      else r.status == .hit 2 && r.remaining 0 == 3
+  | .error _ => false
+
+#guard longReplay 100000 1
+#guard longReplay 100000 0
+
+-- A payout cannot fund its own draw, even when it replenishes the same key.
+private def bulkReplay (funds : Nat) (tickets : List Nat) :=
+  let step : FirstHit.PayoutAttempt Bool Bool :=
+    ⟨List.replicate 50000 (true,1),
+      .certain (true,[(true,2),(true,3),(false,4),(false,6)])⟩
+  FirstHit.replayStock id [step] (stock funds 7) tickets
+
+#guard match bulkReplay 50000 [0] with
+  | .ok r => r.status == .hit true && r.attempts == 1 && amounts r.remaining == (5,17)
+  | .error _ => false
+#guard match bulkReplay 49999 [] with
+  | .ok r => r.status == .shortfall && r.attempts == 0 && r.drawn.isEmpty &&
+      amounts r.remaining == (49999,7)
+  | .error _ => false
+#guard match bulkReplay 49999 [0] with
+  | .error (.extra 0 0) => true
+  | _ => false
+#guard match bulkReplay 50000 [0,8] with
+  | .error (.extra 1 8) => true
+  | _ => false
 
 end GamelibTest.StockAttempt

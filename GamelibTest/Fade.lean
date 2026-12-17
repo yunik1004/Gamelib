@@ -1,8 +1,25 @@
+import Gamelib.Time.Voices.Planning
 import Gamelib.Time.Fade
 import Gamelib.Time.Segments
 
 namespace GamelibTest.Fade
 open Gamelib Gamelib.Booking
+
+#guard Fade.progress 0 0 == 1 && Ramp.fraction 0 0 == 0
+#guard Fade.progress 0 5 == 1 && Ramp.fraction 0 5 == 0
+#guard Fade.progress 3 0 == 0 && Fade.progress 3 1 == 1/3
+#guard Fade.progress 3 3 == 1 && Fade.progress 3 4 == 1
+
+example (d n : Nat) (h : 0 < d) :
+    Fade.progress d n = Ramp.fraction d n := Fade.progress_eq_fraction h n
+
+#guard (List.range 17).all fun d => (List.range 21).all fun n =>
+  let p := Fade.progress d n
+  let q := Ramp.fraction d n
+  (p == 1) == (d ≤ n) && (q == 1) == (0 < d && d ≤ n) &&
+    (d == 0 || p == q) && p ≤ Fade.progress d (n+1) &&
+    (List.range (n+1)).all fun i =>
+      Fade.progress (min d n) i * p == Fade.progress d i
 
 private def a : Window := ⟨1,8,by decide⟩
 private def b : Window := ⟨4,10,by decide⟩
@@ -74,6 +91,12 @@ example : ((List.range 6).all fun n => (List.range 8).all fun rise =>
 private def tracks : List (Booking Unit Nat) := [⟨(),0,a⟩,⟨(),1,b⟩]
 private def ramp (v : VoicePool.Voice Nat) : Fade :=
   if v.index == 0 then ⟨4,2⟩ else {}
+private def indexed := (VoicePool.mk 1 id).playbackIndex () tracks
+#guard (indexed.gains ramp 1).map Prod.snd == [0]
+#guard (indexed.gains ramp 4).map (fun (v,g) => (v.index,g)) == [(1,1)]
+#guard (indexed.gains ramp 10).isEmpty
+#guard (indexed.gains ramp 3).map Prod.snd == [1/2]
+
 private def minimum (n : Nat) :=
   VoicePool.gainMinimum ramp (fun _ => 1/2) (fun v => if v.index == 0 then n else 0)
 #guard ((VoicePool.mk 1 id).gainDurations () tracks ramp (fun _ => 1/2)).map Prod.snd == [1,6]

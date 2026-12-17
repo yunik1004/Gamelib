@@ -1,4 +1,5 @@
-import Gamelib.Simulation.Dynamics
+import Gamelib.Simulation.Dynamics.Audit
+import Gamelib.Simulation.Dynamics.Reachability
 
 /-!
 # Partial checkpoints

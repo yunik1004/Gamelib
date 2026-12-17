@@ -1,3 +1,4 @@
+import Gamelib.Core.Foundation.Types
 import Gamelib.Interaction.TapPlan.Basic
 import Gamelib.Time.Coverage
 import Gamelib.Time.PausePlan

@@ -1,4 +1,4 @@
-import Gamelib.Interaction.BufferTuning
+import Gamelib.Interaction.BufferTuning.Indexed
 
 namespace BufferTest
 open Gamelib Gamelib.InputBuffer
@@ -120,6 +120,48 @@ example : ((List.range 4).all fun cap =>
   | .ok (times,size) => size == 100 && times 73 == 73
   | _ => false
 
+example {A L : Type} [DecidableEq A] [Hashable A] (profiles : List (L × Bounds A))
+    (times : A → Nat) (size : Nat) :
+    Bounds.tuneIndexed profiles times size = Bounds.tune profiles times size :=
+  Bounds.tuneIndexed_eq profiles times size
+
+#guard match Bounds.tuneIndexed ([] : List (Unit × Bounds Nat)) id 100 with
+  | .ok (times,size) => size == 100 && times 73 == 73
+  | _ => false
+
+-- Repeated recording labels and hash collisions must preserve the first conflicting
+-- action and the first rows tied for each bound.
+private def early : Bounds Nat :=
+  { capacity := ⟨"queued",1,some 3,()⟩
+    limits := [⟨"first",0,some 4,9⟩,⟨"other",0,some 2,3⟩,⟨"also",0,some 4,9⟩] }
+private def late : Bounds Nat :=
+  { limits := [⟨"other",2,none,3⟩,⟨"last",4,none,9⟩,⟨"tie",4,none,9⟩] }
+
+#guard
+  letI : Hashable Nat := ⟨fun _ => 0⟩
+  match Bounds.tuneIndexed [("run",early),("run",late)] id 0 with
+  | .error (.lifetime 9,r,s) =>
+    (r.label,r.first,r.stop,r.output) == ("last",4,none,"run") &&
+    (s.label,s.first,s.stop,s.output) == ("first",0,some 4,"run")
+  | _ => false
+
+#guard match Bounds.tuneIndexed [(0,early),(1,{late with capacity := ⟨"full",3,none,()⟩})] id 0 with
+  | .error (.capacity,r,s) => (r.output,s.output) == (1,0)
+  | _ => false
+
+#guard
+  letI : Hashable Nat := ⟨fun _ => 0⟩
+  match Bounds.tuneIndexed [(0,early),(0,{limits := [⟨"floor",2,none,9⟩]})] id 0 with
+  | .ok (times,size) => size == 1 && [9,3,8].map times == [3,1,8]
+  | _ => false
+
+#guard
+  let actions := List.range 100000
+  let profile : Bounds Nat := { limits := actions.map fun a => ⟨"ready",a+1,none,a⟩ }
+  match Bounds.tuneIndexed [((),profile)] id 17 with
+  | .ok (times,size) => size == 17 && times 100000 == 100000 && actions.all (fun a => times a == a+1)
+  | _ => false
+
 private def checkTune (x y c d : Nat) :=
   let inputs := [⟨0,.submit 4⟩,⟨1,.submit 4⟩,⟨3,.tick⟩,⟨4,.tick⟩]
   let run := fun n cap => snapshot (fun _ => n) cap inputs
@@ -138,5 +180,20 @@ private def checkTune (x y c d : Nat) :=
 
 example : ((List.range 6).all fun x => (List.range 6).all fun y =>
     (List.range 4).all fun c => (List.range 4).all (checkTune x y c)) = true := by native_decide
+
+-- A late match leaves blocked requests in arrival order before the untouched tail.
+private def blocked : Timeline Nat Nat := (List.range 300000).map fun i => ⟨0,i+3⟩
+#guard let (hit,rest) := select game 0 2 blocked
+  hit.isNone && rest == blocked
+#guard
+  let (hit,rest) := select game 0 2 (blocked ++ [⟨1,2⟩,⟨2,1⟩])
+  (hit.any fun (req,out) => req.atTime == 1 && out.signals == [2,2]) &&
+    rest == (blocked ++ [⟨2,1⟩])
+
+private def ticks : Timeline Nat (InputBuffer.Input Nat) :=
+  (List.range 300000).map fun i => ⟨i,.tick⟩
+#guard (recordFrom game (fun _ => 1) 1 {game := 0} ticks).any fun frames =>
+  frames.map (·.state.now) == List.range 300000
+#guard (recordFrom game (fun _ => 1) 1 {game := 0} (ticks ++ [⟨0,.cancel⟩])).isNone
 
 end BufferTest

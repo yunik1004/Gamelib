@@ -1,4 +1,4 @@
-import Gamelib.Verification.Assignment.Optimization
+import Gamelib.Verification.Assignment.Optimization.Minimum
 
 namespace Gamelib.Assignment
 

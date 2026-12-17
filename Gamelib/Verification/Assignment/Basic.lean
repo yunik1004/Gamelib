@@ -1,33 +1,11 @@
-import Gamelib.Core.Foundation
+import Gamelib.Verification.Assignment.Picks
+import Gamelib.Verification.Assignment.Isolation
 
 namespace Gamelib.Assignment
 
 variable {A X : Type}
 
-/-- Choose exactly one element from each row, preserving occurrence order. -/
-def Picks : List (List A) → List A → Prop
-  | [], [] => True
-  | row :: rest, x :: xs => x ∈ row ∧ Picks rest xs
-  | _, _ => False
-
 variable (compatible : A → A → Bool)
-
-def Valid (rows : List (List A)) (xs : List A) :=
-  Picks rows xs ∧ xs.Pairwise (fun x y => compatible x y)
-
-theorem picks_filter (p : A → Bool) (rows : List (List A)) (xs : List A) :
-    Picks (rows.map (List.filter p)) xs ↔ Picks rows xs ∧ ∀ x ∈ xs, p x := by
-  induction rows generalizing xs with
-  | nil => cases xs <;> simp [Picks]
-  | cons row rest ih =>
-    cases xs <;> simp [Picks,ih]
-    grind
-
-theorem valid_cons (row : List A) (rest : List (List A)) (x : A) (xs : List A) :
-    Valid compatible (row :: rest) (x :: xs) ↔
-      x ∈ row ∧ Valid compatible (rest.map (List.filter (compatible x))) xs := by
-  simp only [Valid,Picks,picks_filter,List.pairwise_cons]
-  grind
 
 -- If the first candidate allows every remaining option, changing it cannot
 -- repair an impossible suffix.
@@ -75,20 +53,6 @@ private def search : Nat → List (List A) → Option (List A)
 leaves a later row without candidates. -/
 def solve (rows : List (List A)) := search compatible rows.length rows
 
-/-- A valid assignment leaves no row empty. -/
-theorem valid_nonempty {rows : List (List A)} {xs : List A}
-    (h : Valid compatible rows xs) : rows.any List.isEmpty = false := by
-  have picks := h.1
-  clear h
-  induction rows generalizing xs with
-  | nil => rfl
-  | cons row rest ih =>
-    cases xs with
-    | nil => contradiction
-    | cons x xs =>
-      obtain ⟨mem,tail⟩ := picks
-      simp [ih tail,List.ne_nil_of_mem mem]
-
 private theorem search_spec (fuel : Nat) (rows : List (List A)) (len : rows.length = fuel) :
     match search compatible fuel rows with
     | some xs => Valid compatible rows xs
@@ -132,6 +96,56 @@ theorem solve_valid {rows : List (List A)} {xs : List A}
   rw [h] at spec
   exact spec
 
+private theorem filter_heads {rows : List (List A)} {xs : List A} (p : A → Bool)
+    (heads : rows.mapM List.head? = some xs) (ok : ∀ x ∈ xs, p x) :
+    (rows.map (List.filter p)).mapM List.head? = some xs := by
+  induction rows generalizing xs with
+  | nil => exact heads
+  | cons row rows ih =>
+    cases row with
+    | nil => simp at heads
+    | cons x row =>
+      cases h : rows.mapM List.head? with
+      | none => simp [h] at heads
+      | some tail =>
+        simp [h] at heads
+        subst xs
+        simp [ok x (by simp),ih h (fun y m => ok y (by simp [m]))]
+
+/-- If the first choices are mutually compatible, the solver returns them
+in row order, even when later choices would also work. -/
+theorem solve_of_heads {rows : List (List A)} {xs : List A}
+    (heads : rows.mapM List.head? = some xs)
+    (ok : xs.Pairwise (fun a b => compatible a b)) :
+    solve compatible rows = some xs := by
+  generalize len : rows.length = n
+  induction n generalizing rows xs with
+  | zero =>
+    simp at len
+    subst rows
+    simp at heads
+    subst xs
+    rfl
+  | succ n ih =>
+    cases rows with
+    | nil => contradiction
+    | cons row rows =>
+      cases row with
+      | nil => simp at heads
+      | cons x row =>
+        cases h : rows.mapM List.head? with
+        | none => simp [h] at heads
+        | some tail =>
+          simp [h] at heads
+          subst xs
+          obtain ⟨all,rest⟩ := List.pairwise_cons.mp ok
+          have hit := ih
+            (filter_heads _ h all) rest (by simpa using len)
+          have nonempty := valid_nonempty compatible (solve_valid compatible hit)
+          simp only [solve,List.length_map] at hit
+          rw [solve,List.length_cons,search,candidates]
+          split <;> simp only [List.findSome?_cons,nonempty,hit] <;> rfl
+
 theorem solve_none_iff (rows : List (List A)) :
     solve compatible rows = none ↔ ∀ xs, ¬ Valid compatible rows xs := by
   cases h : solve compatible rows with
@@ -142,76 +156,47 @@ theorem solve_none_iff (rows : List (List A)) :
     rw [h] at spec
     exact iff_of_true rfl spec
 
-theorem valid_sublist {rows small : List (List A)} {xs : List A}
-    (h : Valid compatible rows xs) (sub : small.Sublist rows) :
-    ∃ ys, ys.Sublist xs ∧ Valid compatible small ys := by
-  induction sub generalizing xs with
-  | slnil => exact ⟨xs,.refl _,h⟩
-  | cons row _ ih =>
-    cases xs with
-    | nil => exact False.elim h.1
-    | cons x xs =>
-      obtain ⟨ys,s,ok⟩ := ih ⟨h.1.2,(List.pairwise_cons.mp h.2).2⟩
-      exact ⟨ys,s.cons x,ok⟩
-  | cons_cons row _ ih =>
-    cases xs with
-    | nil => exact False.elim h.1
-    | cons x xs =>
-      obtain ⟨first,tail⟩ := List.pairwise_cons.mp h.2
-      obtain ⟨ys,s,ok⟩ := ih ⟨h.1.2,tail⟩
-      exact ⟨x::ys,s.cons_cons x,⟨h.1.1,ok.1⟩,
-        List.pairwise_cons.mpr ⟨fun y mem => first y (s.subset mem),ok.2⟩⟩
+/-- A single empty row rules out every complete assignment. -/
+theorem solve_of_empty_row {rows : List (List A)} (empty : [] ∈ rows) :
+    solve compatible rows = none := by
+  apply (solve_none_iff ..).mpr
+  intro plan valid
+  have hit : rows.any List.isEmpty := List.any_eq_true.mpr ⟨[],empty,rfl⟩
+  rw [valid_nonempty compatible valid] at hit
+  contradiction
+
+-- Count the search depth and reject empty rows in one pass.
+private def depth? (acc : Nat) : List (List A) → Option Nat
+  | [] => some acc
+  | [] :: _ => none
+  | (_ :: _) :: rest => depth? (acc+1) rest
+
+private theorem depth?_eq (acc : Nat) (rows : List (List A)) :
+    depth? acc rows = if rows.any List.isEmpty then none else some (acc + rows.length) := by
+  induction rows generalizing acc with
+  | nil => simp [depth?]
+  | cons row rest ih =>
+    cases row with
+    | nil => simp [depth?]
+    | cons x xs => simp [depth?,ih,Nat.add_assoc,Nat.add_comm 1]; rfl
+
+private def solveFast (rows : List (List A)) :=
+  (depth? 0 rows).bind fun n => search compatible n rows
+
+@[csimp] private theorem solve_fast : @solve = @solveFast := by
+  funext A compatible rows
+  rw [solveFast,depth?_eq,Nat.zero_add]
+  split
+  · rename_i h
+    exact solve_of_empty_row compatible (by simpa using h)
+  · rfl
 
 variable (options : X → List A)
 
 def Feasible (items : List X) := ∃ xs, Valid compatible (items.map options) xs
 
-private def shrink (test : List X → Bool) (keep : List X) : List X → List X
-  | [] => []
-  | x :: rest =>
-    if test (keep ++ rest) then
-      x :: shrink test (keep ++ [x]) rest
-    else shrink test keep rest
-
-private theorem shrink_spec (test : List X → Bool) (P : List X → Prop)
-    (check : ∀ xs, test xs ↔ P xs)
-    (down : ∀ {xs ys}, ys.Sublist xs → P xs → P ys) (keep items : List X)
-    (bad : ¬ P (keep ++ items)) :
-    let core := shrink test keep items
-    core.Sublist items ∧ ¬ P (keep ++ core) ∧
-    ∀ ys, ys.Sublist core → ys.length < core.length → P (keep ++ ys) := by
-  induction items generalizing keep with
-  | nil => simp [shrink] at *; exact bad
-  | cons x rest ih =>
-    rw [shrink]
-    split
-    · rename_i yes
-      have feasible := (check _).mp yes
-      obtain ⟨sub,still,smaller⟩ := ih (keep ++ [x]) (by simpa using bad)
-      simp only [List.append_assoc,List.singleton_append] at still smaller
-      refine ⟨sub.cons_cons x,still,?_⟩
-      intro ys m lt
-      rcases List.sublist_cons_iff.mp m with skipped | ⟨tail,rfl,taken⟩
-      · exact down ((skipped.trans sub).append_left keep) feasible
-      · exact smaller tail taken (by simpa using lt)
-    · rename_i no
-      obtain ⟨sub,proof⟩ := ih keep (fun ok => no ((check _).mpr ok))
-      exact ⟨sub.cons x,proof⟩
-
-/-- Remove dispensable requests from a failed check. The caller establishes that
-passing the check is preserved by removing requests. -/
-def isolate (test : List X → Bool) (items : List X) : List X :=
-  shrink test [] items
-
-theorem isolate_spec (test : List X → Bool) (P : List X → Prop)
-    (check : ∀ xs, test xs ↔ P xs)
-    (down : ∀ {xs ys}, ys.Sublist xs → P xs → P ys) (items : List X) (bad : ¬ P items) :
-    let core := isolate test items
-    core.Sublist items ∧ ¬ P core ∧
-      ∀ ys, ys.Sublist core → ys.length < core.length → P ys := by
-  simpa only [isolate,List.nil_append] using shrink_spec test P check down [] items bad
-
-private theorem possible (items : List X) :
+/-- A successful search witnesses feasibility for the supplied requests. -/
+theorem solve_isSome_iff (items : List X) :
     (solve compatible (items.map options)).isSome ↔ Feasible compatible options items := by
   cases eq : solve compatible (items.map options) with
   | none =>
@@ -227,7 +212,22 @@ def conflict (items : List X) : Option (List X) :=
 
 theorem conflict_none_iff (items : List X) :
     conflict compatible options items = none ↔ Feasible compatible options items := by
-  simp [conflict,possible]
+  simp [conflict,solve_isSome_iff]
+
+/-- If a request has no choices, isolation discards all earlier requests.
+A feasible suffix leaves just that request. An infeasible suffix determines
+the same conflict as it would on its own. -/
+theorem conflict_of_empty_row (before after : List X) (x : X) (empty : options x = []) :
+    conflict compatible options (before ++ x :: after) =
+      some ((conflict compatible options after).getD [x]) := by
+  have forced (xs : List X) (mem : x ∈ xs) :
+      (solve compatible (xs.map options)).isSome = false := by
+    rw [solve_of_empty_row compatible (List.mem_map.mpr ⟨x,mem,empty⟩)]
+    rfl
+  unfold conflict
+  rw [forced _ (by simp),isolate_of_forced_failure _ before after x forced]
+  simp only [Bool.false_eq_true,ite_false]
+  split <;> rfl
 
 theorem conflict_minimal {items core : List X} (h : conflict compatible options items = some core) :
     core.Sublist items ∧ ¬ Feasible compatible options core ∧
@@ -237,8 +237,8 @@ theorem conflict_minimal {items core : List X} (h : conflict compatible options 
   · contradiction
   · rename_i no
     cases h
-    refine isolate_spec _ _ (possible compatible options) ?_ items
-      (fun ok => no ((possible ..).mpr ok))
+    refine isolate_spec _ _ (solve_isSome_iff compatible options) ?_ items
+      (fun ok => no ((solve_isSome_iff ..).mpr ok))
     rintro xs ys sub ⟨zs,ok⟩
     obtain ⟨ws,_,valid⟩ := valid_sublist compatible ok (sub.map options)
     exact ⟨ws,valid⟩
@@ -250,36 +250,126 @@ def solveOrConflict (items : List X) : Except (List X) (List A) :=
   | some xs => .ok xs
   | none => .error (isolate (fun xs => (solve compatible (xs.map options)).isSome) items)
 
+/-- The combined search makes the same choice as each separate query. -/
+theorem solveOrConflict_result (items : List X) :
+    match solveOrConflict compatible options items with
+    | .ok xs => solve compatible (items.map options) = some xs ∧
+        conflict compatible options items = none
+    | .error core => solve compatible (items.map options) = none ∧
+        conflict compatible options items = some core := by
+  unfold solveOrConflict
+  cases hit : solve compatible (items.map options) <;> simp [conflict,hit]
+
+/-- Prove a claim about the combined search using the separate query results
+in each branch. The plan and conflict retain their original order. -/
+@[elab_as_elim] theorem solveOrConflict_elim (items : List X) {motive : Except (List X) (List A) → Prop}
+    (ok : ∀ xs, solve compatible (items.map options) = some xs →
+      conflict compatible options items = none → motive (.ok xs))
+    (error : ∀ core, solve compatible (items.map options) = none →
+      conflict compatible options items = some core → motive (.error core)) :
+    motive (solveOrConflict compatible options items) := by
+  have result := solveOrConflict_result compatible options items
+  cases h : solveOrConflict compatible options items <;> rw [h] at result
+  · exact error _ result.1 result.2
+  · exact ok _ result.1 result.2
+
 theorem solveOrConflict_spec (items : List X) :
     match solveOrConflict compatible options items with
     | .ok xs => Valid compatible (items.map options) xs
     | .error core => core.Sublist items ∧ ¬ Feasible compatible options core ∧
         ∀ ys, ys.Sublist core → ys.length < core.length → Feasible compatible options ys := by
-  unfold solveOrConflict
-  cases hit : solve compatible (items.map options) with
-  | some xs => exact solve_valid compatible hit
-  | none =>
-    apply conflict_minimal compatible options
-    simp [conflict,hit]
+  refine solveOrConflict_elim compatible options items ?_ ?_
+  · exact fun _ hit _ => solve_valid compatible hit
+  · exact fun _ _ hit => conflict_minimal compatible options hit
 
-theorem Picks.length_eq {rows : List (List A)} {xs : List A} (h : Picks rows xs) :
-    xs.length = rows.length := by
-  induction rows generalizing xs with
-  | nil => cases xs <;> simp_all [Picks]
-  | cons row rest ih =>
-    cases xs <;> simp [Picks] at h ⊢
-    exact ih h.2
+namespace Internal
 
-theorem Picks.at_index {rows : List (List A)} {xs : List A} (h : Picks rows xs)
-    {i : Nat} {x : A} (atRow : xs[i]? = some x) : ∃ row, rows[i]? = some row ∧ x ∈ row := by
-  induction rows generalizing xs i with
-  | nil => cases xs <;> simp_all [Picks]
-  | cons row rest ih =>
-    cases xs with
-    | nil => contradiction
-    | cons a xs =>
-      cases i with
-      | zero => simp at atRow; subst x; exact ⟨row,rfl,h.1⟩
-      | succ i => exact ih h.2 (by simpa using atRow : xs[i]? = some x)
+-- Retain a pointer to the suffix after the last empty row, without reversing
+-- the requests or comparing request identities.
+private def lastEmpty (found : Option (X × List (X × List A))) :
+    List (X × List A) → Option (X × List (X × List A))
+  | [] => found
+  | (x,row) :: rest =>
+    lastEmpty (if row.isEmpty then some (x,rest) else found) rest
+
+private theorem lastEmpty_spec (found : Option (X × List (X × List A)))
+    (qs : List (X × List A)) {x : X} {tail : List (X × List A)}
+    (h : lastEmpty found qs = some (x,tail)) :
+    found = some (x,tail) ∨ ∃ pre, qs = pre ++ (x,[]) :: tail := by
+  induction qs generalizing found with
+  | nil => exact .inl h
+  | cons q qs ih =>
+    obtain ⟨item,row⟩ := q
+    rw [lastEmpty] at h
+    rcases ih _ h with prev | ⟨pre,rfl⟩
+    · split at prev
+      · rename_i empty
+        cases prev
+        exact .inr ⟨[],by simp [List.isEmpty_iff.mp empty]⟩
+      · exact .inl prev
+    · exact .inr ⟨(item,row) :: pre,rfl⟩
+
+private def isolateRows (run : List (List A) → Option (List A))
+    (qs : List (X × List A)) : List X :=
+  let passes := fun xs : List (X × List A) => (run (xs.map Prod.snd)).isSome
+  match lastEmpty none qs with
+  | none => (isolate passes qs).map Prod.fst
+  | some (x,tail) =>
+    if passes tail then [x] else (isolate passes tail).map Prod.fst
+
+private theorem isolateRows_eq (run : List (List A) → Option (List A))
+    (same : ∀ rows, run rows = solve compatible rows) (qs : List (X × List A)) :
+    isolateRows run qs =
+      (isolate (fun xs => (run (xs.map Prod.snd)).isSome) qs).map Prod.fst := by
+  unfold isolateRows
+  cases h : lastEmpty none qs with
+  | none => rfl
+  | some p =>
+    obtain ⟨x,tail⟩ := p
+    obtain ⟨pre,rfl⟩ := (lastEmpty_spec none qs h).resolve_left (by simp)
+    have forced (xs : List (X × List A)) (mem : (x,[]) ∈ xs) :
+        (run (xs.map Prod.snd)).isSome = false := by
+      rw [same,solve_of_empty_row compatible (List.mem_map.mpr ⟨_,mem,rfl⟩)]
+      rfl
+    rw [isolate_of_forced_failure _ pre tail (x,[]) forced]
+    dsimp only
+    split <;> rfl
+
+-- Keep each original item alongside its prepared row. Trials reuse the row
+-- and the result retains the original items even when their options coincide.
+def preparedSearchWith (run : List (List A) → Option (List A)) (items : List X) :
+    Except (List X) (List A) :=
+  let rows := items.map options
+  match run rows with
+  | some xs => .ok xs
+  | none => .error (isolateRows run (items.zipWith Prod.mk rows))
+
+theorem preparedSearchWith_eq (run : List (List A) → Option (List A))
+    (same : ∀ rows, run rows = solve compatible rows) (items : List X) :
+    preparedSearchWith options run items = solveOrConflict compatible options items := by
+  have paired : items.zipWith Prod.mk (items.map options) = items.map fun x => (x,options x) := by
+    simpa [List.zip] using (List.zip_map' (f := id) (g := options) (l := items))
+  simp [preparedSearchWith,isolateRows_eq compatible run same,same,solveOrConflict,
+    paired,isolate_map,Function.comp_def]
+
+end Internal
+
+private def preparedSearch (items : List X) :=
+  Internal.preparedSearchWith options (solve compatible) items
+
+@[csimp] private theorem solveOrConflict_fast : @solveOrConflict = @preparedSearch := by
+  funext A X compatible options items
+  exact (Internal.preparedSearchWith_eq compatible options _ (fun _ => rfl) items).symm
+
+private def preparedConflict (items : List X) : Option (List X) :=
+  match preparedSearch compatible options items with
+  | .ok _ => none
+  | .error core => some core
+
+@[csimp] private theorem conflict_fast : @conflict = @preparedConflict := by
+  funext A X compatible options items
+  unfold preparedConflict
+  rw [← solveOrConflict_fast]
+  refine solveOrConflict_elim compatible options items ?_ ?_ <;> exact fun _ _ hit => hit
 
 end Gamelib.Assignment

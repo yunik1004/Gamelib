@@ -1,4 +1,5 @@
 import Gamelib.Presentation.CaptionLayers
+import Gamelib.Presentation.CaptionSchedule.Solver
 
 namespace GamelibTest.CaptionLayers
 open Gamelib

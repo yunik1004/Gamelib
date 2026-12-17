@@ -1,6 +1,6 @@
-import Gamelib.Core.Threshold
-import Gamelib.Core.Foundation
-import Gamelib.Core.Scale
+import Gamelib.Core.Threshold.Intervals
+import Gamelib.Core.Foundation.Types
+import Gamelib.Core.Rounding
 
 namespace Gamelib
 

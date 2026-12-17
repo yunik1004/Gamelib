@@ -71,3 +71,8 @@ private def edgeGrid := (List.range 7).all fun n =>
     let outside := x > 0 || x+18 < 10 || x+8 < 0 || x+9 > 10
     bs.any (inBreach · time) == (i > 0 && i < 32 && outside)
 #guard edgeGrid
+
+-- Reversed cuts include both endpoints and duplicates at the midpoint.
+private def pieces := (Window.mk 0 100000).partition (50000 :: (List.range 100001).reverse)
+#guard pieces.length == 100000
+#guard pieces.zipIdx.all fun (w,i) => w.start == i && w.stop == i+1

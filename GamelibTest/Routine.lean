@@ -1,4 +1,5 @@
 import Gamelib.AI.Routine
+import Gamelib.Verification.Reachability.Search
 
 namespace GamelibTest.Routine
 open Gamelib
@@ -16,6 +17,12 @@ private def guarded := ready.sequence .reactive work
   ([.running true,.failure,.running true],.right 1)
 #guard work.step 2 true == (.success,0)
 #guard work.trace 1 [] == ([],1)
+
+-- Each third tick resets memory. The last tick starts another run.
+#guard
+  let expected := (List.range 100000).map fun i =>
+    if i % 3 == 2 then Status.success else .running true
+  work.trace work.initial (List.replicate 100000 true) == (expected,1)
 
 private def urgent : Routine Bool Bool Unit :=
   Routine.leaf fun s => if s then .running false else .failure

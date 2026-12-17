@@ -1,4 +1,4 @@
-import Gamelib.Verification.Assignment.Basic
+import Gamelib.Verification.Assignment.Picks
 
 namespace Gamelib.Assignment
 

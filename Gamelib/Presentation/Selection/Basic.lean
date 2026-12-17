@@ -1,25 +1,12 @@
-import Gamelib.Presentation.Assembly
-import Gamelib.Presentation.Representation
+import Gamelib.Verification.Assignment.Basic
+import Gamelib.Presentation.Assembly.Validation
+import Gamelib.Presentation.Selection.Model
 import Gamelib.Verification.Assignment.Constraints
 
 namespace Gamelib
 
-/-- Slot requirements and directed relations over a finite asset catalog. -/
-structure AssetPlan (I S D : Type) where
-  catalog : List (Asset I D)
-  eligible : S → Asset I D → Bool
-  relates : S → S → Asset I D → Asset I D → Bool := fun _ _ _ _ => true
-
 namespace AssetPlan
 variable {I S D R P : Type}
-
-/-- Use the same rule predicates for candidate selection and mounted asset checks. -/
-def ofRules (catalog : List (Asset I D)) (test : R → Asset I D → Bool)
-    (compareAssets : P → Asset I D → Asset I D → Bool)
-    (rules : S → List R) (relations : S → S → List P) : AssetPlan I S D where
-  catalog := catalog
-  eligible s a := (rules s).all fun r => test r a
-  relates s t a b := (relations s t).all fun r => compareAssets r a b
 
 inductive Result (I S D : Type) where
   | duplicateIds
@@ -29,24 +16,6 @@ inductive Result (I S D : Type) where
   deriving Repr
 
 variable (plan : AssetPlan I S D)
-
-def candidates (slot : S) : List (Asset I D) :=
-  plan.catalog.filter (plan.eligible slot)
-
-/-- Candidate bindings for one row of the assignment problem. -/
-def choices (slot : S) := (plan.candidates slot).map (slot,·)
-
-/-- Check both directed relations for a pair of bindings. -/
-def compatible (a b : S × Asset I D) : Bool :=
-  plan.relates a.1 b.1 a.2 b.2 && plan.relates b.1 a.1 b.2 a.2
-
-def Fits (slots : List S) (bindings : List (S × Asset I D)) : Prop :=
-  bindings.map Prod.fst = slots ∧
-  (∀ b ∈ bindings, b.2 ∈ plan.catalog ∧ plan.eligible b.1 b.2) ∧
-  bindings.Pairwise (fun a b =>
-    plan.relates a.1 b.1 a.2 b.2 ∧ plan.relates b.1 a.1 b.2 a.2)
-
-def Feasible (slots : List S) := ∃ bindings, plan.Fits slots bindings
 
 private theorem picks_iff (slots : List S) (bindings : List (S × Asset I D)) :
     Assignment.Picks (slots.map plan.choices) bindings ↔
@@ -82,17 +51,8 @@ def canAssign (slots : List S) : Bool :=
 theorem canAssign_iff (slots : List S) :
     plan.canAssign slots ↔
       (plan.catalog.map Asset.id).Nodup ∧ slots.Nodup ∧ plan.Feasible slots := by
-  simp only [canAssign,Bool.and_eq_true,decide_eq_true_eq,and_assoc,← feasible_iff]
-  cases h : Assignment.solve plan.compatible (slots.map plan.choices) with
-  | none =>
-    have no : ¬ Assignment.Feasible plan.compatible plan.choices slots := by
-      rintro ⟨xs,valid⟩
-      exact (Assignment.solve_none_iff ..).mp h xs valid
-    simp [no]
-  | some xs =>
-    have yes : Assignment.Feasible plan.compatible plan.choices slots :=
-      ⟨xs,Assignment.solve_valid _ h⟩
-    simp [yes]
+  simp only [canAssign,Bool.and_eq_true,decide_eq_true_eq,and_assoc,
+    Assignment.solve_isSome_iff,feasible_iff]
 
 theorem canAssign_sublist {xs ys : List S} (sub : xs.Sublist ys) (ok : plan.canAssign ys) :
     plan.canAssign xs := by
@@ -128,19 +88,15 @@ theorem select_sound (slots : List S) : plan.Spec slots (plan.select slots) := b
   · rename_i ids
     split
     · rename_i unique
-      have h := Assignment.solveOrConflict_spec plan.compatible plan.choices slots
-      cases hit : Assignment.solveOrConflict plan.compatible plan.choices slots with
-      | ok bs =>
-        rw [hit] at h
-        exact ⟨ids,unique,(plan.fits_iff slots bs).mp h⟩
-      | error core =>
-        rw [hit] at h
+      refine Assignment.solveOrConflict_elim plan.compatible plan.choices slots ?_ ?_
+      · intro bs hit _
+        exact ⟨ids,unique,(plan.fits_iff slots bs).mp (Assignment.solve_valid _ hit)⟩
+      · intro core miss hit
+        have h := Assignment.conflict_minimal plan.compatible plan.choices hit
         simp only [feasible_iff] at h
         refine ⟨ids,unique,?_,h⟩
         rintro ⟨bs,fit⟩
-        obtain ⟨xs,_,ok⟩ := Assignment.valid_sublist plan.compatible
-          ((plan.fits_iff ..).mpr fit) (h.1.map plan.choices)
-        exact h.2.1 ⟨xs,(plan.fits_iff ..).mp ok⟩
+        exact (Assignment.solve_none_iff ..).mp miss bs ((plan.fits_iff ..).mpr fit)
     · exact ⟨ids,‹_›⟩
   · exact ‹¬ (plan.catalog.map Asset.id).Nodup›
 
@@ -249,19 +205,6 @@ theorem joined_valid {root : Asset I D} {slots : List S} {bs : List (S × Asset 
       false_implies,implies_true,and_true]
     intro b m
     simp [plan.fresh fit b m]
-
-theorem find_unique {A K : Type} [DecidableEq K] (key : A → K)
-    {xs : List A} (unique : (xs.map key).Nodup) {x : A} (mem : x ∈ xs) :
-    xs.find? (fun y => key y == key x) = some x := by
-  induction xs with
-  | nil => contradiction
-  | cons y ys ih =>
-    rw [List.map_cons,List.nodup_cons] at unique
-    rcases List.mem_cons.mp mem with rfl | m
-    · simp
-    · have ne : key y ≠ key x := fun eq =>
-        unique.1 (eq ▸ List.mem_map_of_mem (f := key) m)
-      simp [ne,ih unique.2 m]
 
 theorem joined_resolves {root : Asset I D} {slots : List S} {bs : List (S × Asset I D)}
     (ids : (plan.catalog.map Asset.id).Nodup) (unique : slots.Nodup)

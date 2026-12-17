@@ -1,5 +1,7 @@
-import Gamelib.Interaction.Contrast
-import Gamelib.Time.Fade
+import Gamelib.Core.Foundation.Checks
+import Gamelib.Interaction.Contrast.Basic
+import Gamelib.Interaction.Interface
+import Gamelib.Time.Fade.Thresholds
 
 namespace Gamelib
 

@@ -1,31 +1,12 @@
-import Gamelib.Core.Probability
-import Gamelib.Core.Foundation
+import Gamelib.Core.Tickets.Count
+import Gamelib.Core.Probability.Expectation
+import Gamelib.Core.Probability.Bind
+import Gamelib.Core.Probability.Rates
+import Gamelib.Core.Tickets.Replay
+import Gamelib.Core.Foundation.Lists
 
 namespace Gamelib.Distribution
 variable {A : Type}
-
-theorem expectation_add (d : Distribution A) (f g : A → Rat) :
-    d.expectation (fun a => f a + g a) = d.expectation f + d.expectation g := by
-  unfold expectation
-  dsimp only
-  rw [Rat.div_def,Rat.div_def,Rat.div_def,← Rat.add_mul]
-  congr 1
-  generalize d.entries = xs
-  induction xs with
-  | nil => simp [Rat.add_zero]
-  | cons x xs ih =>
-    simp only [List.map_cons,List.sum_cons,ih]
-    rw [Rat.add_mul]
-    grind
-
-theorem probability_compl (d : Distribution A) (event : A → Bool) :
-    d.probability (fun a => !event a) + d.probability event = 1 := by
-  rw [probability,probability,← expectation_add]
-  have eq : (fun a => (if (!event a) then (1 : Rat) else 0) + (if event a then 1 else 0)) =
-      fun _ => (1 : Rat) + 0 := by
-    funext a
-    cases event a <;> simp [Rat.add_zero,Rat.zero_add]
-  rw [eq,expectation_add_const,expectation_zero,Rat.add_zero]
 
 variable [DecidableEq A]
 
@@ -52,8 +33,7 @@ theorem expectation_on (d : Distribution A) (xs : List A) (nd : xs.Nodup)
   have same (x : A) (mem : x ∈ d.entries.map Prod.fst) : terms xs f x = f x := by
     rw [terms_eq xs nd,ite_eq_left (covers x mem)]
   rw [show d.expectation f = d.expectation (terms xs f) from
-    Rat.le_antisymm (d.expectation_mono fun x h => by rw [same x h]; exact Rat.le_refl)
-      (d.expectation_mono fun x h => by rw [same x h]; exact Rat.le_refl)]
+    d.expectation_congr fun x _ entry _ => (same x (List.mem_map_of_mem entry)).symm]
   clear same nd covers
   induction xs with
   | nil => exact d.expectation_zero

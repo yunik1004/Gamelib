@@ -63,12 +63,16 @@ private def rare (opening : Bool) : List (Emitter Nat) :=
 private def windowCheck (start len : Nat) :=
   let span : Window := ⟨start,start+len+1,by omega⟩
   let es := trigger effects (loop.loopEvents cues 0 span.stop)
-  let loads := (List.range' start (len+1)).map (loadAt es id)
+  let ticks := List.range' start (len+1)
+  let loads := ticks.map (loadAt es id)
   let top := (0 :: loads).max (by simp)
   let count := (es.map fun e =>
     id e.id * (e.birthsBefore span.stop - e.birthsBefore (start+1-e.lifetime))).sum
   loopPeakIn loop cues effects id span == (start+loads.idxOf top,top) &&
-    loopWindowLoad loop cues effects id start span.stop == count
+    loopWindowLoad loop cues effects id start span.stop == count &&
+    (List.range 11).all fun limit =>
+      firstLoopOverloadIn loop cues effects id span limit ==
+        ticks.find? (fun t => limit < loadAt es id t)
 
 #guard (List.range 12).all fun start => (List.range 24).all (windowCheck start)
 

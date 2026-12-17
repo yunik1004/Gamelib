@@ -102,6 +102,8 @@ private def bars : BeatGrid := {step := 4}
 private def offbeats : BeatGrid := {first := 1/2,step := 1}
 private def triplets : BeatGrid := {step := 1/3}
 
+#guard bars.waitTicks chart 2000 == 0
+#guard bars.waitTicks chart 2001 == 2499
 #guard bars.nextTick chart 2000 == 2000
 #guard bars.nextTick chart 2001 == 4500
 #guard offbeats.nextTick chart 2000 == 2500
@@ -127,7 +129,8 @@ private def compareGrid (g : BeatGrid) (m : TempoMap) (limit n : Nat) :=
   (List.range n).all fun t =>
     let expected := due.zipIdx.filter fun p => t ≤ p.1 && p.1 < t+37
     (g.events m t (t+37)).map (fun e => (e.atTime,e.event)) == expected &&
-      (due.find? (· ≥ t)) == some (g.nextTick m t)
+      (due.find? (· ≥ t)) == some (g.nextTick m t) &&
+      (due.find? (· ≥ t)).map (· - t) == some (g.waitTicks m t)
 
 #guard compareGrid triplets chart 28 4600
 #guard compareGrid offbeats song.toMap 16 5000

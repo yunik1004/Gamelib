@@ -1,0 +1,116 @@
+import Lean.Util.CollectAxioms
+import GamelibProofs.Drag
+import GamelibProofs.SRGB
+
+/-! Check real error bounds for damping and real contrast verdicts for sRGB colors. -/
+
+open Gamelib.Motion Gamelib.SRGB
+
+-- Check every imported proof declaration, including private helpers and definitions.
+-- A module may repeat equation lemmas owned by an earlier import.
+run_cmd do
+  let env ← Lean.getEnv
+  let mut checked : Lean.NameSet := {}
+  for mod in env.header.moduleNames, data in env.header.moduleData do
+    unless mod.getRoot == `GamelibProofs do continue
+    for decl in data.constNames do
+      let some idx := env.getModuleIdxFor? decl | continue
+      unless env.header.moduleNames[idx.toNat]! == mod do continue
+      for ax in ← Lean.collectAxioms decl do
+        unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
+          throwError "{mod}: {decl} depends on unexpected axiom {ax}"
+      checked := checked.insert decl
+  -- Keep the public entry points in the proof project and in the audit.
+  for decl in [``dragBounds_real, ``damp_error_real, ``dampAuto_error_real,
+      ``channel_real, ``luminance_real, ``contrast_real, ``inkContrast_real, ``rampContrast_real,
+      ``worstRatioReal_min, ``iterationsFor_real, ``contrast_eventually, ``inkContrast_eventually,
+      ``rampContrast_eventually] do
+    unless checked.contains decl do
+      throwError "Expected proof declaration {decl} in GamelibProofs"
+
+example : 16 / 121 ≤ Real.exp (-2) ∧ Real.exp (-2) ≤ 1 / 4 := by
+  have h : dragBounds 2 1 = some (16/121,1/4) := by decide +kernel
+  have result := dragBounds_real h
+  norm_num at result ⊢
+  exact result
+
+example : |(-19 : ℝ) - (-44) * Real.exp (-1)| ≤ 3 := by
+  have h : damp (-44) 1 1 (3/44) 1 = some (-19) := by decide +kernel
+  have result := damp_error_real h
+  norm_num at result ⊢
+  exact result
+
+example : |(7 : ℝ) - 7 * Real.exp (-(0 * 12 : ℝ))| ≤ 0 := by
+  have h : damp 7 0 12 0 0 = some 7 := by decide +kernel
+  simpa only [Rat.cast_ofNat, Rat.cast_zero, mul_zero] using damp_error_real h
+
+example : |(-19 : ℝ) - (-44) * Real.exp (-1)| ≤ 3 := by
+  have h : dampAuto (-44) 1 1 (3/44) = some (1,-19) := by decide +kernel
+  have result := dampAuto_error_real h
+  norm_num at result ⊢
+  exact result
+
+example (tol : ℚ) (pos : 0 < tol) :
+    ∃ (n : ℕ) (out : ℚ), dampAuto (-5) (3/2) 2 tol = some (n,out) ∧
+      |(out : ℝ) - (-5) * Real.exp (-3)| ≤ 5 * tol := by
+  have success := (dampAuto_isSome (-5) (3/2) 2 tol).mpr
+    ⟨by norm_num, by norm_num, pos.le, Or.inl pos⟩
+  obtain ⟨⟨n, out⟩, h⟩ := Option.isSome_iff_exists.mp success
+  refine ⟨n, out, h, ?_⟩
+  have result := dampAuto_error_real h
+  norm_num at result ⊢
+  exact result
+
+private def gray (v : UInt8) : Gamelib.RGB := ⟨v,v,v⟩
+
+-- Adjacent gray codes fall on opposite sides of the same threshold.
+example : 9/2 ≤ ratioReal (luminanceReal (gray 118)) (luminanceReal (gray 255)) := by
+  have h : contrast (gray 118) (gray 255) (9/2) 12 = .pass := by decide +kernel
+  simpa only [h, Rat.cast_div, Rat.cast_ofNat] using contrast_real (gray 118) (gray 255) (9/2) 12
+
+example : ratioReal (luminanceReal (gray 119)) (luminanceReal (gray 255)) < 9/2 := by
+  have h : contrast (gray 119) (gray 255) (9/2) 12 = .fail := by decide +kernel
+  simpa only [h, Rat.cast_div, Rat.cast_ofNat] using contrast_real (gray 119) (gray 255) (9/2) 12
+
+example : ratioReal (blendReal (luminanceReal (gray 118)) 0 (luminanceReal (gray 255)))
+    (luminanceReal (gray 255)) < 9/2 := by
+  have h : inkContrast (gray 118) (gray 255) 0 (9/2) 0 = .fail := by decide +kernel
+  simpa only [h, Rat.cast_zero, Rat.cast_div, Rat.cast_ofNat] using
+    inkContrast_real (gray 118) (gray 255) 0 (9/2) 0
+
+example : 67/20 ≤ ratioReal
+    (blendReal (luminanceReal (gray 118)) (9/10) (luminanceReal (gray 255)))
+    (luminanceReal (gray 255)) := by
+  have h : inkContrast (gray 118) (gray 255) (9/10) (67/20) 12 = .pass := by decide +kernel
+  simpa only [h, Rat.cast_div, Rat.cast_ofNat] using
+    inkContrast_real (gray 118) (gray 255) (9/10) (67/20) 12
+
+example : ∃ y : ℝ, min (luminanceReal (gray 0)) (luminanceReal (gray 255)) ≤ y ∧
+    y ≤ max (luminanceReal (gray 0)) (luminanceReal (gray 255)) ∧
+    ratioReal (luminanceReal (gray 118)) y < 4 := by
+  have h : rampContrast (gray 118) (gray 0) (gray 255) 4 12 = .fail := by decide +kernel
+  simpa only [h, Rat.cast_ofNat] using rampContrast_real (gray 118) (gray 0) (gray 255) 4 12
+
+-- At exactly the requested ratio the comparison is inclusive.
+example : 11 ≤ ratioReal (blendReal (luminanceReal (gray 255)) (1/2) (luminanceReal (gray 0)))
+    (luminanceReal (gray 0)) := by
+  have h : inkContrast (gray 255) (gray 0) (1/2) 11 0 = .pass := by decide +kernel
+  simpa only [h, Rat.cast_div, Rat.cast_ofNat, Rat.cast_one] using
+    inkContrast_real (gray 255) (gray 0) (1/2) 11 0
+
+-- A ratio at least 1/1000 away from the threshold resolves by 17 bisections.
+example (ink scene : Gamelib.RGB) (n : ℕ) (hn : 17 ≤ n)
+    (gap : 1/1000 ≤ |ratioReal (luminanceReal ink) (luminanceReal scene) - 9/2|) :
+    contrast ink scene (9/2) n ≠ .uncertain := by
+  have count : iterationsFor (9/2) (1/1000) = some 17 := by decide +kernel
+  intro h
+  have near := (contrast_uncertain h).trans_lt (iterationsFor_real count hn)
+  push_cast at near
+  exact near.not_ge gap
+
+example : |ratioReal (blendReal (luminanceReal (gray 118)) (9/10) (luminanceReal (gray 255)))
+    (luminanceReal (gray 255)) - 67/20| ≤ 87/2048 := by
+  have h : inkContrast (gray 118) (gray 255) (9/10) (67/20) 11 = .uncertain := by decide +kernel
+  have bound := inkContrast_uncertain h
+  norm_num at bound ⊢
+  exact bound

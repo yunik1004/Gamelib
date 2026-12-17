@@ -1,5 +1,7 @@
+import Gamelib.Core.Foundation.Types
+import Gamelib.Verification.Assignment.Isolation
 import Gamelib.Presentation.Attribution.Adjustment
-import Gamelib.Verification.Assignment.Basic
+import Gamelib.Presentation.Attribution.Search
 
 namespace Gamelib.CuePlan
 variable {E C I : Type} [DecidableEq E] [DecidableEq C] [DecidableEq I]

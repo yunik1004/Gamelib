@@ -17,6 +17,11 @@ private def goal : CTL Nat := .atom (· == 2)
 #guard branch.holds 3 goal == none
 #guard ({branch with states := [0,1]}).holds 0 goal == none
 #guard ({branch with states := [0,1,2,2]}).holds 0 goal == none
+private def parallelEdges : Gamelib.Model Nat := ⟨[0,1,2,3],fun s =>
+  if s == 0 then [1,1] else if s == 3 then [3] else [3,3]⟩
+#guard parallelEdges.satisfying (.ef (.atom (· == 3))) == some [3,2,1,0]
+#guard parallelEdges.satisfying (.eu (.atom (· != 1)) (.atom (· == 3))) == some [3,2]
+
 private def run : Lasso Nat := ⟨[0,1],2,[]⟩
 #guard run.follows branch
 #guard !({run with rest := [1]}).follows branch
@@ -67,5 +72,42 @@ example (s : Nat) (h : meter.Reachable s) : s ≤ 2 := by
   have ok := meter.certified [0,1,2] [false,true] bounded (by decide)
     (fun a => by cases a <;> decide) h
   exact of_decide_eq_true ok
+
+private def door : Gamelib.System Bool Bool Nat :=
+  ⟨false,fun s a => if s then none else some ⟨a,[1,2]⟩⟩
+
+#guard (door.model [false,true] [true,true,false]).next false == [true,true,false]
+#guard (door.model [false,true] [true,false]).next true == []
+#guard (door.model [false,true] [false]).playable? false id == some false
+#guard (door.model [false,true] [true]).playable? false id == some true
+#guard (door.model [false] [true]).playable? false id == none
+#guard door.replay [true,true] |>.isNone
+
+example : PathTo (door.model [false] [true]).next false true :=
+  (door.model_path_iff_run _ _ _ _).mpr ⟨[true],List.Subset.refl _,[1,2],rfl⟩
+
+example (s : Bool) : door.Reachable s ↔
+    PathTo (door.model [false,true] [false,true]).next false s :=
+  door.reachable_iff_model_path _ _ (by intro a; cases a <;> decide) s
+
+example (xs : List Bool) (c : Change Bool Nat) (h : door.replay xs = some c) :
+    ∃ ys ⊆ [false,true], ∃ d, door.runFrom c.state ys = some d ∧ d.state = true := by
+  have ok : (door.model [false,true] [false,true]).playable door.initial id := by
+    apply (Model.playable_iff _ _ _).mpr
+    refine ⟨by decide,by decide,?_⟩
+    intro s _
+    cases s with
+    | false => exact ⟨true,.step (by decide) (.here _),rfl⟩
+    | true => exact ⟨true,.here _,rfl⟩
+  exact ((door.model_playable_iff _ _ _).mp ok).2.2 xs
+    (by intro a _; cases a <;> decide) c h
+
+private def ranked : Progress Nat := ⟨[0,1],fun n => [n-1],(· == 0),id⟩
+example : ranked.model.playable 1 ranked.goal :=
+  ranked.playable (ranked.checked (by decide)) (by decide) (by decide)
+
+private def repeated := {ranked with states := [0,1,1]}
+#guard repeated.faults.isEmpty
+#guard repeated.model.playable? 1 repeated.goal == none
 
 end GamelibTest.Certificate

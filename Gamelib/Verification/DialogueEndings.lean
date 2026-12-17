@@ -1,5 +1,6 @@
+import Gamelib.Simulation.Dynamics.Reachability
 import Gamelib.Verification.Dialogue
-import Gamelib.Verification.Recovery
+import Gamelib.Verification.Recovery.Analysis
 
 namespace Gamelib.Dialogue
 

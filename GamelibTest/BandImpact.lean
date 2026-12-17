@@ -3,6 +3,11 @@ import Gamelib.Logic.BandImpact
 namespace GamelibTest.BandImpact
 open Gamelib
 
+#guard
+  let changes : List (Band.Impact Nat) := (List.range 100000).map fun n =>
+    ⟨⟨toString n,n,some (n+1),(some n,some (n+1))⟩,1/100000⟩
+  Band.affectedShare changes (fun a _ => a.getD 0 % 2 == 0) == 1/2
+
 private def original : List (Band Nat) :=
   [⟨"starter",0,some 10,10⟩,⟨"regular",10,none,20⟩]
 private def revised : List (Band Nat) :=

@@ -1,4 +1,7 @@
-import Gamelib.Space.CameraShake
+import Gamelib.Space.Interpolation.Camera
+import Gamelib.Space.CameraShake.Offsets
+import Gamelib.Space.CameraShake.Visibility
+import Gamelib.Space.Interpolation.Timed
 import Gamelib.Time.Partition
 
 namespace Gamelib.CameraShake
@@ -60,15 +63,61 @@ def path (d : Point) (world : Rect) : Tween :=
 private def candidate (s : Window) (target : Target Id) (panel : Rect) (e : Exposure) :=
   Crossing.mk target panel s (stamp w e.enter) (stamp w e.leave)
 
+namespace Internal
+
+-- Share the indexed lookup and signed sum across every subject and edge of a hold.
+def holds : List (Window × Point) :=
+  let index := Capacity.index camera plan
+  (w.partition (Capacity.boundaries camera plan)).map fun s => (s,mix (index.lookup s.start))
+
+-- Query only the holds reached before the first failure.
+def everyHold (ok : Window × Point → Bool) :=
+  let index := Capacity.index camera plan
+  (w.partition (Capacity.boundaries camera plan)).all fun s => ok (s,mix (index.lookup s.start))
+
+theorem everyHold_eq (ok : Window × Point → Bool) :
+    everyHold camera plan w ok = (holds camera plan w).all ok := by
+  rw [everyHold,holds,List.all_map]
+  rfl
+
+private def crossing? (s : Window) (target : Target Id) (motion : Tween) (panel : Rect) := do
+  let e ← motion.overlap (.fixed panel)
+  let c := candidate w s target panel e
+  if c.lower < c.upper then some c else none
+
+def crossingsFor (h : Window × Point) :=
+  targets.flatMap fun target =>
+    let motion := path first last h.2 target.world
+    panels.filterMap (crossing? w h.1 target motion)
+
+def panelsClear (h : Window × Point) :=
+  targets.all fun target =>
+    let motion := path first last h.2 target.world
+    panels.all fun panel => (crossing? w h.1 target motion panel).isNone
+
+theorem panelsClear_iff (h : Window × Point) :
+    panelsClear w first last targets panels h ↔ crossingsFor w first last targets panels h = [] := by
+  simp only [panelsClear,crossingsFor,List.flatMap_eq_nil_iff,List.filterMap_eq_nil_iff,
+    List.all_eq_true,Option.isNone_iff_eq_none]
+
+end Internal
+
 /-- Intersect each continuous HUD crossing with the hold that produced its offset. -/
 def crossings :=
   (w.partition (Capacity.boundaries camera plan)).flatMap fun s =>
-    targets.flatMap fun target =>
-      let motion := path first last (offset camera plan s.start) target.world
-      panels.filterMap fun panel => do
-        let e ← motion.overlap (.fixed panel)
-        let c := candidate w s target panel e
-        if c.lower < c.upper then some c else none
+    Internal.crossingsFor w first last targets panels (s,offset camera plan s.start)
+
+namespace Internal
+
+def collectCrossings :=
+  (holds camera plan w).flatMap (crossingsFor w first last targets panels)
+
+@[csimp] theorem crossings_fast : @crossings = @collectCrossings := by
+  funext Id I camera inst plan w first last targets panels
+  simp only [collectCrossings,holds,List.flatMap_map]
+  rfl
+
+end Internal
 
 theorem mem_crossings (c : Crossing Id) :
     c ∈ crossings camera plan w first last targets panels ↔
@@ -77,7 +126,7 @@ theorem mem_crossings (c : Crossing Id) :
         (path first last (offset camera plan c.hold.start) c.target.world).overlap
           (.fixed c.panel) = some e ∧ c.enter = stamp w e.enter ∧ c.leave = stamp w e.leave := by
   cases c
-  simp [crossings,List.mem_flatMap,List.mem_filterMap,Option.bind_eq_some_iff,
+  simp [crossings,Internal.crossingsFor,Internal.crossing?,List.mem_flatMap,List.mem_filterMap,Option.bind_eq_some_iff,
     candidate]
   grind
 
@@ -213,14 +262,46 @@ private def violation (s : Window) (l : Limit Id) (side : Side) :=
   let p := path first last (offset camera plan s.start) l.world
   Exposure.positive (l.gap side p.start) (l.gap side p.finish)
 
+namespace Internal
+
+private def breach? (s : Window) (l : Limit Id) (motion : Tween) (side : Side) := do
+  let e ← Exposure.positive (l.gap side motion.start) (l.gap side motion.finish)
+  let b := Breach.mk l side s (stamp w e.enter) (stamp w e.leave)
+  if b.lower < b.upper then some b else none
+
+def breachesFor (h : Window × Point) :=
+  limits.flatMap fun l =>
+    let motion := path first last h.2 l.world
+    [Side.left,.right,.top,.bottom].filterMap (breach? w h.1 l motion)
+
+def edgesClear (h : Window × Point) :=
+  limits.all fun l =>
+    let motion := path first last h.2 l.world
+    [Side.left,.right,.top,.bottom].all fun side => (breach? w h.1 l motion side).isNone
+
+theorem edgesClear_iff (h : Window × Point) :
+    edgesClear w first last limits h ↔ breachesFor w first last limits h = [] := by
+  simp only [edgesClear,breachesFor,List.flatMap_eq_nil_iff,List.filterMap_eq_nil_iff,
+    List.all_eq_true,Option.isNone_iff_eq_none]
+
+end Internal
+
 /-- Report strict edge violations in the open transition, split at changes in shake. -/
-def breaches : List (Breach Id) :=
+def breaches :=
   (w.partition (Capacity.boundaries camera plan)).flatMap fun s =>
-    limits.flatMap fun l =>
-      [Side.left,.right,.top,.bottom].filterMap fun side => do
-        let e ← violation camera plan first last s l side
-        let b := Breach.mk l side s (stamp w e.enter) (stamp w e.leave)
-        if b.lower < b.upper then some b else none
+    Internal.breachesFor w first last limits (s,offset camera plan s.start)
+
+namespace Internal
+
+def collectBreaches :=
+  (holds camera plan w).flatMap (breachesFor w first last limits)
+
+@[csimp] theorem breaches_fast : @breaches = @collectBreaches := by
+  funext Id I camera inst plan w first last limits
+  simp only [collectBreaches,holds,List.flatMap_map]
+  rfl
+
+end Internal
 
 private theorem mem_breaches (b : Breach Id) :
     b ∈ breaches camera plan w first last limits ↔
@@ -230,9 +311,9 @@ private theorem mem_breaches (b : Breach Id) :
         b.enter = stamp w e.enter ∧ b.leave = stamp w e.leave := by
   have sides (side : Side) : side ∈ [Side.left,.right,.top,.bottom] := by cases side <;> simp
   cases b
-  simp only [breaches,List.mem_flatMap,List.mem_filterMap,sides,
+  simp only [breaches,Internal.breachesFor,Internal.breach?,List.mem_flatMap,List.mem_filterMap,sides,
     true_and]
-  simp [Option.bind_eq_some_iff]
+  simp [Option.bind_eq_some_iff,violation]
   grind
 
 def gapAt (l : Limit Id) (side : Side) (t : Rat) :=
@@ -301,6 +382,38 @@ def checkBounds :=
     limits.all fun l => [Side.left,.right,.top,.bottom].all fun side =>
       gapAt camera plan w first last l side w.start ≤ 0 &&
       gapAt camera plan w first last l side w.stop ≤ 0
+
+namespace Internal
+
+-- A hold ending at the stop tick cannot supply the final endpoint's offset.
+def withinAt (t : Rat) :=
+  let d := offset camera plan t.floor.toNat
+  let u := phase w t
+  limits.all fun l =>
+    let box := (path first last d l.world).sample u
+    [Side.left,.right,.top,.bottom].all fun side => l.gap side box ≤ 0
+
+theorem withinAt_iff (t : Rat) :
+    withinAt camera plan w first last limits t ↔
+      ∀ l ∈ limits, ∀ side, gapAt camera plan w first last l side t ≤ 0 := by
+  have sides (side : Side) : side ∈ [Side.left,.right,.top,.bottom] := by cases side <;> simp
+  simp only [withinAt,List.all_eq_true,sides,forall_const,decide_eq_true_eq,gapAt]
+
+private def boundsFast :=
+  withinAt camera plan w first last limits w.start &&
+  withinAt camera plan w first last limits w.stop &&
+  everyHold camera plan w (edgesClear w first last limits)
+
+@[csimp] private theorem checkBounds_fast : @checkBounds = @boundsFast := by
+  funext Id I camera inst plan w first last limits
+  apply Bool.eq_iff_iff.mpr
+  have sides (side : Side) : side ∈ [Side.left,.right,.top,.bottom] := by cases side <;> simp
+  simp only [boundsFast,everyHold_eq,checkBounds,Bool.and_eq_true,List.isEmpty_iff,breaches_fast,
+    collectBreaches,List.flatMap_eq_nil_iff,withinAt_iff,List.all_eq_true,edgesClear_iff,
+    sides,forall_const,decide_eq_true_eq,forall_and]
+  exact and_comm
+
+end Internal
 
 theorem checkBounds_iff :
     checkBounds camera plan w first last limits ↔

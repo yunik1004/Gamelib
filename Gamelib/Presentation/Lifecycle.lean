@@ -1,10 +1,12 @@
+import Gamelib.Core.Foundation.Checks
+import Gamelib.Simulation.Dynamics.Inspection
 import Gamelib.Core.History
 import Gamelib.Presentation.Playback
 import Gamelib.Logic.Contract
-import Gamelib.Space.Navigation
-import Gamelib.Presentation.Assembly
-import Gamelib.Presentation.Feedback
-import Gamelib.Presentation.CueIndex
+import Gamelib.Space.Transitions
+import Gamelib.Presentation.Assembly.Basic
+import Gamelib.Presentation.Feedback.Catalog
+import Gamelib.Presentation.Feedback.CatalogIndex
 
 namespace Gamelib
 

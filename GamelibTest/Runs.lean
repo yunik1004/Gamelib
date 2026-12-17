@@ -1,3 +1,4 @@
+import Gamelib.Time.Capacity.Peak
 import Gamelib.Time.Runs
 
 namespace GamelibTest.Runs
@@ -69,7 +70,11 @@ private def common (a b : List Window) :=
 private def checkStart (ws : List Window) (need : Nat) :=
   let expected := (List.range 11).find? fun a =>
     (List.range' a need).all fun t => ws.any (·.active t)
-  Window.firstContinuous? ws need == expected
+  let covered := ((List.range 10).filter fun t => ws.any (·.active t)).length
+  let merged := Window.runs ws
+  Window.firstContinuous? ws need == expected &&
+    (List.range 12).all fun total =>
+      Window.meetsDuration merged total need == (decide (total ≤ covered) && expected.isSome)
 
 #guard (List.range 128).all fun i => (List.range 12).all (checkStart (subset i))
 #guard Window.firstContinuous? [] 0 == some 0
@@ -127,5 +132,7 @@ private def grouped := Window.bookingsBy true
 #guard Capacity.activeAt false grouped 2 == []
 #guard Capacity.activeAt true grouped 5 == []
 #guard (Window.bookingsBy () ([] : List (Nat × List Window)) Prod.fst Prod.snd).isEmpty
+
+#guard Window.totalTicks ((List.range 100000).map fun i => ⟨2*i,2*i+1,by omega⟩) == 100000
 
 end GamelibTest.Runs

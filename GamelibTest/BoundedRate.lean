@@ -1,4 +1,5 @@
 import Gamelib.Time.BoundedRate
+import Gamelib.Time.TimedModifier.Compilation
 
 namespace GamelibTest.BoundedRate
 open Gamelib Gamelib.TimedEffect

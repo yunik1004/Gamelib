@@ -1,4 +1,4 @@
-import Gamelib.Tactic
+import Gamelib.Tactic.Logic
 
 namespace GamelibTest.Specification
 open Gamelib

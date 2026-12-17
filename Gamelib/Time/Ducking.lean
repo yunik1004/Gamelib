@@ -1,5 +1,10 @@
-import Gamelib.Time.Fade
 import Gamelib.Time.Coverage
+import Gamelib.Time.Fade.Thresholds
+import Gamelib.Time.Voices.Measurement
+
+/-! Reduce a bus level during playback and check when the mix recovers.
+Measure attenuation in decibels and time in playback ticks. Each window
+includes its start and excludes its stop. -/
 
 namespace Gamelib
 
@@ -22,6 +27,8 @@ structure Request (Source : Type) where
 
 variable {S : Type}
 
+/-- The trigger plus its release tail. A zero release ends the request at
+`trigger.stop`. -/
 def Request.span (r : Request S) : Window :=
   ⟨r.trigger.start,r.trigger.stop+r.rule.release,by have := r.trigger.ordered; omega⟩
 
@@ -29,6 +36,7 @@ def Request.span (r : Request S) : Window :=
 def Request.ramp (r : Request S) : Fade :=
   ⟨min r.rule.attack (r.trigger.stop-r.trigger.start-1),r.rule.release⟩
 
+/-- Reduction in dB at this tick, zero outside the request span. -/
 def Request.attenuation (r : Request S) (tick : Nat) : Rat :=
   r.ramp.gain r.span tick * r.rule.depth
 
@@ -60,28 +68,13 @@ theorem Request.fixedAttack_stable {r q : Request S} (h : r.fixedAttack = some q
       Nat.min_eq_left (Nat.min_le_right _ _),pos]
   · contradiction
 
-private theorem progress_scale (duration last elapsed : Nat) (le : elapsed ≤ last) :
-    Fade.progress (min duration last) elapsed * Fade.progress duration last =
-      Fade.progress duration elapsed := by
-  by_cases done : duration ≤ last
-  · simp [Nat.min_eq_left done,Fade.progress,done,Rat.mul_one]
-  rw [Nat.min_eq_right (by omega)]
-  by_cases finish : last ≤ elapsed
-  · have := Nat.le_antisymm le finish
-    subst elapsed
-    simp [Fade.progress,Rat.one_mul]
-  have nz := Rat.ne_of_gt (Rat.natCast_pos.mpr (show 0 < last by omega))
-  simp only [Fade.progress,ite_eq_right finish,ite_eq_right done,
-    ite_eq_right (show ¬ duration ≤ elapsed by omega)]
-  rw [Rat.div_def (last : Rat),← Rat.mul_assoc,Rat.div_mul_cancel nz,← Rat.div_def]
-
 /-- During playback the level depends only on elapsed time and the original rule. -/
 theorem Request.fixedAttack_active (r : Request S) (tick : Nat) (on : r.trigger.active tick) :
     (r.fixedAttack.map (·.attenuation tick)).getD 0 =
       Fade.progress r.rule.attack (tick-r.trigger.start) * r.rule.depth := by
   simp [Window.active] at on
   let last := r.trigger.stop-r.trigger.start-1
-  have scale := progress_scale r.rule.attack last (tick-r.trigger.start) (by unfold last; omega)
+  have scale := Fade.progress_scale r.rule.attack last (tick-r.trigger.start) (by unfold last; omega)
   rw [← scale,Rat.mul_assoc]
   unfold fixedAttack
   dsimp only
@@ -98,7 +91,7 @@ theorem Request.fixedAttack_active (r : Request S) (tick : Nat) (on : r.trigger.
     have zero := Rat.le_antisymm (Rat.not_lt.mp h) lo
     simp [last,zero,Rat.mul_zero]
 
-/-- The deepest active request wins. Concurrent requests never add their depths. -/
+/-- Maximum reduction in dB at this tick, zero when no request is active. -/
 def attenuation (rs : List (Request S)) (tick : Nat) :=
   rs.foldr (fun r current => max (r.attenuation tick) current) (0 : Rat)
 
@@ -132,7 +125,8 @@ theorem attenuation_iff (rs : List (Request S)) (tick : Nat) {level : Rat}
     simp only [List.mem_cons]
     grind
 
-/-- Ticks at or above a positive attenuation threshold, without sampling. -/
+/-- Window within the request span at or above `level` dB. A level above
+the depth returns `none`. A nonpositive level covers the whole span. -/
 def Request.interval (r : Request S) (level : Rat) : Option Window :=
   let ratio := level / r.rule.depth
   let start := r.span.start + r.ramp.riseTicks r.span ratio
@@ -173,7 +167,8 @@ theorem Request.last_tick (r : Request S) :
   · simp [span,ramp]; omega
   · simp [span,ramp]
 
-/-- First tick in the requested window with less attenuation than required. -/
+/-- First tick in `w` below `level` dB. Returns `none` if the minimum holds
+throughout the window, including for any nonpositive minimum. -/
 def firstGap (rs : List (Request S)) (w : Window) (level : Rat) : Option Nat :=
   if 0 < level then
     let t := Window.coveredUntil (rs.filterMap (·.interval level)) w.start
@@ -248,7 +243,8 @@ private theorem crossing_iff (w : Window) {cap : Rat} (lo : 0 ≤ cap) (r : Requ
     · rintro ⟨u,h⟩
       exact ⟨max w.start v.start,by omega⟩
 
-/-- First tick with too much attenuation. Equality with the cap is allowed. -/
+/-- First tick in `w` above `cap` dB, or `none` if attenuation stays at or
+below the cap. A negative cap fails at the start even without requests. -/
 def firstExcess (rs : List (Request S)) (w : Window) (cap : Rat) : Option Nat :=
   if cap < 0 then some w.start else (rs.filterMap (crossing w cap)).min?
 
@@ -338,6 +334,27 @@ theorem firstUncovered_spec (rs : List (Request S)) (cap : Rat) (ws : List Windo
   · rw [ite_eq_right lt]
     exact fun t a b => covered t a (Nat.lt_of_lt_of_le b (Nat.le_of_not_lt lt))
 
+/-- Pair the first tick above the cap in `w` with its exact attenuation in dB.
+Returns `none` if the window has no violation. -/
+def firstExcessWithValue (rs : List (Request S)) (w : Window) (cap : Rat) : Option (Nat × Rat) :=
+  (firstExcess rs w cap).map fun t => (t, attenuation rs t)
+
+@[simp] theorem firstExcessWithValue_tick (rs : List (Request S)) (w : Window) (cap : Rat) :
+    (firstExcessWithValue rs w cap).map Prod.fst = firstExcess rs w cap := by
+  unfold firstExcessWithValue
+  cases firstExcess rs w cap <;> rfl
+
+theorem firstExcessWithValue_spec (rs : List (Request S)) (w : Window) (cap : Rat) :
+    match firstExcessWithValue rs w cap with
+    | none => ∀ t, w.active t → attenuation rs t ≤ cap
+    | some (t, value) => value = attenuation rs t ∧ w.active t ∧ cap < value ∧
+        ∀ u, w.active u → u < t → attenuation rs u ≤ cap := by
+  have h := firstExcess_spec rs w cap
+  unfold firstExcessWithValue
+  cases e : firstExcess rs w cap <;> rw [e] at h
+  · exact h
+  · exact ⟨rfl, h⟩
+
 end Duck
 
 namespace VoicePool
@@ -345,7 +362,8 @@ namespace VoicePool
 variable {I T : Type} [DecidableEq I] (pool : VoicePool T) (bus : I)
   (bookings : List (Booking I T)) (rule : Voice T → Option Duck)
 
-/-- Trigger only from admitted voices. A stolen voice starts releasing at the cut. -/
+/-- Build requests from the playback durations in a supplied trace. Skip zero
+durations and voices whose rule returns `none`. This does not validate the trace. -/
 def traceDucks (trace : List (Frame T)) : List (Duck.Request (Voice T)) :=
   (traceDurations bus bookings trace).filterMap fun (v,n) =>
     if h : 0 < n then
@@ -365,6 +383,8 @@ theorem Follows.ducks_trigger {trace : List (Frame T)}
     simp [Window.active,path.duration_iff bus bookings m]
   · contradiction
 
+/-- Run the voice pool on this bus and trigger requests for voices that play
+and have a rule. A stolen voice starts releasing at the cut. -/
 def ducks := traceDucks bus bookings rule (pool.frames bus bookings)
 
 theorem ducks_trigger {r : Duck.Request (Voice T)} (mem : r ∈ pool.ducks bus bookings rule) :

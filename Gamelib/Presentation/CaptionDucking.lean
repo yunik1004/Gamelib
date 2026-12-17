@@ -1,4 +1,5 @@
-import Gamelib.Presentation.CaptionGain
+import Gamelib.Presentation.Captions.Basic
+import Gamelib.Time.Fade.Voices
 import Gamelib.Time.Ducking
 
 namespace Gamelib.Caption
@@ -11,7 +12,7 @@ variable {I T C S : Type} [DecidableEq I] (rows : List (Caption C)) (bus : I)
   (required : Voice T → Bool)
 
 private def gapFor (v : Voice T) (n : Nat) :=
-  let start := v.slot.start + (fade v).riseTicks v.slot (level v)
+  let start := gainStart fade level v
   let ws := (rows.filter fun c => c.booking == v.index).map Caption.slot
   Duck.firstUncovered (ducks v) (cap v) ws start (start+n)
 
@@ -32,7 +33,7 @@ private theorem gapFor_spec {v : Voice T} {n : Nat}
     match gapFor rows fade level ducks cap v n with
     | none => ∀ t, live t → covered t
     | some t => live t ∧ ¬covered t ∧ ∀ u, u < t → live u → covered u := by
-  let start := v.slot.start + (fade v).riseTicks v.slot (level v)
+  let start := gainStart fade level v
   let ws := (rows.filter fun c => c.booking == v.index).map Caption.slot
   have hit (t : Nat) : (∃ w ∈ ws, w.active t) ↔
       ∃ c ∈ rows, c.booking = v.index ∧ c.slot.active t := by

@@ -1,8 +1,13 @@
 import Gamelib.Time.VoiceStealing
-import Gamelib.Presentation.Captions
+import Gamelib.Presentation.Captions.Playback
 
 open Gamelib VoicePool
 namespace VoiceStealingTest
+
+example (policy : Stealing Nat) (bus : Bool) (xs : List (Booking Bool Nat))
+    (enough : required bus xs ≤ policy.limit) :
+    policy.durations bus xs = (requests bus xs).map fun v => (v,v.slot.stop - v.slot.start) :=
+  @Stealing.durations_full Nat policy Bool _ bus xs enough
 
 def effects : Stealing String where
   limit := 2

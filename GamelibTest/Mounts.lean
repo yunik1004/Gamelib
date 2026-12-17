@@ -1,4 +1,7 @@
-import Gamelib.Verification.Mounts
+import Gamelib.Verification.Mounts.Slots
+import Gamelib.Verification.ReplayAudit.Changes
+import Gamelib.Verification.Mounts.Ledger
+import Gamelib.Presentation.Representation.Basic
 
 namespace GamelibTest.Mounts
 open Gamelib
@@ -211,187 +214,90 @@ private def allLamps := hidden.attachmentLedger (fun _ => "body")
 #guard ((hidden.parts 1).attachmentPaths "bag").map MountPath.path ==
   [["pocket"],["pocket","top"]]
 
-private def loopParts : Assembly Nat Nat Unit := [⟨⟨0,"",()⟩,[⟨0,0⟩,⟨1,0⟩]⟩]
-#guard (loopParts.attachmentPaths 0).isEmpty
+-- The lantern moves between hands. The second move changes its color.
+private abbrev Requirement := SlotExpectation String String Nat
+private def tint (asset : Asset String Look) := asset.content.color
+private def expectHand (name : String) (color : Option Nat) : Requirement :=
+  ⟨⟨"body",[]⟩,name,color⟩
+private def expected (s : Nat) : List Requirement :=
+  [expectHand (if s == 0 then "right" else "left") none,expectHand (slot s) (some 1)]
 
--- Each slot is empty or points to a higher numbered part.
-private def graph (code : Nat) : Assembly Nat Bool Unit :=
-  (List.range 4).map fun i =>
-    let base := 4 - i
-    let digits := code / [1,16,144,576][i]!
-    ⟨⟨i,"",()⟩,[false,true].filterMap fun side =>
-      let offset := (if side then digits / base else digits) % base
-      if offset == 0 then none else some ⟨side,i + offset⟩⟩
+#guard Assembly.findSlotIssue plan.parts tint expected game keys 1 == .cutoff
+#guard Assembly.findSlotIssue plan.parts tint expected game keys 2 ==
+  .found [false,true] 2 (expectHand "right" (some 1),.mismatch 1 (some 1) (some 2))
+#guard Assembly.findSlotIssue plan.parts tint expected game [false,true] 2 ==
+  .found [false,false] 2 (expectHand "right" (some 1),.mismatch 1 (some 1) (some 2))
+#guard Assembly.findSlotIssue plan.parts tint expected game [true] 3 == .unreachable
+#guard Assembly.findSlotIssue plan.parts tint (fun _ => []) game keys 3 == .unreachable
+#guard Assembly.findSlotIssue broken.parts tint expected game keys 1 ==
+  .found [false] 1 (expectHand "left" none,.broken 0 (.missingPart "body"))
 
-private def candidates : Nat → List (List Bool)
-  | 0 => []
-  | n+1 => [false,true].flatMap fun b => [b] :: (candidates n).map (b :: ·)
+-- A required empty slot can fail at depth zero. A missing parent also fails
+-- when the final slot is meant to be empty.
+private def nested : Requirement := ⟨⟨"body",["right"]⟩,"lens",none⟩
+#guard Assembly.findSlotIssue plan.parts tint (fun _ => [expectHand "left" none,nested]) game [] 0 ==
+  .found [] 0 (expectHand "left" none,.mismatch 0 none (some 1))
+#guard Assembly.findSlotIssue plan.parts tint (fun _ => [nested]) game [] 0 ==
+  .found [] 0 (nested,.broken 0 (.missingSlot "body" "right"))
 
-#guard Id.run do
-  for code in [:576] do
-    let parts := graph code
-    for root in [:4] do
-      let expected := (candidates 3).filter fun path => (parts.resolve root path).isSome
-      if (parts.attachmentPaths root).map MountPath.path != expected then return false
-  return true
+-- Compare every ordered triple (including duplicates) to the full report.
+private def matchesReport (s : Nat) (rs : List Requirement) : Bool :=
+  let parts := plan.parts s
+  let expectedPair := (parts.slotIssues tint rs).head?.bind fun issue =>
+    rs[issue.index]?.map fun req => (req,issue)
+  parts.firstSlotFailure? tint rs == expectedPair &&
+    parts.index.firstSlotFailure? tint rs == expectedPair
 
-private abbrev Party := MountPlan Nat Bool Bool String String Unit Unit Unit
-private def party : Party where
-  parts s :=
-    [⟨⟨"ada","",()⟩,if s == 0 then [⟨"hand","lamp"⟩] else []⟩,
-     ⟨⟨"bo","",()⟩,if s == 1 then [⟨"hand","lamp"⟩] else []⟩,
-     ⟨⟨"lamp","",()⟩,[]⟩]
-  accept _ _ := true
-  rules _ := []
-  compare _ _ _ := true
-  changes _ _ _ := []
+private def checks := [nested,expectHand "left" none,expectHand "right" none,
+  expectHand "left" (some 1),expectHand "right" (some 2)]
+#guard [0,1,2].all fun s => checks.all fun a =>
+  checks.all fun b => checks.all fun c => matchesReport s [a,b,c]
 
-private def owners (_ : Nat) := ["ada","bo","ada"]
-private def identify (a : Asset String Unit) := some a.id
-private def costs (paid : Bool) : List (Exchange String) :=
-  if paid then [⟨[("lamp",1)],[]⟩] else []
-private def checkParty (p : Party) := p.attachmentAudit owners identify costs ["lamp"]
+-- The final failure keeps the original requirement after a long passing prefix.
+#guard (plan.parts 0).firstSlotFailure? tint
+    (List.replicate 100000 (expectHand "right" none) ++ [nested]) ==
+  some (nested,.broken 100000 (.missingSlot "body" "right"))
 
-#guard (party.pooledLedger owners identify costs).items 0 == ["lamp"]
-#guard (checkParty party).diagnose game [false,true] == none
-#guard (checkParty party).diagnose game [false,false] == some (.inr (.count "lamp" 1 0))
-#guard (checkParty party).findIssue game keys 2 == .found [false,false]
-#guard (checkParty party).findIssue
-  {game with step := fun s a => if s == 1 && !a then none else game.step s a}
-  keys 3 == .unreachable
+-- Search order breaks ties. The indexed search must also preserve cutoffs
+-- and exclusions when some inputs are unavailable.
+#guard [plan,broken].all fun p =>
+  [keys,[false,true],[false],[true],[]].all fun actions =>
+    (List.range 4).all fun n =>
+      Assembly.Index.findSlotIssue (fun s => (p.parts s).index) tint expected game actions n ==
+        Assembly.findSlotIssue p.parts tint expected game actions n
 
-private def vanished : Party := {party with
-  parts s := (party.parts s).filter fun p => s != 2 || p.asset.id != "bo"}
-#guard (vanished.pooledLedger owners identify costs).diagnose game [false,true] == none
-#guard (checkParty vanished).diagnose game [false,true] ==
-  some (.inl (.after (.atPath "bo" [] (.missingPart "bo"))))
-#guard (checkParty vanished).diagnose game [false,false] ==
-  some (.inl (.after (.atPath "bo" [] (.missingPart "bo"))))
-#guard (vanished.attachmentAudit owners identify costs []).findIssue
-  {game with initial := 2} [] 0 == .found []
-#guard (party.attachmentAudit owners identify costs []).findIssue
-  {game with initial := 2} [] 0 == .unreachable
+-- States 1 and 2 share the same links. Reusing state 1's original index
+-- hides the new tint, while updating just the payload finds the failure.
+private def beforeTint := (plan.parts 1).index
+private def afterTint := beforeTint.mapContent fun id look =>
+  if id == "lamp" then {look with color := 2} else look
 
-private def bothHold : Party := {party with
-  parts _ := (party.parts 0).take 1 ++ (party.parts 1).drop 1}
-#guard (checkParty bothHold).diagnose game [] == some (.inr (.count "lamp" 1 2))
-#guard (party.attachmentAudit (fun s => [if s == 0 then "ada" else "bo"]) identify costs
-  ["lamp"]).diagnose game [false,true] == none
+#guard beforeTint.firstSlotFailure? tint (expected 2) == none
+#guard afterTint.firstSlotFailure? tint (expected 2) ==
+  some (expectHand "right" (some 1),.mismatch 1 (some 1) (some 2))
+#guard Assembly.Index.findSlotIssue (fun s => if s == 0 then (plan.parts 0).index else beforeTint)
+    tint expected game keys 3 == .unreachable
+#guard Assembly.Index.findSlotIssue
+    (fun s => if s == 0 then (plan.parts 0).index else if s == 1 then beforeTint else afterTint)
+    tint expected game keys 3 == Assembly.findSlotIssue plan.parts tint expected game keys 3
 
-private def roster (present held : Nat) : MountPlan Unit Unit Unit Nat Nat Unit Unit Unit where
-  parts _ := [⟨⟨4,"",()⟩,[]⟩] ++ ((List.range 4).filter present.testBit).map fun i =>
-    ⟨⟨i,"",()⟩,if held.testBit i then [⟨0,4⟩] else []⟩
-  accept _ _ := true
-  rules _ := []
-  compare _ _ _ := true
-  changes _ _ _ := []
+-- Duplicate slot and asset declarations keep the first lookup result.
+private def duplicateParts : Assembly Nat Nat Nat :=
+  [⟨⟨0,"",0⟩,[⟨1,2⟩,⟨1,3⟩]⟩,⟨⟨2,"",4⟩,[]⟩,⟨⟨2,"",5⟩,[]⟩]
+#guard duplicateParts.index.firstSlotFailure? Asset.content [⟨⟨0,[]⟩,1,some 4⟩] == none
 
-private def idle : System Unit Unit Unit := ⟨(),fun _ _ => none⟩
+-- Reuse one index across states. Only the last requirement changes.
+private def manySlots (n : Nat) : Bool :=
+  let ids := List.range n
+  let parts : Assembly Nat Nat Unit :=
+    ⟨⟨n,"",()⟩,ids.map fun i => ⟨i,i⟩⟩ :: ids.map fun i => ⟨⟨i,"",()⟩,[]⟩
+  let idx := parts.index
+  let ok : List (SlotExpectation Nat Nat Nat) := ids.map fun i => ⟨⟨n,[]⟩,i,some i⟩
+  let bad : SlotExpectation Nat Nat Nat := ⟨⟨n,[]⟩,n-1,none⟩
+  let requirements := fun s => if s == 2 then ok ++ [bad] else ok
+  Assembly.Index.findSlotIssue (fun _ => idx) Asset.id requirements game keys 2 ==
+    .found [false,true] 2 (bad,.mismatch n none (some (n-1)))
 
--- Compare all four-owner masks with a direct count, including repeated owners.
-#guard Id.run do
-  for present in [:16] do
-    for held in [:16] do
-      for required in [:16] do
-        let owners := (List.range 4).filter required.testBit
-        let expected := (owners.filter held.testBit).length
-        for stock in [:5] do
-          let checks := (roster present held).attachmentAudit (fun _ => owners ++ owners.reverse)
-            (some ∘ Asset.id) (fun _ => []) (List.replicate stock 4)
-          let pass := (checks.diagnose idle []).isNone
-          if pass != (owners.all present.testBit && stock == expected) then
-            return false
-  return true
-
-private def records (spent : Bool) : List (Exchange (String × String)) :=
-  if spent then [⟨[(("bo","lamp"),1)],[]⟩] else [.transfer "ada" "bo" "lamp" 1]
-
-private def personal (p : Party) := p.ownerAudit owners identify records [("ada","lamp")]
-private def logged : System Nat Bool Bool := {game with
-  step := fun s a => if s == 0 && !a then some ⟨1,[false]⟩ else game.step s a}
-
--- Totals match even if the handoff event never arrived.
-#guard (checkParty party).diagnose game [false] == none
-#guard (personal party).findIssue game keys 1 == .found [false]
-#guard (personal party).diagnose game [false] == some (.inr (.count ("ada","lamp") 1 0))
-#guard (personal party).diagnose logged [false,true] == none
-#guard (personal party).diagnose logged [false,false] == some (.inr (.unfunded 0))
-#guard (personal vanished).diagnose logged [false,true] ==
-  some (.inl (.after (.atPath "bo" [] (.missingPart "bo"))))
-
-private def retained : Party := {party with parts := fun _ => party.parts 0}
-#guard (checkParty retained).diagnose logged [false] == none
-#guard (personal retained).diagnose logged [false] == some (.inr (.count ("ada","lamp") 0 1))
-#guard (party.ownerLedger owners identify records).items 1 == [("bo","lamp")]
-
-private def misdirected : Party := {party with parts := fun s =>
-  (party.parts (if s == 1 then 2 else s)) ++
-    [⟨⟨"cy","",()⟩,if s == 1 then [⟨"hand","lamp"⟩] else []⟩]}
-
-private def trio (_ : Nat) := ["ada","bo","cy"]
-#guard (misdirected.attachmentAudit trio identify costs ["lamp"]).diagnose logged [false] == none
-#guard (misdirected.ownerAudit trio identify records [("ada","lamp")]).diagnose logged [false] ==
-  some (.inr (.count ("cy","lamp") 0 1))
-
-private abbrev Place := MountPath String String
-private def hand : Place := ⟨"ada",["hand"]⟩
-private def pocket (name : String) : Place := ⟨"ada",["bag",name]⟩
-private def stow (name : String) : Party := {party with
-  parts s :=
-    [⟨⟨"ada","",()⟩,⟨"bag","pack"⟩ :: (if s == 0 then [⟨"hand","lamp"⟩] else [])⟩,
-     ⟨⟨"pack","",()⟩,if s == 1 then [⟨name,"lamp"⟩] else []⟩,
-     ⟨⟨"lamp","",()⟩,[]⟩]}
-
-private def ada (_ : Nat) := ["ada","ada"]
-private def lantern (a : Asset String Unit) := if a.id == "lamp" then some a.id else none
-private def movement (spent : Bool) : List (Exchange (Place × String)) :=
-  if spent then [⟨[((pocket "front","lamp"),1)],[]⟩]
-  else [.transfer hand (pocket "front") "lamp" 1]
-private def checkPocket (name : String) :=
-  (stow name).placementAudit ada lantern movement [(hand,"lamp")]
-
-#guard ((stow "back").ownerAudit ada lantern (fun _ => []) [("ada","lamp")]).diagnose
-  logged [false] == none
-#guard (checkPocket "back").findIssue logged keys 2 == .found [false]
-#guard (checkPocket "back").diagnose logged [false] ==
-  some (.inr (.count (pocket "back","lamp") 0 1))
-#guard (checkPocket "front").diagnose logged [false,true] == none
-#guard (checkPocket "front").diagnose game [false] == some (.inr (.count (hand,"lamp") 1 0))
-#guard (checkPocket "front").diagnose logged [false,false] == some (.inr (.unfunded 0))
-#guard ((stow "front").placementLedger ada lantern movement).items 1 == [(pocket "front","lamp")]
-#guard ((stow "front").placementAudit ada lantern movement [(hand,"lamp"),(hand,"lamp")]).findIssue
-  logged keys 0 == .found []
-
-private def place (i : String) : Place := ⟨i,["hand"]⟩
-#guard (party.placementAudit owners identify
-  (fun _ => [.transfer hand (place "bo") "lamp" 1]) [(hand,"lamp")]).diagnose logged [false] == none
-
--- Compare two owners and two pockets each, sharing both item definitions.
-private def packed (mask : Nat) : Party := {party with
-  parts _ :=
-    let people := [("ada","blue"),("bo","green")]
-    let bags := people.zipIdx.map fun ((_,bag),i) =>
-      let slots := ["front","back"].zipIdx.filterMap fun (name,j) =>
-        if mask.testBit (2*i+j) then some (Mount.mk name "lamp") else none
-      Part.mk ⟨bag,"",()⟩ slots
-    (people.map fun (i,bag) => ⟨⟨i,"",()⟩,[⟨"bag",bag⟩]⟩) ++ bags ++
-      [⟨⟨"lamp","",()⟩,[]⟩]}
-
-private def pockets : List Place :=
-  ["ada","bo"].flatMap fun i => ["front","back"].map fun side => ⟨i,["bag",side]⟩
-
-#guard Id.run do
-  for mask in [:16] do
-    let items := ((packed mask).placementLedger owners lantern movement).items 0
-    let expected := pockets.zipIdx.filterMap fun (q,i) =>
-      if mask.testBit i then some (q,"lamp") else none
-    if items != expected then return false
-    for (src,i) in pockets.zipIdx do
-      for (dst,j) in pockets.zipIdx do
-        let next := if mask.testBit i then (mask - 2^i) ||| (2^j) else mask
-        let after := ((packed next).placementLedger owners lantern movement).items 0
-        let issue := Exchange.discrepancy? items after [.transfer src dst "lamp" 1]
-        if issue.isNone != (mask.testBit i && (i == j || !mask.testBit j)) then return false
-  return true
+#guard manySlots 20000
 
 end GamelibTest.Mounts

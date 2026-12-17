@@ -1,4 +1,4 @@
-import Gamelib.Simulation.Exchange
+import Gamelib.Simulation.Submission
 
 namespace Gamelib
 

@@ -37,4 +37,15 @@ private def compare (i : Nat) : Bool :=
 
 #guard (List.range 243).all compare
 
+-- The total reaches five at the deadline and falls below it one tick later.
+#guard !(firstTotal? true shifts List.sum 3 5).any (· ≤ 1)
+#guard (firstTotal? true shifts List.sum 3 5).any (· ≤ 2)
+#guard (firstTotal? true shifts List.sum 3 5).any (· ≤ 3)
+#guard integralRatOn true shifts 3 3 List.sum == -4
+
+example (bound : Nat) :
+    (firstTotal? true shifts List.sum 3 5).any (· ≤ bound) ↔
+      ∃ d ≤ bound, 5 ≤ integralRatOn true shifts 3 d List.sum :=
+  (firstTotal_spec true shifts List.sum 3 5).by_deadline bound
+
 end GamelibTest.RateTarget

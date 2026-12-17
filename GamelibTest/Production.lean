@@ -4,6 +4,94 @@ open Gamelib
 
 namespace GamelibTest.Production
 
+-- Settlement and opening requirements need only decidable equality.
+private inductive Material where
+  | ore | fuel
+  deriving DecidableEq
+
+private def refund : Exchange Material :=
+  ⟨[(.ore,2),(.fuel,0),(.ore,1)],[(.ore,1),(.fuel,0),(.ore,4)]⟩
+
+#guard (refund.settle (fun _ => 2)).isNone
+#guard (refund.settle (fun _ => 3)).any fun s => s .ore == 5 && s .fuel == 3
+#guard Exchange.required [refund,refund] .ore == 3
+#guard Exchange.required [refund] .fuel == 0
+#guard Exchange.required ([] : List (Exchange Material)) .ore == 0
+#guard Exchange.canPay ([] : List (Material × Nat)) (fun _ => 0)
+
+example (s : Stock Material) :
+    Exchange.canPay refund.costs s ↔ sufficient s (Exchange.amount refund.costs) :=
+  Exchange.canPay_iff refund.costs s
+
+-- Debit each row immediately and credit outputs only after all debits succeed.
+private def payRows (e : Exchange Material) (stock : Nat × Nat) : Option (Nat × Nat) := do
+  let mut (ore, fuel) := stock
+  for (k,n) in e.costs do
+    match k with
+    | .ore =>
+      guard (n ≤ ore)
+      ore := ore - n
+    | .fuel =>
+      guard (n ≤ fuel)
+      fuel := fuel - n
+  for (k,n) in e.outputs do
+    match k with
+    | .ore => ore := ore + n
+    | .fuel => fuel := fuel + n
+  return (ore,fuel)
+
+private def samples : List (Exchange Material) :=
+  (List.range 64).map fun bits =>
+    let unit := fun i => (bits >>> i) % 2
+    let rows := fun i => ([(.ore,unit i),(.fuel,unit (i+1)),(.ore,unit (i+2))] :
+      List (Material × Nat))
+    ⟨rows 0,rows 3⟩
+
+#guard samples.all fun e => (List.range 3).all fun ore => (List.range 3).all fun fuel =>
+  let stock : Stock Material := fun | .ore => ore | .fuel => fuel
+  let expected := payRows e (ore,fuel)
+  Exchange.canPay e.costs stock == expected.isSome &&
+    ((e.settle stock).map fun s => (s .ore,s .fuel)) == expected
+
+-- Four units cover all costs of either kind across two exchanges.
+-- Vary one opening balance at a time and find the first successful run.
+#guard samples.all fun a => samples.all fun b =>
+  let succeeds := fun stock => ((payRows a stock).bind (payRows b)).isSome
+  let need := Exchange.required [a,b]
+  (List.range 5).find? (fun n => succeeds (n,4)) == some (need .ore) &&
+    (List.range 5).find? (fun n => succeeds (4,n)) == some (need .fuel)
+
+#guard match Exchange.runChecked (fun k : Material => if k == .ore then 7 else 3) [] with
+  | .ok s => s .ore == 7 && s .fuel == 3
+  | .error _ => false
+
+#guard samples.all fun a => samples.all fun b =>
+  (List.range 3).all fun ore => (List.range 3).all fun fuel =>
+    let stock : Stock Material := fun | .ore => ore | .fuel => fuel
+    let first := payRows a (ore,fuel)
+    let last := first.bind (payRows b)
+    match Exchange.runChecked stock [a,b] with
+    | .error i => last.isNone && i == (if first.isNone then 0 else 1)
+    | .ok s => last == some (s .ore,s .fuel)
+
+-- Each step loses one unit but needs two on hand for the last debit.
+#guard
+  let step : Exchange Material := ⟨[(.ore,2)],[(.ore,1)]⟩
+  let route := List.replicate 100000 step
+  let stock : Stock Material := fun | .ore => 100001 | .fuel => 7
+  Exchange.required route .ore == 100001 &&
+    (Exchange.runChecked (fun _ => 100000) route matches .error 99999) &&
+    match Exchange.runChecked stock route with
+    | .ok s => s .ore == 1 && s .fuel == 7
+    | .error _ => false
+
+#guard
+  let bulk : Exchange Material :=
+    ⟨List.replicate 50000 (.ore,2),List.replicate 50000 (.ore,1)⟩
+  let exactStock : Stock Material := fun | .ore => 100000 | .fuel => 7
+  (bulk.settle (fun _ => 99999)).isNone &&
+    (bulk.settle exactStock).any fun s => s .ore == 50000 && s .fuel == 7
+
 private def smelt : Exchange Nat := ⟨[(0,1),(0,2),(1,1)],[(2,1),(1,1)]⟩
 private def salvage : Exchange Nat := ⟨[(2,1)],[(0,4)]⟩
 private def costly : Exchange Nat := ⟨[(2,1),(1,1)],[(0,4)]⟩
@@ -62,6 +150,12 @@ private def compareSmall (code : Nat) : Bool :=
 #guard (List.range 1024).all compareSmall
 
 private def target := [(2,1),(0,1),(1,1)]
+#guard Exchange.checkProduction [smelt,salvage] start target [smelt,salvage,smelt]
+#guard !Exchange.checkProduction [smelt] start target [smelt,salvage,smelt]
+#guard !Exchange.checkProduction [smelt,salvage] start target [smelt,salvage]
+#guard !Exchange.checkProduction [smelt] start [] [smelt,smelt]
+#guard Exchange.checkProduction [] start [(0,2),(0,1)] []
+#guard !Exchange.checkProduction [] start [(0,2),(0,2)] []
 #guard Exchange.plan [smelt,salvage] start target 3 == .found [smelt,salvage,smelt]
 #guard Exchange.plan [smelt,salvage] start target 2 == .cutoff
 #guard Exchange.plan [smelt,salvage] start [(3,1)] 0 == .unreachable
@@ -90,6 +184,7 @@ private def comparePlans (code : Nat) : Bool :=
   let extend := fun paths => paths.flatMap fun path => rules.map (· :: path)
   let pairs := extend (extend [[]])
   let paths := [[]] ++ extend [[]] ++ pairs ++ extend pairs
+  (paths.all fun p => Exchange.checkProduction rules init goal p == meets p) &&
   match Exchange.plan rules init goal 3, paths.find? meets with
   | .found p, some q => meets p && p.length == q.length && p.all (rules.contains ·)
   | .unreachable, none | .cutoff, none => true
@@ -145,6 +240,7 @@ private def first : Exchange Nat := ⟨[(0,1)],[(1,1)]⟩
 private def finish : Exchange Nat := ⟨[(1,1)],[(2,1)]⟩
 private def timed := [direct,first,finish]
 private def ticks (r : Exchange Nat) := if r == direct then 9 else 2
+#guard Exchange.totalCost ticks (direct :: List.replicate 99999 finish) == 200007
 private def one := Exchange.amount [(0,1)]
 #guard Exchange.planWithin timed one [(2,1)] ticks 9 2 == .found [direct]
 #guard Exchange.planWithin timed one [(2,1)] ticks 4 2 == .found [first,finish]

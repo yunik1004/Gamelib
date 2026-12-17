@@ -1,5 +1,5 @@
-import Gamelib.Verification.Inspection
-import Gamelib.Presentation.Assembly
+import Gamelib.Core.Foundation.Checks
+import Gamelib.Presentation.Assembly.Validation
 namespace Gamelib
 
 structure Bone where
@@ -33,6 +33,27 @@ def KeyTrack.validMotion (track : KeyTrack) (durationMs : Nat) : Bool :=
   track.varying && track.timesMs.length ≥ 2 &&
     track.timesMs.all (· ≤ durationMs) &&
     (track.timesMs.zip track.timesMs.tail).all (fun (a,b) => a ≤ b)
+
+private def orderedFrom (previous : Nat) : List Nat → Bool
+  | [] => true
+  | t :: ts => previous ≤ t && orderedFrom t ts
+
+private theorem orderedFrom_eq (t : Nat) (ts : List Nat) :
+    orderedFrom t ts = ((t :: ts).zip ts).all (fun (a,b) => a ≤ b) := by
+  induction ts generalizing t with
+  | nil => rfl
+  | cons u ts ih => simp [orderedFrom, ih, List.zip]
+
+private def validMotionFast (track : KeyTrack) (durationMs : Nat) : Bool :=
+  track.varying && track.timesMs.length ≥ 2 && track.timesMs.all (· ≤ durationMs) &&
+    match track.timesMs with
+    | [] => true
+    | t :: ts => orderedFrom t ts
+
+@[csimp] private theorem validMotion_fast : KeyTrack.validMotion = validMotionFast := by
+  funext track durationMs
+  unfold KeyTrack.validMotion validMotionFast
+  cases track.timesMs <;> simp [orderedFrom_eq]
 
 namespace RigFacts
 

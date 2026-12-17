@@ -1,4 +1,4 @@
-import Gamelib.Presentation.Feedback
+import Gamelib.Presentation.Feedback.Audio
 import Gamelib.Time.Schedule
 import Gamelib.Presentation.LoopPlayback
 import Gamelib.Presentation.LoopMix
@@ -330,8 +330,12 @@ private def liveHistory : Option (LoopHistory.Index Nat Nat) := do
 
 -- An unfinished fade continues. The discarded resume and retarget never run.
 #guard pausedHistory.any fun h =>
-  (h.fork? 3).isNone && (h.index.fork? 3).isNone &&
-  (h.index.fork? 5).any fun branch =>
+  (h.fork? 3).isNone && (h.index.fork? 3).isNone && (h.index.forkIndexed? 3).isNone &&
+  ((h.index.fork? 5).any fun plain =>
+    (plain.setPaused 7 secondVoice false).any fun changed =>
+      changed.cursor? 15 (0,2) == some ⟨9,false⟩ &&
+      changed.events (0,2) sectionLoop beats 0 9 == [⟨4,5⟩,⟨7,7⟩,⟨7,6⟩]) &&
+  (h.index.forkIndexed? 5).any fun branch =>
     branch.cursor? 8 (0,1) == none &&
     branch.cursor? 15 (0,2) == some ⟨1,true⟩ &&
     (branch.setPaused 7 secondVoice false).any fun changed =>
@@ -344,10 +348,13 @@ private def liveHistory : Option (LoopHistory.Index Nat Nat) := do
   (List.range 16).all fun n =>
     let cut := 4+n
     (idx.fork? cut).any fun branch =>
+    (idx.forkIndexed? cut).any fun indexed =>
       (List.range 22).all fun t =>
         [1,2].all fun id =>
           let expected := (h.snapshot? (min cut t)).bind (·.cursor? t (0,id))
-          branch.cursor? t (0,id) == expected &&
+          branch.cursor? t (0,id) == expected && indexed.cursor? t (0,id) == expected &&
+          indexed.events (0,id) sectionLoop beats t (cut+1) ==
+            branch.events (0,id) sectionLoop beats t (cut+1) &&
           branch.events (0,id) sectionLoop beats t (cut+1) ==
             h.events (0,id) sectionLoop beats t (cut+1)
 

@@ -1,4 +1,5 @@
-import Gamelib.Time.Spacetime
+import Gamelib.Time.EventGrid
+import Gamelib.Time.Spacetime.Basic
 
 namespace Gamelib
 
@@ -147,11 +148,14 @@ def boundary : Nat → Nat
 theorem lt_boundary_iff (k t : Nat) : k < c.boundary t ↔ c.due k < t := by
   cases t <;> simp [boundary, Nat.lt_succ_iff, due_le_iff]
 
-theorem boundary_mono {a b : Nat} (h : a ≤ b) : c.boundary a ≤ c.boundary b := by
-  apply Nat.le_of_not_gt
-  intro bad
-  have early := (c.lt_boundary_iff _ _).mp bad
-  exact (Nat.lt_irrefl _) ((c.lt_boundary_iff _ b).mpr (Nat.lt_of_lt_of_le early h))
+/-- Treat each source tick as an event on the playback clock. -/
+def toEventGrid : EventGrid where
+  due := c.due
+  firstIndex := c.boundary
+  firstIndex_le_iff t i := by rw [← Nat.not_lt, c.lt_boundary_iff, Nat.not_lt]
+
+theorem boundary_mono {a b : Nat} (h : a ≤ b) : c.boundary a ≤ c.boundary b :=
+  c.toEventGrid.firstIndex_mono h
 
 theorem in_window_iff (k a b : Nat) :
     c.boundary a ≤ k ∧ k < c.boundary b ↔ a ≤ c.due k ∧ c.due k < b := by
@@ -159,7 +163,9 @@ theorem in_window_iff (k a b : Nat) :
 
 variable (emit : Nat → Nat → Timeline Nat E)
 
-/-- Read a half-open playback window, preserving source order when ticks coincide. -/
+/-- Retime every event in emitter order, including ties. To restrict playback to
+`[start, stop)`, the emitter must return only events in the half-open source
+window it receives. See `events_inside`. -/
 def events (start stop : Nat) : Timeline Nat E :=
   (emit (c.boundary start) (c.boundary stop)).map fun e => ⟨c.due e.atTime, e.event⟩
 
@@ -222,8 +228,19 @@ theorem lt_boundary_iff (k t : Nat) : k < r.boundary t ↔ r.due k < t := by
   rw [← clock_boundary, PlaybackClock.lt_boundary_iff]
   rfl
 
-theorem boundary_mono {a b : Nat} (h : a ≤ b) : r.boundary a ≤ r.boundary b := by
-  simpa only [clock_boundary] using r.clock.boundary_mono h
+/-- Use integer tick arithmetic for a constant playback speed. -/
+def toEventGrid : EventGrid where
+  due := r.due
+  firstIndex := r.boundary
+  firstIndex_le_iff t i := by rw [← Nat.not_lt, r.lt_boundary_iff, Nat.not_lt]
+
+@[simp] theorem clock_toEventGrid : r.clock.toEventGrid = r.toEventGrid := by
+  have h : r.clock.boundary = r.boundary := funext r.clock_boundary
+  simp only [PlaybackClock.toEventGrid, toEventGrid, h]
+  rfl
+
+theorem boundary_mono {a b : Nat} (h : a ≤ b) : r.boundary a ≤ r.boundary b :=
+  r.toEventGrid.firstIndex_mono h
 
 theorem in_window_iff (k a b : Nat) :
     r.boundary a ≤ k ∧ k < r.boundary b ↔ a ≤ r.due k ∧ r.due k < b := by
@@ -232,7 +249,9 @@ theorem in_window_iff (k a b : Nat) :
 
 variable (emit : Nat → Nat → Timeline Nat E)
 
-/-- Read a half-open playback window, preserving source order when ticks coincide. -/
+/-- Retime every event in emitter order, including ties. To restrict playback to
+`[start, stop)`, the emitter must return only events in the half-open source
+window it receives. See `events_inside`. -/
 def events (start stop : Nat) : Timeline Nat E :=
   (emit (r.boundary start) (r.boundary stop)).map fun e => ⟨r.due e.atTime, e.event⟩
 

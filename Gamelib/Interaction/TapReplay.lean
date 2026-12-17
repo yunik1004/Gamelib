@@ -1,4 +1,7 @@
-import Gamelib.Interaction.TapPlan
+import Gamelib.Core.Foundation.Types
+import Gamelib.Time.Spacetime.Order
+import Gamelib.Time.Order
+import Gamelib.Interaction.TapPlan.Basic
 
 /-- The timestamp and key of a press, independent of its source ID. -/
 def Gamelib.Press.toTap {K : Type} (p : Gamelib.Press K) : Gamelib.Timed Nat K :=
@@ -42,7 +45,7 @@ private theorem edges_eq (xs : Timeline Nat K) :
     Press.edges (tapTrace xs) = ((indexed 0 xs).mergeSort Timed.noLater).map asPress := by
   have same : ∀ x : Timed Nat (K × Nat), ∀ y ∈ expand x, y.atTime = x.atTime := by
     simp [expand]
-  unfold Press.edges
+  unfold Press.edges Press.edgesWith TimeOrder.sort
   rw [zip_trace,← List.map_mergeSort (r := Timed.noLater) (by intros; rfl),
     Timed.sort_flatMap expand same]
   generalize (indexed 0 xs).mergeSort Timed.noLater = ys
@@ -84,7 +87,7 @@ theorem rest_tapTrace_iff (xs : Timeline Nat K) (k : K) (s : Interval Nat) (now 
     judgeRest k s (tapTrace xs) now = .hit ↔
       s.last ≤ now ∧ ∀ x ∈ xs, x.event = k → ¬s.contains x.atTime := by
   rw [rest_hit_iff]
-  unfold KeyChange.quiet
+  unfold KeyChange.quiet TimeOrder.sort
   simp only [select,← show @Timed.noLater (KeyChange K) =
     (fun a b => decide (a.atTime ≤ b.atTime)) from rfl,sort_tapTrace,released]
   simp [during,tapTrace,List.mem_mergeSort,Interval.contains]

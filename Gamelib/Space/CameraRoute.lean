@@ -1,50 +1,14 @@
-import Gamelib.Space.Interpolation
-import Gamelib.Verification.Reachability
+import Gamelib.Core.Grouping.Distinct
+import Gamelib.Space.CameraRoute.Check
+import Gamelib.Verification.Reachability.Search
 
 namespace Gamelib.CameraRig
 
 instance : Hashable Shot where
   hash s := hash (s.zoom.value,s.origin)
 
-/-- Inclusive per-transition limits in world units and pixels per world unit. -/
-structure CameraLimits where
-  pan : Option Rat := none
-  zoomChange : Option Rat := none
-  deriving Repr, DecidableEq
-
 variable {Id : Type} (rig : CameraRig) (targets : List (Target Id)) (overlays : List Rect)
   (limits : CameraLimits)
-
-def SafeLeg (a b : Shot) : Prop :=
-  (∀ d ∈ limits.pan, a.panDistance b ≤ d) ∧
-  (∀ d ∈ limits.zoomChange, b.zoom.distance a.zoom.value ≤ d) ∧
-  a.Valid rig targets overlays ∧ b.Valid rig targets overlays ∧
-  ∀ subject ∈ targets, ∀ panel ∈ overlays, ∀ t : Rat, 0 < t → t < 1 →
-    ¬((a.transition b subject.world).sample t).Overlaps (.ofRect panel)
-
-def checkLeg (a b : Shot) : Bool :=
-  limits.pan.all (fun d => a.panDistance b ≤ d) &&
-  limits.zoomChange.all (fun d => b.zoom.distance a.zoom.value ≤ d) &&
-  rig.checkTransition a b targets overlays
-
-theorem checkLeg_iff (a b : Shot) :
-    rig.checkLeg targets overlays limits a b ↔ rig.SafeLeg targets overlays limits a b := by
-  simp [checkLeg,SafeLeg,checkTransition_iff,and_assoc,Option.all_eq_true]
-
-/-- The path lists arrivals, excluding the initial shot. -/
-def SafePath (last : Shot) : Shot → List Shot → Prop
-  | first, [] => first = last ∧ first.Valid rig targets overlays
-  | first, next::rest => rig.SafeLeg targets overlays limits first next ∧
-      SafePath last next rest
-
-theorem SafePath.endpoints {first last : Shot} {path : List Shot}
-    (safe : rig.SafePath targets overlays limits last first path) :
-    first.Valid rig targets overlays ∧ last.Valid rig targets overlays := by
-  induction path generalizing first with
-  | nil =>
-    obtain ⟨rfl,valid⟩ := safe
-    exact ⟨valid,valid⟩
-  | cons next rest ih => exact ⟨safe.1.2.2.1,(ih safe.2).2⟩
 
 def cameraSystem (first : Shot) : System Shot Shot Empty where
   initial := first
@@ -98,6 +62,17 @@ theorem cameraRoute_spec (first last : Shot) (via : List Shot) (limit : Nat) :
     simpa only [Bool.and_eq_true,Shot.check_iff] using
       SafePath.endpoints rig targets overlays limits valid.2
 
+private def zoomLevels (levels : List Zoom) := levels.eraseDups
+
+local instance : Hashable Zoom where
+  hash z := hash z.value
+
+private def uniqueZooms (levels : List Zoom) := distinctFirst levels
+
+@[csimp] private theorem zoomLevels_fast : zoomLevels = uniqueZooms := by
+  funext levels
+  exact (distinctFirst_eq levels).symm
+
 private def outsideCorners (r : Rect) : List Point2 :=
   if r.width = 0 ∨ r.height = 0 then []
   else
@@ -107,15 +82,25 @@ private def outsideCorners (r : Rect) : List Point2 :=
     let bottom := r.y + r.height
     [(left,top),(right,top),(left,bottom),(right,bottom)]
 
+private def corners (z : Zoom) : List Shot :=
+  targets.flatMap fun subject =>
+    overlays.flatMap fun panel =>
+      let blocked := blockedOrigins (z.target subject).world (Zoom.rect z.units panel)
+      (outsideCorners blocked).map (Shot.mk z)
+
 /-- Candidate origins just outside each blocked rectangle on each zoom grid.
-Keep only shots that satisfy all endpoint constraints. -/
+Keep valid shots in first occurrence order. Compiled code expands each zoom once. -/
 def detours (levels : List Zoom) : List Shot :=
-  let candidates := levels.flatMap fun z =>
-    targets.flatMap fun subject =>
-      overlays.flatMap fun panel =>
-        let blocked := blockedOrigins (z.target subject).world (Zoom.rect z.units panel)
-        (outsideCorners blocked).map (Shot.mk z)
+  let candidates := levels.flatMap (corners targets overlays)
   candidates.eraseDups.filter fun s => s.check rig targets overlays
+
+private def distinctDetours (levels : List Zoom) : List Shot :=
+  let candidates := (zoomLevels levels).flatMap (corners targets overlays)
+  (distinctFirst candidates).filter fun s => s.check rig targets overlays
+
+@[csimp] private theorem detours_fast : @detours = @distinctDetours := by
+  funext Id rig targets overlays levels
+  simp only [detours,distinctDetours,zoomLevels,distinctFirst_eq,eraseDups_flatMap]
 
 theorem detours_valid {levels : List Zoom} {s : Shot}
     (member : s ∈ rig.detours targets overlays levels) :
@@ -130,7 +115,7 @@ theorem detours_valid {levels : List Zoom} {s : Shot}
 
 /-- Expand only the parts of each grid that satisfy all placement constraints. -/
 def gridShots (levels : List Zoom) : List Shot :=
-  levels.eraseDups.flatMap fun z =>
+  (zoomLevels levels).flatMap fun z =>
     let regions := (z.grid rig).clearRegions (targets.map z.target)
       (overlays.map (Zoom.rect z.units))
     (regions.flatMap Rect.points).map (Shot.mk z)
@@ -139,17 +124,9 @@ theorem mem_gridShots (levels : List Zoom) (s : Shot) :
     s ∈ rig.gridShots targets overlays levels ↔
       s.zoom ∈ levels ∧ s.Valid rig targets overlays := by
   obtain ⟨z,p⟩ := s
-  simp only [gridShots,List.mem_flatMap,List.mem_eraseDups,List.mem_map,Shot.mk.injEq,
+  simp only [gridShots,List.mem_flatMap,zoomLevels,List.mem_eraseDups,List.mem_map,Shot.mk.injEq,
     Rect.mem_points,clearRegions_iff,Shot.Valid]
   simp [and_assoc,and_comm,and_left_comm]
-
-theorem SafePath.valid {first last : Shot} {path : List Shot}
-    (safe : rig.SafePath targets overlays limits last first path) :
-    ∀ s ∈ path, s.Valid rig targets overlays := by
-  induction path generalizing first with
-  | nil => simp
-  | cons next rest ih =>
-    exact List.forall_mem_cons.mpr ⟨safe.1.2.2.2.1,ih safe.2⟩
 
 /-- All intermediate origins on the listed zoom grids. Endpoints may use other scales. -/
 def GridPath (first last : Shot) (levels : List Zoom) (path : List Shot) :=
@@ -196,7 +173,7 @@ private def nearby (a : Shot) (radius : Rat) (z : Zoom) (r : Rect) : List Shot :
   if box.width = 0 then [] else box.points.map (Shot.mk z)
 
 private def neighbors (last : Shot) (levels : List Zoom) (radius : Rat) : Shot → List Shot :=
-  let grids := levels.eraseDups.map fun z =>
+  let grids := (zoomLevels levels).map fun z =>
     (z,(z.grid rig).clearRegions (targets.map z.target) (overlays.map (Zoom.rect z.units)))
   fun a => last :: grids.flatMap fun (z,regions) =>
     if limits.zoomChange.all (fun d => z.distance a.zoom.value ≤ d) then
@@ -209,7 +186,7 @@ private theorem neighbors_iff {a b : Shot} (leg : rig.SafeLeg targets overlays l
       b = last ∨ b.zoom ∈ levels := by
   rw [neighbors,List.mem_cons]
   apply or_congr_right
-  simp only [List.mem_flatMap,List.mem_map,List.mem_eraseDups]
+  simp only [List.mem_flatMap,List.mem_map,zoomLevels,List.mem_eraseDups]
   constructor
   · rintro ⟨_,⟨z,m,rfl⟩,hit⟩
     dsimp only at hit

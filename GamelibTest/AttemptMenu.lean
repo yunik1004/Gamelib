@@ -1,7 +1,38 @@
+import Gamelib.Core.Threshold.Basic
+import Gamelib.Core.Threshold.Changes
+import Gamelib.Core.Threshold.Pairs
+import Gamelib.Simulation.AttemptMenu
 import Gamelib.Simulation.AttemptEfficiency
 
 namespace GamelibTest.AttemptMenu
 open Gamelib
+
+private def priced (options : List Nat) (price : Nat → Nat) : Gamelib.AttemptMenu Nat Nat where
+  goal _ := false
+  actions _ := options
+  draw _ a := ⟨price a,.certain a⟩
+
+-- Only the final option is free. At full budget the first positive tie wins.
+#guard
+  let menu := priced (List.range 100000) fun a => if a == 99999 then 0 else 1
+  menu.bestStep 0 1 (fun _ _ => 1) == ⟨some 0,1⟩ &&
+    menu.bestStep 0 1 (fun _ _ => 0) == ⟨none,0⟩ &&
+    menu.bestStep 0 0 (fun _ _ => 1) == ⟨some 99999,1⟩
+
+-- Compute the maximum affordable score first, then find its earliest occurrence.
+private def compareStep (options : List Nat) (budget : Nat) : Bool :=
+  let price := fun a : Nat => a % 3
+  let score := fun a : Nat => ((a / 2 : Nat) : Rat) / 2
+  let affordable := options.filter fun a => price a ≤ budget
+  let value := (affordable.map score).foldl max 0
+  let choice := affordable.find? fun a => 0 < value && score a == value
+  (priced options price).bestStep 0 budget (fun a _ => score a) == ⟨choice,value⟩
+
+#guard
+  let extend := fun rows => rows.flatMap fun row => (List.range 6).map (· :: row)
+  let pairs := extend (extend [[]])
+  let menus := [[]] ++ extend [[]] ++ pairs ++ extend pairs
+  menus.all fun options => (List.range 3).all (compareStep options)
 
 private def expedition : Gamelib.AttemptMenu Nat String where
   goal := (· == 2)
@@ -150,6 +181,18 @@ private def detour : Gamelib.AttemptMenu Nat Bool where
 
 #guard detour.efficient 0 4 2 == ⟨some true,⟨1,2⟩⟩
 
+-- Enumerate the small decision trees without caching, then count distinct keys.
+private def visited (menu : Gamelib.AttemptMenu Nat Nat) (s b : Nat) :
+    Nat → List (Nat × Nat × Nat)
+  | 0 => [(s,b,0)]
+  | n+1 =>
+    (s,b,n+1) :: (if menu.goal s then [] else
+      (menu.actions s).flatMap fun a =>
+        let step := menu.draw s a
+        if b < step.cost then [] else
+          step.table.entries.flatMap fun (next,weight) =>
+            if 0 < weight then visited menu next (b-step.cost) n else [])
+
 -- A miss leads to state 0 or 1. Compare the selected policy with all 27 combinations
 -- of first draw and second draw after each possible miss, including stopping.
 private def verify (code : Nat) :=
@@ -168,7 +211,15 @@ private def verify (code : Nat) :=
     (fun v i => max v ((alternative i).successChance 0 b 2)) (0 : Rat)
   let expectedCurve := values.zipIdx.filterMap fun (v,b) =>
     if b == 0 || values[b-1]? != some v then some (b,v) else none
-  menu.budgetCurve 0 2 3 == expectedCurve &&
+  let requests := [0,1,2,3,1].map fun b => (0,b,2)
+  let best := menu.solveMany requests
+  let efficient := menu.solveEfficientMany requests
+  best.1 == requests.map (fun (s,b,n) => menu.best s b n) &&
+    efficient.1 == requests.map (fun (s,b,n) => menu.efficient s b n) &&
+    best.2 == (requests.flatMap fun (s,b,n) => visited menu s b n).eraseDups.length &&
+    best.2 == efficient.2 &&
+    best.2 == (menu.solveMany requests.reverse).2 &&
+    menu.budgetCurve 0 2 3 == expectedCurve &&
     (values.zipIdx.all fun (v,b) =>
       let solved := menu.solve 0 b 2
       let choices := [0,1].map fun a =>
@@ -203,6 +254,29 @@ private def repeatDraw : Gamelib.AttemptMenu Bool Bool where
   draw _ a := if a then ⟨1,⟨[(true,1),(false,3)],by decide⟩⟩
     else ⟨1,⟨[(true,1),(false,1)],by decide⟩⟩
 
+-- The second and third requests already occur below the first one.
+private def batch := [(false,3,3),(false,2,2),(true,1,1),(false,3,3)]
+#guard repeatDraw.solveMany batch ==
+  ([⟨some false,7/8⟩,⟨some false,3/4⟩,⟨none,1⟩,⟨some false,7/8⟩],7)
+#guard repeatDraw.solveEfficientMany batch ==
+  ([⟨some false,⟨7/8,7/4⟩⟩,⟨some false,⟨3/4,3/2⟩⟩,⟨none,⟨1,0⟩⟩,⟨some false,⟨7/8,7/4⟩⟩],7)
+#guard repeatDraw.solveMany [] == ([],0)
+#guard repeatDraw.solveEfficientMany [] == ([],0)
+#guard (repeatDraw.solveMany (batch ++ [(false,1,2),(false,2,1)])).2 == 13
+#guard (repeatDraw.successRule.prepareMany batch).1 false 1 5 == ⟨some false,1/2⟩
+#guard (repeatDraw.efficiencyRule.prepareMany []).1 false 1 5 == ⟨some false,⟨1/2,1⟩⟩
+
+-- No finite horizon can exceed probability one, even with free retries.
+#guard free.reaches false 0 (10^12) 0
+#guard !free.reachesCached false 0 (10^12) (3/2)
+#guard free.minimumBudget false (10^12) (10^12) (3/2) == none
+#guard free.minimumBudgetCached false (10^12) (10^12) (-1/3) == some 0
+#guard free.minimumAttempts false 0 (10^12) (3/2) == none
+#guard free.resourceFrontier false (10^12) (10^12) (3/2) == []
+#guard repeatDraw.reaches false 3 3 (7/8)
+#guard !repeatDraw.reachesCached false 3 3 (8/9)
+#guard repeatDraw.reachesCached true 0 0 1
+
 private def long := repeatDraw.solve false 256 256
 #guard long.count == 513
 #guard long.first == ⟨some false,((2^256-1 : Nat) : Rat) / 2^256⟩
@@ -219,6 +293,131 @@ private def efficientLong := repeatDraw.solveEfficient false 256 256
 #guard (repeatDraw.solveEfficient true 256 256).first == ⟨none,⟨1,0⟩⟩
 #guard (repeatDraw.solveEfficient false 0 0).policy.expectedSpend false 2 2 == 3/2
 #guard (reversed.solveEfficient 0 4 2).policy.expectedSpend 0 4 2 == 3/2
+
+private def countdown : Gamelib.AttemptMenu Nat Unit where
+  goal s := s == 0
+  actions _ := [()]
+  draw s _ := ⟨1,.certain (s-1)⟩
+
+-- The terminal request and the midpoint already occur in the first countdown.
+private def checkCountdown (n : Nat) : Bool :=
+  let start := (n,n,n)
+  let mid := n/2
+  let requests := [start,(0,0,0),(mid,mid,mid),start]
+  let win : PolicyValue Unit := ⟨some (),1⟩
+  let result := countdown.solve n n n
+  let efficient := countdown.solveEfficient n n n
+  result.first == win && result.count == n+1 &&
+    efficient.first == ⟨some (),⟨1,n⟩⟩ && efficient.count == n+1 &&
+    countdown.solveMany requests == ([win,⟨none,1⟩,win,win],n+1) &&
+    countdown.solveEfficientMany requests ==
+      ([efficient.first,⟨none,⟨1,0⟩⟩,⟨some (),⟨1,mid⟩⟩,efficient.first],n+1)
+
+#guard checkCountdown 20000
+
+-- The only changing cache key in this free loop is the remaining attempt count.
+private def retryLoop : Gamelib.AttemptMenu Nat Unit :=
+  {countdown with draw := fun s _ => ⟨0,.certain s⟩}
+
+#guard
+  let n := 20000
+  let result := retryLoop.solve 1 0 n
+  let efficient := retryLoop.solveEfficient 1 0 n
+  let requests := [(1,0,n),(1,0,0),(1,0,n)]
+  result.first == ⟨none,0⟩ && result.count == n+1 &&
+    efficient.first == ⟨none,⟨0,0⟩⟩ && efficient.count == n+1 &&
+    retryLoop.solveMany requests == (List.replicate 3 result.first,n+1) &&
+    retryLoop.solveEfficientMany requests == (List.replicate 3 efficient.first,n+1)
+
+-- Prepare only the unaffordable root. A larger budget unlocks a paid countdown,
+-- while a different starting state loops for free. Neither query changes the root.
+private def checkOutside (n : Nat) : Bool :=
+  let menu := {countdown with draw := fun s a =>
+    if s > n then retryLoop.draw s a else countdown.draw s a}
+  let solved := menu.solve n 0 n
+  let efficient := menu.solveEfficient n 0 n
+  let checkPolicy := fun (policy : AttemptPolicy Nat) =>
+    (policy.choose n n n).any (fun step => step.cost == 1 && step.table.entries == [(n-1,1)]) &&
+      (policy.choose (n+1) 0 n).isNone && (policy.choose n 0 n).isNone
+  let checkScore := fun (lookup : Nat → Nat → Nat → PolicyValue Unit) =>
+    lookup n n n == ⟨some (),1⟩ && lookup (n+1) 0 n == ⟨none,0⟩ && lookup n 0 n == ⟨none,0⟩
+  let checkSpend := fun (lookup : Nat → Nat → Nat → AttemptMenu.Decision Unit) =>
+    lookup n n n == ⟨some (),⟨1,n⟩⟩ && lookup (n+1) 0 n == ⟨none,⟨0,0⟩⟩ &&
+      lookup n 0 n == ⟨none,⟨0,0⟩⟩
+  let one := menu.successRule.prepareOnDemand n 0 n
+  let oneSpend := menu.efficiencyRule.prepareOnDemand n 0 n
+  -- One more request adds the last paid step and its terminal successor.
+  let requests := [(n,0,n),(1,1,1),(n,0,n)]
+  let many := menu.successRule.prepareManyOnDemand requests
+  let manySpend := menu.efficiencyRule.prepareManyOnDemand requests
+  checkPolicy solved.policy && checkPolicy efficient.policy &&
+    solved.count == 1 && efficient.count == 1 &&
+    checkScore one.1 && checkSpend oneSpend.1 && one.2 == 1 && oneSpend.2 == 1 &&
+    checkScore many.1 && checkSpend manySpend.1 && many.2 == 3 && manySpend.2 == 3 &&
+    many.1 1 1 1 == ⟨some (),1⟩ && manySpend.1 1 1 1 == ⟨some (),⟨1,1⟩⟩
+
+#guard checkOutside 20000
+
+-- States 6 through 3 cost one coin each on the way to state 1. There, buying
+-- wins for three coins. Drawing wins for one coin or needs one more at state 2.
+private def fork : Gamelib.AttemptMenu Nat Bool where
+  goal s := s == 0
+  actions s := if s == 1 then [false,true] else [false]
+  draw s takeDraw :=
+    if s == 1 then
+      if takeDraw then ⟨1,⟨[(0,1),(2,1),(99,0),(2,1)],by decide⟩⟩
+      else ⟨3,.certain 0⟩
+    else ⟨1,.certain (if s == 3 then 1 else if s == 2 then 0 else s-1)⟩
+
+-- Only the seven decisions below the midpoint are prepared. A miss can reach
+-- that midpoint or pass through it with fewer coins and a different winning chance.
+#guard
+  let score := fork.successRule.prepareOnDemand 4 5 4
+  let spend := fork.efficiencyRule.prepareOnDemand 4 5 4
+  score.1 6 7 6 == ⟨some false,1⟩ && spend.1 6 7 6 == ⟨some false,⟨1,17/3⟩⟩ &&
+    score.1 6 5 6 == ⟨some false,1/3⟩ && spend.1 6 5 6 == ⟨some false,⟨1/3,5⟩⟩ &&
+    score.1 1 1 2 == ⟨some true,1/3⟩ && spend.1 1 1 2 == ⟨some true,⟨1/3,1⟩⟩ &&
+    score.1 1 3 2 == ⟨some false,1⟩ && spend.1 1 3 2 == ⟨some true,⟨1,5/3⟩⟩ &&
+    score.1 4 5 4 == ⟨some false,1⟩ && spend.1 4 5 4 == ⟨some false,⟨1,11/3⟩⟩ &&
+    score.2 == 7 && spend.2 == 7
+
+-- Both budgets share the terminal key (0,0,1). The repeated child at state 2
+-- contributes twice to the odds and once to the table for each balance.
+#guard
+  let requests := [(4,5,4),(4,3,4),(4,5,4)]
+  let score := fork.successRule.prepareManyOnDemand requests
+  let spend := fork.efficiencyRule.prepareManyOnDemand requests
+  score.1 6 6 6 == ⟨some false,1⟩ && spend.1 6 6 6 == ⟨some false,⟨1,17/3⟩⟩ &&
+    score.1 4 3 4 == ⟨some false,1/3⟩ && spend.1 4 3 4 == ⟨some false,⟨1/3,3⟩⟩ &&
+    score.1 4 5 4 == ⟨some false,1⟩ && spend.1 4 5 4 == ⟨some false,⟨1,11/3⟩⟩ &&
+    score.2 == 11 && spend.2 == 11
+
+-- Action 2 enters the prepared countdown immediately. Actions 1 and 0 take
+-- a detour that can finish early. Both branches can rejoin at depth n-2.
+private def rejoin (n : Nat) : Gamelib.AttemptMenu Nat Nat where
+  goal s := s == 0
+  actions s := if s == n+1 then [2,1,0] else [0]
+  draw s a :=
+    if s == n+1 then ⟨1,.certain (if a == 2 then n else n+2)⟩
+    else if s == n+2 then ⟨1,⟨[(n+3,1),(n+4,1)],by simp⟩⟩
+    else if s == n+3 then ⟨1,.certain (n-2)⟩
+    else if s == n+4 then ⟨1,⟨[(0,1),(n-2,1)],by simp⟩⟩
+    else ⟨1,.certain (s-1)⟩
+
+-- Every choice wins. The detour costs three coins plus the remaining
+-- countdown on three of four runs. The first of the two cheaper choices wins.
+#guard
+  let n := 20000
+  let menu := rejoin n
+  let score := menu.successRule.prepareOnDemand n n n
+  let spend := menu.efficiencyRule.prepareOnDemand n n n
+  let remaining : Rat := n-2
+  score.1 (n+1) (n+1) (n+1) == ⟨some 2,1⟩ &&
+    spend.1 (n+1) (n+1) (n+1) == ⟨some 1,⟨1,3 + 3/4 * remaining⟩⟩ &&
+    score.1 (n-2) (n-2) (n-2) == ⟨some 0,1⟩ &&
+    spend.1 (n-2) (n-2) (n-2) == ⟨some 0,⟨1,remaining⟩⟩ &&
+    score.1 n n n == ⟨some 0,1⟩ && spend.1 n n n == ⟨some 0,⟨1,n⟩⟩ &&
+    score.2 == n+1 && spend.2 == n+1
 
 -- A zero-weight successor must not make a new branch in the prepared table.
 private def sparse : Gamelib.AttemptMenu Nat Bool where
@@ -251,5 +450,9 @@ private def prepared := remaining.prepare false 3 5
 #guard prepared.1 false 1 3 == 1
 #guard prepared.1 true 2 4 == 0
 #guard prepared.1 false 10 7 == 7
+
+-- A custom rule can answer a miss directly without expanding its successor tree.
+#guard prepared.1 false (10^30) (10^30) == 10^30
+#guard (remaining.prepareMany [(false,3,5)]).1 false (10^30) (10^30) == 10^30
 
 end GamelibTest.AttemptMenu

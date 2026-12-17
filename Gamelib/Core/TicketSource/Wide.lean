@@ -1,3 +1,4 @@
+import Gamelib.Core.Tickets.Replay
 import Gamelib.Core.TicketSource
 
 namespace Gamelib.TicketSource
@@ -174,6 +175,15 @@ def runWide (fuel : Nat) (seed : S) : List (Distribution A) → Trace S A
       | some t =>
         let rest := runWide fuel r.state ds
         {rest with rows := ⟨d.draw t,t.val,r.used⟩ :: rest.rows}
+
+private def runWideTR (fuel : Nat) (seed : S) (tables : List (Distribution A)) :=
+  Internal.collect (fun n => size ≤ 1 ∧ size < n) (fun n s => src.sampleWide n s fuel) id
+    seed [] tables
+
+@[csimp] private theorem runWide_eq_runWideTR : @runWide = @runWideTR := by
+  funext S A size src fuel seed tables
+  exact (Internal.collect_eq (fun n => size ≤ 1 ∧ size < n) (fun n s => src.sampleWide n s fuel)
+    id (src.runWide fuel) (fun _ => rfl) (fun _ _ _ => rfl) seed [] tables).symm
 
 /-- Equal ticket mappings preserve the rejection sequence and final source
 state, even when the two tables use different row boundaries. -/
@@ -355,7 +365,7 @@ def resumeWide (extra : Nat) (tables : List (Distribution A)) (saved : Trace S A
       match src.retryWide extra saved.state used d with
       | ⟨[],state,status⟩ => ⟨saved.rows,state,status⟩
       | ⟨row::_,state,_⟩ =>
-        let fuel := used / widthFor size (d.entries.map Prod.snd).sum
+        let fuel := used / widthFor size (Distribution.totalWeight d.entries)
         let tail := src.runWide (fuel+extra) state ds
         {tail with rows := saved.rows ++ row :: tail.rows}
   | _ => saved
@@ -387,7 +397,7 @@ theorem resumeWide_runWide (fuel extra : Nat) (seed : S) (tables : List (Distrib
         cases status with
         | complete | tooLarge => rfl
         | exhausted used =>
-          simp only [resumeWide,List.length_nil,List.drop_zero,src.exhausted_attempts hit]
+          simp only [resumeWide,Distribution.totalWeight,List.length_nil,List.drop_zero,src.exhausted_attempts hit]
           split <;> rfl
       | cons row rows =>
         dsimp only

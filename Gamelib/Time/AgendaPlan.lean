@@ -1,5 +1,6 @@
+import Gamelib.Verification.Assignment.Basic
 import Gamelib.Time.Agenda
-import Gamelib.Verification.Assignment.Optimization
+import Gamelib.Verification.Assignment.Optimization.Minimum
 import Gamelib.Verification.Assignment.Components
 
 namespace Gamelib.Agenda

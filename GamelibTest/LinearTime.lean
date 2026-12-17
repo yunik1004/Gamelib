@@ -1,4 +1,5 @@
 import Gamelib.Verification.LinearTime
+import Gamelib.Verification.Model.CTL
 
 namespace GamelibTest.LinearTime
 open Gamelib
@@ -27,6 +28,14 @@ private def refuted {S : Type} (r : Except TemporalError (Option (Lasso S))) :=
   | .error (.budget 10) => true
   | _ => false
 #guard refuted (waiting.countertrace false eventual 10)
+
+-- Two outgoing edges at state zero and one implicit self-loop at each dead end.
+#guard
+  let m : Model Nat := ⟨List.range 100000, fun s => if s == 0 then [1,2] else []⟩
+  match m.countertrace 0 (.eventually (.atom (· == 2))) 400001 with
+  | .error (.budget 400002) => true
+  | _ => false
+
 #guard match ({waiting with states := [true]}).countertrace false eventual with
   | .error .unknownStart => true
   | _ => false

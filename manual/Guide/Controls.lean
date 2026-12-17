@@ -1,24 +1,40 @@
 import VersoManual
+import Gamelib.Logic.Bands.Repair
+import Gamelib.Logic.Bands.Priority
+import Gamelib.Logic.Bands.WeightedFit
+import Gamelib.Simulation.Dynamics.Pipe
 import Gamelib.Core.Slider
+import Gamelib.Core.Threshold.Candidates
+import Gamelib.Core.Threshold.Witness
 import Gamelib.Interaction.Access
 import Gamelib.Interaction.Analog
+import Gamelib.Interaction.BeamFocus
 import Gamelib.Interaction.Buffer
-import Gamelib.Interaction.BufferTuning
+import Gamelib.Interaction.BufferTuning.Indexed
+import Gamelib.Interaction.Chord
 import Gamelib.Interaction.DoubleTap
-import Gamelib.Interaction.DoubleTapTracks
+import Gamelib.Interaction.DoubleTapTracks.Indexed
 import Gamelib.Interaction.DoubleTapTuning
+import Gamelib.Interaction.DoubleTapTuning.Indexed
 import Gamelib.Interaction.DragArea
 import Gamelib.Interaction.DragDrop
 import Gamelib.Interaction.DragRoute
 import Gamelib.Interaction.EditPreview
 import Gamelib.Interaction.EditSession
 import Gamelib.Interaction.Focus
+import Gamelib.Interaction.Focus.Outcome
+import Gamelib.Interaction.Focus.Indexed
+import Gamelib.Interaction.Focus.MixedReplay
+import Gamelib.Interaction.Focus.Priority
+import Gamelib.Interaction.Feedback
+import Gamelib.Interaction.TimedRun
 import Gamelib.Interaction.Hold
 import Gamelib.Interaction.HoldConfirm
-import Gamelib.Interaction.HoldTuning
+import Gamelib.Interaction.HoldTuning.Indexed
 import Gamelib.Interaction.Keymap
 import Gamelib.Interaction.Loop
 import Gamelib.Interaction.Pointer
+import Gamelib.Interaction.Probe
 import Gamelib.Interaction.PointerArea
 import Gamelib.Interaction.Policy
 import Gamelib.Interaction.Rebinding
@@ -28,7 +44,12 @@ import Gamelib.Interaction.Stick
 import Gamelib.Interaction.StickTuning
 import Gamelib.Time.Cadence
 import Gamelib.Verification.Activation
+import Gamelib.Verification.Activation.Budget
 import Gamelib.Verification.InputParity
+import Gamelib.Verification.Focus
+import Gamelib.Verification.Focus.Audit
+import Gamelib.Verification.Focus.Trap
+import Gamelib.Verification.Focus.Repair
 import Gamelib.Verification.Modal
 import Gamelib.Verification.Observation
 import Gamelib.Verification.Response
@@ -54,7 +75,7 @@ tag := "controls-turn-analog-readings-into-button-presses"
 
 A stick rests at 10. Its left and right travel differ. Calibrate each direction separately, then use a higher threshold to start scrolling than to stop. Small oscillations around the press threshold keep the current direction active.
 
-Import `Gamelib.Interaction.Analog`.
+Import `Gamelib.Interaction.Analog`, `Gamelib.Interaction.Hold.Controller`, `Gamelib.Simulation.Dynamics.Pipe`.
 
 ```lean
 namespace ControlsExamples.TurnAnalogReadingsIntoButtonPresses
@@ -85,6 +106,30 @@ end ControlsExamples.TurnAnalogReadingsIntoButtonPresses
 `Gate.active` presses an idle button at or above `press` and releases a held button at or below `release`. Between them, it keeps the previous state. The example presses at 5, stays active at 3 and releases at 2. `opposite_exclusive` proves that the two directions of one signed reading cannot both be active.
 
 Give `Analog.system` a list of buttons, a gate per button and a function that reads one button's level from a complete device sample. Repeated button IDs count once. Each `some sample` releases old buttons before pressing new ones, then sends a tick to process holds and repeats. `repeat_sample` proves that an identical sample produces only the tick. Use `none` on focus loss to clear the held buttons and send a cancellation. Backward timestamps reject the step.
+
+{name Gamelib.Analog.replay_isSome}`Analog.replay_isSome`, {name Gamelib.Hold.replay_isSome}`Hold.replay_isSome`, {name Gamelib.HoldConfirm.replay_isSome}`HoldConfirm.replay_isSome` and {name Gamelib.DoubleTap.replay_isSome}`DoubleTap.replay_isSome` give the same condition for a successful replay. Timestamps can repeat but cannot decrease. When resuming from a saved state, `runFrom_isSome` also requires each timestamp to be at least the saved clock value.
+
+To check a recording before generating gestures, start at the saved clock. The first two rows below pass. The third row goes back from tick 9 to tick 8.
+
+Import `Gamelib.Interaction.Hold.Controller`, `Gamelib.Interaction.TimedRun`.
+
+```lean
+namespace ControlsExamples.ResumeHold
+open Gamelib
+
+def config (_ : Unit) : Hold := {delay := 3}
+def inputs : Timeline Nat (Hold.Input Unit) := [⟨7,.tick⟩,⟨9,.tick⟩,⟨8,.cancel⟩]
+#guard TimeOrder.firstViolation? Timed.atTime 7 inputs == some ⟨2,9,8⟩
+#guard TimeOrder.firstViolation? Timed.atTime 8 inputs == some ⟨0,8,7⟩
+
+example (s : Hold.State Unit) (xs : Timeline Nat (Hold.Input Unit)) :
+    ((Hold.system config).runFrom s xs).isSome ↔
+      TimeOrder.firstViolation? Timed.atTime s.now xs = none := by
+  rw [TimeOrder.firstViolation_eq_none]
+  exact (Hold.system config).runFrom_isSome_iff_checkFrom Hold.State.now
+    (Hold.step_isSome config) (Hold.step_now config) s xs
+end ControlsExamples.ResumeHold
+```
 
 ## Read a stick with a circular dead zone
 %%%
@@ -185,7 +230,7 @@ tag := "controls-distinguish-a-tap-from-a-held-button"
 
 A short press opens an item preview. Holding the button scrolls after three ticks and repeats every two ticks. The menu receives each gesture at its scheduled time, even when the next update arrives late.
 
-Import `Gamelib.Interaction.Hold`.
+Import `Gamelib.Interaction.Hold`, `Gamelib.Simulation.Dynamics.Pipe`.
 
 ```lean
 namespace ControlsExamples.DistinguishATapFromAHeldButton
@@ -264,7 +309,7 @@ Only one control can own a hold. The first eligible fresh press in list order wi
 tag := "controls-schedule-a-segmented-hold-indicator"
 %%%
 
-A six-tick hold starts at tick 2. At tick 4 the exact fraction is `1/3`. One of four segments is full. The second fills at tick 5. A controller with no visible ring still needs a sample at tick 8 to confirm.
+`HoldConfirm.progress_pending` expresses progress as `Ramp.fraction` of the positive hold delay while the press is pending. A six-tick hold starts at tick 2. At tick 4 the exact fraction is `1/3`. One of four segments is full. The second fills at tick 5. A controller with no visible ring still needs a sample at tick 8 to confirm.
 
 Import `Gamelib.Interaction.HoldConfirm`.
 
@@ -410,7 +455,7 @@ tag := "controls-handle-a-rejected-confirmation"
 
 The game blocks restarts until tick 10. A hold confirms at tick 8. The menu reports the rejection once. Keeping the button down past tick 10 has no effect. A new hold succeeds at tick 18.
 
-Import `Gamelib.Interaction.HoldConfirm`.
+Import `Gamelib.Interaction.HoldConfirm`, `Gamelib.Interaction.Feedback`.
 
 ```lean
 namespace ControlsExamples.HandleARejectedConfirmation
@@ -471,7 +516,7 @@ tag := "controls-fit-hold-delays-and-repeat-periods"
 
 A menu should preview an item on a three-tick press and start scrolling on a four-tick press. Each `Hold.Trial` describes one press from rest through release. Count the first hold and each repeat, including events due at release. A tap counts as zero. Both count bounds are inclusive. Omit `maximum` to allow any count at or above `minimum`.
 
-Import `Gamelib.Interaction.HoldTuning`.
+Import `Gamelib.Interaction.HoldTuning.Indexed`.
 
 ```lean
 namespace ControlsExamples.FitHoldDelaysAndRepeatPeriods
@@ -483,7 +528,7 @@ def quick : Hold.Trial String String :=
 def long : Hold.Trial String String :=
   {id := "scroll",key := "down",duration := 4,minimum := 1}
 
-#guard (Hold.tune initial .delay [quick,long]).toOption.any fun config =>
+#guard (Hold.tuneIndexed initial .delay [quick,long]).toOption.any fun config =>
   (config "down").delay == 4 && config "up" == initial "up"
 
 def three : Hold.Trial String String :=
@@ -498,10 +543,16 @@ private def checkResult1 : Bool :=
     | .ok _ => false
     | .error (key,a,b) => key == "down" && a.output == "preview" && b.output == "scroll"
 #guard checkResult1
+
+example (field : Hold.Field) (trials : List (Hold.Trial String String)) :
+    Hold.tuneIndexed initial field trials = Hold.tune initial field trials :=
+  Hold.tuneIndexed_eq initial field trials
 end ControlsExamples.FitHoldDelaysAndRepeatPeriods
 ```
 
 Each call starts from `initial`. The delay example keeps the period fixed. The period example keeps the two-tick delay and schedules events at ticks 22, 25 and 28 for a press starting at 20. Tuning the period preserves disabled repeats. A request for multiple events on such a key fails.
+
+Use `Hold.tuneIndexed` for many hashable keys. It checks keys in order of first appearance in the trials and keeps the original settings for absent keys. Here only the down key changes. `Hold.tuneIndexed_eq` proves agreement with `Hold.tune` on the full configuration and the first conflict.
 
 `Hold.tune` chooses the closest valid setting for each key. On failure it returns the key and two incompatible constraints. A single impossible trial may appear twice. `Trial.limit` calculates each range directly from the deadlines without generating the events. `Hold.tune_spec` connects a successful fit to `Hold.system` replay at any start time. For overlapping presses or cancellation, replay the full timeline separately.
 
@@ -565,7 +616,7 @@ tag := "controls-wait-for-a-second-tap"
 
 A single tap selects an item. A double tap opens it without first selecting it. Give the item button three ticks to receive a second tap. Let the back button respond immediately.
 
-Import `Gamelib.Interaction.DoubleTap`.
+Import `Gamelib.Interaction.DoubleTap.Replay`.
 
 ```lean
 namespace ControlsExamples.WaitForASecondTap
@@ -603,7 +654,7 @@ tag := "controls-inspect-pending-taps-for-one-key"
 
 The first dash release schedules a single at tick 4. A jump press at tick 4 delivers that single before cancellation at tick 5. Replace the jump press with a tick to preserve that update.
 
-Import `Gamelib.Interaction.DoubleTap`.
+Import `Gamelib.Interaction.DoubleTap.Isolation`.
 
 ```lean
 namespace ControlsExamples.InspectPendingTapsForOneKey
@@ -630,7 +681,7 @@ tag := "controls-remove-intermediate-ticks-from-a-replay"
 
 A pending single is due at tick 4. The update at tick 4 delivers it before cancellation at tick 5. The earlier update at tick 1 can be removed.
 
-Import `Gamelib.Interaction.DoubleTap`.
+Import `Gamelib.Interaction.DoubleTap.Recording`.
 
 ```lean
 namespace ControlsExamples.RemoveIntermediateTicksFromAReplay
@@ -647,10 +698,22 @@ def raw : Timeline Nat (Hold.Input String) :=
 
 example : controls.replay (DoubleTap.compact raw) = controls.replay raw :=
   DoubleTap.replay_compact _ _ _
+
+def keys := Hold.system (fun (_ : String) => {delay := 6})
+#guard Hold.compact raw == DoubleTap.compact raw
+#guard (keys.replay (Hold.compact raw)).any fun out => out.signals == [⟨0,"dash",.tap⟩]
+#guard (keys.replay (Hold.compact (Hold.press "dash" 3 2))).isNone
+
+example : Hold.compact (Hold.compact raw) = Hold.compact raw :=
+  Hold.compact_idem raw
 end ControlsExamples.RemoveIntermediateTicksFromAReplay
 ```
 
-`DoubleTap.compact` drops a tick when its timestamp falls between the current clock and the next update, including either endpoint, and that update does not cancel input. It keeps the final tick and the last tick before each cancellation. For replay from a saved state `s`, use `compactFrom s.1.now`.
+{name Gamelib.Hold.compact}`Hold.compact` and `DoubleTap.compact` produce the same recording. The hold controller reports the release at tick 0. The double-tap controller waits until tick 4 for a partner. Removing the update at tick 4 would let cancellation discard the pending single.
+
+The compactor drops a tick when its timestamp falls between the current clock and the next update, including either endpoint, and that update does not cancel input. It keeps the final tick and the last tick before each cancellation. For replay from a saved state `s`, use `Hold.compactFrom s.now` or `DoubleTap.compactFrom s.1.now`.
+
+{name Gamelib.Hold.compactFrom_filter_nonTick}`Hold.compactFrom_filter_nonTick` proves that key changes and cancellations retain their order and repetitions. {name Gamelib.Hold.compactFrom_idem}`Hold.compactFrom_idem` proves that another pass with the same starting clock leaves the recording unchanged.
 
 `replay_compact` and `compactFrom_eq` prove equality of the entire replay result, including rejection of backward timestamps. A signal can reach the caller on a later update with its original timestamp. Keep the original recording when testing delivery on a particular frame.
 
@@ -661,7 +724,7 @@ tag := "controls-fit-a-double-tap-gap-and-a-single-tap-deadline"
 
 A dash should trigger on two releases three ticks apart. Releases five ticks apart should stay separate. Players should wait at most four ticks for a single. These requirements leave one choice for dash.
 
-Import `Gamelib.Interaction.DoubleTapTuning`.
+Import `Gamelib.Interaction.DoubleTapTuning.Indexed`.
 
 ```lean
 namespace ControlsExamples.FitADoubleTapGapAndASingleTapDeadline
@@ -673,9 +736,14 @@ def trials : List (DoubleTap.Trial String String) :=
 
 def current (_ : String) := some 6
 
+#guard DoubleTap.gapForLatency 0 == none
+#guard DoubleTap.gapForLatency 1 == some 0
+#guard (DoubleTap.firstFailedTrial? current trials).map DoubleTap.Trial.id == some "slow"
+
 private def checkResult1 : Bool :=
-  match DoubleTap.tune current trials with
-    | .ok gap => gap "dash" == some 3 && gap "menu" == none && gap "jump" == some 6
+  match DoubleTap.tuneIndexed current trials with
+    | .ok gap => gap "dash" == some 3 && gap "menu" == none && gap "jump" == some 6 &&
+        (DoubleTap.firstFailedTrial? gap trials).isNone
     | .error _ => false
 #guard checkResult1
 
@@ -684,10 +752,18 @@ private def checkResult2 : Bool :=
     | .error (a,b) => [a.id,b.id].contains "fast" && [a.id,b.id].contains "faster"
     | .ok _ => false
 #guard checkResult2
+
+example (gap : String → Option Nat) (rows : List (DoubleTap.Trial String String)) :
+    DoubleTap.tuneIndexed gap rows = DoubleTap.tune gap rows :=
+  DoubleTap.tuneIndexed_eq gap rows
 end ControlsExamples.FitADoubleTapGapAndASingleTapDeadline
 ```
 
+Use `firstFailedTrial?` to check settings in trial order. The six-tick gap pairs releases five ticks apart, so the first failure is `slow`. The four-tick deadline also fails. `tune_passes` proves that a successful fit passes every supplied trial.
+
 `DoubleTap.tune` minimizes the change in single-tap latency independently for each key. Latency is zero for `none` and `n + 1` ticks for `some n`. Use `singleWithin t` for a maximum delay and `singleAt t` for an exact delay from release. Pairing releases three ticks apart requires at least four ticks of latency. A three-tick deadline conflicts with that pair even if every other trial is removed.
+
+`DoubleTap.tuneIndexed` groups trials by key and checks keys in order of first appearance. Jump has no trials, so it keeps its six-tick gap. `DoubleTap.tuneIndexed_eq` proves that the indexed version returns the same gap function or the same two conflicting trials.
 
 `tune_spec` proves optimality or identifies two incompatible trials for the same key. `replay_pair` and `replay_single` prove the event times for isolated zero-duration taps starting at tick zero.
 
@@ -783,7 +859,7 @@ tag := "controls-replay-overlapping-keys"
 
 Two buttons can be down at once. Here the player presses both at tick zero, releases jump at tick 2 and releases dash at tick 4. Both singles fall due at tick 6. Jump fires first because its release entered the pending list first.
 
-Import `Gamelib.Interaction.DoubleTapTracks`.
+Import `Gamelib.Interaction.DoubleTapTracks.Replay`.
 
 ```lean
 namespace ControlsExamples.ReplayOverlappingKeys
@@ -824,7 +900,7 @@ tag := "controls-fit-and-verify-overlapping-keys"
 
 Use `KeyTrack.fit` to choose gaps that reproduce each key’s forecast in a combined replay. The dash releases below are three ticks apart, so pairing them requires a single-tap latency of at least four ticks. Jump must respond immediately.
 
-Import `Gamelib.Interaction.DoubleTapTracks`.
+Import `Gamelib.Interaction.DoubleTapTracks.Indexed`.
 
 ```lean
 namespace ControlsExamples.FitAndVerifyOverlappingKeys
@@ -838,8 +914,8 @@ def hold (_ : String) : Hold := {delay := 5}
 def old (_ : String) := some 1
 
 private def checkResult1 : Bool :=
-  match KeyTrack.fit hold old tracks [⟨"instant","jump",.singleAt 0⟩] with
-    | .ok next => next "dash" == some 3 && next "jump" == none
+  match KeyTrack.fitIndexed hold old tracks [⟨"instant","jump",.singleAt 0⟩] with
+    | .ok next => next "dash" == some 3 && next "jump" == none && next "menu" == old "menu"
     | .error _ => false
 #guard checkResult1
 
@@ -848,14 +924,46 @@ private def checkResult2 : Bool :=
     | .error (.conflict a b) => [a.id,b.id].contains "double" && [a.id,b.id].contains "fast"
     | _ => false
 #guard checkResult2
+
+def duplicateRejected : Bool :=
+  match KeyTrack.fitIndexed hold old (tracks ++ tracks) [] with
+  | .error (.recording (.duplicate key)) => key == "dash"
+  | _ => false
+
+#guard duplicateRejected
+
+example (config : String → Hold) (gap : String → Option Nat)
+    (rows : List (KeyTrack String String)) (extra : List (Trial String String)) :
+    KeyTrack.fitIndexed config gap rows extra = KeyTrack.fit config gap rows extra :=
+  KeyTrack.fitIndexed_eq config gap rows extra
 end ControlsExamples.FitAndVerifyOverlappingKeys
 ```
 
 Pass `[]` when there are no extra requirements. `fit` checks timing conflicts first, then recording errors such as duplicate keys and overlapping presses on the same key. A `.conflict` identifies two requirements that no setting can satisfy. A `.recording` error identifies the duplicate key or rejected stroke.
 
+For many tracks, use `KeyTrack.fitIndexed`. It checks for duplicate keys with a hash set and validates each recording in track order without running the combined replay. The repeated track list fails on the second dash track. `KeyTrack.fitIndexed_eq` proves that the fitted gaps and the first error agree with `KeyTrack.fit`.
+
 `KeyTrack.fit_exists_iff` gives the two conditions for success. The tracks must form a valid recording with distinct keys, and some assignment of gaps must meet every timing requirement. `KeyTrack.fit_iff` proves that the chosen gaps minimize the latency change for each key and reproduce the forecasts in the combined replay.
 
-`KeyTrack.play_track` proves that each track meeting its own timing requirements produces its predicted events, even if another track misses its target. A track that finishes early has no more gestures pending. Later ticks can advance its clock without adding events. The proof covers any number of tracks.
+`KeyTrack.play_track` proves that each track meeting its own timing requirements produces its predicted events, even if another track misses its target. If every trial fits, `KeyTrack.audit_eq_of_fits` rules out discrepancies. Duplicate keys and invalid strokes still produce the same errors as `combine`. You can use this guarantee with gaps you chose yourself.
+
+Import `Gamelib.Interaction.DoubleTapTracks.Isolation`.
+
+```lean
+namespace ControlsExamples.CheckChosenGaps
+open Gamelib Gamelib.DoubleTap
+
+example (hold : String → Hold) (gap : String → Option Nat)
+    (tracks : List (KeyTrack String Nat))
+    (fits : ∀ r ∈ KeyTrack.trials tracks, r.want.fits (gap r.key))
+    (valid : ∃ raw, KeyTrack.combine hold gap tracks = .ok raw) :
+    KeyTrack.audit hold gap tracks = .ok none := by
+  obtain ⟨raw, merged⟩ := valid
+  rw [KeyTrack.audit_eq_of_fits hold gap tracks fits, merged]
+  rfl
+
+end ControlsExamples.CheckChosenGaps
+```
 
 Compiled `fit` checks the strokes directly and skips sorting and replay. Lean proves that this returns the same result as the full check and that `fit` cannot return `.mismatch`. Use `KeyTrack.audit` to diagnose a manually chosen gap and `KeyTrack.compare` to check the order of different keys' events at the same tick.
 
@@ -906,7 +1014,7 @@ tag := "controls-tune-a-buffer-without-changing-a-replay"
 
 A jump request waits from tick 0 through tick 2. At tick 4 the game reports that the request expired. The recording establishes a minimum lifetime of 2 and an exclusive upper bound of 4. A second request overflowed at tick 1, so capacity must stay at one.
 
-Import `Gamelib.Interaction.BufferTuning`.
+Import `Gamelib.Interaction.BufferTuning.Indexed`.
 
 ```lean
 namespace ControlsExamples.TuneABufferWithoutChangingAReplay
@@ -934,9 +1042,10 @@ def lateJump := InputBuffer.profile movement (fun _ => 4) 1 sample
 
 private def checkResult1 : Bool :=
   baseline.any fun b => dashWait.any fun d =>
-    let target := fun a => if a == "jump" then 8 else 0
-    match InputBuffer.Bounds.tune [("base",b),("dash",d)] target 4 with
-    | .ok (times,size) => times "jump" == 3 && times "dash" == 2 && size == 1
+    let target := fun a => if a == "jump" then 8 else if a == "dash" then 0 else 6
+    match InputBuffer.Bounds.tuneIndexed [("base",b),("dash",d)] target 4 with
+    | .ok (times,size) =>
+      times "jump" == 3 && times "dash" == 2 && times "sprint" == 6 && size == 1
     | _ => false
 #guard checkResult1
 
@@ -947,6 +1056,10 @@ private def checkResult2 : Bool :=
       a.output == "late" && a.first == 4 && c.output == "base" && c.stop == some 4
     | _ => false
 #guard checkResult2
+
+example (profiles : List (String × InputBuffer.Bounds String)) (times : String → Nat) (size : Nat) :
+    InputBuffer.Bounds.tuneIndexed profiles times size = InputBuffer.Bounds.tune profiles times size :=
+  InputBuffer.Bounds.tuneIndexed_eq profiles times size
 end ControlsExamples.TuneABufferWithoutChangingAReplay
 ```
 
@@ -963,9 +1076,313 @@ tag := "controls-resolve-conflicts-between-buffer-recordings"
 
 Pass labeled profiles to `InputBuffer.Bounds.tune` with the current lifetime function and capacity. In the {ref "controls-tune-a-buffer-without-changing-a-replay"}[buffer example], the base recording permits a jump lifetime of 2 or 3 ticks. The dash recording requires at least 2 ticks for a dash. Starting at 8 and 0 respectively gives 3 and 2. Capacity drops from 4 to 1 to preserve the overflow.
 
+For many hashable actions, use `InputBuffer.Bounds.tuneIndexed`. It checks capacity first, then action lifetimes in order of first occurrence across the profiles. An unconstrained action keeps its current lifetime, so sprint stays at 6 ticks. `Bounds.tuneIndexed_eq` proves that both methods return the same settings or the same first conflict.
+
 The late jump recording requires at least 4 ticks, while the base recording requires fewer than 4. The error contains the affected setting and both incompatible ranges. Read each range's `output` for the recording label. Use distinct labels to tell the sources apart. A capacity conflict returns `.capacity` in place of `.lifetime action`.
 
-`Bounds.tune_spec` proves that a successful result satisfies every supplied profile and minimizes the absolute change to each setting independently. Unconstrained actions keep their current lifetimes. A conflict rules out every configuration. For other independent natural-number settings, `Band.fit` takes a list of key and range pairs and a function giving the current value for each key.
+`Bounds.tune_spec` proves that a successful result satisfies every supplied profile and minimizes the absolute change to each setting independently. A conflict rules out every configuration. For other independent natural-number settings, `Band.fit` takes a list of key and range pairs and a function giving the current value for each key.
+
+Use `Band.fitIndexed` for many hashable keys. It groups the restrictions, computes one range per key and stores the fitted values. A query for an absent key calls your target function directly. `Band.fitIndexed_eq` proves agreement with `Band.fit` for every setting and for the first reported conflict. Keys follow their first occurrence in the input.
+
+Import `Gamelib.Logic.Bands.Repair`.
+
+```lean
+namespace ControlsExamples.FitLifetimes
+open Gamelib
+
+def limits : List (String × Band Unit) :=
+  [("jump",⟨"base",2,some 4,()⟩),("dash",⟨"dash",2,none,()⟩)]
+def current (key : String) := if key == "jump" then 8 else 0
+
+private def fitted : Bool :=
+  match Band.fitIndexed limits current with
+  | .ok values => values "jump" == 3 && values "dash" == 2 && values "other" == 0
+  | .error _ => false
+#guard fitted
+
+def shortDash := limits ++ [("dash",⟨"expire",0,some 2,()⟩)]
+def longDash := shortDash ++ [("dash",⟨"extend",5,none,()⟩)]
+def combined := longDash ++ [("jump",⟨"late",4,none,()⟩)]
+
+#guard Band.singleRemovals limits == []
+#guard Band.singleRemovals shortDash == [1,2]
+#guard Band.singleRemovals longDash == [2]
+#guard Band.singleRemovals combined == []
+
+private def jumpConflict : Bool :=
+  [Band.fit combined current, Band.fitIndexed combined current].all fun result =>
+    match result with
+    | .error (key,a,b) => key == "jump" && a.label == "late" && b.label == "base"
+    | .ok _ => false
+
+#guard jumpConflict
+
+#guard (Band.firstConflict? limits).isNone
+private def dashConflict : Bool :=
+  (Band.firstConflict? combined).any fun (i,key,a,b) =>
+    i == 2 && key == "dash" && a.label == "dash" && a.first == 2 &&
+      b.label == "expire" && b.stop == some 2
+
+#guard dashConflict
+
+example {i : Nat} {key : String} {a b : Band Unit}
+    (hit : Band.firstConflict? combined = some (i,key,a,b)) (ticks : Nat) :
+    ¬ (a.accepts ticks ∧ b.accepts ticks) :=
+  (Band.firstConflict?_witness combined hit).2 ticks
+
+example (i : Nat) (hit : i ∈ Band.singleRemovals longDash) :
+    Band.Feasible (longDash.eraseIdx i) :=
+  ((Band.mem_singleRemovals_iff longDash i).mp hit).2
+end ControlsExamples.FitLifetimes
+```
+
+`Band.fit` and `Band.fitIndexed` report jump because it appears first and has incompatible limits. To find the first row that makes a setting impossible, use `Band.firstConflict?`. Row 2 (counting from zero) requires a dash lifetime below 2 ticks. Row 1 already requires at least 2. The reported pair excludes the later five-tick minimum. {name Gamelib.Band.firstConflict?_spec}`Band.firstConflict?_spec` proves that the earlier rows admit a solution and adding this row rules out every solution. {name Gamelib.Band.firstConflict?_witness}`Band.firstConflict?_witness` shows that the pair contains this row and that no value satisfies both limits.
+
+Use {name Gamelib.Band.singleRemovals}`Band.singleRemovals` to find each row whose removal would restore a solution for all keys. The indices start at zero and appear in ascending order. In `shortDash`, removing either row 1 or row 2 works. After the five-tick minimum, only removing row 2 works. Once jump also conflicts, no single removal suffices.
+
+You also get an empty list when the original constraints already admit a solution, as in `limits`. Check `Band.firstConflict?` to tell the two cases apart. {name Gamelib.Band.mem_singleRemovals_iff}`Band.mem_singleRemovals_iff` gives the exact conditions for an index to appear.
+
+When no single deletion works, choose which rows to keep. Start by counting each row once, then mark deadlines that must hold.
+
+Import `Gamelib.Logic.Bands.Priority`.
+
+```lean
+namespace ControlsExamples.RequiredLifetimes
+open Gamelib
+
+def combined : List (String × Band Unit) :=
+  [("jump",⟨"base",2,some 4,()⟩), ("dash",⟨"dash",2,none,()⟩),
+   ("dash",⟨"expire",0,some 2,()⟩), ("dash",⟨"extend",5,none,()⟩),
+   ("jump",⟨"late",4,none,()⟩)]
+
+#guard (Band.bestSettings combined).runMany ["jump","dash","other","jump"] == [2,5,0,2]
+#guard Band.minimumRemovals combined == [2,4]
+#guard Band.rejectedIndices combined (fun _ => 5) == [0,2]
+
+example (values : String → Nat) :
+    (Band.minimumRemovals combined).length ≤ (Band.rejectedIndices combined values).length :=
+  Band.minimumRemovals_le combined values
+
+#guard (Band.maximumFeasible combined).map (·.2.label) == ["base","dash","extend"]
+
+example : Band.maximumFeasible combined = eraseIndices combined (Band.minimumRemovals combined) :=
+  Band.maximumFeasible_eq combined
+
+example : Band.Feasible (Band.maximumFeasible combined) :=
+  Band.maximumFeasible_feasible combined
+
+example {kept : List (String × Band Unit)} (sub : kept.Sublist combined) (ok : Band.Feasible kept) :
+    kept.length ≤ (Band.maximumFeasible combined).length :=
+  Band.maximumFeasible_longest combined sub ok
+
+def required := eraseIndices combined [0,1,3]
+def preferences := Band.maximumFeasible combined ++ [("dash",⟨"grace",1,none,()⟩)]
+
+private def preserveDeadlines : Bool :=
+  match Band.fitRequired required preferences with
+  | .ok values => values.runMany ["jump","dash"] == [4,1] &&
+      Band.rejectedIndices preferences values.run == [0,1,2]
+  | .error _ => false
+
+#guard preserveDeadlines
+
+private def conflictLabels {A : Type} (result : Except (String × Band Unit × Band Unit) A) :=
+  match result with
+  | .error (key,a,b) => some (key,a.label,b.label)
+  | .ok _ => none
+
+#guard conflictLabels (Band.fitRequired combined preferences) == some ("jump","late","base")
+#guard conflictLabels (Band.fitRequired combined preferences) ==
+  conflictLabels (Band.fitIndexed combined (fun _ => 0))
+end ControlsExamples.RequiredLifetimes
+```
+
+{name Gamelib.Band.bestSettings}`Band.bestSettings` caches the smallest value per key that satisfies the most rows. A five-tick dash meets both minimums. Jump can satisfy either recording, so the tie goes to two ticks. {name Gamelib.Memoized.runMany}`Memoized.runMany` preserves the order and duplicates in a batch of queries. The unlisted key `other` gets zero.
+
+{name Gamelib.Band.minimumRemovals}`Band.minimumRemovals` rejects rows 2 and 4. Setting both lifetimes to five ticks rejects rows 0 and 2 instead. {name Gamelib.Band.minimumRemovals_le}`Band.minimumRemovals_le` proves that no settings reject fewer rows. Each restriction costs one, even when several come from the same recording.
+
+{name Gamelib.Band.maximumFeasible}`Band.maximumFeasible` keeps `base`, `dash` and `extend` in order. Apply {name Gamelib.eraseIndices}`eraseIndices` once to the original positions for the same result. Removing row 2 first would shift row 4 to position 3. The last two proofs show that these rows can hold together and no longer feasible sublist exists.
+
+To protect `expire` and `late`, pass them to {name Gamelib.Band.fitRequired}`Band.fitRequired` as requirements. Jump must last at least four ticks. Dash must expire before two ticks. A one-tick dash meets `grace` and rejects rows 0, 1 and 2 of `preferences`. {name Gamelib.Band.fitRequired_spec}`Band.fitRequired_spec` guarantees the fewest optional rejections among legal settings.
+
+If some preferences matter more than others, give each one a point value.
+
+Import `Gamelib.Logic.Bands.WeightedFit`.
+
+```lean
+namespace ControlsExamples.WeightedLifetimes
+open Gamelib
+
+def required : List (String × Band Unit) :=
+  [("jump",⟨"late",4,none,()⟩), ("dash",⟨"expire",0,some 2,()⟩)]
+def dashTrials : List (String × Band Nat) :=
+  [("dash",⟨"turn",0,some 1,1⟩), ("dash",⟨"stop",0,some 1,1⟩),
+   ("dash",⟨"dodge",1,some 2,3⟩), ("dash",⟨"extend",2,none,10⟩)]
+
+def tiedTrials := dashTrials ++ [("dash",⟨"brake",0,some 1,1⟩), ("jump",⟨"extra",7,none,0⟩)]
+
+#guard (Band.fitWeighted (fun _ => 1) required dashTrials).toOption.any fun result =>
+  result.runMany ["jump","dash"] == [4,0] && Band.satisfiedWeight id dashTrials result.run == 2
+
+private def scores : Bool := Id.run do
+  let .ok prepared := Band.prepareWeighted (id : Nat → Nat) required | return false
+  let [first,tied] := prepared.runMany [dashTrials,tiedTrials] | return false
+  return first.runMany ["jump","dash"] == [4,1] && tied.runMany ["jump","dash"] == [4,0] &&
+    Band.satisfiedWeight id dashTrials first.run == 3 && Band.satisfiedWeight id tiedTrials tied.run == 3
+
+#guard scores
+#guard Band.satisfiedWeight id tiedTrials (fun key => if key == "jump" then 7 else 1) == 3
+
+example (result : Memoized String Nat) :
+    Band.fitWeighted id required.reverse tiedTrials.reverse = .ok result ↔
+      Band.fitWeighted id required tiedTrials = .ok result :=
+  Band.fitWeighted_perm id (List.reverse_perm required) (List.reverse_perm tiedTrials) result
+
+def incompatible := required ++ [("dash",⟨"extend",5,none,()⟩), ("jump",⟨"base",2,some 4,()⟩)]
+
+private def conflict (rows : List (String × Band Unit)) :=
+  match Band.fitWeighted id rows dashTrials with
+  | .error (key,a,b) => some (key,a.label,b.label)
+  | .ok _ => none
+
+#guard conflict incompatible == some ("jump","late","base")
+#guard conflict (incompatible.drop 1 ++ incompatible.take 1) == some ("dash","extend","expire")
+
+example {O : Type} (weight : O → Nat) (rows : List (String × Band O))
+    (bad : String × Band Unit × Band Unit) :
+    Band.fitWeighted weight incompatible rows = .error bad ↔
+      Band.feasibleRangesIndexed incompatible = .error bad :=
+  Band.fitWeighted_error_iff weight incompatible rows bad
+end ControlsExamples.WeightedLifetimes
+```
+
+For `dashTrials`, each row stores its point value in `output`. With unit weights, a zero-tick dash wins by satisfying `turn` and `stop`. Using the point values instead gives a one-tick dash that satisfies `dodge` for three points. The ten-point `extend` trial needs at least two ticks, which `expire` forbids.
+
+Use {name Gamelib.Band.prepareWeighted}`Band.prepareWeighted` to check the required rows once. Here `id` reads each optional row’s point value. The call to `prepared.runMany` fits `dashTrials` and `tiedTrials` in that order. {name Gamelib.Band.prepareWeighted_ok}`Band.prepareWeighted_ok` proves that each result agrees with a separate call to {name Gamelib.Band.fitWeighted}`Band.fitWeighted`.
+
+{name Gamelib.Band.satisfiedWeight}`Band.satisfiedWeight` sums the points for satisfied optional rows. {name Gamelib.Band.fitWeighted_spec}`Band.fitWeighted_spec` proves that a successful fit meets every requirement and achieves the highest possible score under those requirements.
+
+Adding `brake` brings a zero-tick dash up to three points, tying a one-tick dash. The seven-tick jump preference has zero weight. {name Gamelib.Band.fitWeighted_le_of_eq}`Band.fitWeighted_le_of_eq` shows that the fitter picks the smallest value for each key among all legal settings with the best score. Here it picks four ticks for jump and zero for dash.
+
+{name Gamelib.Band.fitWeighted_perm}`Band.fitWeighted_perm` preserves the entire successful result when you reorder either list or both.
+
+Adding `extend` and `base` makes both keys infeasible. The fitter checks keys in order of first appearance, so it reports the jump conflict even though dash becomes infeasible sooner. {name Gamelib.Band.fitWeighted_error_iff}`Band.fitWeighted_error_iff` proves that the error matches the required range check for any optional rows and weights. The compiled fitter skips optional scoring when this check fails. Moving the first row of `incompatible` to the end puts dash first, so the fitter reports `extend` and `expire` instead.
+
+## Show legal settings before the player chooses a value
+%%%
+tag := "controls-show-legal-settings"
+%%%
+
+A jump buffer must last at least two ticks and expire before tick five. A dash buffer needs at least one tick. Read the ranges before choosing a default or setting the endpoints of a slider.
+
+Import `Gamelib.Logic.Bands.Indexed`.
+
+```lean
+namespace ControlsExamples.BufferRanges
+open Gamelib
+
+def rules : List (String × Band Unit) :=
+  [("jump",⟨"early press",2,none,()⟩),
+   ("dash",⟨"minimum",1,none,()⟩),
+   ("jump",⟨"expired press",0,some 5,()⟩)]
+
+def choices := Band.feasibleRangesIndexed rules
+def endpoints := choices.toOption.map fun ranges =>
+  ranges.map fun (entry : String × Band Unit) =>
+    (entry.1,entry.2.first,entry.2.stop)
+
+#guard endpoints == some [("jump",2,some 5),("dash",1,none)]
+
+def conflict := Band.feasibleRanges (rules ++ [("jump",⟨"late press",5,none,()⟩)])
+private def reportsConflict : Bool :=
+  match conflict with
+  | .error (key,a,b) => key == "jump" && a.label == "late press" && b.label == "expired press"
+  | .ok _ => false
+#guard reportsConflict
+end ControlsExamples.BufferRanges
+```
+
+The jump slider can offer 2, 3 and 4. The dash rules supply no upper bound. Choose a display limit if the control needs one. The output lists each constrained key once, in order of first appearance. An empty input gives an empty list.
+
+Use `Band.feasibleRanges` for keys with decidable equality. For many hashable keys, `Band.feasibleRangesIndexed` groups the rows once. Both return the same ranges or the same conflicting key and pair of rules. By `Band.feasibleRanges_spec`, each range contains its lower endpoint and accepts exactly the values that satisfy all rules for that key. Use `Band.closest?` on a returned range to preview several candidate values. By `Band.fit_ranges_eq`, looking up the range and choosing its closest value gives the same result as `Band.fit`. Keep the target value for a key with no range.
+
+## Check overlapping key chords
+%%%
+tag := "controls-chords"
+%%%
+
+Use Space to dodge and Shift+Space to roll. If the dodge rule checks only Space, both rows claim Shift+Space. Forbid Shift on the dodge row to separate the two moves.
+
+Import `Gamelib.Interaction.Chord`.
+
+```lean
+namespace ControlsExamples.Chords
+open Gamelib Gamelib.Keymap
+
+def space : Chord String := { trigger := "Space" }
+def roll : Chord String := { space with required := ["Shift"] }
+def dodge : Chord String := { space with forbidden := ["Shift"] }
+
+def controls (first : Chord String) :=
+  Chord.binding [⟨["field"],first,"dodge"⟩,⟨["field"],roll,"roll"⟩]
+
+#guard space.overlap? roll == some ("Space",["Shift"])
+#guard (controls space).resolve "field" ("Space",["Shift"]) == none
+#guard dodge.overlap? roll == none
+
+def keys : Timeline Nat (KeyChange String) :=
+  [⟨4,"Shift",true⟩, ⟨4,"Space",true⟩, ⟨5,"Space",true⟩,
+   ⟨6,"Shift",false⟩, ⟨6,"Space",false⟩, ⟨7,"Space",true⟩]
+
+def moves := (Chord.edges keys).filterMap fun row =>
+  (controls dodge).resolve "field" (row.1.key,row.2)
+
+#guard moves == ["roll","dodge"]
+end ControlsExamples.Chords
+```
+
+At tick 4, Shift precedes Space in the recording. At tick 5, the repeated key-down adds no move. After releasing both keys, the player presses Space alone at tick 7.
+
+Use `Chord.overlap?` to get one press and held-key list that match both rows. It checks the key conditions alone. Use `Chord.compatible` to account for contexts. By `Chord.compatible_iff`, pairwise compatibility means at most one row matches each input in each context. `Chord.binding` returns `none` for zero or multiple matches, even when two rows name the same action.
+
+`Keymap.rebind` compares keys for equality, so it can assign both `space` and `roll` in the same context. Use {ref "controls-rebind-chords"}[chord rebinding] to prevent that conflict.
+
+## Rebind chords without losing a move
+%%%
+tag := "controls-rebind-chords"
+%%%
+
+The player wants Space for dodge and Shift+Space for roll. A dodge rule that ignores Shift would block the roll. Give the player two alternatives. They can restrict dodge to presses without Shift, or move roll to R.
+
+Import `Gamelib.Interaction.Chord`.
+
+```lean
+namespace ControlsExamples.RebindChords
+open Gamelib Gamelib.Keymap
+
+def space : Chord String := { trigger := "Space" }
+def plain : Chord String := { space with forbidden := ["Shift"] }
+def shifted : Chord String := { space with required := ["Shift"] }
+def r : Chord String := { trigger := "R" }
+
+def moves : List (Slot String (Chord String) String) :=
+  [⟨["field"],"dodge",[space,plain]⟩, ⟨["field"],"roll",[shifted,r]⟩]
+def dodge : Request (Chord String) := ⟨0,space,2⟩
+def roll : Request (Chord String) := ⟨1,shifted,5⟩
+
+#guard Chord.rebind moves [] [dodge,roll] ==
+  .assigned [⟨["field"],plain,"dodge"⟩,⟨["field"],shifted,"roll"⟩] [dodge] 2
+#guard Chord.rebind moves [dodge] [roll] ==
+  .assigned [⟨["field"],space,"dodge"⟩,⟨["field"],r,"roll"⟩] [roll] 5
+#guard Chord.rebind moves [dodge,roll] [] == .impossible
+end ControlsExamples.RebindChords
+```
+
+Pass locks first and preferences second. Changing dodge costs two, so the first assignment keeps roll. Locking dodge forces the change that costs five. Locking both leaves no solution.
+
+Requests use zero-based slot indices and match the exact chord declaration, including list order and duplicate keys. An out-of-range index gives `.invalidRow`. `Chord.rows` drops choices that no fresh press can trigger, preserving each slot even if it runs out of choices.
+
+`Chord.rebind_sound` proves minimum cost among assignments that satisfy the locks. `Chord.rebind_resolves` guarantees a playable chord for each slot and the correct action for any matching input in each listed context. The search can take exponential time as slots and preferences grow.
 
 ## Rebind controls across contexts
 %%%
@@ -1374,7 +1791,7 @@ tag := "controls-find-a-button-that-stops-working"
 
 This menu has a purchase button and a lock button. Locking the store leaves the purchase button active, but the game rejects the purchase. The probe requires a 24 by 24 area that sends the purchase action, keeps the store unlocked and emits a receipt.
 
-Import `Gamelib.Interaction.Access`.
+Import `Gamelib.Interaction.Access.Search`.
 
 ```lean
 namespace ControlsExamples.FindAButtonThatStopsWorking
@@ -1576,7 +1993,7 @@ tag := "controls-search-every-pointer-position"
 
 A sampled click list can miss a one-pixel target. Here the overlay handles every click at first. After it closes, only the bottom-right pixel opens a tray. The tray then requires a close action that the panel never sends.
 
-Import `Gamelib.Interaction.Pointer`.
+Import `Gamelib.Interaction.Pointer.Sampling`.
 
 ```lean
 namespace ControlsExamples.SearchEveryPointerPosition
@@ -1622,7 +2039,7 @@ tag := "controls-sample-rectangular-controls-at-their-edges"
 
 Use `RegionPanel` for buttons whose actions depend on rectangular regions. This panel sends a different action at the bottom-right pixel. A temporary overlay covers both actions.
 
-Import `Gamelib.Interaction.Pointer`.
+Import `Gamelib.Interaction.Pointer.Areas`.
 
 ```lean
 namespace ControlsExamples.SampleRectangularControlsAtTheirEdges
@@ -1664,7 +2081,7 @@ tag := "controls-pointer-availability"
 
 A chest opens on the left. Its reward becomes available on the right. A disabled overlay can intercept every click on the reward. A stale button can send the collect action before the chest opens.
 
-Import `Gamelib.Interaction.Pointer`, `Gamelib.Verification.Observation`.
+Import `Gamelib.Interaction.Pointer.Bindings`, `Gamelib.Interaction.Pointer.Click`, `Gamelib.Interaction.Pointer.Sampling`, `Gamelib.Verification.Observation.Coverage`.
 
 ```lean
 namespace ControlsExamples.ChestPanel
@@ -1749,6 +2166,8 @@ Compute the representative inputs once per layout and control list. {name Gameli
 
 {name Gamelib.Panel.diagnosePointerMismatch}`Panel.diagnosePointerMismatch` returns the clicks, the reached screen and the issue together. Here the state is `true` because the chest is open. Collection is unavailable under the overlay.
 
+For a custom input, use {name Gamelib.Probe.firstMismatch}`Probe.firstMismatch` from `Gamelib.Interaction.Probe`. Pass an observer, a report constructor and a list of input and response pairs. The observer reads the same screen for each pair. If two entries disagree about the same input, the first failing entry determines the report. The constructor receives the input, expected response and actual response in that order.
+
 {name Gamelib.Panel.diagnoseClickMismatch}`Panel.diagnoseClickMismatch` checks the reward button at (150, 25). The expected click reaches widget 1, collects the reward and closes the chest. The report identifies disabled widget 2 as the blocker. Pass `Change.signals` to compare ordered cues, or use `fun out => (out.state,out.signals)` to compare both.
 
 {name Gamelib.Panel.clickOutcome}`Panel.clickOutcome` distinguishes a miss, a disabled widget, an enabled widget with no binding, a rejected action and a successful activation. The search uses representative clicks for setup. It checks each listed coordinate on the reached screen, even when that coordinate has no representative in the setup list. Unlisted coordinates carry no response requirement.
@@ -1766,7 +2185,7 @@ tag := "controls-measure-the-largest-usable-button"
 
 A 96 by 48 button passes a frame-size check. A disabled overlay across its center leaves two strips, each 36 pixels wide. The largest square that still sends the action measures 36 by 36. A two-to-one target fits at 36 by 18.
 
-Import `Gamelib.Interaction.Pointer`.
+Import `Gamelib.Core.Threshold.Candidates`, `Gamelib.Core.Threshold.Witness`, `Gamelib.Interaction.Pointer.Areas`.
 
 ```lean
 namespace ControlsExamples.MeasureTheLargestUsableButton
@@ -1784,6 +2203,10 @@ def layout : RegionPanel Nat Bool Unit String := ⟨⟨0,0,96,48⟩,[
 def fits (side : Nat) :=
   (layout.actionArea true 0 () "confirm" (side,side)).isSome
 #guard Threshold.greatestAmong? fits [48,24,40,32,24] == some 32
+
+def square (n : Nat) :=
+  layout.actionArea true 0 () "confirm" (n+1,n+1)
+#guard Threshold.greatestWith? square 47 == some (35,⟨0,0,36,36⟩)
 end ControlsExamples.MeasureTheLargestUsableButton
 ```
 
@@ -1793,7 +2216,7 @@ If the art team supplies only 24, 32, 40 and 48 pixel squares, the largest usabl
 
 Both `Panel.largestActionArea_spec` and `RegionPanel.largestActionArea_spec` prove that every point in the returned rectangle sends the requested action through the named widget and that no larger multiple works anywhere in its frame. This measures input dispatch. Use {ref "controls-find-a-button-that-stops-working"}[action probes] to check the resulting game step.
 
-For point tests outside the UI, use `Rect.largestPatch` or `Rect.largestRegionPatch`. The latter assumes the test depends only on region membership and reuses the sampled results across scales. Both use `Threshold.greatest?` to search a downward-closed condition. A passing rectangle contains a rectangle at every smaller positive scale.
+For point tests outside the UI, use `Rect.largestPatch` or `Rect.largestRegionPatch`. The latter assumes the test depends only on region membership and reuses the sampled results across scales. Both use `Threshold.greatestWith?` to keep the winning rectangle without repeating the search at that size. A passing rectangle contains a rectangle at every smaller positive scale. In the example, `square` adds one to skip zero-sized targets, so input 35 gives a side of 36 pixels. Use `Threshold.greatest?` when you only need the input.
 
 ## Keep a button usable at the same position
 %%%
@@ -1802,7 +2225,7 @@ tag := "controls-keep-a-button-usable-at-the-same-position"
 
 A notification covers 32 pixels on the left of a 96 by 48 button. In the next state it moves to the right edge. Each state leaves room for a 48 by 48 square, but the shared strip is only 32 pixels wide.
 
-Import `Gamelib.Interaction.Pointer`.
+Import `Gamelib.Interaction.Pointer.Areas`.
 
 ```lean
 namespace ControlsExamples.KeepAButtonUsableAtTheSamePosition
@@ -1834,7 +2257,7 @@ tag := "controls-measure-a-button-across-reachable-screens"
 
 Each press opens another tray over a 96 by 48 button. The first tray covers the left 32 pixels and the second covers the right 32. A third tray would cover the entire button, but the game caps the number of trays at two.
 
-Import `Gamelib.Interaction.Pointer`.
+Import `Gamelib.Interaction.Pointer.Areas`.
 
 ```lean
 namespace ControlsExamples.MeasureAButtonAcrossReachableScreens
@@ -1911,7 +2334,7 @@ tag := "controls-find-the-first-screen-with-an-undersized-target"
 
 Two disabled overlays appear on successive presses. Each covers 24 pixels of a 96-pixel button. A 56 by 48 target still fits after one press. After two presses the remaining strip is only 48 pixels wide.
 
-Import `Gamelib.Interaction.Pointer`.
+Import `Gamelib.Interaction.Pointer.Areas`.
 
 ```lean
 namespace ControlsExamples.FindTheFirstScreenWithAnUndersizedTarget
@@ -2255,7 +2678,7 @@ tag := "controls-derive-focus-moves-from-button-positions"
 
 Three buttons share a row. When the middle button is disabled, pressing right on button 0 skips to button 2. Enabling the middle button changes the same key press to a move to button 1.
 
-Import `Gamelib.Interaction.SpatialFocus`, `Gamelib.Verification.Modal`.
+Import `Gamelib.Interaction.SpatialFocus`, `Gamelib.Verification.Focus`.
 
 ```lean
 namespace ControlsExamples.DeriveFocusMovesFromButtonPositions
@@ -2285,7 +2708,174 @@ Each key points along one of the eight `Analog.Heading` directions. North means 
 
 Use one heading per key for deterministic edges. With repeated bindings, the first direction with a destination wins. Without a destination, the key falls through to activation. For custom routes, supply explicit moves in a `FocusPlan`.
 
-`spatialTarget_spec` proves minimum distance or absence of a candidate. `spatialMoves_step` proves that a generated move advances along its heading. A reverse key can choose a different neighbor. Check return paths with {ref "controls-find-focus-traps-on-one-screen"}[the focus trap audit].
+`spatialTarget_spec` proves minimum distance or absence of a candidate. `spatialTarget_first` proves that the first eligible widget at that distance wins. `spatialMoves_step` proves that a generated move advances along its heading. A reverse key can choose a different neighbor. Check return paths with {ref "controls-find-focus-traps-on-one-screen"}[the focus trap audit].
+
+## Keep rightward focus in the same row
+%%%
+tag := "controls-beam-focus"
+%%%
+
+Press right from the bag in an inventory. The potion is closer to the bag's center than the map is, but the potion sits one row down. The {ref "controls-derive-focus-moves-from-button-positions"}[center cone] includes the potion. Use `beamPlan` to require vertical overlap and move to the map.
+
+Import `Gamelib.Interaction.BeamFocus`, `Gamelib.Interaction.SpatialFocus`.
+
+```lean
+namespace ControlsExamples.BeamFocus
+open Gamelib
+
+def bag : Rect := ⟨0, 0, 20, 20⟩
+def potion : Rect := ⟨24, 20, 20, 20⟩
+def mapSlot : Rect := ⟨60, 0, 40, 20⟩
+def inventory : Panel String Unit Unit String where
+  viewport := ⟨0, 0, 100, 40⟩
+  widgets := [("bag", bag), ("potion", potion), ("map", mapSlot)].map fun (id, frame) =>
+    { id, frame, handle := fun _ _ => some id }
+
+def scope (_ : Unit) (_ : String) := true
+def pad := inventory.beamPlan scope [("right", .east)]
+  fun _ id key => if key == "confirm" then some id else none
+
+#guard inventory.spatialTarget scope () bag .east == some ("potion", potion)
+#guard !Analog.Heading.east.inBeam bag potion
+#guard Analog.Heading.east.beamGap bag mapSlot == 80
+#guard inventory.beamTarget scope () bag .east == some ("map", mapSlot)
+#guard (inventory.beamTarget (fun _ id => id != "map") () bag .east).isNone
+#guard (pad.moves ()).step "bag" "right" == some "map"
+#guard ((pad.moves ()).step "map" "right").isNone
+#guard (pad.activate () "map" "right").isNone
+#guard pad.activate () "map" "confirm" == some "map"
+
+end ControlsExamples.BeamFocus
+```
+
+The potion's top edge meets the bag's bottom edge, so their vertical spans share no height. The map starts 40 pixels beyond the bag's right edge. `beamGap` doubles that projected gap to 80.
+
+For each of the eight headings, both rectangles need positive area. The destination must start at or beyond the source's far edge along the heading. Their projections on the perpendicular axis must overlap by a positive amount. `beamTarget_spec` proves that the selected widget minimizes the projected gap, then center distance. `beamTarget_first` proves that declaration order breaks a tie on both values.
+
+Removing the map from scope leaves no rightward move. The search skips candidates outside the beam and never wraps. A key without a move can still activate the focused item. Here only `confirm` can do that.
+
+## Give a quick slot priority over the nearest item
+%%%
+tag := "controls-preferred-moves"
+%%%
+
+Slot 0 holds the bag. Pressing right normally moves to slot 1. Add a shortcut to quick slot 3, with slot 2 as a backup. If slot 3 is disabled and the dialog excludes slot 2, use the original {ref "controls-beam-focus"}[row navigation].
+
+Import `Gamelib.Interaction.BeamFocus`, `Gamelib.Interaction.Focus.Indexed`, `Gamelib.Interaction.Focus.Priority`.
+
+```lean
+namespace ControlsExamples.PreferredMoves
+open Gamelib
+
+structure Screen where
+  quickEnabled : Bool
+  backupInScope : Bool
+
+def bar : Panel Nat Screen Unit Nat where
+  viewport := ⟨0, 0, 160, 40⟩
+  widgets := (List.range 4).map fun i =>
+    { id := i, frame := ⟨40*i, 0, 40, 40⟩
+      enabled := fun s => i != 3 || s.quickEnabled
+      handle := fun _ _ => some i }
+
+def game : System Screen Nat Nat := ⟨⟨true, true⟩, fun s i => some ⟨s, [i]⟩⟩
+def base := bar.beamPlan (fun s i => i != 2 || s.backupInScope) [("right", .east)]
+  fun _ i key => if key == "confirm" then some i else none
+def shortcuts (_ : Screen) : Transitions Nat String := [⟨0, "right", 3⟩, ⟨0, "right", 2⟩]
+def pad := bar.preferFocusMoves base shortcuts
+example : bar.preferFocusMovesIndexed base shortcuts = pad :=
+  bar.preferFocusMovesIndexed_eq base shortcuts
+
+#guard bar.keyOutcome game base (game.initial, 0) "right" == .move 1
+#guard bar.keyOutcome game pad (game.initial, 0) "right" == .move 3
+#guard bar.keyOutcome game pad (⟨false, true⟩, 0) "right" == .move 2
+#guard (bar.preferredFocusTarget base shortcuts ⟨false, false⟩ 0 "right").isNone
+#guard bar.keyOutcome game pad (⟨false, false⟩, 0) "right" == .move 1
+#guard bar.keyOutcome game pad (game.initial, 0) "confirm" == .activate 0 0
+#guard (pad.moves game.initial).deterministic
+
+def fixed := { base with moves := fun _ => [⟨0, "right", 3⟩] }
+def fallback := bar.preferFocusMoves fixed shortcuts
+#guard bar.keyOutcome game fallback (⟨false, false⟩, 0) "right" == .error (.blockedMove 3)
+
+def screen := bar.prepareFocus game pad game.initial
+#guard screen.keyOutcome 0 "right" == .move 3
+#guard screen.keyOutcome 0 "confirm" == .activate 0 0
+example (id : Nat) (key : String) :
+    screen.step id key = bar.focusStep game pad (game.initial,id) key :=
+  bar.prepareFocus_step game pad game.initial id key
+
+def recording := ["right","confirm","unknown","right"]
+
+def stopsAtUnknown : Bool :=
+  match bar.replayFocusIndexed game pad (game.initial,0) recording with
+  | .error failure =>
+    failure.index == 2 && failure.key == "unknown" && failure.issue == .unbound &&
+    failure.before.state.2 == 3 && failure.before.signals == [3]
+  | .ok _ => false
+
+#guard stopsAtUnknown
+
+example (keys : List String) :
+    bar.replayFocusIndexed game pad (game.initial,0) keys =
+      bar.replayFocus game pad (game.initial,0) keys :=
+  bar.replayFocusIndexed_eq game pad (game.initial,0) keys
+
+end ControlsExamples.PreferredMoves
+```
+
+To test several keys on the same screen, bind {name Gamelib.Panel.prepareFocus}`prepareFocus`
+once. Both probes above start at slot 0. {name Gamelib.Panel.FocusIndex.keyOutcome}`keyOutcome`
+distinguishes moves from activations. {name Gamelib.Panel.FocusIndex.step}`step` also
+returns the new state and signals on success. {name Gamelib.Panel.prepareFocus_step}`prepareFocus_step`
+proves agreement with the original controller step. Prepare a fresh index
+when the game state, panel or bindings change.
+
+To follow a sequence, use {name Gamelib.Panel.replayFocus}`replayFocus` or
+{name Gamelib.Panel.replayFocusIndexed}`replayFocusIndexed`. The first key moves
+to slot 3. Confirming emits signal 3. The unknown key stops replay at index 2
+and the last key never runs. The {name Gamelib.FocusFailure}`FocusFailure`
+report includes the state, focus and signals just before rejection.
+{name Gamelib.Panel.replayFocus_error_iff}`replayFocus_error_iff` characterizes that prefix.
+
+The indexed replay reuses the movement table until activation. The next key
+then builds an index for the resulting state, even if the action emitted no
+signals. {name Gamelib.Panel.replayFocusIndexed_eq}`replayFocusIndexed_eq` proves
+that both methods return the same result. An empty recording leaves the start
+untouched. Use {name Gamelib.Panel.controller}`controller` to validate the setup.
+
+For large shortcut tables, {name Gamelib.Panel.preferFocusMovesIndexed}`preferFocusMovesIndexed`
+builds a set of live widget IDs and uses {name Gamelib.Transitions.prioritizeIndexed}`prioritizeIndexed`
+to merge shortcuts with fallback moves. It rebuilds the sets each time the plan
+computes the moves for a screen. {name Gamelib.Panel.preferFocusMovesIndexed_eq}`preferFocusMovesIndexed_eq`
+proves equality of the entire plans.
+
+For each source and key, {name Gamelib.Panel.preferredFocusTarget}`preferredFocusTarget` returns the first shortcut whose endpoints both belong to the original focus scope. That shortcut takes priority over the original move or activation. If the lookup returns `none`, {name Gamelib.Panel.preferFocusMoves_step}`preferFocusMoves_step` guarantees the original key outcome, including a blocked move.
+
+{name Gamelib.Panel.preferFocusMoves_deterministic}`preferFocusMoves_deterministic` proves that a deterministic movement table stays deterministic even when shortcuts compete.
+
+The player prefers slot 2 over the designer's first choice, slot 3. Apply the player's shortcut last. If the dialog excludes slot 2, right moves to slot 3. If slot 3 is also disabled, right moves to slot 1.
+
+Continue in the same file.
+
+```lean
+namespace ControlsExamples.PreferredMoves
+open Gamelib
+
+def player (_ : Screen) : Transitions Nat String := [⟨0, "right", 2⟩]
+def custom := bar.preferFocusMoves pad player
+
+#guard bar.keyOutcome game custom (game.initial, 0) "right" == .move 2
+#guard bar.keyOutcome game custom (⟨true, false⟩, 0) "right" == .move 3
+#guard bar.keyOutcome game custom (⟨false, false⟩, 0) "right" == .move 1
+
+example : bar.preferFocusMoves base (fun s => player s ++ shortcuts s) = custom :=
+  bar.preferFocusMoves_append base player shortcuts
+
+end ControlsExamples.PreferredMoves
+```
+
+To combine the lists in one call, put the player's shortcuts first. {name Gamelib.Panel.preferFocusMoves_append}`preferFocusMoves_append` proves that applying `player s ++ shortcuts s` to the base plan produces the same plan as applying the two layers above.
 
 ## Keep direction keys from activating a button
 %%%
@@ -2294,7 +2884,7 @@ tag := "controls-reserve-navigation"
 
 A menu accepts any key to confirm a choice. Pressing right twice moves to the last button and then confirms it. Reserve right to let the player hold the key at the edge without making a choice.
 
-Import `Gamelib.Interaction.SpatialFocus`.
+Import `Gamelib.Interaction.SpatialFocus`, `Gamelib.Interaction.Focus.Navigation`.
 
 ```lean
 namespace ControlsExamples.ReserveNavigation
@@ -2324,6 +2914,27 @@ end ControlsExamples.ReserveNavigation
 
 {name Gamelib.Panel.reserveNavigation_run}`Panel.reserveNavigation_run` proves that any successful recording made entirely of keys reserved on the starting screen preserves game state and emits no signals. Use {ref "controls-find-focus-traps-on-one-screen"}[the focus path check] to test whether those keys reach a particular widget.
 
+For a custom transition table, append self-loops after the movement bindings. The first matching row wins. A duplicate key still fails the determinism check, even if replay always takes the first row.
+
+Import `Gamelib.Space.Transitions`.
+
+```lean
+namespace ControlsExamples.NavigationFallback
+open Gamelib
+
+def moves : Transitions Nat String := [⟨0,"right",1⟩]
+def fallback := Transitions.selfLoops [(0,"right"),(1,"right")]
+def table : Transitions Nat String := moves ++ fallback
+
+#guard table.step 0 "right" == some 1
+#guard table.step 1 "right" == some 1
+#guard table.step 1 "confirm" == none
+#guard !table.deterministic
+end ControlsExamples.NavigationFallback
+```
+
+Use `Panel.reserveNavigation` to add only missing moves and avoid introducing duplicate keys.
+
 ## Replay a recording without boundary presses
 %%%
 tag := "controls-strip-boundary"
@@ -2331,7 +2942,7 @@ tag := "controls-strip-boundary"
 
 A player presses Back on the main screen, clicks Settings and presses Back twice more. The main screen reserves Back. The dialog uses it to close. To replay the recording on the original controller, keep only the second of the three Back presses.
 
-Import `Gamelib.Interaction.Focus`.
+Import `Gamelib.Interaction.Focus.Boundary`.
 
 ```lean
 namespace ControlsExamples.StripBoundary
@@ -2378,7 +2989,7 @@ tag := "controls-wrap-focus"
 
 A single button cycles through three tabs. When the middle tab is locked, two presses take the player from tab 0 to tab 2 and back.
 
-Import `Gamelib.Interaction.SpatialFocus`, `Gamelib.Verification.Modal`.
+Import `Gamelib.Interaction.SpatialFocus`, `Gamelib.Verification.Focus`.
 
 ```lean
 namespace ControlsExamples.WrapFocus
@@ -2425,7 +3036,7 @@ tag := "controls-check-opposite-direction-keys"
 
 Pressing right on button 0 reaches button 1. Opening a details section reveals button 2 below the row. Button 2 lies outside the rightward cone from 0, but it lies closer than 0 in the leftward cone from 1. Pressing left now lands on 2. The player can still return to 0 by pressing up, so an exit path check alone misses the change.
 
-Import `Gamelib.Interaction.SpatialFocus`, `Gamelib.Verification.Modal`.
+Import `Gamelib.Interaction.SpatialFocus`, `Gamelib.Verification.Focus`.
 
 ```lean
 namespace ControlsExamples.CheckOppositeDirectionKeys
@@ -2473,7 +3084,7 @@ tag := "controls-find-focus-traps-on-one-screen"
 
 Widget 0 closes a menu. A player can move right from 0 to 1, but needs a second key to move back. Check both directions with the keys available on each device.
 
-Import `Gamelib.Verification.Modal`.
+Import `Gamelib.Verification.Focus`.
 
 ```lean
 namespace ControlsExamples.FindFocusTrapsOnOneScreen
@@ -2501,6 +3112,129 @@ The search follows the first matching move for each key. A move outside the scop
 
 `focusPaths_spec` proves coverage of the scope and the route guarantees in both directions. A cutoff excludes paths through the scope size. An invalid certificate leaves the result undecided. `movement_replay` proves that movement paths replay on the matching controller with unchanged game state and no emitted events.
 
+## Check focus inside a dialog
+%%%
+tag := "controls-dialog-focus-audit"
+%%%
+
+A dialog covers widget 1. The player starts on widget 0 and must reach the close button at widget 2. The first binding for right points to the covered widget. A second binding for right points to the close button.
+
+Import `Gamelib.Verification.Focus.Audit`.
+
+```lean
+namespace ControlsExamples.DialogFocusAudit
+open Gamelib
+
+def menu : Panel Nat Unit Unit Unit where
+  viewport := ⟨0,0,120,40⟩
+  widgets := (List.range 3).map fun i =>
+    {id := i, frame := ⟨40*i,0,40,40⟩, handle := fun _ _ => none}
+
+def dialog : FocusPlan Nat Unit String Unit where
+  moves _ := [⟨0,"right",1⟩,⟨0,"right",2⟩,⟨0,"tab",2⟩]
+  activate _ _ _ := none
+  inScope _ i := i != 1
+
+def inspectKeys (keys : List String) :=
+  (menu.focusPlanAudit dialog () 0 keys [2]).toOption.map fun report =>
+    (report.unreachable, report.stranded)
+
+#guard inspectKeys ["right"] == some ([2],[0])
+#guard inspectKeys ["right","tab"] == some ([],[])
+def blockedStart := menu.focusPlanAudit dialog () 1 ["tab"] [2] matches .error (.unavailable 1)
+#guard blockedStart
+end ControlsExamples.DialogFocusAudit
+```
+
+The blocked binding consumes right. With that key alone, widget 2 is unreachable and widget 0 has no route to an exit. Tab supplies the missing route. The audit checks movement only. Reaching the close button does not press it.
+
+`focusPlanAudit_spec` relates both lists to finite movement replays of any length. The collision list counts duplicate bindings among the retained rows. Use `Transitions.deterministic` on the original table to detect duplicates even when the first destination lies outside the dialog. For shortest key sequences, use {ref "controls-find-focus-traps-on-one-screen"}[`focusPaths`].
+
+## Reproduce a focus trap
+%%%
+tag := "controls-reproduce-focus-trap"
+%%%
+
+Widget 0 closes the menu. Right moves into a pair of tabs and then cycles between them. A keyboard can return with Back. A controller with only Right cannot.
+
+Import `Gamelib.Verification.Focus.Trap`.
+
+```lean
+namespace ControlsExamples.TabTrap
+open Gamelib
+
+def tabs : Panel Nat Unit Unit Unit where
+  viewport := ⟨0,0,120,40⟩
+  widgets := (List.range 3).map fun i =>
+    {id := i, frame := ⟨40*i,0,40,40⟩, handle := fun _ _ => none}
+
+def plan : FocusPlan Nat Unit String Unit where
+  moves _ := [⟨0,"right",1⟩,⟨1,"right",2⟩,⟨2,"right",1⟩,⟨2,"back",0⟩]
+  activate _ _ _ := none
+
+def trap (start : Nat) (keys : List String) (limit : Nat) :=
+  (tabs.diagnoseFocusTrap plan () start keys [0] limit).toOption
+
+#guard trap 0 ["right"] 0 == some .cutoff
+#guard trap 0 ["right"] 1 == some (.found ["right"] 1 [1,2])
+#guard trap 1 ["right"] 0 == some (.found [] 1 [1,2])
+#guard trap 0 ["right","back"] 0 == some .unreachable
+end ControlsExamples.TabTrap
+```
+
+The input limit applies to entering a trap. Escape checks cover all finite continuations. The controller needs one press to enter widget 1. From there, only widgets 1 and 2 remain reachable. Starting inside the trap gives an empty recording.
+
+`diagnoseFocusTrap_spec` proves that a reported recording is shortest. Ties follow movement table order. A cutoff excludes traps through the inclusive limit. An unreachable result excludes them at every depth. An invalid certificate leaves the question open. `diagnoseFocusTrap_found` identifies the replay endpoint and the remaining widgets. For traps on other branches, see the {ref "controls-dialog-focus-audit"}[full audit].
+
+## Repair a focus trap within a budget
+%%%
+tag := "controls-repair-focus"
+%%%
+
+Right cycles between two tabs. Confirm activates tab 1. Assigning Confirm to a return move would hide that action, so the only eligible proposal uses Back on tab 2.
+
+Import `Gamelib.Verification.Focus.Repair`.
+
+```lean
+namespace ControlsExamples.TabRepair
+open Gamelib
+
+def tabs : Panel Nat Unit Unit Unit where
+  viewport := ⟨0,0,120,40⟩
+  widgets := (List.range 3).map fun i =>
+    {id := i, frame := ⟨40*i,0,40,40⟩, handle := fun _ _ => none}
+
+def plan : FocusPlan Nat Unit String Unit where
+  moves _ := [⟨0,"right",1⟩,⟨1,"right",2⟩,⟨2,"right",1⟩]
+  activate _ i key := if i == 1 && key == "confirm" then some () else none
+
+def keys := ["right","confirm","back"]
+def proposals : Transitions Nat String := [⟨1,"confirm",0⟩,⟨2,"back",0⟩]
+def repair := tabs.repairFocus? plan () 0 keys [0] proposals
+  (fun e => if e.action == "back" then 3 else 1)
+
+def overBudget := repair 2 matches .ok none
+def addsBack := repair 3 matches .ok (some [⟨2,"back",0⟩])
+#guard overBudget
+#guard addsBack
+
+def returnsToExit := match repair 3 with
+  | .ok (some rows) =>
+    let fixed := tabs.addFocusMoves plan () keys rows
+    (fixed.moves ()).follow 1 ["right","back"] == some 0
+  | _ => false
+#guard returnsToExit
+end ControlsExamples.TabRepair
+```
+
+Supply a short list of candidate moves. Search can take exponential time. Each move needs two live widgets and a device key free at the source. A blocked move still reserves its key. Selected moves cannot compete for a key at the same source.
+
+An invalid panel or unavailable start returns an error. Expect `.ok (some [])` when every reachable widget already has a route to an exit. A result of `.ok none` rules out every affordable subsequence. Ties favor skipping the earliest differing proposal.
+
+After validating the panel and start, the search skips enumeration if neither the start nor any original or eligible destination appears in the exit list. Use `repairFocus_empty_iff` to relate an empty result to the original audit. With a valid starting table, `repairFocus_none_iff` rules out all repairs within budget when the result is `.ok none`.
+
+`repairFocus_spec` proves minimal cost. `IsFocusRepair.escape` covers every widget reachable after the change, including newly reachable widgets. `addFocusMoves_replay` preserves the final screen, focus and ordered events of every successful keyboard recording.
+
 ## Check whether a device can perform every action
 %%%
 tag := "controls-check-whether-a-device-can-perform-every-action"
@@ -2508,7 +3242,7 @@ tag := "controls-check-whether-a-device-can-perform-every-action"
 
 A player can reach both buttons from the opening focus. A controller without a left key strands the player on button 1. The action on button 0 still works from the opening focus, so checking the opening alone misses the problem.
 
-Import `Gamelib.Verification.Activation`.
+Import `Gamelib.Verification.Activation.Path`.
 
 ```lean
 namespace ControlsExamples.CheckWhetherADeviceCanPerformEveryAction
@@ -2551,6 +3285,50 @@ Build the controller with the same panel, game and plan used for the audit. Hand
 
 `activationPath_spec` proves minimality. `Activates.replay` links a route to the matching controller and preserves the game step's events. `auditActions_replay` applies that guarantee after any successful device prefix. When the required list covers every legal action, `auditActions_trace` proves that each game trace has a device trace with the same final game state and event sequence.
 
+## Limit key presses to resume play
+%%%
+tag := "controls-activation-budget"
+%%%
+
+Players must be able to resume from any position in the pause menu in at most two presses. The menu opens on Resume at position 0. Move right twice and the return trip takes two Left presses plus Enter. Add Escape as a shortcut and check the same budget again.
+
+Import `Gamelib.Verification.Activation.Budget`.
+
+```lean
+namespace ControlsExamples.ResumeBudget
+open Gamelib
+
+def menu : Panel Nat Unit Unit String where
+  viewport := ⟨0,0,120,40⟩
+  widgets := (List.range 3).map fun i =>
+    {id := i, frame := ⟨40*i,0,40,40⟩, handle := fun _ _ => none}
+
+def game : System Unit String String where
+  initial := ()
+  step _ action := if action == "resume" then some ⟨(),["unpause"]⟩ else none
+
+def plan (shortcut : Bool) : FocusPlan Nat Unit String String where
+  moves _ := [⟨0,"Right",1⟩,⟨1,"Right",2⟩,⟨1,"Left",0⟩,⟨2,"Left",1⟩]
+  activate _ i key :=
+    if (i == 0 && key == "Enter") || (shortcut && key == "Escape") then some "resume" else none
+
+def check (shortcut : Bool) (depth : Nat) :=
+  let keys := ["Right","Left","Enter","Escape"]
+  (menu.diagnoseActivationBudget game (plan shortcut) 0 keys (fun _ => [("resume",2)]) depth).toOption
+
+#guard check false 1 == some .cutoff
+#guard check false 2 ==
+  some (.found ["Right","Right"] ((),2) ⟨"resume",2,.found ["Left","Left","Enter"]⟩)
+#guard check true 3 == some .unreachable
+end ControlsExamples.ResumeBudget
+```
+
+The outer route counts setup presses from the opening position. The inner route starts at the reported position and includes the final activation. {name Gamelib.Panel.activationBudgetIssue_over}`activationBudgetIssue_over` proves that no shorter alternative fits the budget when the inner route exceeds it.
+
+An inner `.unreachable` means the player cannot activate that action by moving focus and pressing one activation key. An outer `.unreachable` means all required actions fit their budgets after every reachable setup with these keys. A cutoff at depth 1 leaves position 2 unchecked.
+
+Use {name Gamelib.Panel.activationBudgetIssue?}`activationBudgetIssue?` for one focus position. {name Gamelib.Panel.diagnoseActivationBudget}`diagnoseActivationBudget` checks requirements in list order at each position. It reports a setup error before searching if the panel or opening focus is invalid. The example converts that error to `none`. The game here models only the pause menu and its unpause signal.
+
 ## Minimize presses for a sequence of actions
 %%%
 tag := "controls-minimize-presses-for-a-sequence-of-actions"
@@ -2558,7 +3336,7 @@ tag := "controls-minimize-presses-for-a-sequence-of-actions"
 
 A shortcut can leave focus far from the next action. Here “open” at widget 0 restores focus to widget 2. Moving right first keeps focus on widget 1, where “run” works.
 
-Import `Gamelib.Verification.Activation`.
+Import `Gamelib.Verification.Activation.Path`, `Gamelib.Verification.Activation.Sequence`.
 
 ```lean
 namespace ControlsExamples.MinimizePressesForASequenceOfActions
@@ -2599,7 +3377,7 @@ tag := "controls-follow-controller-focus-across-screens"
 
 This menu keeps the background button visible while a dialog is open. The confirm key toggles the dialog. Opening it must move focus from widget 0 to widget 1. Closing it must restore focus to widget 0.
 
-Import `Gamelib.Verification.Activation`.
+Import `Gamelib.Verification.Activation.Keys`, `Gamelib.Interaction.Focus.Replay`.
 
 ```lean
 namespace ControlsExamples.FollowControllerFocusAcrossScreens
@@ -2643,7 +3421,8 @@ def badClose := {keys with restore := fun _ _ _ _ => 1}
 #guard (menu.diagnoseRequiredKeys dialog badClose 0 [()] confirm 1).toOption ==
   some (.found [()] (true,1) ((),.lostFocus 1))
 #guard (menu.diagnoseRequiredKeys dialog keys 0 [()] confirm 2).toOption == some .unreachable
-#guard menu.diagnoseRequiredKeys dialog keys 1 [()] confirm 2 matches .error (.unavailable 1)
+def blockedStart := menu.diagnoseRequiredKeys dialog keys 1 [()] confirm 2 matches .error (.unavailable 1)
+#guard blockedStart
 end ControlsExamples.FollowControllerFocusAcrossScreens
 ```
 
@@ -2664,7 +3443,7 @@ tag := "controls-key-outcomes"
 
 A sound preview panel has two buttons. Pressing right moves focus to the second button. Confirm should preview the music there, but the binding still selects the first button's chime. Both previews leave the same screen open. The game model emits no events, so comparing final states and event lists would miss the swap.
 
-Import `Gamelib.Verification.Activation`.
+Import `Gamelib.Verification.Activation.Keys`.
 
 ```lean
 namespace ControlsExamples.PreviewKeys
@@ -2755,6 +3534,10 @@ def keys : FocusPlan Nat Bool String String where
 def center (i : Nat) : Input Unit Unit Point2 := ⟨(),(),(50*i+25,15)⟩
 def pairs (closed : Bool) (i : Nat) := if closed then [] else [("confirm",center i)]
 
+#guard (buttons false).compareInputs kiosk keys (false,1) "confirm" (center 1) ==
+  some ⟨"confirm",center 1,.activate "weekend" 0,.activate 1 "day" ()⟩
+#guard (buttons true).compareInputs kiosk keys (false,1) "confirm" (center 1) == none
+
 def audit (fixed : Bool) (depth : Nat) :=
   ((buttons fixed).diagnoseInputMismatch kiosk keys pairs 0 ["right"] depth).toOption
 
@@ -2764,6 +3547,8 @@ def audit (fixed : Bool) (depth : Nat) :=
 #guard audit true 1 == some .unreachable
 end ControlsExamples.Kiosk
 ```
+
+If you know the state and focus, use {name Gamelib.Panel.compareInputs}`Panel.compareInputs` from `Gamelib.Verification.InputParity.Basic`. It returns both responses on a mismatch. Two rejected inputs count as a mismatch. The check at button 1 alone says nothing about whether a player can reach it.
 
 {name Gamelib.Panel.diagnoseInputMismatch}`Panel.diagnoseInputMismatch` finds a shortest setup using the supplied keys. The report gives the setup, game state and focus, then the paired inputs and their outcomes. Here the key restores focus to button 0. The click hits button 1.
 
@@ -2778,7 +3563,7 @@ tag := "controls-exposed-pixels"
 
 A settings menu has two buttons. The last column of the second button still sends the first button's action. Checking the center misses this error. Both actions leave the menu open.
 
-Import `Gamelib.Verification.InputParity`.
+Import `Gamelib.Verification.InputParity`, `Gamelib.Interaction.Pointer.Sampling`.
 
 ```lean
 namespace ControlsExamples.ButtonEdge
@@ -2815,6 +3600,8 @@ end ControlsExamples.ButtonEdge
 
 {name Gamelib.Panel.firstHitIssue}`Panel.firstHitIssue` checks required keys in order. For each key it compares all representative clicks that hit the focused widget. The first mismatch reports both responses and a concrete click. Here the bad column starts at (99, 0).
 
+For several required keys, the checker tries the first key against each hit in probe order. If all agree, it compares each remaining key with the first hit. For `k` keys and `h` hits, both nonzero, this takes at most `h + k - 1` pair comparisons. {name Gamelib.Panel.firstHitIssue_eq}`Panel.firstHitIssue_eq` proves that the first failure matches a full scan in key order, then probe order.
+
 An overlay removes covered pixels from the check. If no click hits the widget, the first required key gets a `.noHit` report. An exposed pixel with no binding counts as a mismatch. Return an empty key list for a widget that needs no confirmation check. Use {ref "controls-input-parity"}[explicit pairs] for buttons with intentionally different actions across regions.
 
 {name Gamelib.Panel.HitCover.findHitIssue_sound}`Panel.HitCover.findHitIssue_sound` covers every allowed setup and every exposed destination pixel within the search guarantee. To open a menu with a secondary click and verify only primary clicks, supply the secondary representatives to `PanelInput.choices` and the primary representatives to `Panel.firstHitIssue`. Use {name Gamelib.RegionPanel.pointerInputs_hitCover}`RegionPanel.pointerInputs_hitCover` for each list.
@@ -2826,7 +3613,7 @@ tag := "controls-mixed-dialog"
 
 A click opens a settings dialog. The close key should return focus to the settings button. A background button stays visible and enabled while the dialog is open. Only the dialog can receive input.
 
-Import `Gamelib.Verification.InputParity`.
+Import `Gamelib.Interaction.Focus.MixedReplay`, `Gamelib.Verification.InputParity`, `Gamelib.Interaction.Pointer.Sampling`.
 
 ```lean
 namespace ControlsExamples.MixedDialog
@@ -2860,6 +3647,41 @@ def play (inputs : List Event) := do
 #guard play [settings,.key "back"] == some ((false,1),["open","close"])
 #guard play [settings,.click (click 20)] == none
 
+def blocked := [settings,.click (click 20),.key "back"]
+def backgroundBlocked : Bool :=
+  match panel.replayMixedIndexed game (plan true) (false,0) blocked with
+  | .ok _ => false
+  | .error f =>
+    f.index == 1 && f.input == .click (click 20) && f.issue == .outsideScope 0 &&
+    f.before.state == (true,2) && f.before.signals == ["open"]
+
+#guard backgroundBlocked
+example (inputs : List Event) :
+    panel.replayMixedIndexed game (plan true) (false,0) inputs =
+      panel.replayMixed game (plan true) (false,0) inputs :=
+  panel.replayMixedIndexed_eq game (plan true) (false,0) inputs
+
+def replaceClick : Bool :=
+  let initial := panel.beginMixed game (plan true) (false,0)
+  match initial.feedUntil [settings,.click (click 20)] with
+  | .ok _ => false
+  | .error (opened,f) =>
+    match opened.feed [.key "back"] with
+    | .error _ => false
+    | .ok closed =>
+      f.index == 1 && f.issue == .outsideScope 0 &&
+        opened.position == 1 && opened.current == (true,2) &&
+        closed.position == 2 && closed.current == (false,1) &&
+        closed.finish.signals == ["open","close"]
+
+#guard replaceClick
+
+example (first rest : List Event) :
+    (((panel.beginMixed game (plan true) (false,0)).feed first).bind
+      (fun next => next.feed rest)).map Panel.MixedCursor.finish =
+    panel.replayMixed game (plan true) (false,0) (first ++ rest) := by
+  rw [← Panel.MixedCursor.feed_append, Panel.beginMixed_feed]
+
 def pairs (opened : Bool) (_ : Nat) := if opened then [("back",click 100)] else []
 def audit (fixed : Bool) (inputs : List Event) :=
   (ui fixed).map fun controller =>
@@ -2878,8 +3700,44 @@ def full (fixed : Bool) :=
 #guard full false == some (.found [.click ⟨(),(),(40,0)⟩] (true,2)
   ⟨"back",click 100,.error .rejected,.activate 2 false ()⟩)
 #guard full true == some .unreachable
+example {controller : System (Bool × Nat) (PanelInput String Unit) String}
+    (built : panel.mixedController game (plan true) 0 = .ok controller)
+    {x : Bool × Nat} (seen : controller.Reachable x) :
+    game.Reachable x.1 ∧ x.2 ∈ panel.focusScope (plan true) x.1 :=
+  panel.mixedController_reachable game (plan true) built seen
 end ControlsExamples.MixedDialog
 ```
+
+Use {name Gamelib.Panel.replayMixed}`Panel.replayMixed` to find the first rejected input.
+Opening settings emits `"open"` and moves focus to widget 2. The next click hits
+widget 0 behind the dialog. The {name Gamelib.MixedFailure}`MixedFailure` at
+index 1 records `.outsideScope 0` and the opening signal. Replay stops before
+the back key. {name Gamelib.Panel.replayMixed_error_iff}`replayMixed_error_iff`
+relates the report to the accepted prefix.
+
+For long runs of movement keys, {name Gamelib.Panel.replayMixedIndexed}`Panel.replayMixedIndexed`
+reuses key bindings until a click or activation succeeds.
+{name Gamelib.Panel.replayMixedIndexed_eq}`replayMixedIndexed_eq` proves agreement
+on the entire result. To diagnose one input at a known state, use
+{name Gamelib.Panel.mixedStepChecked}`Panel.mixedStepChecked`.
+
+Start a recording with {name Gamelib.Panel.beginMixed}`Panel.beginMixed`.
+Use {name Gamelib.Panel.MixedCursor.feedUntil}`MixedCursor.feedUntil` when
+you want to replace a rejected input. The two-click batch stops at the
+background click and returns the cursor just before it. The dialog is
+still open with focus on widget 2. Pass the back key to
+{name Gamelib.Panel.MixedCursor.feed}`MixedCursor.feed` on that cursor.
+This closes the dialog without replaying the settings click.
+{name Gamelib.Panel.MixedCursor.finish}`MixedCursor.finish` returns the
+final state and both signals in order.
+
+{name Gamelib.Panel.MixedCursor.feedUntil_error}`MixedCursor.feedUntil_error`
+shows that the cursor position is the rejected input's index in the full
+recording. The cursor retains the state and signals from all accepted inputs.
+{name Gamelib.Panel.MixedCursor.feed_append}`MixedCursor.feed_append` shows
+that splitting a batch preserves the result.
+{name Gamelib.Panel.beginMixed_feed}`Panel.beginMixed_feed` relates the
+finished recording to {name Gamelib.Panel.replayMixed}`Panel.replayMixed`.
 
 {name Gamelib.Panel.mixedController}`Panel.mixedController` checks the layout and starting focus. A click must reach an enabled top widget in the current scope. The restore function receives the clicked widget, which can differ from the previous focus. A blocked click, rejected action or unavailable restore target rejects the recording.
 
@@ -2898,7 +3756,7 @@ tag := "controls-keep-focus-after-deleting-a-row"
 
 Deleting the middle row moves focus to the row that takes its place. Deleting the last row moves focus up one position. The default plan tries to keep the deleted ID and reports `.lostFocus`. Apply `keepFocusIndex` to opt into a fallback.
 
-Import `Gamelib.Interaction.Focus`.
+Import `Gamelib.Interaction.Focus.Restore`.
 
 ```lean
 namespace ControlsExamples.KeepFocusAfterDeletingARow
@@ -2949,7 +3807,7 @@ tag := "controls-restore-focus-through-nested-dialogs"
 
 A player opens settings from button 1 and then opens a confirmation dialog from button 3. Closing the dialogs should return to 3 and then 1. The screen alone cannot distinguish which button opened it.
 
-Import `Gamelib.Interaction.Focus`.
+Import `Gamelib.Interaction.Focus.Modal`.
 
 ```lean
 namespace ControlsExamples.RestoreFocusThroughNestedDialogs

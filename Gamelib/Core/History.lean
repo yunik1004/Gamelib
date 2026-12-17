@@ -1,4 +1,5 @@
-import Gamelib.Core.Foundation
+import Gamelib.Core.Foundation.Sum
+
 namespace Gamelib
 
 variable {α : Type}
@@ -32,6 +33,11 @@ def Crossing.fires (mode : Crossing) (threshold before after : Nat) : Bool :=
 /-- Integral of a piecewise constant count over (duration, count) samples. -/
 def countTime (samples : List (Nat × Nat)) : Nat :=
   (samples.map fun (duration, count) => duration * count).sum
+
+private def countTimeTR (samples : List (Nat × Nat)) : Nat :=
+  sumBy (fun (duration, count) => duration * count) samples
+
+@[csimp] private theorem countTime_fast : countTime = countTimeTR := rfl
 
 /-- Nearest-rank percentile. An empty sample or an invalid percentile has no rank. -/
 def nearestRank (percent : Nat) (values : List Nat) : Option Nat :=

@@ -1,6 +1,6 @@
-import Gamelib.Time.Runs
-import Gamelib.Time.Settings
-import Gamelib.Time.GainMix
+import Gamelib.Time.Runs.Duration
+import Gamelib.Time.Settings.Windows
+import Gamelib.Time.GainMix.Peak
 
 namespace Gamelib.GainMix
 open VoicePool
@@ -15,8 +15,10 @@ def liveTotal (t : Nat) :=
 
 /-- The cap may change alongside the individual voice levels. -/
 def liveFirstExcess (w : Window) (cap : S → Rat) :=
-  Timed.firstFailure? initial changes
-    (fun s part => firstExcess ds fade (volume s) part (cap s)) w
+  let edges := Internal.playbackEdges ds
+  Timed.firstFailureWithin? initial changes
+    (fun s part => firstAbove (total ds fade (volume s)) edges part (cap s)) w
+    (fun _ _ _ hit => firstAbove_active _ _ _ _ hit)
 
 theorem liveFirstExcess_spec (w : Window) (cap : S → Rat) :
     match liveFirstExcess ds fade volume initial changes w cap with
@@ -33,7 +35,8 @@ theorem liveFirstExcess_spec (w : Window) (cap : S → Rat) :
       have r := firstExcess_spec ds fade (volume s) part (cap s)
       cases eq : firstExcess ds fade (volume s) part (cap s) <;>
         rw [eq] at r <;> simpa only [Rat.not_le] using r) w
-  unfold liveFirstExcess liveTotal
+  unfold firstExcess at h
+  simp only [liveFirstExcess,Timed.firstFailureWithin?,liveTotal]
   split <;> rename_i eq <;> rw [eq] at h <;> simpa only [Rat.not_le] using h
 
 private def better (a b : Nat × Rat) :=

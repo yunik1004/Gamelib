@@ -1,6 +1,6 @@
 import Gamelib.Presentation.CaptionFade
-import Gamelib.Presentation.CaptionLocale
-import Gamelib.Presentation.CaptionSchedule
+import Gamelib.Presentation.CaptionLocale.Translation
+import Gamelib.Presentation.CaptionSchedule.Solver
 
 namespace Gamelib.Caption
 
@@ -16,86 +16,20 @@ inductive SyncResult (L K V : Type) where
 
 namespace Sync
 
-private def cache [DecidableEq L] {A : Type} (ls : List L) (f : L → A) : L → A :=
-  let table := ls.map fun l => (l,f l)
-  fun l => match table.lookup l with
-    | some a => a
-    | none => f l
-
-private theorem cache_eq [DecidableEq L] {A : Type} (ls : List L) (f : L → A) :
-    cache ls f = f := by
-  funext l
-  induction ls with
-  | nil => rfl
-  | cons k ks ih =>
-    by_cases e : l = k
-    · subst k; simp [cache]
-    · simpa [cache,List.lookup_cons,show (l == k) = false by simp [e]] using ih
-
-abbrev Cue (L K V : Type) := Caption K × (L → Except (TextError V) String)
-
-variable [DecidableEq L] (text : Localizer L K V) (values : L → Caption K → V → Option String)
-    (ls : List L) (rows : List (Caption K))
-
-/-- Evaluate each substitution against its original row before trying alternative times. -/
-def prepare : List (Caption (Cue L K V)) :=
-  rows.map fun r => ⟨r.booking,(r,cache ls fun l =>
-    text.substitute l r.content (values l r)),r.slot⟩
-
-def failures (locales : List L) (cs : List (Caption (Cue L K V))) :=
-  locales.flatMap fun l => cs.filterMap fun r =>
-    match r.content.2 l with
-    | .error e => some (l,r.content.1,e)
-    | .ok _ => none
-
-theorem mem_failures (l : L) (r : Caption K) (e : TextError V) :
-    (l,r,e) ∈ failures ls (prepare text values ls rows) ↔
-      l ∈ ls ∧ r ∈ rows ∧ text.substitute l r.content (values l r) = .error e := by
-  simp only [failures,prepare,List.mem_flatMap,List.mem_filterMap,List.mem_map,cache_eq]
-  constructor
-  · rintro ⟨k,hk,_,⟨a,ha,rfl⟩,hit⟩
-    simp only at hit
-    split at hit <;> simp_all
-  · rintro ⟨hl,hr,h⟩
-    exact ⟨l,hl,_,⟨r,hr,rfl⟩,by simp [h]⟩
-
-def render (l : L) (c : Cue L K V) := (c.2 l).toOption.getD ""
-
-def track (l : L) (cs : List (Caption (Cue L K V))) : List (Caption String) :=
-  cs.map fun r => ⟨r.booking,render l r.content,r.slot⟩
-
 def panels (panel : L → Panel String T) (locales : List L) : List (Panel (Cue L K V) T) :=
   locales.map fun l => (panel l).onContent (render l)
 
-theorem translated (ok : failures ls (prepare text values ls rows) = []) (l : L) (hl : l ∈ ls) :
-    translate text values l rows = .ok (track l (prepare text values ls rows)) := by
-  have spec := translate_spec text values l rows
-  cases h : translate text values l rows with
-  | error e =>
-    rw [h] at spec
-    have bad := (mem_failures text values ls rows l e.1 e.2).mpr ⟨hl,spec⟩
-    simp [ok] at bad
-  | ok out =>
-    rw [h] at spec
-    simp [spec.2,track,prepare,List.map_map,Function.comp_def,render,cache_eq]
-
-omit [DecidableEq L] in
 theorem track_retimed {lead linger : Nat} {cs out : List (Caption (Cue L K V))}
     (h : Panel.Retimed lead linger cs out) (l : L) :
-    Panel.Retimed lead linger (track l cs) (track l out) := by
-  induction cs generalizing out with
-  | nil => cases out <;> exact h
-  | cons r rs ih =>
-    cases out with
-    | nil => exact h
-    | cons a rest =>
-      rw [Panel.Retimed] at h
-      exact ⟨h.1,congrArg (render l) h.2.1,h.2.2.1,ih h.2.2.2⟩
+    Panel.Retimed lead linger (track l cs) (track l out) :=
+  h.map (render l)
 
 def fadePanels (style : L → FadePanel String T) (locales : List L) :
     List (FadePanel (Cue L K V) T) :=
   locales.map fun l => (style l).onContent (render l)
 
+variable [DecidableEq L] (text : Localizer L K V) (values : L → Caption K → V → Option String)
+    (ls : List L) (rows : List (Caption K))
 variable (solve : List (Caption (Cue L K V)) → Option (Nat × List (Caption (Cue L K V))))
 
 private def resolve : SyncResult L K V :=

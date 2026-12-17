@@ -29,6 +29,16 @@ private def move (x y z : Rat) (_ slot _ : String) : Option JointSlide :=
     start := {socket := {position := ⟨x-1,1,z⟩}}, socketEnd := ⟨y-1,2,z⟩ }
   else some {start := {socket := {}}, socketEnd := ⟨0,1,0⟩}
 
+-- Contact includes the outer radius. Positive gain excludes it.
+private def fixed (x : Rat) := Assembly.slideFrames (move x x 0) 0
+
+#guard scene.contactIssue "map" path.mounts (fixed 3) == none
+#guard (path.sample scene "map" (fixed 3)).toOption == some 0
+#guard (path.sample scene "map" (fixed (5/2))).toOption == some (11/32)
+#guard scene.contactIssue "map" path.mounts (fixed (7/2)) == some (.separated (49/4))
+#guard (path.sample scene "map" (fixed (7/2))).toOption == some 0
+#guard (path.sample scene "map" (fun _ _ _ => none)).toOption == none
+
 #guard (path.peak scene "map" (move (-2) 4 2)).toOption == some (1/3,5/8)
 #guard (path.peak scene "map" (move (-2) 2 0)).toOption == some (1/2,1)
 #guard (path.peak scene "map" (move 0 0 3)).toOption == some (0,0)
@@ -115,6 +125,9 @@ private def checkPose (world : Rigid3) (walls : List AudioBarrier) :=
 #guard checkPose {} [] == some (5/8)
 #guard checkPose {} [sheet] == some (5/12)
 #guard checkPose {} [sheet,sheet] == some (5/18)
+#guard
+  let clear := {sheet with transmission := 1,range := by decide}
+  checkPose {} (sheet :: List.replicate 50000 clear ++ [sheet]) == some (5/18)
 #guard checkPose {position := ⟨5,0,0⟩} [sheet] == some (5/8)
 #guard checkPose {rotation := {q := ⟨1,0,1,0⟩}} [sheet] == some (5/8)
 #guard checkPose {} [{sheet with transmission := 0,range := by decide}] == some 0

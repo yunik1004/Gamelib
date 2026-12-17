@@ -1,4 +1,4 @@
-import Gamelib.Interaction.FocusScroll
+import Gamelib.Interaction.FocusScroll.Basic
 
 namespace Gamelib
 

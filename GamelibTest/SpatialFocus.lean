@@ -57,6 +57,16 @@ private def pick (ws : List (Widget Nat Bool Unit Nat)) :=
 #guard pick [tile 1 4 4,tile 2 5 8] == some 2
 #guard pick [{tile 1 4 8 with frame := ⟨4,8,5,4⟩},tile 2 4 8] == some 2
 
+-- The first eligible widget is farther away. Once it loses, keep the first
+-- of the two equally near widgets until the closest one becomes enabled.
+private def tiedTarget (on : Bool) (a b : Widget Nat Bool Unit Nat) :=
+  let panel := {menu with widgets := [tile 5 20 8,tile 1 4 8,a,b]}
+  panel.spatialTarget (fun _ _ => true) on ⟨0,8,4,4⟩ .east
+
+#guard tiedTarget false (tile 4 8 5) (tile 3 8 11) == some (4,⟨8,5,4,4⟩)
+#guard tiedTarget false (tile 3 8 11) (tile 4 8 5) == some (3,⟨8,11,4,4⟩)
+#guard tiedTarget true (tile 4 8 5) (tile 3 8 11) == some (1,⟨4,8,4,4⟩)
+
 -- Compare against direct screen-coordinate inequalities, including axes and ties.
 private def inside (dx dy : Int) : Heading → Bool
   | .east => decide (dx > 0 ∧ -dx ≤ dy ∧ dy ≤ dx)

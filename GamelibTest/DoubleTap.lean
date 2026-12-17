@@ -1,7 +1,14 @@
+import Gamelib.Interaction.DoubleTap
 import Gamelib.Interaction.DoubleTapTuning
+import Gamelib.Interaction.DoubleTapTuning.Indexed
 
 namespace DoubleTapTest
 open Gamelib
+
+#guard
+  let events : List (DoubleTap.Output Nat) :=
+    [⟨0,0,.single⟩,⟨1,1,.hold⟩,⟨2,1,.again⟩] ++ List.replicate 100000 ⟨3,0,.double⟩
+  DoubleTap.taps events == 200001
 
 private def config (_ : Nat) : Hold := {delay := 4,period := some ⟨2,by decide⟩}
 private def gap : Nat → Option Nat
@@ -91,6 +98,17 @@ example : ((List.range 6).all fun n => (List.range 8).all fun x =>
 
 private abbrev Trial := DoubleTap.Trial Nat Nat
 
+#guard DoubleTap.gapForLatency 0 == none
+#guard DoubleTap.gapForLatency 1 == some 0
+#guard DoubleTap.gapForLatency (10^30+1) == some (10^30)
+
+private def trials : List Trial :=
+  [⟨0,0,.pair 3⟩,⟨1,1,.pair 2⟩,⟨2,2,.pair 0⟩]
+#guard DoubleTap.firstFailedTrial? gap trials == some ⟨1,1,.pair 2⟩
+#guard DoubleTap.firstFailedTrial? gap trials.reverse == some ⟨2,2,.pair 0⟩
+#guard DoubleTap.firstFailedTrial? gap (trials.take 1) == none
+#guard DoubleTap.firstFailedTrial? gap ([] : List Trial) == none
+
 private def fitted (trials : List Trial) :=
   match DoubleTap.tune gap trials with
   | .ok out => some ([0,1,2,3].map out)
@@ -105,6 +123,26 @@ private def fitted (trials : List Trial) :=
 
 #guard fitted [⟨1,0,.singleAt 0⟩,⟨2,1,.singleAt 1⟩] == some [none,some 0,none,none]
 #guard fitted [⟨1,0,.singleAt 2⟩,⟨2,0,.singleAt 3⟩] == none
+
+-- Both keys conflict. The first key keeps priority even though the other
+-- conflict closes earlier. Equal lower bounds keep the first trial.
+private def conflicts : List Trial :=
+  [⟨0,9,.separate 3⟩,⟨1,1,.pair 2⟩,⟨2,1,.singleAt 2⟩,⟨3,9,.pair 3⟩,⟨4,9,.pair 3⟩]
+#guard match DoubleTap.tuneIndexed gap conflicts, DoubleTap.tune gap conflicts with
+  | .error pair, .error expected => pair == expected &&
+      pair == (⟨3,9,.pair 3⟩,⟨0,9,.separate 3⟩)
+  | _, _ => false
+
+#guard match DoubleTap.tuneIndexed gap [⟨0,0,.singleAt 0⟩,⟨1,2,.pair 0⟩] with
+  | .ok out => out 0 == none && out 1 == some 1 && out 2 == some 0
+  | _ => false
+
+#guard
+  let keys := List.range 20000
+  let rows : List Trial := keys.flatMap fun k => [⟨k,k,.pair k⟩,⟨k,k,.separate (k+1)⟩]
+  match DoubleTap.tuneIndexed gap rows with
+  | .ok out => out 20000 == none && keys.all fun k => out k == some k
+  | _ => false
 
 private def meets (g : Option Nat) (t : Trial) :=
   let sys := DoubleTap.system config (fun _ => g)
@@ -132,6 +170,7 @@ private def compareFit (code : Nat) :=
   let settings := none :: (List.range 5).map some
   let valid := settings.filter fun g => trials.all (meets g)
   settings.all fun old =>
+    (DoubleTap.firstFailedTrial? (fun _ => old) trials == trials.find? (fun t => !(meets old t))) &&
     match DoubleTap.tune (fun _ => old) trials with
     | .error (a,b) => valid.isEmpty && trials.contains a && trials.contains b &&
         settings.all fun g => !(meets g a && meets g b)
@@ -233,6 +272,31 @@ private def tick (t : Nat) : Timed Nat (Hold.Input Nat) := ⟨t,.tick⟩
 #guard read (tap 0 0 ++ [tick 4,⟨5,.cancel⟩]) == some ([],[(4,0,.single)])
 #guard read (tap 0 0 ++ [⟨5,.cancel⟩]) == some ([],[])
 
+-- Each pair starts at the preceding single's deadline and closes at the last allowed tick.
+private def longRecording (n : Nat) : Bool :=
+  let groups : List Group := (List.range (2*n+1)).map fun i =>
+    ⟨i,4,if i%2 == 0 then none else some 3⟩
+  let durations := fun (_ : Nat) => Durations.mk 2 1
+  let ss := strokes durations groups
+  let raw := inputs 0 4 7 groups
+  let endTick := 7 + n*11 + 8
+  let predicted := forecast 0 4 7 groups
+  let expected : List Trial := (List.range n).flatMap fun i =>
+    [⟨2*i,0,.separate 4⟩,⟨2*i+1,0,.pair 3⟩]
+  let bad := fun i => if i == 2*n then Durations.mk 4 0 else durations i
+  trialsFor 0 groups == expected && ss.length == 3*n+1 &&
+    raw == Stroke.instant 0 4 7 ss && raw.getLast? == some (tick endTick) &&
+    predicted.state.1.now == endTick && predicted.signals.getLast? == some ⟨endTick,0,.single⟩ &&
+    failure groups bad == some (2*n,false,.hold) &&
+    match recording config gap 0 durations groups 7 with
+    | .error _ => false
+    | .ok path =>
+      (Stroke.record 0 4 4 7 ss).toOption == some path &&
+      ((DoubleTap.system config gap).replay path).any fun out =>
+        out.state == predicted.state && out.signals == predicted.signals
+
+example : longRecording 10000 = true := by native_decide
+
 private def checkCompact (code : Nat) :=
   let event := fun t n => match n % 6 with
     | 0 => down t 0
@@ -247,7 +311,10 @@ private def checkCompact (code : Nat) :=
     [tick t,event t (code / 6^i),tick (t+1)]
   let raw := tap 0 0 ++ tap 0 1 ++ changes
   let short := DoubleTap.compact raw
-  run raw == run short && DoubleTap.compact short == short
+  let holdRun := fun xs => ((Hold.system config).replay xs).map fun out => (out.state,out.signals)
+  run raw == run short && DoubleTap.compact short == short &&
+    holdRun raw == holdRun short && Hold.compact raw == short &&
+    short.filter Hold.nonTick == raw.filter Hold.nonTick
 
 example : (List.range (6^5)).all checkCompact = true := by native_decide
 example : DoubleTap.compact ((List.range 100000).map tick) = [tick 99999] := by native_decide

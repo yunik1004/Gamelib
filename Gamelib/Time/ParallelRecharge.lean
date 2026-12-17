@@ -1,5 +1,5 @@
 import Gamelib.Time.Recharge
-import Gamelib.Core.Threshold
+import Gamelib.Core.Threshold.Basic
 
 namespace Gamelib.Recharge
 
@@ -324,7 +324,7 @@ private theorem peak_lower {period : Nat} (pos : 0 < period) (rs : List Request)
     (q.advance (duration rs)).busy + requested rs ≤ peak pos q prior rs := by
   induction rs generalizing q prior with
   | nil =>
-    simp only [duration,requested,List.map_nil,List.sum_nil,Queue.busy_zero,peak,Nat.add_zero]
+    simp only [duration,requested,sumBy_eq,List.map_nil,List.sum_nil,Queue.busy_zero,peak,Nat.add_zero]
     exact Nat.le_max_right ..
   | cons r rs ih =>
     have dt : duration (r :: rs) = r.elapsed + duration rs := rfl

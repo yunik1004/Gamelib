@@ -1,4 +1,6 @@
-import Gamelib.Core.Tickets
+import Gamelib.Core.Foundation.Sum
+import Gamelib.Core.FirstDifference
+import Gamelib.Core.Tickets.Rank
 
 namespace Gamelib
 
@@ -209,11 +211,71 @@ def run (fuel : Nat) (seed : S) : List (Distribution A) → Trace S A
         let rest := run fuel r.state ds
         {rest with rows := ⟨d.draw t,t.val,r.used⟩ :: rest.rows}
 
+namespace Internal
+
+/-- Sum weights or word counts without constructing a list of intermediate values. -/
+def sumBy (f : A → Nat) (xs : List A) := Gamelib.sumBy f xs
+
+variable (reject : Nat → Prop) [DecidablePred reject]
+  (sample : (n : Nat) → S → Sample S n) (spent : Nat → Nat)
+
+/-- Accumulate successful rows in reverse order until the first failed draw.
+The sampling policy specifies which totals fit and how to count exhausted words. -/
+@[specialize] def collect (seed : S) (rev : List (Row A)) : List (Distribution A) → Trace S A
+  | [] => ⟨rev.reverse,seed,.complete⟩
+  | d :: ds =>
+    let total := Distribution.totalWeight d.entries
+    if reject total then ⟨rev.reverse,seed,.tooLarge total⟩ else
+      let r := sample total seed
+      match r.ticket with
+      | none => ⟨rev.reverse,r.state,.exhausted (spent r.used)⟩
+      | some t => collect r.state (⟨d.draw t,t.val,r.used⟩ :: rev) ds
+
+theorem collect_eq (run : S → List (Distribution A) → Trace S A)
+    (empty : ∀ s, run s [] = ⟨[],s,.complete⟩)
+    (step : ∀ s d ds, run s (d :: ds) =
+      let total := (d.entries.map Prod.snd).sum
+      if reject total then ⟨[],s,.tooLarge total⟩ else
+        let r := sample total s
+        match r.ticket with
+        | none => ⟨[],r.state,.exhausted (spent r.used)⟩
+        | some t =>
+          let rest := run r.state ds
+          {rest with rows := ⟨d.draw t,t.val,r.used⟩ :: rest.rows})
+    (seed : S) (rev : List (Row A)) (tables : List (Distribution A)) :
+    collect reject sample spent seed rev tables =
+      let rest := run seed tables
+      {rest with rows := rev.reverse ++ rest.rows} := by
+  induction tables generalizing seed rev with
+  | nil => simp [collect,empty]
+  | cons d ds ih =>
+    by_cases h : reject (d.entries.map Prod.snd).sum
+    · simp [collect,step,Distribution.totalWeight,h]
+    cases ticket : (sample (d.entries.map Prod.snd).sum seed).ticket <;>
+      simp [collect,step,Distribution.totalWeight,h,ticket,ih]
+
+end Internal
+
+private def runTR (fuel : Nat) (seed : S) (tables : List (Distribution A)) :=
+  Internal.collect (size < ·) (fun n s => src.sample n s fuel) (fun _ => fuel) seed [] tables
+
+@[csimp] private theorem run_eq_runTR : @run = @runTR := by
+  funext S A size src fuel seed tables
+  exact (Internal.collect_eq (size < ·) (fun n s => src.sample n s fuel) (fun _ => fuel)
+    (src.run fuel) (fun _ => rfl) (fun _ _ _ => rfl) seed [] tables).symm
+
 /-- An exhausted draw consumes all its attempts without emitting a row. -/
 def Trace.consumed (trace : Trace S A) :=
   (trace.rows.map Row.used).sum + match trace.status with
     | .exhausted used => used
     | _ => 0
+
+private def Trace.consumedTR (trace : Trace S A) :=
+  Internal.sumBy Row.used trace.rows + match trace.status with
+    | .exhausted used => used
+    | _ => 0
+
+@[csimp] private theorem Trace.consumed_eq : @Trace.consumed = @Trace.consumedTR := rfl
 
 /-- Replaying the logged consumption from the initial seed recovers the final state. -/
 theorem run_state (fuel : Nat) (seed : S) (tables : List (Distribution A)) :
@@ -296,6 +358,27 @@ private def diff (sameStop : Bool) : List (Row A) → List (Row A) → Option Na
   | [],[] => if sameStop then none else some 0
   | x::xs,y::ys => if x = y then (diff sameStop xs ys).map Nat.succ else some 0
   | _,_ => some 0
+
+-- Compare the final status only after every recorded draw agrees.
+private def diffFast (same : Bool) (xs ys : List (Row A)) :=
+  match firstDifferenceBy? id id xs ys with
+  | some i => some i
+  | none => if same then none else some xs.length
+
+@[csimp] private theorem diff_fast : @diff = @diffFast := by
+  funext A inst same xs ys
+  induction xs generalizing ys with
+  | nil => cases ys <;> simp [diff,diffFast,firstDifferenceBy?]
+  | cons x xs ih =>
+    cases ys with
+    | nil => simp [diff,diffFast,firstDifferenceBy?]
+    | cons y ys =>
+      by_cases eq : x = y
+      · subst y
+        rw [diff,ite_eq_left rfl,ih]
+        cases h : firstDifferenceBy? id id xs ys <;> cases same <;>
+          simp [diffFast,firstDifferenceBy?,h]
+      · simp [diff,diffFast,firstDifferenceBy?,eq]
 
 /-- Compare outcomes, tickets and word counts, then the terminal status.
 Generator states may have different types and are not compared. -/

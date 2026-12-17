@@ -1,6 +1,6 @@
-import Gamelib.Core.Foundation
-import Gamelib.Interaction.Basic
-import Gamelib.Verification.Repair
+import Gamelib.Core.Foundation.Lists
+import Gamelib.Interaction.Controls
+import Gamelib.Verification.Repair.Rows
 
 namespace Gamelib.Keymap
 

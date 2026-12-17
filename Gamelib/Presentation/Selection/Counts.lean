@@ -1,5 +1,6 @@
+import Gamelib.Verification.Assignment.Isolation
 import Gamelib.Presentation.Selection.Basic
-import Gamelib.Verification.Assignment.Optimization
+import Gamelib.Verification.Assignment.Optimization.Feasibility
 
 namespace Gamelib
 namespace AssetPlan

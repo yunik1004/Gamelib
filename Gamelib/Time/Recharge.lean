@@ -1,3 +1,5 @@
+import Gamelib.Core.Foundation.Sum
+
 namespace Gamelib
 
 /-- A full pool holds capacity uses. Serial recharge restores one use every period ticks
@@ -207,10 +209,10 @@ theorem minimumCapacity_spec (p : Recharge) (requests : List Request) :
   omega
 
 /-- Total stock needed if no uses return during the trace. -/
-def requested (rs : List Request) := (rs.map Request.amount).sum
+def requested (rs : List Request) := sumBy Request.amount rs
 
 /-- Total elapsed ticks, including the first delay. -/
-def duration (rs : List Request) := (rs.map Request.elapsed).sum
+def duration (rs : List Request) := sumBy Request.elapsed rs
 
 private theorem minimum_le_iff {period : Nat} (pos : 0 < period) (rs : List Request) (cap : Nat) :
     minimumCapacity period rs pos ≤ cap ↔ peak period 0 0 rs ≤ cap * period := by
@@ -229,7 +231,7 @@ theorem minimumCapacity_le_requested (period : Nat) (rs : List Request) (pos : 0
     intro d prior
     rw [peak]
     apply Nat.le_trans (ih _ _)
-    simp only [requested,List.map_cons,List.sum_cons,Nat.add_mul]
+    simp only [requested,sumBy_eq,List.map_cons,List.sum_cons,Nat.add_mul]
     omega
 
 private theorem scale_max {u v x y a b : Nat} (prev : u * b ≤ v * a) (debt : x * b ≤ y * a) :

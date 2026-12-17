@@ -141,6 +141,37 @@ def floorSum (n step base denom : Nat) : Nat :=
 termination_by denom
 decreasing_by exact Nat.mod_lt _ _h
 
+-- Keep one running total so long Euclidean chains use constant stack space.
+private def floorSumAcc (n step base denom acc : Nat) : Nat :=
+  if _h : 0 < denom then
+    let a := step % denom
+    let b := base % denom
+    let total := acc + ((step/denom) * (n*(n-1)/2) + n*(base/denom))
+    if a*n+b < denom then total else
+      floorSumAcc ((a*n+b)/denom) denom ((a*n+b)%denom) a total
+  else acc
+termination_by denom
+decreasing_by exact Nat.mod_lt _ _h
+
+private theorem floorSumAcc_eq (n step base denom acc : Nat) :
+    floorSumAcc n step base denom acc = acc + floorSum n step base denom := by
+  rw [floorSumAcc, floorSum]
+  split
+  · dsimp only
+    split
+    · rfl
+    · rw [floorSumAcc_eq, Nat.add_assoc]
+  · rfl
+termination_by denom
+decreasing_by exact Nat.mod_lt _ (by assumption)
+
+private def floorSumFast (n step base denom : Nat) :=
+  floorSumAcc n step base denom 0
+
+@[csimp] private theorem floorSum_eq_fast : floorSum = floorSumFast := by
+  funext n step base denom
+  rw [floorSumFast, floorSumAcc_eq, Nat.zero_add]
+
 private theorem decompose (a b m i : Nat) (hm : 0 < m) :
     (a*i+b)/m = (a/m)*i + b/m + (a%m*i+b%m)/m := by
   have eq : a*i+b = a%m*i+b%m + m*((a/m)*i+b/m) := by
@@ -174,5 +205,55 @@ theorem floorSum_eq (n step base denom : Nat) :
   · simp [show denom = 0 by omega, sum_const]
 termination_by denom
 decreasing_by exact Nat.mod_lt _ hm
+
+/-- Does one of the first `n` residues of `step*i + base` modulo `denom`
+fall below `width`? An empty sequence, zero width or zero modulus returns
+false. For positive moduli, shifting by `denom - width` increases the
+quotient exactly when the residue lies outside the window. -/
+def hasResidue (n step base denom width : Nat) : Bool :=
+  0 < n && 0 < width && 0 < denom &&
+    (denom ≤ width || floorSum n step (base + (denom - width)) denom <
+      floorSum n step base denom + n)
+
+private theorem sum_pos_iff (n : Nat) (f : Nat → Nat) :
+    0 < sum n f ↔ ∃ i < n, 0 < f i := by
+  simp [sum, List.sum_pos_iff_exists_pos_nat, List.mem_map]
+  constructor
+  · rintro ⟨_, ⟨i, hi, rfl⟩, pos⟩
+    exact ⟨i, hi, pos⟩
+  · rintro ⟨i, hi, pos⟩
+    exact ⟨_, ⟨i, hi, rfl⟩, pos⟩
+
+theorem hasResidue_iff (n step base denom width : Nat) (pos : 0 < denom) :
+    hasResidue n step base denom width ↔ ∃ i < n, (step*i + base) % denom < width := by
+  by_cases hn : n = 0
+  · simp [hasResidue, hn]
+  by_cases hw : width = 0
+  · simp [hasResidue, hw]
+  simp only [hasResidue, Nat.pos_of_ne_zero hn, Nat.pos_of_ne_zero hw, pos,
+    decide_true, Bool.true_and, Bool.or_eq_true, decide_eq_true_eq]
+  by_cases wide : denom ≤ width
+  · exact iff_of_true (Or.inl wide)
+      ⟨0, by omega, Nat.lt_of_lt_of_le (Nat.mod_lt _ pos) wide⟩
+  let f := fun i => (step*i + base)/denom + 1
+  let g := fun i => (step*i + (base + (denom - width)))/denom
+  have bound (i : Nat) (_ : i < n) : g i ≤ f i := by
+    unfold g f
+    rw [← Nat.lt_succ_iff, Nat.div_lt_iff_lt_mul pos, Nat.succ_mul, Nat.succ_mul,
+      Nat.mul_comm _ denom]
+    have := Nat.mod_add_div (step*i + base) denom
+    have := Nat.mod_lt (step*i + base) pos
+    omega
+  have eq : sum n f = floorSum n step base denom + n := by
+    unfold f
+    rw [sum_add, sum_const, Nat.mul_one, floorSum_eq]
+  rw [or_iff_right wide, ← eq, floorSum_eq, ← Nat.sub_pos_iff_lt, ← sum_sub bound,
+    sum_pos_iff]
+  refine exists_congr fun i => and_congr_right fun _ => ?_
+  unfold f g
+  rw [Nat.sub_pos_iff_lt, Nat.div_lt_iff_lt_mul pos, Nat.succ_mul,
+    Nat.mul_comm _ denom]
+  have := Nat.mod_add_div (step*i + base) denom
+  omega
 
 end Gamelib.Series

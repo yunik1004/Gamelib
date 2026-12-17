@@ -1,4 +1,4 @@
-import Gamelib.Time.Schedule
+import Gamelib.Time.Schedule.Booking
 
 namespace Gamelib.Booking
 
@@ -62,6 +62,56 @@ def compile (segments : List (Segment I T)) (offset : Nat := 0) (index : Nat := 
     | some b => .error ⟨index,x.bookings.findIdx x.invalid,b.slot.start,x.duration⟩
     | none => (compile rest (offset + x.duration) (index + 1)).map
         (x.placed offset (x.valid_iff.mp hit) ++ ·)
+
+-- Defer placement until validation succeeds. Applying the pending segments
+-- from last to first preserves booking order without nesting recursive calls.
+private def finish (pending : List (List (Booking I T) → List (Booking I T)))
+    (tail : List (Booking I T)) :=
+  pending.foldl (fun rows emit => emit rows) tail
+
+private def collect (pending : List (List (Booking I T) → List (Booking I T)))
+    (segments : List (Segment I T)) (offset index : Nat) :
+    Except StartError (List (Booking I T)) :=
+  match segments with
+  | [] => .ok (finish pending [])
+  | x :: rest =>
+    match hit : x.bookings.find? x.invalid with
+    | some b => .error ⟨index,x.bookings.findIdx x.invalid,b.slot.start,x.duration⟩
+    | none =>
+      -- Empty segments advance both counters without retaining a placement.
+      let next := if x.bookings.isEmpty then pending else
+        (fun tail => x.placed offset (x.valid_iff.mp hit) ++ tail) :: pending
+      collect next rest (offset + x.duration) (index + 1)
+
+private def compileTR (segments : List (Segment I T)) (offset index : Nat) :=
+  collect [] segments offset index
+
+@[csimp] private theorem compile_eq : @compile = @compileTR := by
+  funext I T segments offset index
+  have go (pending : List (List (Booking I T) → List (Booking I T))) :
+      collect pending segments offset index =
+        (compile segments offset index).map (finish pending) := by
+    induction segments generalizing pending offset index with
+    | nil => rfl
+    | cons x xs ih =>
+      rw [collect,compile]
+      split
+      · rfl
+      · rename_i hit
+        rw [ih (offset + x.duration) (index + 1)]
+        cases compile xs (offset + x.duration) (index + 1) with
+        | error => rfl
+        | ok rows =>
+          split
+          · rename_i empty
+            have noRows : x.placed offset (x.valid_iff.mp hit) = [] := by
+              rw [← List.length_eq_zero_iff,placed_length,List.isEmpty_iff.mp empty]
+              rfl
+            simp [noRows,Except.map]
+          · rfl
+  unfold compileTR
+  rw [go]
+  cases compile segments offset index <;> rfl
 
 theorem compile_cons (ok : s.Valid) (rest : List (Segment I T)) (offset index : Nat) :
     compile (s :: rest) offset index =

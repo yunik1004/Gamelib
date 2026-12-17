@@ -1,4 +1,6 @@
-import Gamelib.Interaction.Hold
+import Gamelib.Core.Foundation.Lists
+import Gamelib.Interaction.TimedRun
+import Gamelib.Interaction.Hold.Input
 
 namespace Gamelib.Analog
 
@@ -200,6 +202,28 @@ def buttonSystem (nextHeld : List K → D → List K) :
 /-- Convert calibrated levels into key changes with one gate per key. -/
 def system : System (State K) (Timed Nat (Option D)) (Timed Nat (Hold.Input K)) :=
   buttonSystem (update keys gate read)
+
+theorem step_isSome (s : State K) (i : Timed Nat (Option D)) :
+    ((system keys gate read).step s i).isSome ↔ s.now ≤ i.atTime := by
+  cases i with
+  | mk t e => cases e <;> simp [system,buttonSystem] <;> split <;> simp_all
+
+theorem step_now {s : State K} {i : Timed Nat (Option D)}
+    {out : Change (State K) (Timed Nat (Hold.Input K))}
+    (ok : (system keys gate read).step s i = some out) : out.state.now = i.atTime := by
+  obtain ⟨t,e⟩ := i
+  cases e <;> simp [system,buttonSystem] at ok <;> obtain ⟨_,rfl⟩ := ok <;> rfl
+
+theorem runFrom_isSome (s : State K) (xs : Timeline Nat (Option D)) :
+    ((system keys gate read).runFrom s xs).isSome ↔
+      (∀ i ∈ xs, s.now ≤ i.atTime) ∧ xs.Pairwise (fun a b => a.atTime ≤ b.atTime) :=
+  (system keys gate read).runFrom_timed_iff State.now
+    (step_isSome keys gate read) (step_now keys gate read) s xs
+
+theorem replay_isSome (xs : Timeline Nat (Option D)) :
+    ((system keys gate read).replay xs).isSome ↔ xs.Pairwise (fun a b => a.atTime ≤ b.atTime) := by
+  rw [System.replay,runFrom_isSome]
+  exact and_iff_right (fun _ _ => Nat.zero_le _)
 
 theorem repeat_sample (held : List K) (sample : D) {t u : Nat} (h : t ≤ u) :
     let next := update keys gate read held sample

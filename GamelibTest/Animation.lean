@@ -82,6 +82,8 @@ private def rotation (a b base : Rat) (mode : Blend) (sampling : Sampling)
   some [(350,350),(355,265),(360,180),(365,95),(370,10)]
 #guard rotation 0 720 10 .additive .linear ==
   some [(10,10),(190,190),(370,370),(550,550),(730,730)]
+#guard rotation 0 720 10 .additive .hold ==
+  some [(10,10),(10,10),(10,10),(10,10),(730,730)]
 #guard rotation 0 720 0 .override .linear ==
   some [(0,0),(0,180),(0,360),(0,540),(0,720)]
 

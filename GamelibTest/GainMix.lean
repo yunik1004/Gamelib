@@ -1,5 +1,5 @@
 import Gamelib.Time.GainMix
-import Gamelib.Time.VoiceStealing
+import Gamelib.Time.VoiceStealing.Playback
 
 open Gamelib VoicePool GainMix
 namespace GainMixTest
@@ -17,6 +17,16 @@ def allTicks : Window := ⟨0,12,by decide⟩
 #guard peakTick [] curve vol ⟨2,3,by decide⟩ == 2
 #guard peak ds curve (fun _ => -1) allTicks == 0
 
+-- Keep both summations stack-safe when a frame contains many simultaneous voices.
+#guard let voices : List (Voice Nat) :=
+    (List.range 100000).map fun i => ⟨i,i,⟨0,2,by decide⟩⟩
+  let index := indexTrace [⟨0,voices,[]⟩]
+  let volume := fun v : Voice Nat => if v.index % 2 == 0 then (1/3 : Rat) else -1
+  let fade := fun _ : Voice Nat => Fade.mk 1 0
+  total (voices.map (·,2)) fade volume 1 == 50000/3 &&
+    index.totalGain fade volume 1 == 50000/3 &&
+    index.totalGain fade volume 2 == 0
+
 def long : Window := ⟨0,10^12,by decide⟩
 def single : List (Voice Nat × Nat) := [(⟨0,0,long⟩,10^12)]
 #guard peakTick single (fun _ => ⟨10^12,10^12⟩) vol long == 5*10^11
@@ -31,7 +41,9 @@ def agree (frames : List (Frame Nat)) (rise fall offset : Nat) (level : Rat) : B
   let direct := fun t => ((snapshot frames t).map fun v =>
     (fade v).scaledGain v.slot (volume v) t).sum
   let ticks := List.range' offset 8
-  return ticks.maxOn? direct == some p && total mix fade volume p == direct p
+  let idx := indexTrace frames
+  return ticks.maxOn? direct == some p && total mix fade volume p == direct p &&
+    ticks.all fun t => idx.totalGain fade volume t == total mix fade volume t
 
 def check (n : Nat) :=
   let steal : Stealing Nat := ⟨n,fun _ v => some v.task⟩
@@ -52,6 +64,7 @@ def check (n : Nat) :=
 #guard firstExcess ds curve vol ⟨4,5,by decide⟩ 1 == some 4
 #guard firstExcess ds curve vol ⟨0,4,by decide⟩ (5/4) == none
 #guard firstExcess [] curve vol ⟨20,21,by decide⟩ (-1) == some 20
+#guard firstExcessWithValue [] curve vol ⟨20,21,by decide⟩ (-1) == some (20,0)
 #guard firstExcess single (fun _ => ⟨10^12,10^12⟩) vol long (1/4) == some (25*10^10+1)
 
 def separated : List (Voice Nat × Nat) :=
@@ -68,6 +81,7 @@ def checkLimit (frames : List (Frame Nat)) (w : Window) (limit : Rat) : Bool :=
   let factors := 1 :: ticks.filterMap fun t =>
     if levels t > 0 then some (limit / levels t) else none
   firstExcess mix curve vol w limit == exceeds &&
+  firstExcessWithValue mix curve vol w limit == exceeds.map (fun t => (t, levels t)) &&
     fit mix curve vol w limit == (if limit < 0 then none else factors.min?)
 
 #guard (List.range 4).all fun n =>
@@ -158,5 +172,21 @@ def rangeCheck (frames : List (Frame Nat)) (fixed : Voice Nat → Bool)
     [keep,fun _ => false].all fun fixed => (List.range 8).all fun mask =>
       ([-1,0,1/4,1] : List Rat).all fun level =>
         ([0,1,5/4,4] : List Rat).all (rangeCheck trace fixed mask level)
+
+-- Existing callers can choose classical equality on whole voices.
+section
+variable {T : Type} (fade : Voice T → Fade) (volume : Voice T → Rat)
+noncomputable section
+local instance : DecidableEq (Voice T) := fun a b => Classical.propDecidable (a = b)
+example {I : Type} [DecidableEq I] (bus : I) (bookings : List (Booking I T))
+    {trace : List (Frame T)}
+    (path : Follows (requests bus bookings) [] (times (requests bus bookings)) trace)
+    (tick : Nat) :
+    total (traceDurations bus bookings trace) fade volume tick =
+      ((requests bus bookings).map fun v => if v ∈ snapshot trace tick then
+        (fade v).scaledGain v.slot (volume v) tick else 0).sum :=
+  total_trace fade volume bus bookings path tick
+end
+end
 
 end GainMixTest

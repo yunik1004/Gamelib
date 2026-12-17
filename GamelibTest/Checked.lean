@@ -1,4 +1,6 @@
-import Gamelib.Tactic
+import Gamelib.Presentation.Template
+import Gamelib.Tactic.Core
+import Gamelib.Tactic.Space
 
 namespace GamelibTest.Checked
 open Gamelib
@@ -31,6 +33,10 @@ private def params := Distribution.percent [("a",25),("ab",75)]
 #guard (variant.checked small "ab").isNone
 example (f : Motion.Frame) (p : Motion.Point) (r : Check Motion.Point) :
     (r.validate (f.localPoint (f.world p))).isSome = r.test p := by
+  simp only [game_simps]
+
+example (f : Motion.Frame) (p : Motion.Point) (r : Check Motion.Point) :
+    (r.validate (f.world (f.localPoint p))).isSome = r.test p := by
   simp only [game_simps]
 
 end GamelibTest.Checked

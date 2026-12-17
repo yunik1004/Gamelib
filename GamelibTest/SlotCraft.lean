@@ -7,6 +7,10 @@ def bag : SlotBag Nat Bool := ⟨[0,1,0], fun i k => if i = 0 || k then 2 else 0
 def empty : State Nat Bool := fun _ => none
 def full : State Nat Bool := fun _ => some (true,2)
 
+#guard
+  let slots : SlotBag Nat Bool := ⟨List.range 6000,fun _ _ => 1⟩
+  (slots.craft empty ⟨[],[(true,6001)]⟩).isNone
+
 -- Trying true in slot zero first would block false. Backtrack to slot one.
 #guard (bag.craft empty ⟨[],[(true,2),(false,1)]⟩).any fun t =>
   t 0 == some (false,1) && t 1 == some (true,2)

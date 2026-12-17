@@ -1,4 +1,4 @@
-import Gamelib.Core.Foundation
+import Gamelib.Core.Foundation.Sum
 
 namespace Gamelib
 
@@ -37,6 +37,12 @@ def start : State G := ⟨trial.route, 0, []⟩
 def State.next (s : State G) := s.pending.head?
 def State.lapTimes (s : State G) := s.completedRev.reverse
 def State.elapsed (s : State G) := s.completedRev.sum + s.current
+
+private def State.elapsedTR (s : State G) := sumBy id s.completedRev + s.current
+
+@[csimp] private theorem State.elapsed_fast : @State.elapsed = @State.elapsedTR := by
+  funext G s
+  simp [State.elapsed,State.elapsedTR]
 
 variable [DecidableEq G]
 
@@ -142,6 +148,12 @@ structure Result where
   deriving Repr, DecidableEq
 
 def Result.total (r : Result) := r.laps.sum
+
+private def Result.totalTR (r : Result) := sumBy id r.laps
+
+@[csimp] private theorem Result.total_fast : Result.total = Result.totalTR := by
+  funext r
+  simp [Result.total,Result.totalTR]
 
 /-- Negative means faster. A first finish has no comparison. -/
 def Result.delta (r : Result) : Option Int :=

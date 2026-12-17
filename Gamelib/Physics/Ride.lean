@@ -1,3 +1,4 @@
+import Gamelib.Core.Foundation.Types
 import Gamelib.Physics.MovingPlatform
 
 namespace Gamelib.Motion.Jump

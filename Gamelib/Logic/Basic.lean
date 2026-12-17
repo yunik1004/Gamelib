@@ -1,4 +1,4 @@
-import Gamelib.Core.Foundation
+import Gamelib.Core.Foundation.Types
 /-! Each project supplies its own entities, relations and properties. -/
 namespace Gamelib
 

@@ -1,6 +1,6 @@
-import Gamelib.Verification.Assignment.Basic
+import Gamelib.Verification.Assignment.Isolation
 import Gamelib.Verification.Assignment.Constraints
-import Gamelib.Verification.Assignment.Optimization
+import Gamelib.Verification.Assignment.Optimization.Minimum
 
 namespace Gamelib.Assignment
 variable {A : Type} (compatible : A → A → Bool)
@@ -200,19 +200,13 @@ section Requests
 variable {R : Type} (rule : R → Restriction A) (required : List (CountRule A))
     (limits : List (Limit A)) (objective : Objective A) (accept : List A → Bool)
 
-private def restrictedMinimum (rows : List (List A)) : List R → Option (List A × Nat)
-  | [] => minimizeWithin compatible rows required limits objective accept
-  | r :: rs =>
-    if (rule r).row < rows.length then
-      restrictedMinimum (rows.modify (rule r).row (List.filter (rule r).accepts)) rs
-    else none
-
 /-- Price simultaneous row restrictions. An invalid row gives none. -/
 def requestCost (rows : List (List A)) (requests : List R)
     (accept : List A → Bool := fun _ => true) : Option (CostImpact A R) :=
   if requests.all (fun r => (rule r).row < rows.length) then
     some (compareWithin (fun caps price =>
-      restrictedMinimum compatible rule required caps price accept rows) limits objective requests)
+      fun rs => (restrictRows rule rows rs).bind fun reduced =>
+        minimizeWithin compatible reduced required caps price accept) limits objective requests)
   else none
 
 theorem requestCost_spec (rows : List (List A)) (requests : List R) :
@@ -232,28 +226,13 @@ theorem requestCost_spec (rows : List (List A)) (requests : List R) :
   refine ⟨valid,compareWithin_spec _ limits objective fits ?_ ?_ ?_ _⟩
   · intro limits objective rs
     dsimp only [fits]
-    clear fits
-    clear valid
-    induction rs generalizing rows with
-    | nil =>
-      have spec := minimizeWithin_spec compatible rows required limits objective accept
-      rw [restrictedMinimum]
-      cases h : minimizeWithin compatible rows required limits objective accept with
-      | none => rw [h] at spec; simpa [ValidWith] using spec
-      | some pair =>
-        obtain ⟨xs,n⟩ := pair
-        rw [h] at spec
-        simpa [ValidWith] using spec
-    | cons r rs ih =>
-      rw [restrictedMinimum]
-      by_cases lt : (rule r).row < rows.length
-      · rw [ite_eq_left lt]
-        simp only [validWith_cons compatible rule rows r rs _ lt]
-        exact ih _
-      · rw [ite_eq_right lt]
-        intro xs ok
-        obtain ⟨x,hit,_⟩ := ok.1.2 r (by simp)
-        exact lt (by rw [← ok.1.1.1.length_eq]; exact (List.getElem?_eq_some_iff.mp hit).choose)
+    simp only [validWith_iff]
+    cases h : restrictRows rule rows rs with
+    | none => simp
+    | some reduced =>
+      have spec := minimizeWithin_spec compatible reduced required limits objective accept
+      cases run : minimizeWithin compatible reduced required limits objective accept <;>
+        rw [run] at spec <;> simpa [run] using spec
   · intros; simp only [fits,List.forall_mem_cons]; grind
   · exact fun sub h => ⟨⟨h.1.1,fun r mem => h.1.2 r (sub.subset mem)⟩,h.2⟩
 

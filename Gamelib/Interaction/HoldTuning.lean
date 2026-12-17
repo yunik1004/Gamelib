@@ -1,6 +1,8 @@
 import Gamelib.Time.Cadence
-import Gamelib.Interaction.Hold
-import Gamelib.Logic.Bands
+import Gamelib.Interaction.Hold.Controller
+import Gamelib.Logic.Bands.Fitting
+
+/-! Fit hold and repeat timing to event counts from isolated presses. -/
 
 namespace Gamelib.Hold
 
@@ -125,7 +127,8 @@ end Trial
 
 variable {K Id : Type} [DecidableEq K] (config : K → Hold)
 
-/-- Count the hold and repeat signals in a complete, isolated press. -/
+/-- Count hold and repeat signals in a complete, isolated press, including a signal
+due on release. Compiled calls use the count formula without generating events. -/
 def observed (key : K) (start duration : Nat) : Option Nat :=
   ((system config).replay
     [⟨start,.key ⟨key,true⟩⟩,⟨start+duration,.key ⟨key,false⟩⟩]).map fun out =>
@@ -151,6 +154,15 @@ theorem observed_eq (key : K) (start duration : Nat) :
   simp [short,all]
   simp [scheduled,between,zero]
   simp [count,Nat.add_sub_add_left]
+
+-- Skip materializing one signal per repeat when only the count is requested.
+private def observedFast {K : Type} [DecidableEq K] (config : K → Hold)
+    (key : K) (_start duration : Nat) : Option Nat :=
+  some ((config key).count 0 duration)
+
+@[csimp] private theorem observed_fast : @observed = @observedFast := by
+  funext K inst config key start duration
+  exact observed_eq config key start duration
 
 variable (field : Field) (trials : List (Trial K Id))
 

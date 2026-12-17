@@ -24,6 +24,26 @@ private def counter (limit : Nat) : Gamelib.System Nat Bool Nat :=
   ⟨0,fun s advance => if !advance then some ⟨s,[0]⟩
     else if s < limit then some ⟨s+1,[s+1]⟩ else none⟩
 
+-- Each accepted input emits one signal, including a wait at the limit.
+example (limit : Nat) {path : List Bool} {out : Change Nat Nat}
+    (ok : (counter limit).replay path = some out) : out.signals.length = path.length := by
+  refine (counter limit).runFrom_induct (fun _ xs c => c.signals.length = xs.length)
+    (fun _ _ => rfl) ?_ .start ok
+  intro s _ a first step rest last _ ih
+  cases a <;> simp [counter] at step
+  · subst first
+    simp [ih]
+  · obtain ⟨_,rfl⟩ := step
+    simp [ih]
+
+#guard ((counter 1).replay []).map Change.signals == some []
+#guard ((counter 1).replay [true,false]).map Change.signals == some [1,0]
+#guard ((counter 1).replay [true,true]).isNone
+
+#guard (counter 3).endpointBy (fun _ => []) 1 [] == some 1
+#guard (counter 3).endpointBy (fun _ => [true]) 2 [true,true] == none
+#guard (counter 3).endpointBy (fun s => if s == 1 then [] else [true]) 0 [true,true] == none
+
 private def over (s : Nat) := if s > 1 then some (s-1) else none
 #guard (counter 3).findStateIssue over [false,true] 1 == .cutoff
 #guard (counter 3).findStateIssue over [false,true] 2 == .found [true,true] 2 1
@@ -31,6 +51,10 @@ private def over (s : Nat) := if s > 1 then some (s-1) else none
 #guard (counter 0).findStateIssue (fun s => some (s+3)) [] 0 == .found [] 0 3
 #guard (counter 3).findStateIssueBy over (fun s => if s == 1 then [] else [true]) 3 ==
   .unreachable
+
+#guard (RouteReport.invalidCertificate : RouteReport Nat Bool Nat).map Nat.succ == .invalidCertificate
+#guard ((counter 0).findStateIssue (fun s => some (s+3)) [] 0).diagnostic == some 3
+#guard ((counter 1).findStateIssue over [true] 3).diagnostic == none
 
 -- All directed graphs on three states. The same edges can be enforced in
 -- the local choice list or in the transition function of a fixed search.
@@ -43,13 +67,52 @@ private def localSearch (n : Nat) :=
   let issue := fun s : Nat => if s == 2 then some "full" else none
   let report := walk.findStateIssueBy issue available (n%4)
   let route := gated.findRoute states (n%4) (· == 2)
-  walk.findRouteBy available (n%4) (· == 2) == route &&
+  let localBoard := walk.exploreBy available (n%4)
+  let fixedBoard := gated.explore states (n%4)
+  let (board,depth) := walk.exploreDepthsBy available (n%4)
+  board.complete == localBoard.complete &&
+    (states.all fun t => board.route t == localBoard.route t &&
+      depth[t]? == (localBoard.route t).map List.length) &&
+    walk.excludesBy available (fun _ => false) (some (n%4+1)) depth &&
+    localBoard.complete == fixedBoard.complete &&
+    (states.all fun t => localBoard.route t == fixedBoard.route t) &&
+    walk.routeToBy available (n%4) (· == 2) == gated.routeTo states (n%4) (· == 2) &&
+    (states.all fun a => states.all fun b =>
+      walk.endpointBy available 0 [a,b] == gated.endpoint 0 [a,b]) &&
+    walk.findRouteBy available (n%4) (· == 2) == route &&
+    report.map String.length == walk.findStateIssueBy (fun s => (issue s).map String.length) available (n%4) &&
+    report.map String.length == gated.findStateIssue (fun s => (issue s).map String.length) states (n%4) &&
     report.route == route && report == gated.findStateIssue issue states (n%4)
 
 #guard (List.range 2048).all localSearch
 #guard (counter 3).findRouteBy (fun s => if s == 1 then [] else [true]) 5 (· == 2) == .unreachable
 #guard (counter 3).findRouteBy (fun _ => []) 0 (· == 0) == .found []
 #guard (counter 3).findRouteBy (fun _ => [true,true]) 5 (· == 4) == .unreachable
+
+private def forward (s : Nat) := if s < 3 then [true,false] else [false]
+
+private theorem forward_covers (s : Nat) (_ : (counter 3).Reachable s) (a : Bool)
+    (c : Change Nat Nat) (step : (counter 3).step s a = some c) : a ∈ forward s := by
+  cases a <;> by_cases h : s < 3 <;> simp [counter,forward,h] at step ⊢
+
+example (s : Nat) (seen : (counter 3).Reachable s) : s ≠ 4 := by
+  have h : (counter 3).findRouteBy forward 3 (· == 4) = .unreachable := by native_decide
+  simpa using (counter 3).findRouteBy_unreachable h forward_covers seen
+
+example (path : List Bool) (out : Change Nat Nat) (run : (counter 3).replay path = some out)
+    (hit : out.state = 3) : 2 < path.length := by
+  have h : (counter 3).findRouteBy forward 2 (· == 3) = .cutoff := by native_decide
+  exact (counter 3).findRouteBy_sound_of_coverage h forward_covers path ⟨out,run,by simp [hit]⟩
+
+#guard (counter 3).findRouteBy forward 3 (· == 3) == .found [true,true,true]
+#guard (counter 3).findRouteBy (fun s => if s == 2 then [] else forward s) 3 (· == 3) ==
+  .unreachable
+#guard (counter 3).endpoint 0 [true,true,true] == some 3
+
+private def throughTwo := ((counter 3).exploreDepthsBy forward 2).2
+#guard (counter 3).excludesBy forward (· == 3) (some 3) throughTwo
+#guard !(counter 3).excludesBy forward (· == 3) (some 4) throughTwo
+#guard !(counter 3).excludesBy forward (· == 3) none throughTwo
 
 private def pairSystem := (counter 2).sync (counter 3)
 private def safe : Check Nat := ⟨"capacity",(· < 2)⟩
@@ -96,6 +159,16 @@ private def digits (n e : Nat) := 10*n + e
 #guard stream.foldSignals (· + ·) 0 0 (List.range 100000) == some (100000,19999900000)
 #guard (stream.replay (List.range 100000 ++ [0])).isNone
 #guard (stream.foldSignals (· + ·) 0 0 (List.range 100000 ++ [0])).isNone
+
+-- Construct the expected event log independently of both replay and prediction.
+private def bursts : Gamelib.System Nat Nat Nat :=
+  ⟨0,fun s a => if a == s then some ⟨s+1,List.range' (5*s) (s%5)⟩ else none⟩
+
+private def packet := List.range' 13 100000
+#guard (bursts.runFrom 13 packet).any fun out =>
+  out.state == 100013 && out.signals == packet.flatMap (fun s => List.range' (5*s) (s%5))
+#guard (bursts.runFrom 13 (0 :: packet)).isNone
+#guard (bursts.runFrom 13 (packet ++ [0])).isNone
 
 private def untilTwo : Contract Nat Nat Nat := ⟨"limit",fun _ a _ => a < 2⟩
 private def noFour : Contract Nat Nat Nat := .emits "four" (· == 4) 0

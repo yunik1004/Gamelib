@@ -1,3 +1,4 @@
+import Gamelib.Core.Foundation.Sum
 import Gamelib.Core.Charge
 import Gamelib.Presentation.Attribution.Slack
 import Gamelib.Presentation.Attribution.Adjustment
@@ -8,9 +9,9 @@ variable {E C I : Type} [DecidableEq E] [DecidableEq C] [DecidableEq I]
 
 /-- Sum the necessary early and late changes once per offset entry. -/
 def totalSlack (trace : Timeline Nat (Cue E C I)) (offsets : List Offset) (owners : List Nat) :=
-  (offsets.map fun o =>
+  sumBy (fun o =>
     let b := o.required trace owners
-    b.early + b.late).sum
+    b.early + b.late) offsets
 
 private theorem sum_mono {A : Type} (items : List A) (f g : A → Nat)
     (le : ∀ a ∈ items, f a ≤ g a) : (items.map f).sum ≤ (items.map g).sum := by
@@ -41,9 +42,9 @@ variable (price : Offset → SlackPrice)
 /-- Charge once per offset for the minimum extensions required by these owners. -/
 def slackCost (trace : Timeline Nat (Cue E C I)) (offsets : List Offset)
     (price : Offset → SlackPrice) (owners : List Nat) :=
-  (offsets.map fun o =>
+  sumBy (fun o =>
     let b := o.required trace owners
-    (price o).early.cost b.early + (price o).late.cost b.late).sum
+    (price o).early.cost b.early + (price o).late.cost b.late) offsets
 
 omit [DecidableEq E] [DecidableEq C] [DecidableEq I] in
 theorem slackCost_unit (trace : Timeline Nat (Cue E C I)) (offsets : List Offset) :
@@ -158,7 +159,7 @@ theorem minimumSlackCostWithin_le {through : Nat} {trace : Timeline Nat (Cue E C
   have full := (iff OffsetBudget.early OffsetBudget.late valid).mpr fun b hb =>
     ⟨Nat.le_trans (need b hb).1 (limits b hb).1,Nat.le_trans (need b hb).2 (limits b hb).2⟩
   apply Nat.le_trans (spec.2.2.2 ys full)
-  simp only [slackCost,List.map_map,Function.comp_def]
+  simp only [slackCost,sumBy_eq,List.map_map,Function.comp_def]
   exact sum_mono _ _ _ fun b hb => Nat.add_le_add
     ((price b.offset).early.mono (need b hb).1) ((price b.offset).late.mono (need b hb).2)
 
@@ -174,7 +175,7 @@ structure SlackRepair where
   changes : List SlackChange
 
 def SlackRepair.total (r : SlackRepair) :=
-  (r.changes.map fun row => row.earlyCost + row.lateCost).sum
+  sumBy (fun row => row.earlyCost + row.lateCost) r.changes
 
 def SlackRepair.repaired (r : SlackRepair) :=
   r.changes.map fun row => row.change.full

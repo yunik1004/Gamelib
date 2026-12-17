@@ -1,3 +1,5 @@
+import Gamelib.Core.Foundation.Lists
+import Gamelib.Space.Transitions
 import Gamelib.Verification.Allocation
 
 namespace Gamelib.Transitions
@@ -5,31 +7,12 @@ variable {S A : Type} [DecidableEq S] [DecidableEq A] (edges : Transitions S A)
 
 /-- Apply the first-match rule before searching the graph. -/
 def effective : Network S :=
-  ⟨fun s => ((edges.filter (·.source == s)).map Edge.action).eraseDups.filterMap (edges.step s)⟩
+  ⟨fun s => (edges.actionsAt s).filterMap (edges.step s)⟩
 
 theorem mem_effective (s t : S) :
     t ∈ edges.effective.neighbors s ↔ ∃ a, edges.step s a = some t := by
-  simp only [effective, List.mem_filterMap, List.mem_eraseDups, List.mem_map, List.mem_filter]
-  constructor
-  · rintro ⟨a, _, ha⟩
-    exact ⟨a, ha⟩
-  · rintro ⟨a, ha⟩
-    refine ⟨a, ?_, ha⟩
-    unfold step at ha
-    cases h : edges.find? (fun e => e.source == s && e.action == a) with
-    | none => simp [h] at ha
-    | some e =>
-      have ok := List.find?_some h
-      simp at ok
-      exact ⟨e, ⟨List.mem_of_find?_eq_some h, by simp [ok.1]⟩, ok.2⟩
-
-/-- Replay actions in order. The first matching row wins. An unhandled action rejects the trace. -/
-def follow (s : S) (actions : List A) : Option S :=
-  actions.foldlM edges.step s
-
-theorem follow_append (s : S) (xs ys : List A) :
-    edges.follow s (xs ++ ys) = (edges.follow s xs).bind (fun t => edges.follow t ys) :=
-  List.foldlM_append
+  simp only [effective, List.mem_filterMap, mem_actionsAt]
+  exact ⟨fun ⟨a,_,h⟩ => ⟨a,h⟩, fun ⟨a,h⟩ => ⟨a,⟨t,h⟩,h⟩⟩
 
 /-- Every path in the effective network has an action sequence that realizes it. -/
 theorem path_iff_follow (s t : S) :
@@ -61,10 +44,15 @@ structure Audit (S A : Type) where
   stranded : List S
   deriving Repr, DecidableEq
 
+/-- All states inspected by the audit, in first mention order. Include the
+targets of shadowed bindings so undeclared references remain visible. -/
+def auditNodes (states : List S) (start : S) (goals : List S) : List S :=
+  (start :: goals ++ edges.flatMap (fun e => [e.source,e.target]) ++ states).eraseDups
+
 /-- Explore declared and referenced states. Report reachable states without a path to any goal. -/
 def audit (states : List S) (start : S) (goals : List S) : Audit S A :=
   let keys := edges.map fun e => (e.source, e.action)
-  let nodes := (start :: goals ++ edges.flatMap (fun e => [e.source,e.target]) ++ states).eraseDups
+  let nodes := edges.auditNodes states start goals
   let net := edges.effective
   let missed := net.unreachable start nodes nodes.length
   let layers := layersTo nodes net.neighbors goals nodes.length
@@ -92,16 +80,13 @@ theorem collisions_eq_nil_iff :
 theorem mem_undeclared (s : S) :
     s ∈ (edges.audit states start goals).undeclared ↔
       s ∉ states ∧ (s = start ∨ s ∈ goals ∨ ∃ e ∈ edges, s = e.source ∨ s = e.target) := by
-  simp only [audit, List.mem_filter, List.mem_eraseDups, List.mem_append,
+  simp only [audit, auditNodes, List.mem_filter, List.mem_eraseDups, List.mem_append,
     List.mem_flatMap, List.mem_cons, List.not_mem_nil, or_false, Bool.not_eq_true',
     ← Bool.not_eq_true, List.contains_iff_mem, or_assoc]
   grind
 
-private abbrev scope :=
-  (start :: goals ++ edges.flatMap (fun e => [e.source,e.target]) ++ states).eraseDups
-
-private theorem closed_scope (x : S) (_ : x ∈ edges.scope states start goals)
-    (y : S) (hy : y ∈ edges.effective.neighbors x) : y ∈ edges.scope states start goals := by
+theorem closed_auditNodes (x : S) (_ : x ∈ edges.auditNodes states start goals)
+    (y : S) (hy : y ∈ edges.effective.neighbors x) : y ∈ edges.auditNodes states start goals := by
   obtain ⟨a,ha⟩ := (edges.mem_effective x y).mp hy
   unfold step at ha
   cases h : edges.find? (fun e => e.source == x && e.action == a) with
@@ -111,26 +96,26 @@ private theorem closed_scope (x : S) (_ : x ∈ edges.scope states start goals)
     simp [h] at ha
     have mem : y ∈ edges.flatMap (fun e => [e.source,e.target]) :=
       List.mem_flatMap.mpr ⟨e,he,by simp [ha]⟩
-    simp only [scope, List.mem_eraseDups, List.mem_append]
+    simp only [auditNodes, List.mem_eraseDups, List.mem_append]
     exact .inl (.inr mem)
 
 /-- All states reachable by any successful replay. The start comes first, then
 states in order of first mention as a source or destination. A shadowed row
 cannot make its target reachable. -/
 def reachableStates : List S :=
-  let nodes := edges.scope [] start []
+  let nodes := edges.auditNodes [] start []
   let missed := edges.effective.unreachable start nodes nodes.length
   nodes.filter fun s => !missed.contains s
 
 theorem reachableStates_nodup : (edges.reachableStates start).Nodup := by
-  unfold reachableStates scope
+  unfold reachableStates auditNodes
   exact List.Nodup.sublist List.filter_sublist (eraseDups_nodup _)
 
 theorem mem_reachableStates (s : S) :
     s ∈ edges.reachableStates start ↔ ∃ path, edges.follow start path = some s := by
-  have closed := edges.closed_scope [] start []
-  have init : start ∈ edges.scope [] start [] := by simp [scope]
-  have missed := edges.effective.mem_unreachable _ closed start init (edges.scope [] start []) s
+  have closed := edges.closed_auditNodes [] start []
+  have init : start ∈ edges.auditNodes [] start [] := by simp [auditNodes]
+  have missed := edges.effective.mem_unreachable _ closed start init (edges.auditNodes [] start []) s
   rw [← edges.path_iff_follow]
   simp only [reachableStates,List.mem_filter,Bool.not_eq_true',← Bool.not_eq_true,
     List.contains_iff_mem,missed]
@@ -142,11 +127,11 @@ theorem mem_reachableStates (s : S) :
 theorem mem_unreachable (s : S) :
     s ∈ (edges.audit states start goals).unreachable ↔
       s ∈ states ∧ ¬ PathTo edges.effective.neighbors start s := by
-  have h := edges.effective.mem_unreachable _ (edges.closed_scope states start goals)
-    start (by simp [scope]) (edges.scope states start goals) s
+  have h := edges.effective.mem_unreachable _ (edges.closed_auditNodes states start goals)
+    start (by simp [auditNodes]) (edges.auditNodes states start goals) s
   simp only [audit, List.mem_filter, List.mem_eraseDups, List.contains_iff_mem]
   rw [h]
-  exact ⟨fun x => ⟨x.1,x.2.2⟩, fun x => ⟨x.1,by simp [scope,x.1],x.2⟩⟩
+  exact ⟨fun x => ⟨x.1,x.2.2⟩, fun x => ⟨x.1,by simp [auditNodes,x.1],x.2⟩⟩
 
 /-- A reachable state is stranded exactly when no finite path leads to any goal.
 The start and every referenced state participate even if absent from the declared list. -/
@@ -154,9 +139,9 @@ theorem mem_stranded (s : S) :
     s ∈ (edges.audit states start goals).stranded ↔
       PathTo edges.effective.neighbors start s ∧
         ¬ ∃ t ∈ goals, PathTo edges.effective.neighbors s t := by
-  have cl := edges.closed_scope states start goals
-  have init : start ∈ edges.scope states start goals := by simp [scope]
-  have h := edges.effective.mem_unreachable _ cl start init (edges.scope states start goals) s
+  have cl := edges.closed_auditNodes states start goals
+  have init : start ∈ edges.auditNodes states start goals := by simp [auditNodes]
+  have h := edges.effective.mem_unreachable _ cl start init (edges.auditNodes states start goals) s
   simp only [audit, List.mem_filter, Bool.and_eq_true, Bool.not_eq_true',
     ← Bool.not_eq_true, List.contains_iff_mem]
   rw [h]
@@ -165,7 +150,7 @@ theorem mem_stranded (s : S) :
     exact ⟨Classical.byContradiction (fun no => reach ⟨hs,no⟩),
       fun escape => stuck ((mem_last_layersTo _ _ cl goals s hs).mpr escape)⟩
   · rintro ⟨path,no⟩
-    have hs := path.stays (· ∈ edges.scope states start goals) init cl
+    have hs := path.stays (· ∈ edges.auditNodes states start goals) init cl
     exact ⟨hs,fun bad => bad.2 path,fun hit => no ((mem_last_layersTo _ _ cl goals s hs).mp hit)⟩
 
 /-- An empty stranded list certifies an escape from every reachable state. -/

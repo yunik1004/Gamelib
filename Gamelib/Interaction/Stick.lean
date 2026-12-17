@@ -1,5 +1,6 @@
 import Gamelib.Interaction.Analog
-import Gamelib.Core.Threshold
+import Gamelib.Interaction.Heading
+import Gamelib.Core.Threshold.Basic
 
 namespace Gamelib.Analog
 
@@ -70,30 +71,6 @@ theorem radial_full {squared : Nat} (le : c.full ^ 2 ≤ squared) :
   exact Nat.le_antisymm (c.radial_bound _) lower
 
 end Curve
-
-/-- Positive coordinates point east and north. -/
-inductive Heading where
-  | east | north | west | south
-  | northEast | northWest | southWest | southEast
-  deriving Repr, DecidableEq
-
-namespace Heading
-
-def cardinal := [east,north,west,south]
-def compass := cardinal ++ [northEast,northWest,southWest,southEast]
-
-/-- Twice the squared positive projection onto the unit heading. -/
-def score (p : Int × Int) : Heading → Nat
-  | east => 2 * p.1.toNat ^ 2
-  | west => 2 * (-p.1).toNat ^ 2
-  | north => 2 * p.2.toNat ^ 2
-  | south => 2 * (-p.2).toNat ^ 2
-  | northEast => (p.1 + p.2).toNat ^ 2
-  | northWest => (p.2 - p.1).toNat ^ 2
-  | southWest => (-p.1 - p.2).toNat ^ 2
-  | southEast => (p.1 - p.2).toNat ^ 2
-
-end Heading
 
 structure Stick where
   curve : Curve

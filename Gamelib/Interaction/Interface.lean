@@ -1,5 +1,6 @@
-import Gamelib.Space.Basic
-import Gamelib.Interaction.Basic
+import Gamelib.Space.Rect
+import Gamelib.Interaction.Controls
+
 namespace Gamelib
 
 structure Widget (Id Context Control Action : Type) where
@@ -56,6 +57,31 @@ def binding : Binding C (Input Unit K Point2) A where
     let widget ← p.top ctx input.value
     guard (widget.enabled ctx)
     widget.handle input.control input.value
+
+/-- Restrict pointer input to a parent rectangle in the same coordinate system.
+Keep widget frames, handlers and focus order. A partially clipped frame can
+fail the full-containment check in `Panel.valid`. -/
+def clip (parent : Rect) : Panel I C K A :=
+  {p with viewport := p.viewport.intersection parent}
+
+theorem clip_focusOrder (parent : Rect) (ctx : C) :
+    (p.clip parent).focusOrder ctx = p.focusOrder ctx := rfl
+
+theorem clip_top (parent : Rect) (ctx : C) (pt : Point2) :
+    (p.clip parent).top ctx pt = if parent.contains pt then p.top ctx pt else none := by
+  simp only [clip,top,Rect.intersection_contains]
+  by_cases inside : parent.contains pt <;> simp [inside]
+
+theorem clip_hit (parent : Rect) (ctx : C) (pt : Point2) :
+    (p.clip parent).hit ctx pt = if parent.contains pt then p.hit ctx pt else none := by
+  simp only [hit,clip_top]
+  split <;> rfl
+
+theorem clip_resolve (parent : Rect) (ctx : C) (i : Input Unit K Point2) :
+    (p.clip parent).binding.resolve ctx i =
+      if parent.contains i.value then p.binding.resolve ctx i else none := by
+  simp only [binding,clip_top]
+  split <;> rfl
 
 def conflicts (ctx : C) : List (I × I) :=
   let ws := p.shown ctx

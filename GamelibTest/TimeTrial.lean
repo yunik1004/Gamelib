@@ -52,4 +52,7 @@ def agrees (xs : List (Mark Bool)) : Bool :=
 
 #guard (traces 8).all agrees
 
+#guard TimeTrial.Result.total ⟨{},List.replicate 100000 2⟩ == 200000
+#guard TimeTrial.State.elapsed (G := Nat) ⟨[],3,List.replicate 100000 2⟩ == 200003
+
 end TimeTrialTest

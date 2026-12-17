@@ -1,62 +1,9 @@
-import Gamelib.Time.Capacity
+import Gamelib.Time.Capacity.Integral
+import Gamelib.Time.RateTarget.Basic
+
+/-! Search for the first qualifying state across changes in active bookings. -/
 
 namespace Gamelib.Capacity
-
-/-- A witness counts elapsed ticks. Absence rules out every finite duration. -/
-def FirstTotal (total : Nat → Rat) (goal : Rat) : Option Nat → Prop
-  | none => ∀ d, total d < goal
-  | some d => goal ≤ total d ∧ ∀ k < d, total k < goal
-
-/-- Whole ticks needed to gain at least the goal at a constant rate. -/
-def delay? (rate goal : Rat) : Option Nat :=
-  if goal ≤ 0 then some 0
-  else if 0 < rate then some (goal / rate).ceil.toNat else none
-
-theorem delay_spec (rate goal : Rat) :
-    FirstTotal (fun d => (d : Rat) * rate) goal (delay? rate goal) := by
-  unfold delay?
-  split
-  · rename_i h
-    simp [FirstTotal,h]
-  split
-  · rename_i pos
-    have iff (d : Nat) : (goal / rate).ceil.toNat ≤ d ↔ goal ≤ d * rate := by
-      rw [Int.toNat_le,Rat.ceil_le_iff,Rat.intCast_natCast,← Rat.not_lt,
-        Rat.lt_div_iff pos,Rat.not_lt]
-    refine ⟨(iff _).mp (Nat.le_refl _),fun k lt => ?_⟩
-    rw [← Rat.not_le,← iff]
-    omega
-  · rename_i need nonpos
-    intro d
-    have h := Rat.mul_le_mul_of_nonneg_left (Rat.not_lt.mp nonpos)
-      (Rat.natCast_nonneg (a := d))
-    simp only [Rat.mul_zero] at h
-    grind
-
-/-- The first elapsed tick count satisfying a predicate, or no finite witness. -/
-def FirstAt (P : Nat → Prop) : Option Nat → Prop
-  | none => ∀ d, ¬P d
-  | some d => P d ∧ ∀ k < d, ¬P k
-
-theorem FirstAt.congr {P Q : Nat → Prop} {r : Option Nat} (h : FirstAt P r)
-    (eq : ∀ d, P d ↔ Q d) : FirstAt Q r := by
-  rwa [show Q = P from funext fun d => propext (eq d).symm]
-
-/-- Test whether the predicate has ever held by an inclusive deadline. -/
-theorem FirstAt.by_deadline {P : Nat → Prop} {r : Option Nat} (h : FirstAt P r) (bound : Nat) :
-    r.any (· ≤ bound) ↔ ∃ d ≤ bound, P d := by
-  cases r with
-  | none =>
-    constructor
-    · simp
-    · rintro ⟨d,_,hit⟩
-      exact False.elim (h d hit)
-  | some n =>
-    simp only [Option.any_some,decide_eq_true_eq]
-    constructor
-    · exact fun le => ⟨n,le,h.1⟩
-    · rintro ⟨d,le,hit⟩
-      exact Nat.le_trans (Nat.le_of_not_lt fun lt => h.2 d lt hit) le
 
 private theorem join {P A B : Nat → Prop} {span : Nat} {early later : Option Nat}
     (first : FirstAt A early) (next : FirstAt B later)
@@ -164,11 +111,6 @@ theorem firstState_spec (start : Nat) (s : S) :
 
 end Search
 
-theorem delay_first (r goal : Rat) :
-    FirstAt (fun d : Nat => goal ≤ d * r) (delay? r goal) := by
-  have h := delay_spec r goal
-  cases e : delay? r goal <;> rw [e] at h <;> simpa [FirstTotal,FirstAt,Rat.not_le] using h
-
 variable (rate : List T → Rat)
 
 theorem integralRatOn_split (start a b : Nat) :
@@ -185,14 +127,11 @@ def firstTotal? (start : Nat) (goal : Rat) :=
 theorem firstTotal_spec (start : Nat) (goal : Rat) :
     FirstTotal (fun d => integralRatOn owner bookings start d rate) goal
       (firstTotal? owner bookings rate start goal) := by
-  have h : FirstAt (fun d => goal ≤ integralRatOn owner bookings start d rate)
-      (firstTotal? owner bookings rate start goal) := by
-    apply firstState_spec owner bookings _ _ (fun x => goal ≤ x)
-    · simp [Rat.add_zero]
-    · simp [Rat.add_mul,Rat.add_assoc]
-    · intro x xs
-      exact (delay_first _ _).congr (by intro d; grind)
-  cases e : firstTotal? owner bookings rate start goal <;> rw [e] at h <;>
-    simpa [FirstTotal,FirstAt,Rat.not_le] using h
+  apply firstTotal_iff.mpr
+  apply firstState_spec owner bookings _ _ (fun x => goal ≤ x)
+  · simp [Rat.add_zero]
+  · simp [Rat.add_mul,Rat.add_assoc]
+  · intro x xs
+    exact (delay_first _ _).congr (by intro d; grind)
 
 end Gamelib.Capacity

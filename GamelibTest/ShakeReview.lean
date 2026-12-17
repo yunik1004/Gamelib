@@ -1,4 +1,4 @@
-import Gamelib.Space.ShakeReview
+import Gamelib.Space.ShakeReview.Settings
 
 open Gamelib Gamelib.CameraRig Gamelib.CameraShake
 
@@ -64,3 +64,46 @@ private def resumed := withSettings (play 0 4 [(2,(0,2)),(4,(1,0))]) true
 #guard offset 0 resumed 5 == (0,0)
 #guard offset 0 resumed 8 == (1,0)
 #guard offset 0 resumed 10 == (0,0)
+
+private def accepts (plan : List (Booking Nat Motion.Point)) (y : Nat) :=
+  checkMove 0 plan move start finish rig [actor] [⟨4,y,1,1⟩] {pan := some 8, zoomChange := some 0}
+
+#guard accepts shift 3
+#guard !accepts shift 1
+#guard !accepts shift 2
+#guard !accepts (play 0 12 [(1,(0,3))]) 3
+#guard !checkMove 0 [] move start finish rig [actor] [] {pan := some (15/2)}
+
+private def allSettings (plan : List (Booking Nat Motion.Point)) (y : Nat) :=
+  checkAllSettings 0 plan move start finish rig [actor] [⟨4,y,1,1⟩]
+    {pan := some 8, zoomChange := some 0}
+
+#guard allSettings shift 3
+-- The shifted track clears the panel but the base leg crosses it.
+#guard (test shift 1).crossings.isEmpty && !accepts [] 1 && !allSettings shift 1
+#guard accepts [] 2 && !accepts shift 2 && !allSettings shift 2
+-- A change at the final tick still affects the endpoint.
+#guard !allSettings (play 0 12 [(1,(0,3))]) 3
+#guard allSettings (play 0 13 [(1,(0,3))]) 3
+
+-- The two-tick move has three sampled ticks including the final endpoint.
+#guard (List.range 6).all fun y => (List.range 4).all fun duration =>
+  let plan := play 0 10 [(duration,(0,1))]
+  allSettings plan y == ((List.range 8).all fun mask =>
+    let changes := [Timed.mk 11 (mask.testBit 1), Timed.mk 12 (mask.testBit 2)]
+    (test (withSettings plan (mask.testBit 0) changes) y).passed)
+
+-- Later bookings come first. Include cancellation, another camera and a new
+-- displacement at the final tick.
+private def compareMove (n : Nat) :=
+  let y := n % 6
+  let tick := 9 + n / 6 % 5
+  let dy := (n / 30 % 5 : Int) - 2
+  let plan := play 0 tick [(1,(0,dy))] ++ play 1 10 [(2,(10,0))] ++ shift
+  accepts plan y == (test plan y).passed
+
+#guard (List.range 150).all compareMove
+
+-- A long stationary shot with one signed displacement per tick.
+private def longPlan := play 0 0 (List.replicate 5000 (1,(0,1)))
+#guard checkMove 0 longPlan (Window.mk 0 5000) start start rig [actor] [] {}

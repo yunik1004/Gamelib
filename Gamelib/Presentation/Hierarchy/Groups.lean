@@ -1,3 +1,5 @@
+import Gamelib.Core.Foundation.Lists
+import Gamelib.Core.Foundation.Types
 import Gamelib.Presentation.Hierarchy.Optimization
 import Gamelib.Verification.Assignment.Shared
 

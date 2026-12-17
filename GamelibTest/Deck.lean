@@ -1,4 +1,4 @@
-import Gamelib.Core.Deck
+import Gamelib.Core.Deck.Probability
 
 namespace GamelibTest.Deck
 open Gamelib
@@ -64,37 +64,5 @@ private def compare (size marks : Nat) :=
   | some d => d.entries.length == 51 && d.expectation (fun k => k) == 25 &&
       d.probability (· == 50) == 1/100891344545564193334812497256
   | none => false
-
-#guard Deck.deal sample [2,0] == some ⟨[true,true],[false,false]⟩
-#guard Deck.deal sample.zipIdx [2,0] ==
-  some ⟨[(true,2),(true,0)],[(false,1),(false,3)]⟩
-#guard Deck.ticketsFor sample [true,true] == some [0,1]
-#guard Deck.ticketsFor sample [true,true,true] == none
-#guard Deck.ticketsFor (List.range 4) [2,0] == some [2,0]
-#guard Deck.ticketsFor (List.range 4) [2,2] == none
-#guard Deck.deal sample [3,2,1,0] == some ⟨sample.reverse,[]⟩
-#guard Deck.deal sample [0,3,5] == none
-#guard Deck.firstInvalid 4 [0,3,5] == some (1,3)
-#guard Deck.firstInvalid 4 [3,2,1,0,0] == some (4,0)
-
-private def logs : Nat → List (List Nat)
-  | 0 => [[]]
-  | n+1 => (logs n).flatMap fun tail => (List.range 5).map (· :: tail)
-
-private def checkReplay (size : Nat) (tickets : List Nat) : Bool := Id.run do
-  let xs := List.range size
-  let actual := Deck.deal xs tickets
-  let bad := Deck.firstInvalid size tickets
-  let mut deck := xs
-  let mut drawn := #[]
-  for t in tickets do
-    let some card := deck[t]? | return actual.isNone && bad == some (drawn.size,t)
-    deck := deck.take t ++ deck.drop (t+1)
-    drawn := drawn.push card
-  return actual == some ⟨drawn.toList,deck⟩ && bad.isNone &&
-    Deck.ticketsFor xs drawn.toList == some tickets
-
-#guard (List.range 6).all fun n =>
-  (logs n).all fun ts => (List.range 5).all fun size => checkReplay size ts
 
 end GamelibTest.Deck

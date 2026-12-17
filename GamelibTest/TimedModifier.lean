@@ -22,6 +22,46 @@ private def mixed := compile (fun k => if k == 0 then .replace else .stack) entr
 #guard value (compile (fun _ => .limit 2) entries) 4 4 == 21
 #guard value (compile (fun _ => .limit 0) entries) 4 4 == 4
 
+private def bases : Interval Rat := ⟨-1,2,by decide⟩
+private def reversal := compile (fun _ => .stack)
+  ([⟨0,⟨3,5,by decide⟩,[.multiply (-2),.round .up]⟩] : List Bonus)
+#guard firstRangeFailure? reversal bases ⟨-4,2,by decide⟩ == none
+#guard firstRangeFailure? reversal bases ⟨-3,2,by decide⟩ == some 3
+#guard firstRangeFailure? reversal bases ⟨-1,1,by decide⟩ == some 0
+#guard !(firstRangeFailure? reversal bases ⟨-3,2,by decide⟩).any (· ≤ 2)
+#guard (firstRangeFailure? reversal bases ⟨-3,2,by decide⟩).any (· ≤ 3)
+
+example (bound : Nat) (allowed : Interval Rat) :
+    (firstRangeFailure? reversal bases allowed).any (· ≤ bound) ↔
+      ∃ t ≤ bound, ∃ x, bases.contains x ∧ ¬ allowed.contains (value reversal x t) :=
+  (firstRangeFailure_first reversal bases allowed).by_deadline bound
+
+example (bound : Nat) (ok : Rat → Bool) :
+    (firstFailure? mixed 4 ok).any (· ≤ bound) ↔
+      ∃ t ≤ bound, ok (value mixed 4 t) = false :=
+  (firstFailure_first mixed 4 ok).by_deadline bound
+
+#guard firstRangeFailure? mixed ⟨4,4,by decide⟩ ⟨4,7,by decide⟩ == none
+
+private def shield := compile (fun _ => .stack)
+  ([⟨0,⟨0,10^15,by decide⟩,[.atLeast 0]⟩] : List Bonus)
+#guard firstRangeFailure? shield bases ⟨0,2,by decide⟩ == some (10^15)
+
+-- All effects expire by tick 5. Compare the boundary search with six direct ticks.
+private def checkRange (i : Nat) :=
+  let changes := fun (n : Nat) => ([.add (1/3),.multiply (-3/2),.round .up,.round .down,
+    .atMost 1,.atLeast (-1),.set (5/2)] : List Modifier)[n % 7]' (by simp; omega)
+  let xs : List Bonus := [⟨0,⟨1,4,by decide⟩,[changes i]⟩,
+    ⟨1,⟨2,5,by decide⟩,[changes (i/7),changes (i/49)]⟩]
+  let plan := compile (fun _ => .stack) xs
+  let allowed : Interval Rat := ⟨-2,2,by decide⟩
+  let direct := (List.range 6).find? fun t =>
+    ([-1,-1/2,0,1/2,1,3/2,2] : List Rat).any fun x =>
+      !decide (allowed.contains (Modifier.run x ((active plan t).flatMap (·.payload))))
+  firstRangeFailure? plan bases allowed == direct
+
+#guard (List.range 343).all checkRange
+
 private def distant := compile (fun _ => .limit 1)
   ([⟨0,⟨0,10^15,by decide⟩,[.add 3]⟩,⟨0,⟨4,10^15+4,by decide⟩,[.add 10]⟩,
     ⟨0,⟨10^15,10^15+2,by decide⟩,[.add 1]⟩] : List Bonus)
@@ -94,7 +134,34 @@ private def report := audit policies simultaneous
 #guard (audit (fun _ => .limit 0) simultaneous).entries.all (·.2 == .blocked 0 [])
 #guard (audit policies ([] : List (TimedEffect Nat Nat))).entries.isEmpty
 
+-- Admission order differs from source order. Request 0 disappears from the plan
+-- when request 5 replaces it at the same tick.
+#guard report.decision? 0 == some (.replaced [1])
+#guard report.decision? 4 == some (.blocked 2 [2,3])
+#guard report.decision? 6 == some .accepted
+#guard report.decision? 7 == none
+#guard report.firstBlocked? == some (4,.blocked 2 [2,3])
+#guard (audit (fun _ => .limit 0) simultaneous).firstBlocked? == some (1,.blocked 0 [])
+#guard (audit (fun _ => .replace) simultaneous).firstBlocked? == none
+#guard (audit policies ([] : List (TimedEffect Nat Nat))).decision? 0 == none
 #guard !report.noBlocks
+#guard demand simultaneous 0 4 == 3 && count report.plan 0 4 == 1
+#guard demand simultaneous 1 4 == 3 && count report.plan 1 4 == 2
+#guard count (mapPlan Prod.snd report.plan) 1 6 == 0
+
+private def separate (key : Nat) : Rule := if key == 0 then .limit 3 else .limit 0
+
+#guard !(audit separate simultaneous).noBlocks
+example (fits : requiredLimit simultaneous 0 ≤ 3) (t : Nat) :
+    count (compile separate simultaneous) 0 t = demand simultaneous 0 t :=
+  (count_eq_demand_iff separate simultaneous 0 3 rfl).mpr fits t
+
+example : ¬ ∀ t, count (compile policies simultaneous) 1 t = demand simultaneous 1 t := by
+  intro eq
+  have cap := count_limit policies simultaneous 1 2 rfl 2
+  rw [eq] at cap
+  exact (by decide : ¬ demand simultaneous 1 2 ≤ 2) cap
+
 #guard requiredLimit simultaneous 1 == 3
 #guard peakTick simultaneous 1 == 2
 #guard peakSources simultaneous 1 == [2,3,4]
@@ -107,6 +174,8 @@ private def report := audit policies simultaneous
 private def adjacent : List (TimedEffect Nat Unit) :=
   [⟨0,{start := 10^18, stop := 10^18+1},()⟩,⟨0,{start := 0, stop := 10^18},()⟩]
 
+#guard count (compile (fun _ => .limit 1) adjacent) 0 (10^18) == 1
+#guard count (compile (fun _ => .limit 1) adjacent) 0 (10^18+1) == 0
 #guard requiredLimit adjacent 0 == 1
 #guard peakSources adjacent 0 == [1]
 #guard (audit (fun _ => .limit 1) adjacent).noBlocks
@@ -119,6 +188,14 @@ private def alternatives : List (TimedEffect Nat String) :=
 #guard (selectKey alternatives 2 1).isEmpty
 #guard (audit (fun _ => .limit 1) (selectKey alternatives 0 1)).noBlocks
 #guard (selectKey (numbered simultaneous) 1 2).map (·.payload.1) == [2,3,6]
+
+#guard selectSources alternatives 0 1 == [1,3]
+#guard selectSources alternatives 0 2 == [0,1,3]
+#guard selectSources alternatives 0 0 == []
+#guard selectSources alternatives 2 1 == []
+#guard selectSources adjacent 0 1 == [0,1]
+#guard selectSources simultaneous 1 2 == [2,3,6]
+#guard selectSources (List.replicate 4 (⟨0,⟨1,2,by decide⟩,()⟩ : TimedEffect Nat Unit)) 0 2 == [0,1]
 
 -- Replay only the currently active requests and drop expired entries before admission.
 private def replay (xs : List (TimedEffect Nat Nat)) :=
@@ -144,6 +221,9 @@ private def mixedCheck (i : Nat) : Bool :=
     TimedEffect.mk k ⟨t,t+1+(j+i)%5,by omega⟩ j
   let ordered := requests.mergeSort fun a b => a.slot.start ≤ b.slot.start
   let log := audit policies requests
+  let masked := requests.map (mapPayload fun _ => ())
+  let maskedLog := audit policies masked
+  let expected := replay requests
   let direct := summary (ordered.foldl (admit policies) [])
   let ids := fun k t => (requests.zipIdx.filter fun (e,_) =>
     e.key == k && e.slot.start ≤ t && t < e.slot.stop).map Prod.snd
@@ -153,10 +233,25 @@ private def mixedCheck (i : Nat) : Bool :=
     let peak := loads.foldl max 0
     let tick := loads.idxOf peak
     requiredLimit requests k == peak && peakTick requests k == tick &&
-      peakSources requests k == ids k tick
-  checkPeak 1 && checkPeak 3 &&
+      peakSources requests k == ids k tick &&
+      peakSources masked k == ids k tick
+  let checkSelection := fun k limit =>
+    let indices := selectSources requests k limit
+    let retained := selectKey requests k limit
+    indices == selectSources masked k limit &&
+      indices == retained.map TimedEffect.payload &&
+      ((indices.length == (requests.filter (·.key == k)).length) ==
+        (requiredLimit requests k ≤ limit))
+  checkPeak 1 && checkPeak 3 && checkSelection 1 2 && checkSelection 3 1 &&
     log.noBlocks == (requiredLimit requests 1 ≤ 2 && requiredLimit requests 3 ≤ 1) &&
-    log.entries == replay requests &&
+    log.entries == expected &&
+    log.firstBlocked? == expected.find? (fun entry => match entry.2 with
+      | .blocked .. => true
+      | _ => false) &&
+    (expected.all fun entry => log.decision? entry.1 == some entry.2) &&
+    log.decision? requests.length == none &&
+    maskedLog.entries == log.entries &&
+    summary (mapPlan Prod.fst maskedLog.plan) == summary (mapPlan Prod.fst log.plan) &&
     summary (mapPlan Prod.snd log.plan) == direct &&
     summary (compile policies requests) == direct
 

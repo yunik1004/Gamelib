@@ -1,6 +1,7 @@
-import Gamelib.Presentation.CueCompletion
-import Gamelib.Presentation.Attribution.Labeled
-import Gamelib.Verification.Assignment.Basic
+import Gamelib.Core.Foundation.Types
+import Gamelib.Verification.Assignment.Isolation
+import Gamelib.Presentation.CueCompletion.Search
+import Gamelib.Presentation.Attribution.Eligibility
 
 namespace Gamelib.CuePlan
 

@@ -1,6 +1,8 @@
+import Gamelib.Core.Foundation.Types
+import Gamelib.Time.Transition.Grid
 import Gamelib.Interaction.Rhythm.Tempo
-import Gamelib.Time.Transition
-import Gamelib.Core.Threshold
+import Gamelib.Time.Transition.Plan
+import Gamelib.Core.Threshold.Witness
 
 namespace Gamelib
 
@@ -10,58 +12,20 @@ variable (rule : TransitionRule) (g : BeatGrid) (m : TempoMap)
 
 /-- Apply a tick rule at each grid index. A reset after tick t comes
 after the last index due at or before t, including coincident beats. -/
-def onGrid : TransitionRule where
-  test i := rule.test (g.due m i)
-  breaks := rule.breaks.map fun t => g.firstIndex m (t+1) - 1
-  mono := by
-    intro i j le stable
-    apply rule.mono _ _ (g.due_mono m le)
-    intro t mem
-    have := stable _ (List.mem_map.mpr ⟨t,mem,rfl⟩)
-    have x := g.firstIndex_le_iff m (t+1) i
-    have y := g.firstIndex_le_iff m (t+1) j
-    unfold BeatGrid.due
-    omega
+def onGrid : TransitionRule := rule.onEvents (g.toEventGrid m)
 
 /-- Earliest passing playback tick in the inclusive range. -/
 def earliestOnGrid? (lo hi : Nat) : Option Nat :=
-  let start := g.firstIndex m lo
-  let stop := g.firstIndex m (hi+1)
-  if start < stop then ((rule.onGrid g m).earliest? start (stop-1)).map (g.due m)
-  else none
+  rule.earliestOnEvents? (g.toEventGrid m) lo hi
 
 theorem earliestOnGrid_spec (lo hi : Nat) :
     match rule.earliestOnGrid? g m lo hi with
     | none => ∀ t, lo ≤ t → t ≤ hi → g.Occurs m t → ¬ rule.test t
     | some t => lo ≤ t ∧ t ≤ hi ∧ g.Occurs m t ∧ rule.test t ∧
         ∀ u, lo ≤ u → u ≤ hi → g.Occurs m u → rule.test u → t ≤ u := by
-  have bounds (i : Nat) :
-      (lo ≤ g.due m i ∧ g.due m i ≤ hi) ↔
-      (g.firstIndex m lo ≤ i ∧ i < g.firstIndex m (hi+1)) := by
-    have := g.firstIndex_le_iff m lo i
-    have := g.firstIndex_le_iff m (hi+1) i
-    unfold BeatGrid.due
-    omega
-  simp only [earliestOnGrid?]
-  by_cases h : g.firstIndex m lo < g.firstIndex m (hi+1)
-  · rw [ite_eq_left h]
-    have spec := (rule.onGrid g m).earliest_spec (g.firstIndex m lo) (g.firstIndex m (hi+1)-1)
-    cases e : (rule.onGrid g m).earliest? (g.firstIndex m lo) (g.firstIndex m (hi+1)-1) <;>
-      rw [e] at spec
-    · rintro _ l u ⟨i,rfl⟩
-      have b := (bounds i).mp ⟨l,u⟩
-      exact spec i b.1 (by omega)
-    · rename_i i
-      obtain ⟨x,y,pass,least⟩ := spec
-      have b := (bounds i).mpr ⟨x,by omega⟩
-      refine ⟨b.1,b.2,⟨i,rfl⟩,pass,?_⟩
-      rintro _ l u ⟨j,rfl⟩ ok
-      have d := (bounds j).mp ⟨l,u⟩
-      exact g.due_mono m (least j d.1 (by omega) ok)
-  · rw [ite_eq_right h]
-    rintro _ l u ⟨i,rfl⟩
-    have := (bounds i).mp ⟨l,u⟩
-    omega
+  have spec := rule.earliestOnEvents_spec (g.toEventGrid m) lo hi
+  unfold earliestOnGrid?
+  cases h : rule.earliestOnEvents? (g.toEventGrid m) lo hi <;> rw [h] at spec <;> exact spec
 
 /-- One request must meet the same musical cut for every preparation time.
 The wait after completion may not exceed hold ticks. -/

@@ -112,4 +112,13 @@ private def cueReference (cut t : Nat) :=
 #guard (List.range 17).all fun cut => (List.range 20).all fun t =>
   loadAt (stopAt triggered cut) (fun _ => 1) t == cueReference cut t
 
+-- A second cancellation cannot restart emission or shorten a particle's lifetime.
+#guard (List.range 17).all fun a => (List.range 17).all fun b =>
+  let twice := stopAt (stopAt triggered a) b
+  (List.range 20).all fun t =>
+    loadAt twice (fun _ => 1) t == cueReference (min a b) t
+
+#guard loadAt (List.replicate 100000 ({id := 2, start := 0, lifetime := 1, burst := 1} :
+  Emitter Nat)) id 0 == 200000
+
 end GamelibTest.Particles

@@ -1,5 +1,6 @@
-import Gamelib.Verification.Assignment
-import Gamelib.Interaction.Basic
+import Gamelib.Simulation.Dynamics.Reachability
+import Gamelib.Verification.Assignment.Path
+import Gamelib.Interaction.Binding
 
 namespace Gamelib.Binding
 

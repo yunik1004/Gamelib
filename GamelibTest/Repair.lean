@@ -30,6 +30,15 @@ def c : Request := ⟨1,true,0⟩
 #guard choose [] (List.replicate 256 b ++ List.replicate 256 a) ==
   .assigned [true] (List.replicate 256 b) 768
 
+-- The cheaper branch is visited second. Verify its entire missed list and
+-- the inclusive budget boundary after a long sequence of pending alternatives.
+private def many := List.replicate 50000 b ++ List.replicate 50000 a
+#guard penalty rule Request.weight many [false] == 250000
+#guard choose [] many == .assigned [true] (List.replicate 50000 b) 150000
+#guard repairWithin (fun _ _ => true) rule Request.weight [[false,true]] [] many 150000 ==
+  some ([true],150000)
+#guard repairWithin (fun _ _ => true) rule Request.weight [[false,true]] [] many 149999 == none
+
 -- A preference can accept several candidates. The cheaper branch must preserve
 -- the earlier-to-later direction of the compatibility predicate.
 def band (p : Nat × Nat) : Restriction Nat :=
@@ -76,6 +85,9 @@ private def repeated (n price : Nat) :=
 #guard repeated 3 0 == some (true,0)
 #guard Gamelib.Preference.minimize pick (fun _ => 0) [false,true] [] == none
 #guard Gamelib.Preference.minimize pick (fun _ => 2) [true] [false,false] == some (true,4)
+#guard Gamelib.Preference.minimize pick (fun _ => 2) [true] (List.replicate 100000 false) ==
+  some (true,200000)
+#guard Gamelib.Preference.penalty (· == ·) (fun _ => 2) (List.range 100000) 1 == 199998
 #guard Gamelib.Preference.minimize pick (fun _ => 1) [] (List.replicate 10000 false) ==
   some (false,0)
 example : repeated 512 100 = some (true,100) := by native_decide

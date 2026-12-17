@@ -1,42 +1,9 @@
+import Gamelib.Core.Foundation.Lists
 import Gamelib.Time.Cadence
-import Gamelib.Time.Schedule
+import Gamelib.Time.CycleIndices
+import Gamelib.Time.Spacetime.Basic
 
 namespace Gamelib
-
-namespace Cycle
-variable (c : Cycle)
-
-theorem lt_count (i t : Nat) : i < c.count t ↔ c.due i ≤ t := by
-  unfold count due
-  split
-  · omega
-  · rw [Nat.lt_succ_iff,Nat.le_div_iff_mul_le c.positive]
-    omega
-
-/-- Number of events strictly before a tick, including a possible event at zero. -/
-def before (t : Nat) := if t = 0 then 0 else c.count (t-1)
-
-theorem lt_before (i t : Nat) : i < c.before t ↔ c.due i < t := by
-  cases t with
-  | zero => simp [before]
-  | succ t => simp [before,lt_count,Nat.lt_succ_iff]
-
-/-- Event indices in a half-open window. Skip earlier events by division. -/
-def indices (w : Window) :=
-  List.range' (c.before w.start) (c.before w.stop - c.before w.start)
-
-theorem mem_indices (w : Window) (i : Nat) :
-    i ∈ c.indices w ↔ w.active (c.due i) := by
-  simp only [indices,List.mem_range',Nat.one_mul,Window.active,Bool.and_eq_true,decide_eq_true_eq]
-  have := c.lt_before i w.start
-  have := c.lt_before i w.stop
-  constructor
-  · rintro ⟨j,lt,eq⟩
-    omega
-  · intro h
-    exact ⟨i - c.before w.start,by omega,by omega⟩
-
-end Cycle
 
 namespace Cadence
 

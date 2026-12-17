@@ -30,6 +30,12 @@ private def done := [(belt,"lamp"),(⟨"bo",["belt","top"]⟩,"lid"),(hand,"pack
 #guard Relocation.check roots kit (done ++ [(lamp,"lamp")]) [give,unpack] ==
   some (.inventory (.count (lamp,"lamp") 0 1))
 
+#guard (Relocation.check roots kit done [give,give]).bind (·.index?) == some 1
+#guard (Relocation.check roots kit done [give]).map (·.index?) == some none
+#guard match Relocation.run roots kit [give,give,unpack] 7 with
+  | .error issue => issue.index? == some 8
+  | .ok _ => false
+
 private def loadout (lost : Bool) : MountPlan Bool Unit Move String String Unit Unit Unit where
   parts moved :=
     [⟨⟨"ada","",()⟩,if moved then [] else [⟨"back","pack"⟩]⟩,
@@ -130,23 +136,23 @@ private def actions : List Edit :=
       for code in [:1296] do
         let mut side := start
         let mut full := filled
-        let mut valid := true
+        let mut failed : Option Nat := none
         let mut edits := []
         for i in [:4] do
           let digit := code / (6^i) % 6
           edits := actions[digit]'(by unfold actions; simp; omega) :: edits
           let owner := digit % 2 == 1
-          if owner != side then valid := false
+          if owner != side then failed := failed.or (some i)
           if digit < 2 then side := !side
           else if digit < 4 then
-            if full then valid := false
+            if full then failed := failed.or (some i)
             full := true
           else
-            if !full then valid := false
+            if !full then failed := failed.or (some i)
             full := false
         let issue := PlacementEdit.check roots (snapshot start filled) (snapshot side full)
           edits.reverse
-        if issue.isNone != valid then return false
+        if issue.map (·.index?) != failed.map some then return false
   return true
 
 private abbrev ChangeParty := RosterEdit String String String
@@ -217,7 +223,7 @@ private def partyActions : List ChangeParty :=
       for code in [:1000] do
         let mut left := a
         let mut right := b
-        let mut valid := true
+        let mut failed : Option Nat := none
         let mut events := []
         for i in [:3] do
           let digit := code / (10^i) % 10
@@ -233,14 +239,20 @@ private def partyActions : List ChangeParty :=
             | 4, 2, 1 => some (1,2)
             | _, _, _ => none
           match next with
-          | none => valid := false
+          | none => failed := failed.or (some i)
           | some (x,y) =>
             left := if swap then y else x
             right := if swap then x else y
         let issue := RosterEdit.check (active a b) (active left right)
           (gear a b) (gear left right) events.reverse
-        if issue.isNone != valid then return false
+        if issue.map (·.index?) != failed.map some then return false
   return true
+
+#guard (RosterEdit.check [] roots ([] : List (Place × String)) [] []).map (·.index?) == some none
+#guard (RosterEdit.check roots roots kit [] []).map (·.index?) == some none
+#guard match RosterEdit.run ["ada"] kit [.join "bo",.equipment (.move give),.leave "bo"] 7 with
+  | .error issue => issue.index? == some 9
+  | .ok _ => false
 
 private def travel : Loadout String String :=
   [(["back","inside","top"],"lid"),(["back","inside"],"lamp"),(["back"],"pack")]

@@ -21,6 +21,33 @@ private def cards := [[0,1,2],[3,4,5],[6,7,8],[9,10,11]]
 #guard draw cards 1944 == none
 #guard (List.range 1944).all fun t => (draw cards t).bind (ticketFor cards) == some t
 
+-- Slot lookup must still reject an invalid suffix after finding the requested pick.
+#guard pickAt? [[7,7],[7]] 0 1 == some ⟨0,1,7⟩
+#guard pickAt? [[1],[2],[]] 0 0 == none
+#guard pickAt? [[1],[2],[3]] 0 6 == none
+#guard pickAt? [[1],[2],[3]] 3 0 == none
+#guard pickAt? (A := Nat) [] 0 0 == none
+#guard drawFrom [[7,7],[7]] 9 1 == some [⟨9,1,7⟩,⟨10,0,7⟩]
+
+private def checkSlots (groups : List (List Nat)) :=
+  (List.range (count groups + 2)).all fun ticket =>
+    let picks := draw groups ticket
+    (List.range (groups.length + 2)).all fun slot =>
+      let expected := picks.bind (fun xs => xs[slot]?)
+      pickAt? groups slot ticket == expected &&
+        matchesSlot (· % 2 == 0) groups slot ticket == expected.any (fun p => p.value % 2 == 0)
+
+#guard checkSlots cards
+#guard checkSlots [[1],[2,2,3],[0,1]]
+#guard checkSlots [[1],[],[2]]
+#guard checkSlots []
+#guard pickAt? (List.replicate 10000 [7]) 9999 0 == some ⟨9999,0,7⟩
+#guard pickAt? (List.replicate 10000 [7] ++ [[]]) 0 0 == none
+
+-- The first ticket visits the groups in order, even in a long recording.
+#guard let groups := List.replicate 2048 [0]
+  (draw groups 0).bind (ticketFor groups) == some 0
+
 private def weeks := [2,4,6,9]
 #guard (List.range 1944).all fun t =>
   (schedule cards weeks t).bind (ticketForSchedule cards weeks) == some t
@@ -75,6 +102,15 @@ private def compareSlots (groups : List (List Nat)) (mask : Nat) :=
 
 private def weather := [["rain","fog","rain"],["rain"]]
 #guard pairCount (· == "rain") (· == "fog") weather == 1
+#guard jointProbability (· == "rain") (· == "fog") weather 0 1 == some (1/6)
+#guard jointProbability (· == "rain") (· == "fog") weather 0 0 == some 0
+#guard jointProbability (· == "rain") (· == "rain") weather 0 0 == some (5/6)
+#guard jointProbability (· == "snow") (· == "rain") weather 0 1 == some 0
+#guard jointProbability id id [[true],[]] 0 1 == none
+#guard jointProbability id id [[true]] 1 1 == none
+#guard jointProbability id id [[true]] 0 1 == none
+#guard jointProbability id id [] 0 0 == none
+#guard jointProbability (· == 0) (· == 1) large 39 2 == some (1/9)
 #guard conditionalProbability (· == "rain") (· == "fog") weather 0 1 == some (1/5)
 #guard conditionalProbability (· == "fog") (· == "rain") weather 1 0 == some 1
 #guard conditionalProbability (· == "fog") (· == "fog") weather 1 0 == some 0
@@ -95,7 +131,8 @@ private def comparePairs :=
       (List.range 8).all fun n =>
         let hits := evidence.countP fun xs => xs[b]?.any (fun p => n.testBit p.value)
         let odds := if evidence.isEmpty then none else some ((hits : Rat) / evidence.length)
-        conditionalProbability m.testBit n.testBit groups a b == odds
+        jointProbability m.testBit n.testBit groups a b == some ((hits : Rat) / draws.length) &&
+          conditionalProbability m.testBit n.testBit groups a b == odds
 #guard comparePairs
 
 end GamelibTest.Lineup

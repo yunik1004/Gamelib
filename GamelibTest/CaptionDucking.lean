@@ -1,5 +1,5 @@
 import Gamelib.Presentation.CaptionDucking
-import Gamelib.Time.VoiceStealing
+import Gamelib.Time.VoiceStealing.Playback
 
 open Gamelib VoicePool
 namespace CaptionDuckingTest

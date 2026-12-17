@@ -1,5 +1,5 @@
-import Gamelib.Time.Schedule
-import Gamelib.Core.Grouping
+import Gamelib.Time.Schedule.Booking
+import Gamelib.Core.Grouping.Distinct
 
 namespace Gamelib
 

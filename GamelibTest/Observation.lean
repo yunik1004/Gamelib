@@ -20,6 +20,19 @@ private def current : Observation Nat String Bool Bool :=
 #guard original.findDifference current old {newer with step := fun _ _ => none} [true] 1 ==
   .found [true]
 
+-- Record the accepted prefix before a late rejection, including all projected signals.
+private def counted : Gamelib.System Nat Bool Nat :=
+  ⟨0,fun n yes => if yes then some ⟨n+1,[n,n+1]⟩ else none⟩
+private def expanded : Observation Nat Nat Nat Nat := ⟨id, fun e => [e,e+1]⟩
+
+#guard
+  let path := List.replicate 100000 true ++ [false,true]
+  let (initial, frames) := expanded.record counted path
+  initial == 0 && frames.length == 100000 &&
+    frames.head? == some (1,[0,1,1,2]) &&
+    frames.getLast? == some (100000,[99999,100000,100000,100001]) &&
+    (expanded.capture counted path).isNone
+
 -- Equal final states and flattened event lists can hide a difference in timing.
 private def early : Gamelib.System Bool Unit Bool :=
   ⟨false,fun s _ => some ⟨!s,if s then [] else [true]⟩⟩
@@ -99,6 +112,8 @@ private def issuesAgree (code mask : Nat) : Bool :=
       return (setup ++ [a],report,reason)
   let report := game.diagnoseInputIssue rule [true,false] 2
   let route := game.findInputIssue rule [true,false] 2
+  report.map Bool.toNat ==
+    game.diagnoseInputIssue (fun s a out => (rule s a out).map Bool.toNat) [true,false] 2 &&
   report.route == route && match route with
   | .unreachable => candidates.isEmpty
   | .found path =>
@@ -127,6 +142,8 @@ private def localAgreement (code mask offered : Nat) : Bool :=
         | some step => .failed setup c.state a step.state step.signals why
       return (setup.length + 1,report)
   let report := game.diagnoseInputIssueBy rule choices 2
+  report.map Bool.toNat ==
+    game.diagnoseInputIssueBy (fun s a out => (rule s a out).map Bool.toNat) choices 2 &&
   report.route == game.findInputIssueBy rule choices 2 &&
     match report.route with
     | .unreachable => candidates.isEmpty
@@ -220,6 +237,14 @@ private def missing (checkRejection : Bool) (shown key : Bool)
 private def buttons (shown : Bool) := if shown then [false,true] else [true]
 
 #guard menu.findInputIssueBy (missing true) buttons 1 == .cutoff
+#guard (menu.diagnoseInputIssueBy (missing true) buttons 1).map (fun _ => 7) == .cutoff
+#guard (menu.diagnoseInputIssueBy (missing true) (fun _ => []) 0).map (fun _ => 7) == .unreachable
+#guard (InputReport.invalidCertificate : InputReport Nat Nat Nat Bool).map Bool.toNat ==
+  .invalidCertificate
+#guard (menu.diagnoseInputIssueBy (missing true) buttons 1).diagnostic == none
+#guard (menu.diagnoseInputIssueBy (missing true) buttons 2).diagnostic == some (.count 0 0)
+#guard (menu.diagnoseInputIssueBy (missing true) (fun s => (buttons s).reverse) 2).diagnostic ==
+  some (.count 0 0)
 -- Both second presses fail. The search examines close before repeat-open.
 #guard menu.diagnoseInputIssueBy (missing true) buttons 2 ==
   .failed [true] true false false [] (.count 0 0)

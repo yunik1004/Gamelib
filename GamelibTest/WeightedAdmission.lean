@@ -22,6 +22,15 @@ private def plan (n : Nat) := Booking.scheduleWithin score n true cues
 #guard (Booking.scheduleWithin score 2 false cues).score == 100
 #guard (Booking.scheduleWithin score 1 true []).entries.isEmpty
 
+#guard (Booking.scheduleWithin (fun _ => 1) 3 true cues).score == 7
+#guard (Booking.scheduleWithin (fun _ => 1) 3 false cues).score == 1
+
+example : (plan 1).score = (Booking.schedule score true cues).score :=
+  Booking.scheduleWithin_one_score score true cues
+
+example : (plan 2).score ≤ (plan 3).score :=
+  Booking.scheduleWithin_score_mono score true cues (by decide)
+
 private def windows : List Window :=
   [{start := 0, stop := 1},{start := 0, stop := 2},{start := 0, stop := 3},
    {start := 1, stop := 2},{start := 1, stop := 3},{start := 2, stop := 3}]
@@ -38,7 +47,12 @@ private def check (n : Nat) :=
   [0,1,2,3].all fun k =>
     let chosen := Booking.scheduleWithin score k true xs
     let best := ((subsets.filter (fits k)).map fun ys => (ys.map score).sum).foldl max 0
-    chosen.score == best && chosen.score == (chosen.entries.map score).sum &&
+    let byCount := Window.select Booking.slot k xs
+    let unit := Booking.scheduleWithin (fun _ => 1) k true xs
+    (k != 1 || chosen.score == (Booking.schedule score true xs).score) &&
+      unit.score == Int.ofNat byCount.length &&
+      (k == 0 || (Booking.scheduleWithin score (k-1) true xs).score ≤ chosen.score) &&
+      chosen.score == best && chosen.score == (chosen.entries.map score).sum &&
       fits k chosen.entries && (Booking.channels true chosen.entries).length ≤ k
 
 #guard (List.range 1296).all check

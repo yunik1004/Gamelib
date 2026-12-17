@@ -1,5 +1,5 @@
 import Gamelib.Interaction.Buffer
-import Gamelib.Logic.Bands
+import Gamelib.Logic.Bands.Fitting
 
 namespace Gamelib.InputBuffer
 
@@ -111,6 +111,33 @@ def recordFrom (s : State S A) :
     let out ← (system game lifetime capacity).step s i
     let rest ← recordFrom out.state xs
     return out :: rest
+
+-- Keep long recordings off the call stack, including late timestamp failures.
+private def recordLoop (s : State S A) (rev : List (Change (State S A) (Report A E))) :
+    Timeline Nat (Input A) → Option (List (Change (State S A) (Report A E)))
+  | [] => some rev.reverse
+  | i :: xs =>
+    match (system game lifetime capacity).step s i with
+    | none => none
+    | some out => recordLoop out.state (out :: rev) xs
+
+private def recordTR (s : State S A) := recordLoop game lifetime capacity s []
+
+@[csimp] private theorem recordFrom_fast : @recordFrom = @recordTR := by
+  funext S A E game lifetime capacity s xs
+  have loop (rev : List (Change (State S A) (Report A E))) :
+      recordLoop game lifetime capacity s rev xs =
+        (recordFrom game lifetime capacity s xs).map (rev.reverse ++ ·) := by
+    induction xs generalizing s rev with
+    | nil => simp [recordLoop,recordFrom]
+    | cons i xs ih =>
+      rw [recordLoop,recordFrom]
+      cases (system game lifetime capacity).step s i with
+      | none => rfl
+      | some out =>
+        simp only [ih,Option.bind_eq_bind,Option.bind_some]
+        cases recordFrom game lifetime capacity out.state xs <;> simp
+  simpa [recordTR] using (loop []).symm
 
 private def gather (s : State S A) (acc : Bounds A) :
     Timeline Nat (Input A) → Option (Bounds A)

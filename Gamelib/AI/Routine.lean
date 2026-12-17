@@ -1,6 +1,6 @@
 import Gamelib.AI.Planning
-import Gamelib.Simulation.Dynamics
-import Gamelib.Verification.Orbit
+import Gamelib.Simulation.Dynamics.Basic
+import Gamelib.Verification.Orbit.Basic
 
 namespace Gamelib
 
@@ -50,6 +50,24 @@ def trace (m : M) : List S → List (Status A) × M
     let (result,next) := r.step m s
     let (rest,last) := trace next ss
     (result :: rest,last)
+
+private def traceRev (rev : List (Status A)) (m : M) : List S → List (Status A) × M
+  | [] => (rev.reverse,m)
+  | s :: ss =>
+    let (result,next) := r.step m s
+    traceRev (result :: rev) next ss
+
+private theorem traceRev_eq (rev : List (Status A)) (m : M) (states : List S) :
+    r.traceRev rev m states = ((rev.reverse ++ (r.trace m states).1),(r.trace m states).2) := by
+  induction states generalizing m rev with
+  | nil => simp [traceRev,trace]
+  | cons s ss ih => simp [traceRev,trace,ih]
+
+private def traceTR := r.traceRev []
+
+@[csimp] private theorem trace_eq : @trace = @traceTR := by
+  funext S A M routine m states
+  simp [traceTR,traceRev_eq]
 
 theorem trace_append (m : M) (xs ys : List S) :
     r.trace m (xs ++ ys) =

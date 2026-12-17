@@ -1,5 +1,5 @@
 import Gamelib.Physics.Contact
-import Gamelib.Physics.Drag
+import Gamelib.Physics.Drag.Auto
 import Gamelib.Physics.Capsule
 
 namespace GamelibTest.Contact
@@ -41,6 +41,20 @@ private def b : Capsule := ⟨⟨5,-5,5⟩,⟨5,5,-5⟩,1⟩
 #guard a.touches ⟨⟨2,-2,-2⟩,⟨2,2,2⟩,1⟩
 #guard !a.touches ⟨⟨2,6,6⟩,⟨2,7,7⟩,1⟩
 
+#guard dragBounds (-1/2) 3 == none
+#guard dragBounds 0 0 == some (1, 1)
+#guard dragBounds 0 8 == some (1, 1)
+-- Two pieces of unit exposure square both endpoints.
+#guard dragBounds 2 0 == some (1/9, 1)
+#guard damp 9 2 1 (4/9) 0 == some 5
+#guard damp (-9) 2 1 (4/9) 0 == some (-5)
+
+-- At order zero and unit exposure the interval is [1/3, 1].
+#guard dragBounds 1 0 == some (1/3, 1)
+#guard damp (-6) 1 1 (1/3) 0 == some (-4)
+#guard damp (-6) 1 1 (1/3 - 1/1000) 0 == none
+#guard damp 0 1 1 0 0 == none
+#guard damp 10 0 (-1) 0 == none
 #guard damp 10 0 10 0 == some 10
 #guard damp 10 1 0 0 == some 10
 #guard damp 10 1 1 (1/1000000) 10 |>.any fun v => 367879/100000 < v && v < 367880/100000
@@ -49,5 +63,20 @@ private def b : Capsule := ⟨⟨5,-5,5⟩,⟨5,5,-5⟩,1⟩
 #guard damp 1 (-1) 1 1 == none
 #guard damp 1 1 (-1) 1 == none
 #guard damp 1 1 1 (-1) == none
+
+#guard dampAuto (-6) 1 1 (1/3) == some (0, -4)
+#guard dampAuto (-44) 1 1 (3/44) == some (1, -19)
+#guard (dampAuto 1 1 1 (3/44 - 1/1000)).map Prod.fst == some 2
+#guard dampAuto 9 2 1 (4/9) == some (0, 5)
+#guard (dampAuto (-5) (5/4) 2 (1/1000)).any fun (n, v) =>
+  n == 4 && damp (-5) (5/4) 2 (1/1000) n == some v
+#guard (dampAuto 1 1 1 (1/10^12)).any fun (n, v) =>
+  n == 13 && damp 1 1 1 (1/10^12) n == some v && (damp 1 1 1 (1/10^12) (n - 1)).isNone
+#guard dampAuto 10 0 3 0 == some (0, 10)
+#guard dampAuto 10 3 0 0 == some (0, 10)
+#guard dampAuto 0 1 1 0 == none
+#guard dampAuto 1 (-1) 0 1 == none
+#guard dampAuto 1 0 (-1) 1 == none
+#guard dampAuto 1 0 0 (-1) == none
 
 end GamelibTest.Contact

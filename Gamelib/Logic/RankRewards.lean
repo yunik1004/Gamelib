@@ -1,5 +1,6 @@
-import Gamelib.Logic.Bands
-import Gamelib.Logic.Leaderboard
+import Gamelib.Core.Foundation.Sum
+import Gamelib.Logic.Bands.Basic
+import Gamelib.Logic.Leaderboard.Range
 
 namespace Gamelib.Leaderboard
 
@@ -25,8 +26,7 @@ def rewardCount (rule : Band R) :=
 
 /-- Sum the cost of every matching reward, including overlapping bonuses. -/
 def rewardBudget (rules : List (Band R)) (cost : R → Nat) :=
-  (rules.map fun b => idx.rewardCount b * cost b.output).sum
-
+  sumBy (fun b => idx.rewardCount b * cost b.output) rules
 private def upper (b : Band R) (r : Row I V) :=
   match b.stop with
   | none => true
@@ -97,10 +97,7 @@ variable [DecidableEq I] [Hashable I] [LE I] [DecidableLE I] [Std.IsLinearOrder 
 theorem rewardBudget_eq (xs : List (I × V)) (rules : List (Band R)) (cost : R → Nat) :
     (d.index xs).rewardBudget rules cost =
       ((grants (d.rows xs) rules).map (fun g => cost g.2)).sum := by
-  have board : (d.index xs).board.toList = d.rows xs := by
-    change (d.rows xs).toArray.toList = _
-    simp
-  rw [Index.rewardBudget_eq _ (board.symm ▸ d.sorted_ranks xs),board]
+  rw [Index.rewardBudget_eq _ (d.index_sorted xs),d.index_board]
 
 end Direction
 
@@ -142,10 +139,7 @@ theorem Direction.rewards_eq [DecidableEq I] [Hashable I] [LE I] [DecidableLE I]
     (d : Direction) (xs : List (I × V)) (rules : List (Band R)) (player : I) :
     (d.index xs).rewards rules player =
       ((grants (d.rows xs) rules).filter fun g => g.1 == player).map Prod.snd := by
-  have board : (d.index xs).board.toList = d.rows xs := by
-    change (d.rows xs).toArray.toList = _
-    simp
-  rw [Index.rewards,Index.lookup_eq,board]
+  rw [Index.rewards,Index.lookup_eq,d.index_board]
   apply rewardsAt_eq
   simpa [d.rows_eq,List.map_map,Function.comp_def,Direction.scored] using d.unique xs
 

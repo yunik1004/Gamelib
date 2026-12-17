@@ -1,3 +1,4 @@
+import Gamelib.Interaction.Feedback
 import Gamelib.Interaction.Loop
 import Gamelib.Interaction.HoldConfirm
 
@@ -18,7 +19,12 @@ private def start := frame 2 [0]
 private def play := (system (K := Nat) config).replay
 private def events (xs : Timeline Nat (Frame Nat Nat)) := (play xs).map (·.signals)
 
+#guard (play [start,frame 2 []]).isSome
+#guard (play [start,frame 1 []]).isNone
 #guard (play [start,frame 4 [0]]).any fun r => progress config r.state == 1/3
+#guard (List.range 6).all fun n =>
+  (play [start,frame (2+n) [0]]).any fun r => progress config r.state == Ramp.fraction 6 n
+#guard (play [start,frame 8 [0]]).any fun r => progress config r.state == 0
 #guard events [start,frame 7 []] == some []
 #guard events [start,frame 8 []] == some [⟨8,0,0⟩]
 #guard events [start,frame 8 [] 10] == some []

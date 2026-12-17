@@ -1,4 +1,5 @@
-import Gamelib.Presentation.Attribution.Basic
+import Gamelib.Core.Foundation.Types
+import Gamelib.Presentation.Attribution.Linked
 
 namespace Gamelib.CuePlan
 variable {E C I : Type} [DecidableEq E] [DecidableEq C] [DecidableEq I]
@@ -45,13 +46,13 @@ private theorem deficit_le (xs ys : List Nat) (lower : Int) (n : Nat) :
         omega
 
 private def times (trace : Timeline Nat (Cue E C I)) (owners : List Nat) (rule : Nat) :=
-  (owners.zip trace).filterMap fun (a,c) => if a == rule then some c.atTime else none
+  (owners.zipWith Prod.mk trace).filterMap fun (a,c) => if a == rule then some c.atTime else none
 
 private theorem mem_times (trace : Timeline Nat (Cue E C I)) (owners : List Nat) (rule t : Nat)
     (len : owners.length = trace.length) :
     t ∈ times trace owners rule ↔
       ∃ i, ∃ hi : i < owners.length, owners[i] = rule ∧ (trace[i]'(by omega)).atTime = t := by
-  rw [times,List.mem_filterMap]
+  rw [times,← List.zip_eq_zipWith,List.mem_filterMap]
   simp only [List.mem_iff_getElem,List.length_zip]
   constructor
   · rintro ⟨_,⟨i,hi,rfl⟩,h⟩

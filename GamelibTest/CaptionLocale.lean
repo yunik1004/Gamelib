@@ -22,6 +22,41 @@ private def rows : List (Caption Nat) :=
 private def values (_ : String) (r : Caption Nat) (_ : Bool) :=
   some (if r.booking == 8 then "Ada" else "June")
 
+private def diagnostics (ls : List String) (rs : List (Caption Nat)) :=
+  (Caption.translationErrors labels.prepare values ls rs).map fun (l,r,e) => (l,r.booking,e)
+
+#guard diagnostics [] rows == []
+#guard diagnostics ["es"] [] == []
+#guard diagnostics ["en","fr"] rows == []
+#guard diagnostics ["es","fr","es"] (rows ++ rows) ==
+  List.replicate 4 ("es",3,.missing)
+
+-- The cache contains French only. Spanish falls back to direct substitution.
+#guard Id.run do
+  let locales := ["es","fr","es"]
+  let fill := fun (_ : String) (_ : Caption Nat) (_ : Bool) => (none : Option String)
+  let cues := Caption.Sync.prepare labels.prepare fill ["fr"] rows
+  let expected : List (String × Nat × TextError Bool) := [("es",8,.unbound true),("es",3,.missing),("es",9,.unbound true),
+    ("fr",8,.unbound true),("fr",9,.unbound true),
+    ("es",8,.unbound true),("es",3,.missing),("es",9,.unbound true)]
+  let project := fun (issue : String × Caption Nat × TextError Bool) =>
+    (issue.1,issue.2.1.booking,issue.2.2)
+  return (Caption.Sync.failures locales cues).map project == expected &&
+    (Caption.translationErrors labels.prepare fill locales rows).map project == expected
+
+-- Reuse one set of cues across languages, including an uncached success
+-- and an uncached failure. Repeating the failed query repeats its report.
+private def prepared := Caption.Sync.prepare labels.prepare values ["fr","fr"] rows
+#guard (Caption.Sync.failures ["en","fr"] prepared).isEmpty
+#guard (Caption.Sync.track "en" prepared).map Caption.content == ["Ada","Go","June"]
+#guard (Caption.Sync.track "fr" prepared).map Caption.content == ["!Ada","Allez","!June"]
+#guard (Caption.Sync.failures ["es","en","es"] prepared).map (fun x => x.2.1.booking) == [3,3]
+
+example (locales : List String) (ok : Caption.Sync.failures locales prepared = []) :
+    ∀ l ∈ locales, Caption.translate labels.prepare values l rows =
+      .ok (Caption.Sync.track l prepared) :=
+  (Caption.Sync.failures_empty_iff labels.prepare values ["fr","fr"] rows locales).mp ok
+
 private def track (l : String) := Caption.translate labels.prepare values l rows
 
 private def panel (l : String) : Caption.Panel String Char where

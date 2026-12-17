@@ -1,7 +1,8 @@
-import Gamelib.Logic.Bands
+import Gamelib.Core.Threshold.Basic
+import Gamelib.Logic.Bands.Thresholds
 import Gamelib.Core.BudgetIndex
 import Gamelib.Core.Charge
-import Gamelib.Presentation.CuePool
+import Gamelib.Presentation.CuePool.Choice
 
 namespace Gamelib
 

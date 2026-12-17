@@ -1,3 +1,5 @@
+import Gamelib.Core.Foundation.Sum
+
 namespace Gamelib
 
 structure Track (Channel AssetId : Type) where
@@ -170,7 +172,7 @@ private def advance (m : Meter) (e : Playback C I) : Meter :=
   ⟨m.index+1, live, if m.best.load < demand then ⟨m.index+1,demand⟩ else m.best⟩
 
 private def measure (initial : List (Track C I)) (events : List (Playback C I)) :=
-  let base := (initial.map cost).sum
+  let base := sumBy cost initial
   events.foldl (advance cost) ⟨0,base,⟨0,base⟩⟩
 
 /-- Validate the entire log, then find the earliest peak. Count each cue only at its own command. -/
@@ -183,8 +185,8 @@ def peak (initial : List (Track C I)) (events : List (Playback C I)) :
 /-- The cost of persistent tracks after a prefix plus its last cue, if any. -/
 def demand (active : List (Track C I)) (last : Option (Playback C I)) : Nat :=
   match last with
-  | some (.once x) => cost x + (active.map cost).sum
-  | _ => (active.map cost).sum
+  | some (.once x) => cost x + sumBy cost active
+  | _ => sumBy cost active
 
 /-- Every prefix replays successfully. The peak is attained and all earlier loads are smaller. -/
 def PeakSpec (initial : List (Track C I)) (events : List (Playback C I)) (p : Peak) : Prop :=

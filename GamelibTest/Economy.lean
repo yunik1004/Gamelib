@@ -3,6 +3,16 @@ import Gamelib.Verification.Economy
 namespace GamelibTest.Economy
 open Gamelib
 
+#guard Budget.closing? (-1) [] == none
+#guard Budget.closing? (-1) [3] == none
+#guard Budget.closing? 0 [] == some 0
+#guard Budget.closing? 7 [] == some 7
+#guard Budget.closing? 5 [-2,-3] == some 0
+#guard Budget.closing? 4 [-2,-3] == none
+#guard Budget.closing? 5 [-2,-3,6] == some 6
+#guard Budget.closing? 4 [-2,-3,6] == none
+#guard Budget.closing? 4 [-2,6,-3] == some 5
+
 private def shop : Gamelib.System Nat Nat Int :=
   ⟨0,fun s a => match s,a with
     | 0,0 => some ⟨1,[-2]⟩
@@ -29,6 +39,17 @@ private def upfront : Gamelib.System Unit Bool Int :=
   ⟨(),fun _ buy => some ⟨(),if buy then [-10,11] else [50,-50]⟩⟩
 #guard upfront.auditCash [false,true] 9 1 == .bounded 9 []
 #guard upfront.auditCash [false,true] 10 1 == .gain [] [true]
+
+-- Long settlements reach zero exactly. Moving the fee before the deposit
+-- makes the same net gain unaffordable.
+private def ledger : Gamelib.System Unit Bool Int :=
+  ⟨(),fun _ early => some ⟨(),List.replicate 100000 0 ++
+    (if early then [-2,3] else [3,-2])⟩⟩
+
+#guard ledger.auditCash [true] 1 1 == .bounded 1 []
+#guard ledger.auditCash [true] 2 1 == .gain [] [true]
+#guard ledger.auditCash [false] 0 1 == .gain [] [false]
+#guard !ledger.gainLoop (-1) [] [false]
 
 -- A better path reaches the same state and unlocks a previously unaffordable loop.
 private def bonus : Gamelib.System Nat Nat Int :=

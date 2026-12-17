@@ -1,4 +1,8 @@
 import Gamelib.Presentation.Captions
+import Gamelib.Time.Runs.Bookings
+import Gamelib.Time.Runs.Duration
+import Gamelib.Time.Capacity.Overload
+import Gamelib.Time.Capacity.Peak.Basic
 
 namespace GamelibTest.Captions
 open Gamelib

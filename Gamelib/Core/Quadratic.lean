@@ -1,4 +1,4 @@
-import Gamelib.Core.Threshold
+import Gamelib.Core.Threshold.Witness
 
 /-! Exact extrema and deadline checks for a quadratic on a rational time interval. -/
 

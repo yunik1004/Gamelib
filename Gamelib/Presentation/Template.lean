@@ -1,14 +1,9 @@
+import Gamelib.Core.Foundation.Checks
+import Gamelib.Core.Probability.Bind
 import Gamelib.Core.Checked
-import Gamelib.Core.Probability
-import Gamelib.Presentation.Feedback
+import Gamelib.Presentation.SlotRef
 
 namespace Gamelib
-
-/-- The channel and catalog are part of the type accepted by a slot. -/
-structure SlotRef {I C : Type} [DecidableEq I] [DecidableEq C]
-    (catalog : Catalog I C) (channel : C) where
-  id : I
-  valid : catalog.issue id channel = none := by decide
 
 /-- Inherited edits run before the local override. -/
 structure Template (P A : Type) where

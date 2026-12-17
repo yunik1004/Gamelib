@@ -1,3 +1,4 @@
+import Gamelib.Core.Probability.Evolution
 import Gamelib.Core.CompletionCost
 
 namespace Gamelib

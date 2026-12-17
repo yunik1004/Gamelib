@@ -21,7 +21,7 @@ private def mixture (support : List A) (replies : List B) (score : A → B → R
   guard (ps.all (· > 0))
   let denominator := ps.foldl (fun n p => Nat.lcm n p.den) 1
   let entries := support.zipWith (fun a p => (a,p.num.toNat * (denominator / p.den))) ps
-  if h : 0 < (entries.map Prod.snd).sum then return ⟨entries,h⟩ else none
+  Distribution.ofEntries? entries
 
 private def vertices [DecidableEq A] (own : List A) (other : List B)
     (score : A → B → Rat) : List (Distribution A × List B) := Id.run do

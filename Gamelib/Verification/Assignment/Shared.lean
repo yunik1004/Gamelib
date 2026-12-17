@@ -1,4 +1,6 @@
-import Gamelib.Verification.Assignment.Optimization
+import Gamelib.Core.Foundation.Lists
+import Gamelib.Core.Foundation.Types
+import Gamelib.Verification.Assignment.Optimization.Costs
 
 namespace Gamelib.Assignment
 

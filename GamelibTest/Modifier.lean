@@ -11,6 +11,12 @@ open Gamelib Gamelib.Modifier
 #guard run 0 [.set 9,.add 2,.atMost 7] == 7
 #guard run 3 [.multiply (-2),.atLeast (-4)] == -4
 
+#guard Rounding.down.apply (-5/3) == -2
+#guard Rounding.up.apply (-5/3) == -1
+#guard Rounding.down.scale (-5/6) 2 == -2
+#guard runGroups 4 id [[.add 1],[],[.multiply (-1/2),.round .up]] == -2
+#guard runGroups 4 id ([] : List (List Gamelib.Modifier)) == 4
+
 private def tuning : Tuning := ⟨"cost","points",-10,3,4⟩
 private def choices : List (Stage Nat) :=
   [[⟨1,[]⟩,⟨2,[.add 2]⟩],[⟨3,[.multiply (-2)]⟩,⟨4,[.add (-1)]⟩]]

@@ -1,6 +1,7 @@
 import Gamelib.Core.FloorSum
-import Gamelib.Presentation.Markers
-import Gamelib.Presentation.Particles
+import Gamelib.Presentation.Markers.Loop
+import Gamelib.Presentation.Particles.Emitter
+import Gamelib.Presentation.Particles.Playback
 
 namespace Gamelib.Particle
 open Series

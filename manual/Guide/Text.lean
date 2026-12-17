@@ -1,11 +1,17 @@
 import VersoManual
+import Gamelib.Core.Grouping
+import Gamelib.Core.Memo
+import Gamelib.Interaction.Contrast.Shared
 import Gamelib.Interaction.Labels
+import Gamelib.Interaction.Palette.Basic
+import Gamelib.Interaction.Palette.Reachability
 import Gamelib.Presentation.CaptionAlpha
 import Gamelib.Presentation.CaptionDucking
 import Gamelib.Presentation.CaptionFade
 import Gamelib.Presentation.CaptionGain
 import Gamelib.Presentation.CaptionLayers
 import Gamelib.Presentation.CaptionLocale
+import Gamelib.Presentation.CaptionLocale.Translation
 import Gamelib.Presentation.CaptionLocaleRepair
 import Gamelib.Presentation.CaptionMotion
 import Gamelib.Presentation.CaptionPanel
@@ -14,6 +20,10 @@ import Gamelib.Presentation.CaptionSchedule
 import Gamelib.Presentation.CaptionSync
 import Gamelib.Presentation.CaptionTiming
 import Gamelib.Presentation.Captions
+import Gamelib.Time.Runs.Bookings
+import Gamelib.Time.Runs.Duration
+import Gamelib.Time.Runs.Enclosure
+import Gamelib.Time.Capacity.Overload
 import Gamelib.Presentation.Counter
 import Gamelib.Presentation.LiveTimer
 import Gamelib.Presentation.Localization
@@ -21,10 +31,11 @@ import Gamelib.Presentation.ProbabilityText
 import Gamelib.Presentation.Timer
 import Gamelib.Presentation.TimerCue
 import Gamelib.Presentation.Wrapping
-import Gamelib.Time.VoiceStealing
+import Gamelib.Time.VoiceStealing.Playback
 import Gamelib.Verification.Dialogue
 import Gamelib.Verification.DialogueEndings
 import Gamelib.Verification.DialogueText
+import Gamelib.Verification.DialogueReward
 
 open Verso.Genre Manual InlineLean
 
@@ -109,6 +120,47 @@ Use `script.line` for the speaker and message key. `keys` includes every reply l
 - `.invalidCertificate` gives no guarantee.
 
 `Script.audit_spec` covers all playable inputs. If the supplied list misses an input, the search can report the menu where that input first becomes available. `Script.audit_unreachable` gives the corresponding guarantee for a reachable state.
+
+# Find a missing or repeated quest reward
+%%%
+tag := "text-audit-grant"
+%%%
+
+When enabled, both replies lead to the same ending with identical game state. The clerk hands out a pass on the first branch. Change the effects on the second branch to test a missing grant, a duplicate and a corrected script.
+
+Import `Gamelib.Verification.DialogueReward`.
+
+```lean
+namespace TextExamples.Grant
+open Gamelib Gamelib.Dialogue
+
+def script (other : List (Effect Unit String)) :
+    Script Bool Unit Bool Unit String Unit String where
+  start := false
+  initial := ()
+  page
+    | false => .menu () "desk"
+        [⟨false,"collect",true,[.emit "pass"]⟩,⟨true,"express",true,other⟩]
+    | true => .ending () "exit" ()
+
+def actions := [false,true]
+def grant (event : String) := event == "pass"
+def required (_ _ : Unit) := true
+def audit ops := (script ops).auditReward actions grant required 2
+def inspect ops := (script ops).inspectReward actions grant required [.choose true]
+
+#guard audit [] == .found [.choose true]
+#guard (inspect []).diagnostic == some .missing
+#guard (inspect [.emit "pass",.emit "pass"]).diagnostic == some .duplicate
+#guard audit [.emit "pass"] == .unreachable
+#guard inspect [.emit "pass"] == .passed ((true,()),1)
+#guard inspect [.require (fun _ => false)] == .rejected 0 ((false,()),0) (.choose true)
+end TextExamples.Grant
+```
+
+Use `inspectReward` to check a recorded path. It stops on an opening fault, a rejected input or the first accepted input that causes a fault. Input indices start at zero. Match the report to distinguish rejection from success. Both give `none` through `diagnostic`. The state includes the grant count capped at two. Use `rewardIssue?` on a successful replay if only its final page and accumulated signals matter.
+
+The search keeps separate counts for zero, one and multiple grants at each page and state. A second grant fails even before an ending. Only endings selected by `required` need a grant. Menu errors take priority. A cutoff covers the supplied input depth. Check {ref "text-check-whether-every-conversation-ends"}[termination] separately.
 
 # Check whether every conversation ends
 %%%
@@ -325,7 +377,105 @@ The check compares visible replies after slot substitution. It excludes the prom
 
 At each state, menu and rendering errors take priority. `labelIssue_conflict` proves that the two reported labels belong to different inputs and compare equal. `auditLabels_spec` gives the shortest path guarantee. After `.unreachable`, `auditLabels_visible` proves every visible reply has a label in each requested locale. `auditLabels_unique` proves that equal labels identify the same input on every playable visit.
 
-The underlying `keyConflict? key value rows` compares each row with the first row under its key. It returns the first disagreeing pair in input order. `keyConflict_none` proves that a clear result means every key maps to a single value among the supplied rows.
+`labelIssue_conflict_iff` gives the priority rule. All text checks must pass. The first locale with an ambiguous reply takes priority, even if another locale has a conflict earlier in the menu. Within that locale, the check stops at the first reply whose normalized label already identifies a different action.
+
+The label check uses `keyConflictIndexed?` with the normalized text as the key and the action as the value. It keeps the first original label for each key.
+
+## Apply scene labels before menu defaults
+%%%
+tag := "text-first-label-per-key"
+%%%
+
+The shop changes the confirm prompt to “Buy” and hides the help prompt. Put the scene overrides before the default rows. Keep an explicit omission distinct from an unknown key.
+
+Import `Gamelib.Core.Grouping.Memo`.
+
+```lean
+namespace TextExamples.SceneLabels
+open Gamelib
+
+def shop : List (String × Option String) :=
+  [("confirm",some "Buy"),("help",none)]
+
+def defaults : List (String × Option String) :=
+  [("confirm",some "Select"),("help",some "Help"),("back",some "Back")]
+
+def labels := firstByKey Prod.fst Prod.snd (shop ++ defaults)
+
+#guard labels["confirm"]? == some (some "Buy")
+#guard labels["help"]? == some none
+#guard labels["back"]? == some (some "Back")
+#guard labels["exit"]? == none
+end TextExamples.SceneLabels
+```
+
+Build the table once and reuse it for each prompt. With lawful key equality, `firstByKey_eq` proves that each lookup returns the value of the first matching row. Use {ref "text-first-key-conflict"}[a conflict check] when different values for the same key indicate an error.
+
+## Group subtitle lines by speaker
+%%%
+tag := "text-group-lines-by-speaker"
+%%%
+
+A dialogue log alternates between speakers. Keep every line in delivery order for each speaker, including repeated lines.
+
+Import `Gamelib.Core.Grouping.Hashed`.
+
+```lean
+namespace TextExamples.SpeakerLines
+open Gamelib
+
+def dialogue := [("Ada","Wait."),("Pip","Here?"),("Ada","Now."),("Ada","Wait.")]
+def lines := groupValuesByKey Prod.fst Prod.snd dialogue
+
+#guard lines.getD "Ada" [] == ["Wait.","Now.","Wait."]
+#guard lines.getD "Pip" [] == ["Here?"]
+#guard lines["Sol"]? == none
+end TextExamples.SpeakerLines
+```
+
+The first function chooses the key. The second chooses what to store. Pass `id` to keep complete rows. With lawful key equality, `groupValuesByKey_lookup` proves that each lookup with an empty default gives the same list as filtering the input by key and mapping the second function over the matches.
+
+The hash table preserves order within each group. To visit speakers in order of first appearance, keep a separate list of distinct keys. For keys in sorted order, use `groupByKey` from `Gamelib.Core.Grouping.Ordered`. Hash collisions can slow down lookups.
+
+## Find the first conflicting value for a key
+%%%
+tag := "text-first-key-conflict"
+%%%
+
+Suppose a controls menu assigns two actions to each of two buttons. The first conflict appears when row 2 changes the action for B. Row 3 later changes the action for A. Indices start at zero.
+
+Import `Gamelib.Core.Grouping`.
+
+```lean
+namespace TextExamples.FirstConflict
+open Gamelib
+
+def bindings : List (String × String) :=
+  [("A","Jump"), ("B","Run"), ("B","Back"), ("A","Select")]
+
+#guard keyConflictIndexed? Prod.fst Prod.snd bindings ==
+  some (("B","Run"), ("B","Back"))
+#guard conflictingPairsBy Prod.fst Prod.snd bindings == [(0,3),(1,2)]
+#guard !consistentBy Prod.fst Prod.snd bindings
+
+example (extra : List (String × String)) :
+    keyConflictIndexed? Prod.fst Prod.snd (bindings ++ extra) =
+      some (("B","Run"), ("B","Back")) := by
+  have hit : keyConflictIndexed? Prod.fst Prod.snd bindings =
+      some (("B","Run"), ("B","Back")) := by
+    rw [keyConflictIndexed?_spec]
+    decide
+  rw [keyConflictIndexed?_eq_some_iff] at hit ⊢
+  exact hit.append extra
+
+end TextExamples.FirstConflict
+```
+
+Use `keyConflictIndexed?` to stop at the first disagreement. It stores one row per distinct key. Use `conflictingPairsBy` to list every pair of positions, ordered by the first index and then the second. The first pair in that list can refer to a later disagreement.
+
+`keyConflictIndexed?_eq_some_iff` identifies the two rows. Before the second row, every key has a single value. The first row is the earliest occurrence of the second row’s key. Appending bindings preserves this pair. Inserting a row before the disagreement can change it.
+
+For ordered keys, `keyConflict?` uses a tree map. When both searches apply and the order is lawful, `keyConflictIndexed?_eq` proves they return the same pair. For hashable keys, `keyConflictIndexed?_eq_none_iff` proves the search returns `none` exactly when `consistentBy` succeeds.
 
 # Translations and layout
 %%%
@@ -400,7 +550,7 @@ end TextExamples.TriggerCountdownWarningsAcrossSkippedFrames
 
 Pass a wall start tick and a duration in active ticks to `scheduleCues`. Thresholds use displayed units, so one second corresponds to 10 units when `places` is 1. A cue fires at the first tick at or below its threshold, including the start tick. Events at the same tick retain declaration order, including duplicates.
 
-Schedule once for a fixed pause plan. On each frame, pass the remaining queue to `Timed.drain` with the current wall tick. Its first result contains due events and its second contains the future queue. `Timed.drain_next` proves that consecutive calls with nondecreasing timestamps deliver exactly the events after the previous timestamp through the new one. `scheduleCues_between` relates that batch to every threshold crossed by the displayed count.
+Schedule once for a fixed pause plan. On each frame, pass the remaining queue to `Timed.drain` with the current wall tick. It stops at the first future event. On a chronological queue, the first list contains all due events and the second contains only future events. For an unsorted queue, an earlier event can remain behind a later one. `Timed.drain_append` proves that joining both lists always recovers the input. `Timed.drain_next` proves that consecutive calls with nondecreasing timestamps deliver exactly the events after the previous timestamp through the new one. `scheduleCues_between` relates that batch to every threshold crossed by the displayed count.
 
 ## Handle pauses during live play
 %%%
@@ -517,7 +667,11 @@ def wallet : CounterFormat := { fullDigits := 12, places := 3 }
 def label : List (TextPart Unit) := [.literal "Coins ", .slot ()]
 
 #guard wallet.render 999999999999 == "999,999,999,999"
+#guard (wallet.scientific? 999999999999).isNone
+#guard wallet.scientific? 1000000000000 == some ⟨1000,12⟩
 #guard wallet.render 1000000000000 == "1.000e+12"
+#guard CounterFormat.nearest? 125 10 == some 13
+#guard (CounterFormat.nearest? 125 0).isNone
 #guard wallet.render 9999500000000 == "1.000e+13"
 #guard wallet.detail 9999500000000 == "9,999,500,000,000"
 #guard TextPart.format label (fun _ => wallet.render 1234500000000) == "Coins 1.235e+12"
@@ -529,7 +683,12 @@ example (balance : Nat) (h : balance ≤ 10^13) :
 end TextExamples.FormatABalanceAndSizeItsTextSlot
 ```
 
-`places` counts digits after the decimal mark. Scientific notation starts when a positive balance has more digits than both `fullDigits` and `places`. Ties round up. `scientific_spec` proves the coefficient has the requested precision, including a carry into the next exponent. `error_bound` limits the error in `represented` to half the original rounding unit. Use the original balance for purchases and saves.
+`render` uses scientific notation when a positive balance has more digits than both `fullDigits` and `places`.
+{name Gamelib.CounterFormat.scientific?}`scientific?` returns `none` for every balance that `render` shows in full, including zero.
+At one trillion it returns coefficient 1000 and exponent 12. With three places after the decimal mark, the HUD shows `1.000e+12`.
+
+{name Gamelib.CounterFormat.nearest?}`nearest?` returns the rounded number of units. With units of ten, 125 rounds up to 13 units. A unit of zero gives `none`.
+`scientific_spec` proves the coefficient has the requested precision, including a carry into the next exponent. `error_bound` limits the error in `represented` to half the original rounding unit. Use the original balance for purchases and saves.
 
 Set `groupMark` to the empty string to disable grouping. Customize `decimalMark` and `exponentMark` for each locale. `detail_value` proves that the decimal digits recover the original balance if the grouping mark contains no digits. `budget` bounds the HUD string in Unicode code points for a given maximum. Measure the rendered text separately for proportional fonts.
 
@@ -720,8 +879,14 @@ def game : Gamelib.System Bool Bool Unit :=
 #guard labels.findFailure panel game [false, true] 1 == .found [true]
 #guard labels.audit true (panel.focusOrder true) ==
   [.collision "fr" 0 1 "Charger 1"]
+#guard labels.firstIssue? true (panel.focusOrder true) == some (.collision "fr" 0 1 "Charger 1")
+#guard labels.firstIssue? false (panel.focusOrder false) == none
 end TextExamples.FindAmbiguousControlsAfterTranslation
 ```
+
+{name Gamelib.LabelPlan.firstIssue?}`LabelPlan.firstIssue?` checks all controls in each visited locale
+and stops at the first affected locale. It returns the head of the audit without enumerating
+every pair of controls with equal labels.
 
 The default comparison trims ASCII whitespace and preserves case. Supply `normalize` for locale-specific comparisons. A blank normalized name gives `.blank`. A rendering failure gives `.invalid` with the original error. An empty locale list gives `.noLocales`. Repeated IDs count as separate occurrences. `collision_iff` proves that both controls in each reported pair have the same nonblank normalized name.
 
@@ -734,6 +899,55 @@ The comparison uses the supplied strings and metric. It cannot detect similar pr
 tag := "text-caption-timing-and-space"
 %%%
 
+## Check captions against measured durations
+%%%
+tag := "text-measured-caption-durations"
+%%%
+
+A line starts at tick 2. Its scheduled slot ends at tick 12, but the recording stops after six ticks. The caption disappears at tick 4, returns at tick 5 and stays until tick 10.
+
+Import `Gamelib.Presentation.Captions.Durations`.
+
+```lean
+namespace TextExamples.MeasuredCaptionDurations
+open Gamelib
+
+def playback : List (VoicePool.Voice Unit × Nat) :=
+  [(⟨7,(),Window.mk 2 12⟩,6)]
+def rows : List (Caption String) :=
+  [⟨7,"Wait.",Window.mk 2 4⟩,⟨7,"Here.",Window.mk 5 10⟩]
+
+def report := Caption.auditDurations rows playback (·.slot.start) (fun _ => true) 0 1
+#guard report.gaps == [(7,4)]
+#guard report.outside.map Caption.content == ["Here."]
+#guard Caption.slots rows 7 == [Window.mk 2 4,Window.mk 5 10]
+end TextExamples.MeasuredCaptionDurations
+```
+
+The duration counts ticks from the supplied start. Playback covers ticks 2 through 7. One tick of linger allows display through tick 8. The report identifies the first missing tick and returns the whole row that stays too long. `Caption.slots` preserves input order and duplicates. Changing only the text leaves those windows unchanged by `Caption.slots_map`.
+
+To measure the affected parts of each row, pass the same durations and margins to `Caption.timingRuns`. The final arguments select the booking and the review window.
+
+Import `Gamelib.Presentation.Captions.Intervals`.
+
+```lean
+namespace TextExamples.MeasuredCaptionIntervals
+open Gamelib
+
+def playback : List (VoicePool.Voice Unit × Nat) :=
+  [(⟨7,(),Window.mk 2 12⟩,6)]
+def rows : List (Caption String) :=
+  [⟨7,"Wait.",Window.mk 2 4⟩,⟨7,"Here.",Window.mk 5 10⟩]
+
+def review := Caption.timingRuns rows playback (·.slot.start) (fun _ => true)
+  0 1 7 (Window.mk 0 12)
+#guard review.missing == [Window.mk 4 5]
+#guard review.outside == [Window.mk 9 10]
+end TextExamples.MeasuredCaptionIntervals
+```
+
+Both examples take the durations as input. To calculate them from a voice pool, see {ref "text-check-captions-against-audible-playback"}[the playback audit].
+
 ## Check captions against audible playback
 %%%
 tag := "text-check-captions-against-audible-playback"
@@ -741,7 +955,7 @@ tag := "text-check-captions-against-audible-playback"
 
 A bell interrupts a line at tick 4. The first subtitle disappears at tick 3, leaving one tick of speech uncovered. The bell subtitle stays up one tick after the sound ends.
 
-Import `Gamelib.Presentation.Captions`.
+Import `Gamelib.Presentation.Captions.Playback`.
 
 ```lean
 namespace TextExamples.CheckCaptionsAgainstAudiblePlayback
@@ -764,9 +978,35 @@ end TextExamples.CheckCaptionsAgainstAudiblePlayback
 
 Pass rows for one bus. Each row refers to a zero-based index in the original booking list, including bookings on other buses. The predicate selects occurrences that need coverage. The last two arguments allow early display and extra time after playback, in ticks. Even an optional caption must fit those limits. A row for a rejected request, another bus or an unknown index always appears in `outside`.
 
-The compiled audit groups both captions and playback durations by booking index. `groupByKey_lookup` proves that each lookup returns the same rows as filtering the input, including duplicates. Gaps follow booking order. Outside rows follow caption order.
+The compiled audit uses {ref "text-group-lines-by-speaker"}[`groupValuesByKey`] to group display windows and playback durations by booking index. It stores only the display window for each caption in the coverage table. Gaps follow playback input order. Outside rows follow caption order. Both lists retain duplicates.
+
+For a booking with many playback records and multiple caption rows, `Caption.auditDurations` builds two indexes. It merges adjacent caption slots to find the first uncovered tick. It keeps each positive playback interval separate when checking whether a row fits within the lead and linger margins. Small groups use direct scans. See {ref "text-check-one-playback-interval"}[how to check a single interval].
 
 `Window.coveredUntil` sorts the windows and scans for the first uncovered tick from a given start. Adjacent and overlapping rows can jointly cover a line. `Caption.gap_spec` proves that each reported gap is the first missing tick for that occurrence. `Caption.audit_iff` relates success to the voices in `playingAt` at every tick. Content can hold text or a localization key. The check covers timing only.
+
+## Check whether a caption fits one playback interval
+%%%
+tag := "text-check-one-playback-interval"
+%%%
+
+A line plays from tick 0 until tick 4 and another starts at tick 4. Together they cover eight ticks. A caption spanning the handoff still extends beyond either individual line.
+
+Import `Gamelib.Time.Runs.Enclosure`.
+
+```lean
+namespace TextExamples.CheckOnePlaybackInterval
+open Gamelib
+
+def playback := Window.prepareEnclosures [Window.mk 0 4, Window.mk 4 8]
+#guard playback.lookup? (Window.mk 2 6) == none
+#guard playback.lookup? (Window.mk 4 8) == some (Window.mk 4 8)
+
+def takes := Window.prepareEnclosures [Window.mk 1 6, Window.mk 0 8, Window.mk 1 8]
+#guard takes.lookup? (Window.mk 2 5) == some (Window.mk 0 8)
+end TextExamples.CheckOnePlaybackInterval
+```
+
+Use `Window.prepareEnclosures` to search the original windows. Among windows that contain the entire query, `lookup?` returns the one with the latest stop. Equal stops favor the first input. `Window.prepareEnclosures_eq_none` characterizes a failed search. To allow handoffs between adjacent windows, use {ref "modeling-seek-display-runs"}[`Window.prepareRuns`].
 
 ## Fill caption gaps within budget
 %%%
@@ -899,7 +1139,25 @@ Each screen specifies a locale, a panel and a width. This example counts charact
 
 Use `Caption.completeLocalesCached?` when many combinations reuse the same rows. Each screen stores substitution failures and prepared layouts by content key, booking index, start and stop tick. This requires hashable keys with lawful Boolean equality. The tables take extra memory and include rows the search might never visit. `completeLocalesCached_eq` proves that both versions return the same selection, including ties and failures.
 
-For other repeated calculations, `memoBy` takes a key function, a list of inputs, a computation and a proof that equal keys yield equal results. Keep the returned `Memoized` value and call its `run` field for each query. A query outside the prepared keys evaluates the original function. `memoBy_eq` proves equality for every input.
+For a short list of locales, `memoList` needs only decidable equality. Keep the prepared value and use `run` to look up each locale. The example prepares two locales and queries a third.
+
+Import `Gamelib.Core.Memo`.
+
+```lean
+namespace TextExamples.PreparedLocales
+open Gamelib
+
+def label (locale : String) := if locale == "fr" then "Jouer" else "Play"
+def saved := memoList ["en","fr"] label
+#guard saved.run "fr" == "Jouer"
+#guard saved.run "en-GB" == "Play"
+example : saved.run = label := memoList_eq _ _
+end TextExamples.PreparedLocales
+```
+
+Preparation evaluates the function once per list entry. Each lookup scans the list and calls the function on a miss. Remove duplicate inputs before preparation if the computation is expensive.
+
+For hashable keys, import `Gamelib.Core.Grouping.Memo`. The function `memoBy` takes a key function, a list of inputs, a computation and a proof that equal keys yield equal results. Keep the returned `Memoized` value and call its `run` field for each query. A query outside the prepared keys evaluates the original function. `memoBy_eq` proves equality for every input.
 
 The search discards bundles that fail on their own before testing combinations. It can still take exponential time. For a project-specific rule, pass `Caption.completeWith?` a Boolean check and a proof that removing rows preserves success. The planner checks playback coverage separately.
 
@@ -910,7 +1168,7 @@ tag := "text-measure-missing-and-extra-caption-time"
 
 A higher-priority clip cuts a line short at tick 10. The subtitle misses the opening tick and two ticks in the middle. The last row stays visible through tick 12. With one tick of permitted linger, only ticks 11 and 12 count as extra.
 
-Import `Gamelib.Presentation.Captions`.
+Import `Gamelib.Presentation.Captions`, `Gamelib.Time.Runs.Duration`.
 
 ```lean
 namespace TextExamples.MeasureMissingAndExtraCaptionTime
@@ -933,7 +1191,9 @@ def bounds (w : Window) := (w.start,w.stop)
 end TextExamples.MeasureMissingAndExtraCaptionTime
 ```
 
-Pass the same rows, durations, start function, requirement and margins as for `Caption.auditDurations`. The last two arguments select the original booking index and a half-open review window. Reuse the durations when checking several bookings. The captions module imports `Gamelib.Time.Runs` for interval operations.
+Pass the same rows, durations, start function, requirement and margins as for `Caption.auditDurations`. The last two arguments select the original booking index and a half-open review window. Reuse the durations when checking several bookings. Import `Gamelib.Time.Runs.Duration` to measure missing time or find the longest gap.
+
+For missing time, `Caption.timingRuns` subtracts displayed intervals from required playback. For extra time, it subtracts allowed playback intervals from displayed intervals. Both calculations use {ref "modeling-subtract-blocked-time"}[`Window.subtractRuns`] with the same review window.
 
 Use `Caption.audit` to identify entire rows that exceed the margins. Use `Caption.timingRuns` to count only the affected ticks. Overlapping rows for the same booking count once. For custom durations sharing an index, each tick may fall within a different allowed interval. The row audit requires one interval to accommodate the entire row.
 
@@ -946,7 +1206,7 @@ tag := "text-count-caption-gaps-across-a-scene"
 
 Two voices overlap. The first lacks captions on ticks 2 through 5 and the second on ticks 2 through 4. The two bookings account for seven missing ticks in total. The player experiences four ticks with at least one missing caption.
 
-Import `Gamelib.Presentation.Captions`.
+Import `Gamelib.Presentation.Captions`, `Gamelib.Time.Runs.Bookings`, `Gamelib.Time.Capacity.Overload`, `Gamelib.Time.Capacity.Peak.Basic`, `Gamelib.Time.Runs.Duration`.
 
 ```lean
 namespace TextExamples.CountCaptionGapsAcrossAScene
@@ -992,7 +1252,7 @@ tag := "text-align-captions-with-a-gain-threshold"
 
 A line starts at tick 1, reaches half gain at tick 3 and loses its voice to a bell at tick 6. The caption covers ticks 3, 4 and 5. Checking the entire playback would also require captions for ticks 1 and 2.
 
-Import `Gamelib.Presentation.CaptionGain`.
+Import `Gamelib.Presentation.CaptionGain.Planning`.
 
 ```lean
 namespace TextExamples.AlignCaptionsWithAGainThreshold
@@ -1016,6 +1276,13 @@ def report := Caption.auditPlayback rows pool () clips fade (fun _ => 1/2) spoke
 #guard report.shortfalls == [⟨0,5,3,4,5⟩]
 #guard !report.ok
 
+def line : VoicePool.Voice Nat := ⟨0,1,⟨1,9,by decide⟩⟩
+def measured (played : Nat) :=
+  Caption.auditPlaybackDurations rows fade (fun _ => 1/2) spoken 0 0 (need 4) [(line,played)]
+
+#guard (measured 5).shortfalls == report.shortfalls
+#guard (measured 0).shortfalls == [⟨0,0,0,4,5⟩]
+
 def size (n : Nat) (cs : List (Caption String)) :=
   Caption.minimumVoices cs () clips fade (fun _ => 1/2) spoken 0 0 (need n) id
 
@@ -1024,6 +1291,8 @@ def size (n : Nat) (cs : List (Caption String)) :=
 #guard size 4 [⟨0,"This way.",⟨3,8,by decide⟩⟩] == some 2
 end TextExamples.AlignCaptionsWithAGainThreshold
 ```
+
+Use {name Gamelib.Caption.auditPlaybackDurations}`Caption.auditPlaybackDurations` when the engine has already recorded playback. Supply each voice and the number of ticks it played from its slot start. Include rejected voices with zero ticks. Only supplied entries can produce shortfalls. `durationShortfall_iff` characterizes each shortfall. `auditPlaybackDurations_iff` requires both enough qualifying ticks for every entry and a passing caption timing check. The example checks the spoken line alone because the bell has no playback minimum and needs no caption.
 
 `Caption.auditGain` applies lead and linger allowances to the interval where a playing voice reaches the supplied gain. An occurrence that never reaches the threshold needs no coverage. Any row for that occurrence appears in `outside`, regardless of tolerance. Use {ref "audio-require-playback-above-a-gain-threshold"}[minimum playback at a gain threshold] to require the line itself to play.
 
@@ -1036,7 +1305,7 @@ tag := "text-end-captions-when-a-voice-is-replaced"
 
 A bell replaces a spoken line at tick 4. A second line tries to start during the protected bell. Check the first subtitle for lingering text and the second for a line that never played.
 
-Import `Gamelib.Time.VoiceStealing`, `Gamelib.Presentation.Captions`.
+Import `Gamelib.Time.VoiceStealing.Playback`, `Gamelib.Presentation.Captions.Playback`.
 
 ```lean
 namespace TextExamples.EndCaptionsWhenAVoiceIsReplaced
@@ -1074,7 +1343,7 @@ tag := "text-check-captions-after-volume-and-fades"
 
 A line fades in at half volume. It reaches the output threshold of one quarter at tick 3. A muted bell takes the channel at tick 6. The line has five ticks of playback but only three qualifying ticks.
 
-Import `Gamelib.Presentation.CaptionGain`, `Gamelib.Time.VoiceStealing`.
+Import `Gamelib.Presentation.CaptionGain.Playback`, `Gamelib.Time.VoiceStealing.Playback`.
 
 ```lean
 namespace TextExamples.CheckCaptionsAfterVolumeAndFades
@@ -1144,7 +1413,7 @@ def shared := Limits.shared [limits revised 2,limits fr 2]
 end TextExamples.ChooseAVoiceLimitAcrossLanguages
 ```
 
-`minimum` gives the first passing pool size. `safeFrom` gives the first size that passes along with every larger size. A result of `none` for `safeFrom` still allows smaller sizes to pass. `Limits.shared` requires every supplied check to pass at the same size. With no checks, all sizes pass.
+`minimum` gives the first passing pool size. `safeFrom` gives the first size that passes along with every larger size. If the peak fails, `safeFrom` returns `none` even when some smaller sizes pass. Otherwise it scans backward from just below the peak and stops at the last failure. If every size passes, it returns `some 0`. `Limits.shared` requires every supplied check to pass at the same size. With no checks, all sizes pass.
 
 Choose `.priority rank` for simultaneous ranking or `.stealing score` for sequential replacement. Keep the rule fixed across sizes. `Caption.mixLimits_passes` proves agreement with `auditMix` for every capacity. To inspect a failure, call `auditMix` with `rule.frames (prepare () clips) k` at the failing size `k`.
 
@@ -1157,7 +1426,7 @@ tag := "text-check-captions-across-ducking-intervals"
 
 A bell lowers a spoken line by 6 dB. An alert cuts the bell at tick 5. During the two-tick release the reduction falls to 3 dB at tick 6. This design requires a caption again as soon as attenuation is at most 3 dB.
 
-Import `Gamelib.Presentation.CaptionDucking`, `Gamelib.Time.VoiceStealing`.
+Import `Gamelib.Presentation.CaptionDucking`, `Gamelib.Time.VoiceStealing.Playback`.
 
 ```lean
 namespace TextExamples.CheckCaptionsAcrossDuckingIntervals
@@ -1226,11 +1495,191 @@ def rows (margin : Nat) :=
 end TextExamples.GenerateCaptionTimesFromPlayback
 ```
 
-`timeRows` takes a function that supplies optional content per occurrence and a reading time function in ticks. The example assigns one tick per Unicode code point. Supply your own metric for each language. A missing text choice or zero qualifying ticks produces no row. Check required playback separately with `auditPlayback`.
+`timeRows` takes a function that supplies optional content per occurrence and a reading time function in ticks. The example assigns one tick per Unicode code point. Supply your own metric for each language. A missing text choice or zero qualifying ticks produces no row. Import `Gamelib.Presentation.CaptionGain.Playback` for `auditPlayback` to check required playback separately.
 
 `readingWindow` extends the end first, then moves the start earlier without crossing tick zero. `readingWindow_best` proves that this minimizes the reading deficit, then the total display time, then the advance before playback. `readingShortfalls` pairs each short row with its exact deficit.
 
 `timeRows_audit` proves that the generated rows pass `auditGain` with the same margins, thresholds and content selection. Each row gets its own timing decision. Extending one row can crowd the next, so check the combined panel with `Panel.check` using the same reading metric.
+
+## Generate captions from a playback trace
+%%%
+tag := "text-caption-gain-trace"
+%%%
+
+A bell interrupts a fading line at tick 6. The line starts at tick 1 and reaches half gain at tick 3. Reuse the allocation trace to generate the caption and check edits against the same interruption.
+
+Import `Gamelib.Presentation.CaptionTiming`, `Gamelib.Time.VoiceStealing.Playback`.
+
+```lean
+namespace TextExamples.CaptionGainTrace
+open Gamelib VoicePool
+
+def clips : List (Booking Unit String) :=
+  [⟨(),"line",⟨1,9,by decide⟩⟩, ⟨(),"bell",⟨6,8,by decide⟩⟩]
+def policy : Stealing String := ⟨1,fun _ _ => some 0⟩
+def trace := policy.frames (prepare () clips)
+def text (v : Voice String) := if v.task == "line" then some "Go!" else none
+def fade (_ : Voice String) : Fade := ⟨4,4⟩
+def level (_ : Voice String) : Rat := 1/2
+def rows := Caption.timeTrace () clips text String.length fade level 0 0 trace
+def review (cs : List (Caption String)) :=
+  Caption.auditGainTrace cs () clips fade level (fun v => (text v).isSome) 0 0 trace
+
+#guard rows.map (fun c => (c.booking,c.content,c.slot.start,c.slot.stop)) == [(0,"Go!",3,6)]
+#guard (review [⟨0,"Go!",⟨3,5,by decide⟩⟩]).gaps == [(0,5)]
+
+example : (review rows).ok :=
+  Caption.timeTrace_audit () clips text String.length fade level 0 0 trace
+    (policy.follows_frames () clips)
+end TextExamples.CaptionGainTrace
+```
+
+The stop tick is exclusive. Shortening the row by one tick leaves tick 5 uncovered. `gainGapTrace_spec` identifies the first missing qualifying tick for each reported occurrence. `auditGainTrace_zero` recovers the full playback report from `auditTrace`, including diagnostic order.
+
+The functions accept a list of frames without validating its origin. The coverage proofs require `VoicePool.Follows` for the same bus and bookings. The example uses `Stealing.follows_frames` to supply that proof. For an external recording, {ref "audio-validate-voice-trace"}[validate its frames] before generating captions. For a standard pool, `timeTrace_frames` and `auditGainTrace_frames` give exactly the rows and reports from `timeRows` and `auditGain`.
+
+## Choose one caption luminance across background ranges
+%%%
+tag := "text-shared-ink"
+%%%
+
+A caption appears over a dark cave and a bright snowfield. Use separate closed ranges of
+linear-light background luminance for the two scenes. The caption stays opaque.
+
+Import `Gamelib.Interaction.Contrast.Shared`.
+
+```lean
+namespace TextExamples.SharedInk
+open Gamelib
+
+def cave : Rat × Rat := (0,1/100)
+def snow : Rat × Rat := (3/4,1)
+
+#guard Contrast.sharedInk? [snow,cave] 3 == some (13/100)
+#guard (Contrast.mk (13/100) cave.1 cave.2 3).passes
+#guard (Contrast.mk (13/100) snow.1 snow.2 3).passes
+#guard Contrast.sharedInk? [cave,snow] (9/2) == none
+#guard Contrast.sharedInk? [(0,1)] 3 == none
+end TextExamples.SharedInk
+```
+
+At a minimum ratio of 3, the darkest passing text has luminance `13/100`.
+{name Gamelib.Contrast.sharedInk?_spec}`Contrast.sharedInk?_spec` covers every rational
+foreground luminance in `[0,1]`. Merging the ranges would also require contrast during a
+transition through the text's own luminance, where the ratio drops to 1.
+
+## Find the first caption color that needs attention
+%%%
+tag := "text-first-palette-issue"
+%%%
+
+Check the speaker, dialogue and hint against the same white panel. Each needs a contrast
+ratio of at least `9/2`. At two iterations, the dialogue color is too close to the threshold
+for a definite verdict. At 24 iterations it passes, so the first remaining problem is the hint.
+
+Import `Gamelib.Interaction.Palette.Basic`.
+
+```lean
+namespace TextExamples.CaptionPalette
+open Gamelib
+
+inductive Role where
+  | panel | speaker | dialogue | hint
+  deriving DecidableEq
+
+def ink : Role → RGB
+  | .panel => ⟨255,255,255⟩
+  | .speaker => ⟨0,0,0⟩
+  | .dialogue => ⟨118,118,118⟩
+  | .hint => ⟨200,200,200⟩
+
+def captions (n : Nat) : Palette Role where
+  pairs := [(.speaker,.panel,9/2),(.dialogue,.panel,9/2),(.hint,.panel,9/2)]
+  original := ink
+  choices := fun role => [ink role]
+  iterations := n
+
+#guard (captions 2).firstIssue? ink == some ⟨1,.dialogue,.panel,9/2,.uncertain⟩
+#guard (captions 24).firstIssue? ink == some ⟨2,.hint,.panel,9/2,.fail⟩
+#guard ((captions 24).indexedIssues ink).map Palette.Issue.pairIndex == [2]
+end TextExamples.CaptionPalette
+```
+
+{name Gamelib.Palette.firstIssue?}`Palette.firstIssue?` stops at the first comparison that
+fails, remains uncertain or has an invalid threshold. Pair indices start at zero and count
+passing comparisons. Use {name Gamelib.Palette.indexedIssues}`Palette.indexedIssues` to
+keep every problem in declaration order, including repeated pairs.
+
+{name Gamelib.Palette.firstIssue?_stable}`Palette.firstIssue?_stable` proves that increasing
+only the precision preserves the first issue when its verdict is `.fail` or `.invalid`.
+
+## Find a contrast failure after pausing
+%%%
+tag := "text-reachable-palette-issue"
+%%%
+
+Pausing a dialogue adds a hint below the text. Its pale gray ink is hard to see on
+the white panel. Pass the requirements and the displayed colors for each screen
+to {name Gamelib.Palette.findIssue}`Palette.findIssue`.
+
+Import `Gamelib.Interaction.Palette.Reachability`.
+
+```lean
+namespace TextExamples.PauseHint
+open Gamelib
+
+inductive Screen where
+  | title | dialogue | paused
+  deriving DecidableEq, Hashable
+
+inductive Input where
+  | start | pause
+  deriving DecidableEq
+
+def game : Gamelib.System Screen Input Unit where
+  initial := .title
+  step s a := match s,a with
+    | .title,.start => some ⟨.dialogue,[]⟩
+    | .dialogue,.pause => some ⟨.paused,[]⟩
+    | _,_ => none
+
+inductive Role where
+  | panel | text | hint
+  deriving DecidableEq
+
+def ink (s : Screen) : Role → RGB
+  | .panel => ⟨255,255,255⟩
+  | .text => ⟨0,0,0⟩
+  | .hint => if s == .paused then ⟨200,200,200⟩ else ⟨0,0,0⟩
+
+def style (s : Screen) : Palette Role where
+  pairs := [(.text,.panel,9/2)] ++ if s == .paused then [(.hint,.panel,9/2)] else []
+  original := ink s
+  choices := fun role => [ink s role]
+
+def search := Palette.findIssue style ink game
+#guard search [.start] 2 == .unreachable
+#guard search [.start,.pause] 1 == .cutoff
+#guard search [.start,.pause] 2 ==
+  .found [.start,.pause] .paused ⟨1,.hint,.panel,9/2,.fail⟩
+#guard Palette.findIssue style (fun _ => ink .dialogue) game [.start,.pause] 3 == .unreachable
+end TextExamples.PauseHint
+```
+
+Searching with `.start` alone misses the pause screen. With both inputs, a limit of
+one excludes problems through the first input. A limit of two reveals a failure
+at pair index 1 on the pause screen. The last check reuses the dialogue screen's
+black ink while keeping the extra requirement on the pause screen.
+
+{name Gamelib.Palette.findIssue_sound}`Palette.findIssue_sound` gives the shortest path
+length among the supplied inputs. {name Gamelib.Palette.findIssue_found}`Palette.findIssue_found`
+identifies the first problem at the replay endpoint. The search also reports
+`.uncertain` and `.invalid` verdicts, including in the opening state.
+
+Use {name Gamelib.Palette.findIssueBy}`Palette.findIssueBy` for a different input list
+on each screen. To conclude that every reachable comparison passes from
+`.unreachable`, cover every input the game accepts in each reachable state, as in
+{name Gamelib.Palette.passes_of_unreachable}`Palette.passes_of_unreachable`.
 
 ## Budget reading time during caption fades
 %%%
@@ -1239,7 +1688,7 @@ tag := "text-budget-reading-time-during-caption-fades"
 
 A caption can fit the panel for its entire slot and still fade too quickly to read. Count only ticks that meet the foreground contrast threshold. Reserve the panel lines for the entire slot, including the faint ends of the animation.
 
-Import `Gamelib.Presentation.CaptionFade`, `Gamelib.Presentation.CaptionSchedule`.
+Import `Gamelib.Presentation.CaptionFade`, `Gamelib.Presentation.CaptionSchedule.Retime`.
 
 ```lean
 namespace TextExamples.BudgetReadingTimeDuringCaptionFades
@@ -1284,7 +1733,7 @@ tag := "text-keep-captions-readable-through-background-effects"
 
 A white caption needs four ticks of reading time. A bright flash splits the six-tick slot into two readable stretches of two ticks each. The total meets the reading budget. A requirement for four consecutive ticks fails.
 
-Import `Gamelib.Presentation.CaptionLayers`.
+Import `Gamelib.Presentation.CaptionLayers.Panel`, `Gamelib.Presentation.CaptionSchedule.Solver`.
 
 ```lean
 namespace TextExamples.KeepCaptionsReadableThroughBackgroundEffects
@@ -1330,7 +1779,7 @@ tag := "text-check-simultaneous-contrast-across-a-caption"
 
 The left and right ends of a caption each clear the required contrast for four ticks. The left end loses contrast during ticks 12 and 13. The right end loses contrast during ticks 14 and 15. Only ticks 10 and 11 count toward reading the whole line.
 
-Import `Gamelib.Presentation.CaptionLayers`.
+Import `Gamelib.Presentation.CaptionLayers.Style`.
 
 ```lean
 namespace TextExamples.CheckSimultaneousContrastAcrossACaption
@@ -1361,7 +1810,7 @@ tag := "text-check-every-pixel-behind-a-caption"
 
 A one-pixel flash can fall between manually selected sample points. `Caption.LayerArea` checks the full rectangle. Here the flash hides white text at pixel (7, 4) during ticks 12 and 13. A second flash hides it at (3, 6) during ticks 14 and 15.
 
-Import `Gamelib.Presentation.CaptionLayers`.
+Import `Gamelib.Presentation.CaptionLayers.Area`.
 
 ```lean
 namespace TextExamples.CheckEveryPixelBehindACaption
@@ -1397,7 +1846,7 @@ tag := "text-check-a-rendered-glyph-mask"
 
 A flash crosses the gap between two strokes. The bounding box fails the six-tick reading requirement, but the strokes remain readable throughout. Supply the renderer’s coverage mask as rectangles in screen coordinates. A horizontal run of pixels with equal coverage can use one rectangle of height 1.
 
-Import `Gamelib.Presentation.CaptionLayers`.
+Import `Gamelib.Presentation.CaptionLayers.Mask`.
 
 ```lean
 namespace TextExamples.CheckARenderedGlyphMask
@@ -1473,7 +1922,7 @@ tag := "text-track-contrast-as-an-effect-moves"
 
 A bright spot moves onto a white stroke at tick 14 and off it at tick 16. The caption is readable for eight ticks in total, with four uninterrupted ticks on either side.
 
-Import `Gamelib.Presentation.CaptionMotion`.
+Import `Gamelib.Presentation.CaptionMotion.Basic`.
 
 ```lean
 namespace TextExamples.TrackContrastAsAnEffectMoves
@@ -1707,6 +2156,43 @@ Use `Caption.FadePanel.minimumTogether` to find the narrowest panel and a shared
 
 For other timing rules, `Caption.Panel.retimeWhere` accepts a predicate on each proposed row after the width argument. The predicate may depend on the booking index or timestamps. The panel checks still cover the entire schedule. To minimize width under the same rule, call `Caption.Panel.minimumWhere lead linger panels allow rows screen`.
 
+## Check an edited caption track
+%%%
+tag := "text-check-an-edited-caption-track"
+%%%
+
+An editor starts the first caption three ticks early and keeps the second on screen four ticks longer. Both rows refer to booking 9. Compare them in recording order so that one change cannot hide the other.
+
+Import `Gamelib.Presentation.CaptionSchedule.Audit`.
+
+```lean
+namespace TextExamples.CheckAnEditedCaptionTrack
+open Gamelib
+
+def original : List (Caption String) :=
+  [⟨9,"Wait",⟨3,6,by decide⟩⟩,⟨9,"Go",⟨7,9,by decide⟩⟩]
+def edited : List (Caption String) :=
+  [⟨9,"Wait",⟨0,6,by decide⟩⟩,⟨9,"Go",⟨6,13,by decide⟩⟩]
+
+#guard (Caption.Panel.auditTiming original edited).toOption == some (3,4)
+#guard decide (Caption.Panel.Retimed 3 4 original edited)
+#guard !decide (Caption.Panel.Retimed 2 4 original edited)
+
+def clipped : List (Caption String) :=
+  [⟨9,"Wait",⟨0,6,by decide⟩⟩,⟨9,"Go",⟨6,8,by decide⟩⟩]
+def firstIssue (track : List (Caption String)) :=
+  match Caption.Panel.auditTiming original track with
+  | .error issue => some issue
+  | .ok _ => none
+
+#guard firstIssue clipped == some (1,.endsEarly)
+end TextExamples.CheckAnEditedCaptionTrack
+```
+
+`auditTiming` returns the least lead and linger in ticks. The two maxima can come from different rows. By `auditTiming_iff`, an edit passes exactly when both allowances reach their respective maxima. Two empty tracks require zero ticks on both sides.
+
+The clipped caption loses tick 8. Extra lead cannot restore that tick. The error reports the first failing position, indexed from zero. At each position `timingIssue?` checks for a missing or extra row, a different booking, changed content, a late start and an early end, in that order. `auditTiming_error` proves that every earlier position passed. The comparison requires decidable equality on content. Check reading time and line limits separately with {ref "text-adjust-caption-times-to-fit-a-shared-panel"}[the panel checks].
+
 ## Adjust caption times to fit a shared panel
 %%%
 tag := "text-adjust-caption-times-to-fit-a-shared-panel"
@@ -1714,7 +2200,7 @@ tag := "text-adjust-caption-times-to-fit-a-shared-panel"
 
 The first caption must cover ticks 3 through 5 and needs seven ticks of reading time. Adding three ticks at the end would overlap the next caption at tick 8. On a single-line panel, the solver starts the first caption at tick 1 and ends it at tick 8.
 
-Import `Gamelib.Presentation.CaptionSchedule`.
+Import `Gamelib.Presentation.CaptionSchedule.Solver`.
 
 ```lean
 namespace TextExamples.AdjustCaptionTimesToFitASharedPanel
@@ -1729,16 +2215,30 @@ def panel : Caption.Panel String Char where
 def speech : List (Caption String) :=
   [⟨0,"Go now!",⟨3,6,by decide⟩⟩,⟨1,"OK",⟨8,12,by decide⟩⟩]
 
+#guard decide (panel.CanRetime 2 3 speech 7)
+#guard !decide (panel.CanRetime 1 3 speech 7)
+#guard Caption.Panel.checkMandatory 1 3 [{panel with limit := 2}] 7 speech
+#guard !(Caption.Panel.checkMandatoryWhere 1 3 [{panel with limit := 2}] 7
+  (fun r => 3 ≤ r.slot.start) speech)
 #guard (panel.retime 2 3 7 speech).any fun rows =>
   rows.map (fun r => (r.slot.start,r.slot.stop)) == [(1,8),(8,12)] && panel.check rows 7
 #guard (panel.retime 1 3 7 speech).isNone
 #guard ({panel with limit := 2}.retime 1 3 7 speech).isSome
+#guard (panel.minimumRetimed 2 3 speech 12).any fun (w,rows) =>
+  w == 7 && rows.map (fun r => (r.slot.start,r.slot.stop)) == [(1,8),(8,12)]
+#guard (panel.minimumRetimed 2 3 speech 6).isNone
 end TextExamples.AdjustCaptionTimesToFitASharedPanel
 ```
 
 Pass the maximum lead, maximum linger, panel width and mandatory intervals to `Panel.retime`. For intervals from playback, call `Caption.timeRows` with zero lead and linger first. This applies the allowances once. `Panel.Retimed.auditGain` proves that a zero-margin timing audit still passes after adjustment with the supplied margins.
 
-Each output keeps the booking, content and input order. The search first tries all captions together at their latest possible starts, using linger before lead. If that fails, each panel checks whether the text can wrap, whether enough reading time exists and whether the intervals that every valid schedule must cover exceed its line limit.
+For a known width, `Gamelib.Presentation.CaptionSchedule.Retime` suffices. If the width can vary, {name Gamelib.Caption.Panel.minimumRetimed}`Panel.minimumRetimed` searches from zero through the screen limit and keeps the rows at the narrowest passing width. The seven characters in “Go now!” need a single line here, so a screen limit of six fails. If you only need the width, use `minimumRetimedWidth`. The theorem `minimumRetimed_width` proves that the two results agree on the width and on failure.
+
+Each output keeps the booking, content and input order. {name Gamelib.Caption.Panel.Retimed.map}`Panel.Retimed.map` proves that applying the same content lookup to both tracks preserves the timing allowances. Check the new text separately for wrapping and reading time.
+
+With one tick of lead and three of linger, the first caption needs the entire interval from tick 2 up to tick 9. A second line resolves the overlap. A rule that forbids starting before tick 3 still rules out this placement. `checkMandatoryWhere` detects that conflict before the search tries alternative starts for other rows. For a fixed output, use `decide` on `panel.Fits rows width`.
+
+The search first tries all captions together at their latest possible starts, using linger before lead. If that fails, each panel checks whether the text can wrap, whether enough reading time exists and whether the intervals that every valid schedule must cover exceed its line limit.
 
 If those checks pass, the search reserves lines for scheduled captions and for the intervals that the remaining captions must cover to meet their reading times. Each panel computes the intervals where the current cue would exceed its line limit. For example, suppose a cue must cover ticks 8 and 9. If other captions fill the panel through tick 6 and again from tick 12, the cue can start at tick 7 at the earliest and must stop by tick 12. That leaves one tick of lead and two ticks of linger. This works even if the input lists the later cue first.
 
@@ -1774,14 +2274,52 @@ private def checkResult1 : Bool :=
 #guard panel.minimumWidth captions 10 == some 3
 #guard panel.check captions 3
 #guard (panel.tooBrief captions).isEmpty
+def longer := captions.map (Caption.map (· ++ " now!"))
+#guard (Caption.readingShortfalls panel.ticks longer).map
+  (fun entry => (entry.1.booking,entry.2)) == [(1,1)]
+#guard (panel.tooBrief longer).map (·.booking) == [1]
 end TextExamples.SizeAPanelForOverlappingCaptions
 ```
 
 This example assumes a fixed-width font, a break after any character and two characters per tick. Supply your own tokens, legal lines (`allowed`), whole-line width metric (`measure`) and minimum display duration (`ticks`). The duration defaults to zero. It applies to each caption independently, so simultaneous speakers share screen space but have separate reading time checks.
 
+{name Gamelib.Caption.map}`Caption.map` keeps the original booking and interval. After adding “ now!” to each caption, “Wait now!” fits in five ticks. “Go! now!” needs four ticks but has three. {name Gamelib.Caption.Panel.readingShortfalls_rows}`Panel.readingShortfalls_rows` proves that dropping the deficits from `readingShortfalls` gives exactly the rows in `tooBrief`, including duplicates.
+
 Use `tooBrief` for short display times and `unwrappable` for rows without a legal layout at a given width. `crowded` lists half-open intervals with all active rows and their line breaks. A row without a layout contributes zero lines to that report and fails `check`. An empty token list takes zero lines.
 
 `check_iff` proves that a passing check is equivalent to the existence of legal line breaks that meet the line budget at every tick and satisfy the duration checks. `minimumWidth_spec` proves the least passing width or rules out every width through the supplied screen limit. Run `Caption.audit` separately to check the same rows against audio playback.
+
+## Compare caption timing across languages
+%%%
+tag := "text-compare-caption-timing"
+%%%
+
+A localization export replaces numeric keys with strings. Compare booking indices and display windows before reusing the source track's timing report.
+
+Import `Gamelib.Presentation.Captions.Basic`.
+
+```lean
+namespace TextExamples.CompareCaptionTiming
+open Gamelib
+
+def source : List (Caption Nat) :=
+  [⟨7,10,Window.mk 2 4⟩,⟨7,20,Window.mk 5 8⟩]
+def translated : List (Caption String) :=
+  [⟨7,"Wait.",Window.mk 2 4⟩,⟨7,"Here.",Window.mk 5 8⟩]
+def changed := translated.set 1 ⟨7,"Here.",Window.mk 5 9⟩
+
+#guard Caption.firstTimingDifference? source translated == none
+#guard Caption.firstTimingDifference? source changed == some 1
+#guard Caption.firstTimingDifference? source (translated.take 1) == some 1
+
+example : source.map Caption.timing = translated.map Caption.timing :=
+  (Caption.firstTimingDifference?_eq_none source translated).mp (by decide)
+end TextExamples.CompareCaptionTiming
+```
+
+The result `some 1` points to the second row. A changed booking, changed endpoint or absent row counts as a difference. The comparison ignores content and keeps duplicate rows. For other record types, `firstDifferenceBy? left right xs ys` compares the two lists using a projection for each side. The compiled scan stops at the first difference.
+
+With the same playback, start function, requirements and margins, `Caption.auditDurations_eq_of_timing_eq` preserves the gap list and the booking and window of each flagged row in order. For the same review window, `Caption.timingByBooking_eq_of_timing_eq` preserves every missing and extra interval. The reported text can change. Check reading time and layout again for each language. If dubbing changes playback, run a new timing audit.
 
 ## Share a caption panel across locales
 %%%
@@ -1790,7 +2328,7 @@ tag := "text-share-a-caption-panel-across-locales"
 
 Use the same booking indices and times for each language. Supply a value function that can vary by locale and occurrence. Here the two captions overlap, so each gets one of the two available lines during the overlap.
 
-Import `Gamelib.Presentation.CaptionLocale`, `Gamelib.Presentation.CaptionSchedule`.
+Import `Gamelib.Presentation.CaptionLocale`, `Gamelib.Presentation.CaptionSchedule.Locales`.
 
 ```lean
 namespace TextExamples.ShareACaptionPanelAcrossLocales
@@ -1846,7 +2384,7 @@ end TextExamples.ShareACaptionPanelAcrossLocales
 
 `Caption.translate` returns the first failed row and its `TextError` for each locale. On success it preserves booking indices, windows and row order. Use `Localization.issues` to check the entire catalog, including keys absent from the scene.
 
-With the same audio schedule, pool and tolerances, run `Caption.audit` once on the source keys. `Caption.translate_audit_ok` proves that every successful translation gives the same timing verdict. Check layout and reading time for each locale. If dubbing changes playback, audit the new schedule separately.
+For a successful translation, `Caption.translate_timing` proves that the booking and window of every row stay the same. With the same playback settings, `Caption.translate_audit_timing` preserves the gap list and the timing of every flagged row. `Caption.translate_audit_ok` gives the same pass or fail result. For tracks from another tool, {ref "text-compare-caption-timing"}[compare the exported timing] before reusing a report.
 
 `sharedWidth` prepares each requested track once and searches through the inclusive width limit. Use the same width unit across locales. Each panel can supply its own font metric, break rules, line limit and minimum reading time. The result is `.empty` for no locales. A `.blocked` list retains input order and duplicates. Each entry holds either a translation error or the translated rows for further checks with `tooBrief`, `unwrappable` and `crowded`.
 
@@ -1861,7 +2399,7 @@ In the example above, the second caption has three mandatory ticks. At one tick 
 
 Pass the lead and linger limits, locale-specific panels, track function, locales and inclusive screen width. A `.sized` result includes the adjusted tracks in locale order. A `.blocked` entry with `.error` preserves the input error. An entry with `.ok` contains the original rows that could not fit with the permitted timing changes. Repeated locales remain in the output. No locales gives `.empty`.
 
-`sharedRetime_spec` proves that the width is minimal and each adjusted track satisfies its panel and timing constraints. For one track, use `minimumRetimedWidth` to find the width and `retime` to obtain the rows. Both width searches rely on the fact that any legal timing and wrapping at a given width still fits a wider panel.
+`sharedRetime_spec` proves that the width is minimal and each adjusted track satisfies its panel and timing constraints. The search keeps the tracks from the narrowest passing width. It uses {name Gamelib.Threshold.leastWith}`Threshold.leastWith` to reuse the tracks computed at the screen limit. A legal timing and wrapping still fits a wider panel.
 
 See the example in {ref "text-share-a-caption-panel-across-locales"}[Share a caption panel across locales].
 
@@ -1872,7 +2410,7 @@ tag := "text-synchronize-caption-times-across-languages"
 
 Two cues have a one-tick gap. The first language needs that tick to finish reading the first cue. The second language needs it to start reading the second cue. Each language fits one line independently. A shared timeline must show both captions during the gap.
 
-Import `Gamelib.Presentation.CaptionSchedule`.
+Import `Gamelib.Presentation.CaptionSchedule.Solver`.
 
 ```lean
 namespace TextExamples.SynchronizeCaptionTimesAcrossLanguages
@@ -1913,6 +2451,53 @@ Both the plain and fade-aware searches use `Threshold.findWith?`. It keeps the s
 Use the longest reading time across all panels when reasoning about a shared schedule. Suppose a cue must cover ticks 12 through 14, with two ticks of lead and one of linger. If one language needs six ticks to read it, the cue occupies ticks 10 through 15 on every panel. Even a language that needs only three ticks must reserve its lines for all six. On a one-line panel, the preceding cue must end by tick 10.
 
 Use `sharedRetime` when the timestamps may vary by language.
+
+## Find every failed caption substitution
+%%%
+tag := "text-caption-translation-errors"
+%%%
+
+Two dialogue lines use the same greeting. The second line lacks a name. The Spanish catalog also lacks the greeting, so both Spanish rows fail before substitution.
+
+Import `Gamelib.Presentation.CaptionLocale.Translation`.
+
+```lean
+namespace TextExamples.CaptionErrors
+open Gamelib
+
+def messages : Localization String Nat Bool where
+  locales := ["en","es"]
+  keys := [0]
+  parameters _ := [true]
+  entries := [(("en",0),[.slot true])]
+
+def rows : List (Caption Nat) :=
+  [⟨8,0,⟨0,3,by decide⟩⟩, ⟨9,0,⟨4,7,by decide⟩⟩]
+
+def errors := Caption.translationErrors messages.prepare
+  (fun _ row _ => if row.booking == 8 then some "Ada" else none)
+  ["en","es"] rows
+
+#guard errors.map (fun x => (x.1,x.2.1.booking,x.2.2)) ==
+  [("en",9,.unbound true),("es",8,.missing),("es",9,.missing)]
+
+def cues := Caption.Sync.prepare messages.prepare
+  (fun _ row _ => some (if row.booking == 8 then "Ada" else "June"))
+  ["en","en"] rows
+
+#guard (Caption.Sync.failures ["en"] cues).isEmpty
+#guard (Caption.Sync.track "en" cues).map Caption.content == ["Ada","June"]
+#guard (Caption.Sync.failures ["es"] cues).map (fun x => x.2.1.booking) == [8,9]
+end TextExamples.CaptionErrors
+```
+
+Use `Caption.translate` for the first error in one language. Use `Caption.translationErrors` to check each requested language in order and each row in source order. Repeated languages and rows produce repeated diagnostics. An empty language list produces no errors. Check that list separately if you require a translation.
+
+After supplying both names, prepare the cues once for repeated checks. Each cue stores one substitution result per distinct requested language. For other languages, such as Spanish in the second check, the lookup runs on demand. Repeated input rows keep their own values.
+
+Check `Caption.Sync.failures` before reading a track. The renderer uses an empty string for failed substitutions. By `Caption.Sync.failures_empty_iff`, the report is empty exactly when direct translation succeeds with the rendered track for every language you checked.
+
+`Caption.Sync.failures_prepare` proves that {ref "text-check-substitutions-and-synchronize-translated-tracks"}[synchronization] collects the same errors in the same order, including for languages outside the prepared cache.
 
 ## Check substitutions and synchronize translated tracks
 %%%

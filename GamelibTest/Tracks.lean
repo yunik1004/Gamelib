@@ -45,4 +45,7 @@ private def allLogs (log : List (Playback String Nat)) : Nat → Bool
 
 example : allLogs [] 5 = true := by native_decide
 
+#guard Playback.demand (fun x => x.asset) ((List.range 100000).map fun i => ⟨i,2⟩)
+  (some (.once ⟨0,3⟩)) == 200003
+
 end GamelibTest.Tracks

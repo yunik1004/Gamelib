@@ -1,4 +1,8 @@
-import Gamelib.Interaction.Hold
+import Gamelib.Simulation.Dynamics.Pipe
+import Gamelib.Simulation.Dynamics.Reachability
+import Gamelib.Interaction.TimedRun
+import Gamelib.Core.Ramp
+import Gamelib.Interaction.Hold.Timing
 import Gamelib.Interaction.Interface
 
 namespace Gamelib.HoldConfirm
@@ -43,16 +47,15 @@ def progress (s : State K I) : Rat :=
     let delay := (config c.widget).delay
     (min (s.now - c.start) delay : Nat) / (delay : Rat)
 
+theorem progress_pending {s : State K I} {c : Capture K I} (active : s.pending = some c) :
+    progress config s = Ramp.fraction (config c.widget).delay (s.now - c.start) := by
+  rw [progress,active,Ramp.fraction_of_pos (config c.widget).positive]
+
 theorem progress_bounds (s : State K I) :
     0 ≤ progress config s ∧ progress config s ≤ 1 := by
-  unfold progress
-  split
-  · decide
-  · rename_i c _
-    have pos := Rat.natCast_pos.mpr (config c.widget).positive
-    rw [← Rat.not_lt,Rat.div_lt_iff pos,Rat.zero_mul,Rat.not_lt,← Rat.not_lt (a := 1),
-      Rat.lt_div_iff pos,Rat.one_mul,Rat.not_lt]
-    exact ⟨Rat.natCast_nonneg,Rat.natCast_le_natCast.mpr (Nat.min_le_right _ _)⟩
+  cases h : s.pending with
+  | none => simp [progress,h]; decide
+  | some c => rw [progress_pending config h]; exact Ramp.fraction_bounds _ _
 
 /-- Current segment count and the next absolute tick to sample if input stays
 unchanged. An idle controller has no scheduled sample. -/
@@ -138,6 +141,28 @@ private theorem advance_now (s : State K I) (f : Timed Nat (Frame K I)) :
     (advance config s f).state.now = f.atTime := by
   unfold advance
   repeat' first | rfl | split
+
+theorem step_isSome (s : State K I) (i : Timed Nat (Frame K I)) :
+    ((system config).step s i).isSome ↔ s.now ≤ i.atTime := by
+  simp [system]
+
+theorem step_now {s : State K I} {i : Timed Nat (Frame K I)}
+    {out : Change (State K I) (Timed Nat (K × I))}
+    (ok : (system config).step s i = some out) : out.state.now = i.atTime := by
+  simp [system] at ok
+  obtain ⟨_,rfl⟩ := ok
+  exact advance_now config s i
+
+theorem runFrom_isSome (s : State K I) (xs : Timeline Nat (Frame K I)) :
+    ((system config).runFrom s xs).isSome ↔
+      (∀ i ∈ xs, s.now ≤ i.atTime) ∧ xs.Pairwise (fun a b => a.atTime ≤ b.atTime) :=
+  (system config).runFrom_timed_iff State.now
+    (step_isSome config) (step_now config) s xs
+
+theorem replay_isSome (xs : Timeline Nat (Frame K I)) :
+    ((system config).replay xs).isSome ↔ xs.Pairwise (fun a b => a.atTime ≤ b.atTime) := by
+  rw [System.replay,runFrom_isSome]
+  exact and_iff_right (fun _ _ => Nat.zero_le _)
 
 theorem pending_time {s : State K I} (reach : (system config).Reachable s)
     {c : Capture K I} (active : s.pending = some c) :

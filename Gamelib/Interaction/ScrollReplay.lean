@@ -1,3 +1,4 @@
+import Gamelib.Verification.Reachability.Search
 import Gamelib.Interaction.ScrollMotion
 
 namespace Gamelib

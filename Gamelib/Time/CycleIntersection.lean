@@ -1,10 +1,14 @@
-import Gamelib.Time.Schedule
+import Gamelib.Time.Schedule.Cycle
 
 namespace Gamelib.Cycle
 
 /-- A cycle begins at its first tick and never fires before it. -/
 def Occurs (c : Cycle) (t : Nat) :=
   c.first ≤ t ∧ (c.period : Int) ∣ (t : Int) - c.first
+
+instance instDecidableOccurs (c : Cycle) (t : Nat) : Decidable (c.Occurs t) := by
+  unfold Occurs
+  infer_instance
 
 theorem occurs_iff (c : Cycle) (t : Nat) :
     c.Occurs t ↔ ∃ i, t = c.due i := by
@@ -150,6 +154,18 @@ theorem intersect_spec (t : Nat) :
 def common : List Cycle → Option Cycle
   | [] => some ⟨0,1,by decide⟩
   | c :: cs => (common cs).bind c.intersect
+
+-- Process the suffix first, stopping at the first incompatible intersection.
+private def commonTR (cs : List Cycle) : Option Cycle :=
+  cs.reverse.foldlM (fun acc c => c.intersect acc) ⟨0,1,by decide⟩
+
+@[csimp] private theorem common_eq : common = commonTR := by
+  funext cs
+  induction cs with
+  | nil => rfl
+  | cons c cs ih =>
+    rw [common, ih]
+    simp [commonTR, List.foldlM_append]
 
 theorem common_spec (cs : List Cycle) (t : Nat) :
     (∃ c ∈ common cs, c.Occurs t) ↔ ∀ c ∈ cs, c.Occurs t := by

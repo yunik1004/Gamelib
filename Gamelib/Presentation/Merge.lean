@@ -1,4 +1,4 @@
-import Gamelib.Presentation.Assembly
+import Gamelib.Presentation.Assembly.Audit
 
 namespace Gamelib
 

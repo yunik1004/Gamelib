@@ -26,8 +26,6 @@ example (n : Nat) : menu.endpoint 0 ([0] ++ (List.replicate n [1,2]).flatten) = 
   System.Loops.repeatable menu silent (actions := [0,1,2]) (setup := [0]) (loop := [1,2])
     ⟨by simp,by decide,1,rfl,rfl⟩ n
 
--- A shortest setup on two states needs at most one step. A shortest
--- nonempty return needs at most two. Enumerate those paths directly.
 private def graph (code : Nat) : System Bool Bool Unit where
   initial := false
   step s a :=
@@ -36,6 +34,28 @@ private def graph (code : Nat) : System Bool Bool Unit where
     | 1 => some ⟨false,[]⟩
     | _ => some ⟨true,[]⟩
 
+-- Compare recorded runs with direct replay on every two-state transition
+-- table, action subset and qualifying subset for paths of length at most two.
+#guard Id.run do
+  let paths := [[],[false],[true],[false,false],[false,true],[true,false],[true,true]]
+  for code in [:81] do
+    let m := graph code
+    for actions in [[],[false],[true],[false,true]] do
+      for mask in [:4] do
+        let keep := fun (_ a : Bool) (_ : Change Bool Unit) => mask.testBit a.toNat
+        for setup in paths do
+          let start := m.endpoint false setup
+          for run in paths do
+            let finish := m.endpoint false (setup ++ run)
+            let valid := finish.isSome && (setup ++ run).all (actions.contains ·) &&
+              run.all (fun a => mask.testBit a.toNat)
+            if m.checkRun keep actions setup run != valid then return false
+            let repeats := valid && !run.isEmpty && finish == start
+            if m.checkLoop keep actions setup run != repeats then return false
+  return true
+
+-- A shortest setup on two states needs at most one step. A shortest
+-- nonempty return needs at most two. Enumerate those paths directly.
 #guard Id.run do
   for code in [:81] do
     let m := graph code

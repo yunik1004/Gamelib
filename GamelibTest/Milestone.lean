@@ -1,5 +1,5 @@
 import Gamelib.Simulation.Milestone
-import Gamelib.Simulation.StandingIndex
+import Gamelib.Simulation.StandingIndex.Basic
 
 namespace GamelibTest.Milestone
 open Gamelib

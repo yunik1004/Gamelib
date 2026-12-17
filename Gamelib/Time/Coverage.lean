@@ -1,4 +1,4 @@
-import Gamelib.Time.Schedule
+import Gamelib.Time.Schedule.Window
 
 namespace Gamelib.Window
 

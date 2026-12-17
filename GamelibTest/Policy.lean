@@ -1,3 +1,4 @@
+import Gamelib.Core.Probability.Expectation
 import Gamelib.Simulation.Policy
 
 namespace GamelibTest.Policy

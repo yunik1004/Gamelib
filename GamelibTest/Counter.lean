@@ -31,6 +31,30 @@ def short : CounterFormat := { fullDigits := 0, places := 0, groupMark := "" }
 #guard short.detail 1234567 == "1234567"
 #guard ({ wallet with fullDigits := 1 } : CounterFormat).render 123 == "123"
 
+#guard CounterFormat.nearest? 0 0 == none
+#guard CounterFormat.nearest? 19 0 == none
+#guard CounterFormat.nearest? 0 1 == some 0
+#guard CounterFormat.nearest? 20 6 == some 3
+#guard CounterFormat.nearest? 21 6 == some 4
+#guard CounterFormat.nearest? 22 6 == some 4
+#guard CounterFormat.nearest? 17 7 == some 2
+#guard CounterFormat.nearest? 18 7 == some 3
+#guard (List.range 64).all fun i =>
+  let unit := i + 1
+  (List.range 256).all fun n =>
+    CounterFormat.nearest? n unit == some ((2*n+unit)/(2*unit))
+
+private def precise : CounterFormat := { fullDigits := 1, places := 3 }
+#guard (short.scientific? 0).isNone
+#guard (precise.scientific? 99).isNone
+#guard (precise.scientific? 999).isNone
+#guard precise.scientific? 1000 == some ⟨1000,3⟩
+#guard (wallet.scientific? 999999999999).isNone
+#guard wallet.scientific? (10^12) == some ⟨1000,12⟩
+#guard wallet.scientific? 9999499999999 == some ⟨9999,12⟩
+#guard wallet.scientific? 9999500000000 == some ⟨1000,13⟩
+#guard short.scientific? 95 == some ⟨1,2⟩
+
 -- Compare represented values against an independent half-up integer formula.
 #guard (List.range 4).all fun places =>
   let f : CounterFormat := { fullDigits := 2, places, groupMark := "__" }

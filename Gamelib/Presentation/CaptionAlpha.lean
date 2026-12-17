@@ -1,4 +1,4 @@
-import Gamelib.Presentation.CaptionLayers
+import Gamelib.Presentation.CaptionLayers.Mask
 
 namespace Gamelib.Caption.GlyphMask
 

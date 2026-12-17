@@ -1,5 +1,5 @@
 import Gamelib.Presentation.Particles
-import Gamelib.Time.LoadIndex
+import Gamelib.Time.LoadIndex.Peak
 
 namespace Gamelib.Particle
 

@@ -1,7 +1,9 @@
-import Gamelib.Space.Basic
-import Gamelib.Time.Settings
+import Gamelib.Space.Rect
+import Gamelib.Time.Schedule.Window
+import Gamelib.Time.Spacetime.Basic
+import Gamelib.Time.Settings.Basic
 import Gamelib.Time.PlaybackRate
-import Gamelib.Core.Grouping
+import Gamelib.Core.Grouping.Distinct
 
 namespace Gamelib
 
@@ -117,10 +119,7 @@ theorem mem_ticks (t : Nat) : t ∈ s.ticks ↔ s.position t ≠ s.position (t-1
 
 theorem ticks_ordered : s.ticks.Pairwise (· < ·) := by
   let xs := (distinctFirst s.candidates).filter fun t => s.position t != s.position (t-1)
-  have nd : xs.Nodup := by
-    unfold xs
-    rw [distinctFirst_eq]
-    exact (eraseDups_nodup _).sublist (List.filter_sublist)
+  have nd : xs.Nodup := (distinctFirst_nodup s.candidates).filter _
   have sorted : s.ticks.Pairwise (· ≤ ·) :=
     (List.pairwise_mergeSort (le := fun a b : Nat => a ≤ b)
       (by simp; intros; omega) (by simp; intros; omega) xs).imp (by simp)

@@ -1,4 +1,4 @@
-import Gamelib.Core.Threshold
+import Gamelib.Core.Threshold.Witness
 import Gamelib.Verification.VariantStrategy
 import Gamelib.Verification.VariantCost
 

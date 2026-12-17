@@ -1,5 +1,6 @@
+import Gamelib.Simulation.Dynamics.Reachability
+import Gamelib.Verification.Reachability.Search
 import Gamelib.Simulation.Dialogue
-import Gamelib.Verification.Reachability
 
 namespace Gamelib.Dialogue.Script
 

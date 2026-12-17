@@ -17,25 +17,63 @@ Hover over an API name to see its type and full namespace.
 tag := "tasks-rules-and-verification"
 %%%
 
+*Rule checks and counterexamples*
+
 :::table +header
 *
   * Task
   * API
 *
+  * {ref "verification-check-table"}[Locate failing rows and rules even when their labels repeat]
+  * {name}`Check.tableFailures`, {name}`Check.firstTableFailure?`, {name}`Check.mem_tableFailures_iff`
+*
+  * {ref "modeling-audit-loadout"}[Report every rejected asset binding with its original request position]
+  * {name}`Catalog.slotErrors`, {name}`Catalog.Prepared.slotErrors`, {name}`Catalog.mem_slotErrors`, {name}`Catalog.bindSlots_error_iff_head`, {name}`Catalog.slotErrors_eq_nil_iff`
+*
+  * {ref "modeling-bind-runtime-slots"}[Bind runtime asset IDs to their channels and locate the first rejected request]
+  * {name}`Catalog.bindSlot`, {name}`Catalog.bindSlots`, {name}`Catalog.bindSlots_ok_iff`, {name}`Catalog.bindSlots_error_iff`, {name}`Catalog.bindSlots_error_at`
+*
+  * {ref "modeling-give-content-a-checked-type"}[Derive a reward template with typed asset references]
+  * {name}`Catalog`, {name}`Template.derive`, {name}`Template.sample`
+*
+  * {ref "modeling-simplify-a-proof"}[Simplify validation and coordinate round trips]
+  * {name}`Check.validate`, {name}`Motion.Frame.world`, {name}`Motion.Frame.localPoint`
+*
+  * {ref "finite-correct-prediction"}[Correct a predicted input after the confirmed checkpoint]
+  * {name}`System.predict`, {name}`System.Prediction.correct`, {name}`System.Prediction.correct_replay`, {name}`System.Prediction.correctMany`, {name}`System.Prediction.correctMany_replay`
+*
+  * {ref "finite-confirm-prediction"}[Append predicted inputs and release only newly confirmed events]
+  * {name}`System.Prediction.extend`, {name}`System.Prediction.confirmBefore`, {name}`System.Prediction.confirmBefore_trans`, {name}`System.Prediction.extend_confirmBefore`
+*
+  * {ref "finite-pending-prediction"}[Resume at an absolute tick, buffer new inputs or keep a replay]
+  * {name}`System.Prediction.compact`, {name}`System.Prediction.Live.start`, {name}`System.Prediction.Live.correctMany`, {name}`System.Prediction.Live.extend`, {name}`System.Prediction.Live.confirmBefore`, {name}`System.Prediction.journal`, {name}`System.Prediction.Journal.confirmBefore`, {name}`System.Prediction.Journal.toPrediction`, {name}`System.Prediction.Live.buffer`, {name}`System.Prediction.Buffer.extend`, {name}`System.Prediction.Journal.withBuffer`
+*
+  * {ref "finite-prove-a-bound-for-unbounded-play"}[Prove a state bound for paths of any length]
+  * {name}`System.certified`, {name}`System.Reachable`
+*
+  * {ref "systems-combat-hits"}[Resolve attack windows and keep the first hit on each target]
+  * {name}`Combat.Action.phase`, {name}`Combat.Action.canCancel`, {name}`Combat.Action.hits`, {name}`Combat.Action.hits_nodup`, {name}`Combat.Action.hits_of_valid_cancel`
+*
+  * {ref "systems-combat-feedback"}[Update the HUD and schedule animation, effects and sound for each hit]
+  * {name}`Combat.HitFeedback`, {name}`Combat.Response.on`, {name}`Combat.Action.feedback`, {name}`Combat.Action.feedback_bound`, {name}`Combat.HitReport.atStart`, {name}`Combat.HitReport.atStart_bound`, {name}`Combat.Activation`, {name}`Combat.Activation.feedback`
+*
+  * {ref "systems-replay-a-failing-input"}[Replay an input sequence that violates a state check]
+  * {name}`System.violation`, {name}`System.replay`, {name}`Check.failures`
+*
   * {ref "verification-button-availability"}[Check accepted and rejected inputs with different choices on each screen]
-  * {name}`System.findInputIssueBy`, {name}`System.findInputIssueBy_sound`, {name}`System.diagnoseInputIssueBy`, {name}`System.diagnoseInputIssueBy_sound`
+  * {name}`System.findInputIssueBy`, {name}`System.findInputIssueBy_sound`, {name}`System.diagnoseInputIssueBy`, {name}`System.diagnoseInputIssueBy_sound`, {name}`InputReport.map`, {name}`InputReport.diagnostic`
 *
   * {ref "verification-button-availability"}[Check that enabled buttons match the actions the game accepts]
   * {name}`System.availabilityIssue`, {name}`System.availability_eq`, {name}`System.findInputIssue_clear_after`, {name}`System.findInputIssue_clear`
 *
   * {ref "verification-inspect-the-first-stop-in-a-recording"}[Locate the first rejected input or failed transition]
-  * {name}`ReplayAudit.inspect`, {name}`ReplayReport`
+  * {name}`ReplayAudit.inspect`, {name}`ReplayAudit.inspectFrom`, {name}`ReplayAudit.map`, {name}`ReplayReport.map`, {name}`ReplayReport`
 *
   * {ref "verification-find-a-specific-first-error-or-rejection"}[Reproduce a specific error or rejected input]
   * {name}`ReplayAudit.findStop`, {name}`StopFilter`
 *
   * {ref "verification-index-snapshot-warnings"}[Compare large warning lists by asset ID]
-  * {name}`IssueDelta.indexedBy`, {name}`ReplayAudit.indexedChangesBy`, {name}`ReplayAudit.indexedRegressionsBy`
+  * {name}`IssueDelta.addedBy`, {name}`IssueDelta.indexedAddedBy`, {name}`IssueDelta.indexedBy`, {name}`ReplayAudit.indexedChangesBy`, {name}`ReplayAudit.indexedRegressionsBy`
 *
   * {ref "verification-snapshot-regressions"}[Find when a warning appears, disappears or returns]
   * {name}`IssueDelta.between`, {name}`ReplayAudit.changes`, {name}`ReplayAudit.regressions`, {name}`ReplayAudit.changesBy`, {name}`ReplayAudit.regressionsBy`
@@ -50,7 +88,7 @@ tag := "tasks-rules-and-verification"
   * {name}`System.signalRoute`
 *
   * {ref "verification-reproduce-selected-events-or-complete-steps"}[Select an event channel or reconstruct inputs from observed steps]
-  * {name}`System.mapSignals`, {name}`Observation.capture`, {name}`Observation.reproduce`
+  * {name}`System.mapSignals`, {name}`System.runFrom_translate`, {name}`Observation.capture`, {name}`Observation.reproduce`
 *
   * {ref "verification-check-whether-a-recording-identifies-the-inputs"}[Check whether a recording identifies one input list or find an alternative route]
   * {name}`Observation.classifyRecording`, {name}`System.otherRoute`
@@ -59,10 +97,13 @@ tag := "tasks-rules-and-verification"
   * {name}`Observation.findAmbiguity`
 *
   * {ref "verification-check-whether-one-guess-becomes-too-likely"}[Detect a guess that becomes too likely after a clue]
-  * {name}`Disclosure.posterior`, {name}`Disclosure.firstRisk?`, {name}`Disclosure.firstExposure?`
+  * {name}`Disclosure.posterior`, {name}`Disclosure.posteriorProbability?`, {name}`Disclosure.firstRisk?`, {name}`Disclosure.firstExposure?`
 *
   * {ref "verification-rule-out-a-short-question-budget"}[Rule out insufficient question and spending budgets]
   * {name}`Inquiry.depthBound`, {name}`Inquiry.budgetBound`
+*
+  * {ref "verification-audit-an-inquiry"}[Trace a question tree and locate the first failing scenario]
+  * {name}`Inquiry.trace`, {name}`Inquiry.traceWith`, {name}`Inquiry.Trace.spent`, {name}`Inquiry.firstIssue`, {name}`Inquiry.firstIssueWith`, {name}`Inquiry.firstIssueWith_eq_none`
 *
   * {ref "verification-minimize-the-cost-of-clues"}[Minimize the cost of clues or cap questions and spending together]
   * {name}`Inquiry.minimumCost?`, {name}`Inquiry.solveWith`, {name}`Inquiry.runWith`
@@ -81,6 +122,9 @@ tag := "tasks-rules-and-verification"
 *
   * {ref "verification-diagnose-a-recording-that-fails-to-replay"}[Find the longest reproducible prefix and distinguish an unreachable final state]
   * {name}`System.signalPrefix`, {name}`System.diagnoseSignals`
+*
+  * {ref "verification-first-failure"}[Check an offer and report the first failure]
+  * {name}`Check.passes`, {name}`Check.firstFailure?`, {name}`Check.failures`
 *
   * {ref "verification-compose-design-requirements"}[Check requirements on an object]
   * {name}`Requirement`, {name}`Specification.Valid`
@@ -137,22 +181,31 @@ tag := "tasks-rules-and-verification"
   * {name Gamelib.System.Clock.Cues.remaining}`Clock.Cues.remaining`, {name Gamelib.System.Clock.Cues.restored}`Clock.Cues.restored`, {name Gamelib.System.Clock.Cues.reached}`Clock.Cues.reached`
 *
   * {ref "verification-skip-silent-ticks-in-a-recording"}[Skip silent ticks between inputs]
-  * {name Gamelib.System.Recording.Forecast}`Recording.Forecast`, {name Gamelib.System.Recording.sparseReader}`Recording.sparseReader`
+  * {name Gamelib.System.Recording.Forecast}`Recording.Forecast`, {name Gamelib.System.Recording.Reader.sparseSignals}`Reader.sparseSignals`
+*
+  * {ref "modeling-pause-gameplay-while-a-menu-fade-continues"}[Pause gameplay and audio while a menu fade continues]
+  * {name}`Clocks.setPaused`, {name}`Clocks.advance`
+*
+  * {ref "systems-check-deadlines-and-eventual-progress"}[Check response deadlines and find states where progress can stall]
+  * {name}`Response.obligations`, {name}`Progress.stalls`
 *
   * {ref "verification-read-clock-and-input-signals-together"}[Read clock and input signals together]
-  * {name Gamelib.System.Recording.signalReader}`Recording.signalReader`, {name Gamelib.System.Recording.signalsAt}`Recording.signalsAt`
+  * {name Gamelib.System.Recording.Reader.signals}`Reader.signals`, {name Gamelib.System.Recording.signalsAt}`Recording.signalsAt`
 *
   * {ref "verification-advance-time-between-recorded-inputs"}[Advance time between inputs]
-  * {name}`System.clockedRecording`, {name}`System.Clock.byTick`, {name Gamelib.System.Recording.stateReader}`Recording.stateReader`
+  * {name}`System.clockedRecording`, {name}`System.Clock.byTick`, {name}`System.Clock.pair`, {name Gamelib.System.Recording.prepare}`Recording.prepare`
 *
   * {ref "verification-seek-and-branch-a-gameplay-recording"}[Seek and branch a gameplay recording]
-  * {name}`System.recording`, {name Gamelib.System.Recording.resume}`Recording.resume`, {name Gamelib.System.Recording.fork?}`Recording.fork?`
+  * {name}`System.recording`, {name Gamelib.System.Recording.resume}`Recording.resume`, {name Gamelib.System.Recording.resume_error_input}`Recording.resume_error_input`, {name Gamelib.System.Recording.Reader.resume}`Reader.resume`, {name Gamelib.System.Recording.Reader.forkIndexed?}`Reader.forkIndexed?`
 *
   * {ref "verification-summarize-a-long-replay"}[Summarize a replay in chunks]
   * {name}`System.foldSignals`, {name}`System.endpoint`
 *
   * {ref "verification-keep-the-total-before-a-failed-input"}[Keep the event summary before a rejected input or rule violation]
   * {name}`System.monitorFold`, {name}`System.monitorFoldFrom`
+*
+  * {ref "verification-replay-projection"}[Prove that the pickup log matches every successful replay]
+  * {name}`System.replay_projection`, {name}`System.runFrom_induct`, {name}`System.runFrom_cons_iff`
 *
   * {ref "verification-find-a-shortest-contract-violation"}[Search for a shortest accepted run that violates a rule]
   * {name}`System.findBreach`
@@ -177,6 +230,14 @@ tag := "tasks-rules-and-verification"
 *
   * {ref "verification-check-every-natural-number"}[Prove exact coverage of all natural numbers]
   * {name}`Band.partitioned_iff`, {name}`Band.resolve`
+:::
+
+*Reachability and escape routes*
+
+:::table +header
+*
+  * Task
+  * API
 *
   * {ref "verification-3-prove-that-a-goal-remains-reachable"}[Prove that every reachable state has a path to a goal]
   * {name}`Progress.faults`, {name}`Progress.safe`
@@ -188,16 +249,25 @@ tag := "tasks-rules-and-verification"
   * {name}`Transitions.stranded_eq_nil_iff`, {name}`Transitions.stranded_eq_nil_iff_follow`
 *
   * {ref "planning-repair-buttons"}[Repair missing and stale buttons on every reachable screen]
-  * {name}`Transitions.reachableStates`, {name}`Transitions.buttonChanges`, {name}`Transitions.applyButtonChanges`, {name}`Transitions.buttonChangesAt_minimal`
+  * {name}`Transitions.reachableStates`, {name}`Transitions.buttonChanges`, {name}`Transitions.applyButtonChanges`, {name}`Transitions.buttonChangesAt_minimal`, {name}`Transitions.repeatableButtonChanges`, {name}`Transitions.repeatableButtonChanges_eq_apply`, {name}`Transitions.apply_repeatableButtonChanges_idem`, {name}`Transitions.index_buttonChangesAt`, {name}`Transitions.buttonChangesIndexed`, {name}`Transitions.prepareButtonChanges`, {name}`Transitions.ButtonLayout`, {name}`Transitions.prepareButtonChanges_eq`, {name}`Transitions.apply_buttonChangesIndexed`, {name}`Transitions.prepareButtonBatches`, {name}`Transitions.prepareButtonBatches_eq`
 *
   * {ref "planning-table-buttons"}[Compare enabled buttons with every action available in a transition table]
-  * {name}`Transitions.diagnoseAvailability`, {name}`Transitions.availabilityAttempts`, {name}`Transitions.availability_iff`
+  * {name}`Transitions.diagnoseAvailability`, {name}`Transitions.diagnoseAvailabilityIndexed`, {name}`Transitions.diagnoseAvailabilityIndexed_eq`, {name}`Transitions.availabilityAttempts`, {name}`Transitions.availability_iff`
+*
+  * {ref "planning-detect-a-loop-before-state-discovery-finishes"}[Detect a repeatable loop before exploring all states]
+  * {name}`System.longestRun`, {name}`System.findRunOver`
 *
   * {ref "planning-shortest-trap"}[Reproduce a trap with the fewest inputs]
-  * {name}`Transitions.findStranded`, {name}`Transitions.Strands`, {name}`Transitions.findStranded_sound`
+  * {name}`Transitions.findStranded`, {name}`Transitions.Strands`, {name}`Transitions.findStranded_sound`, {name}`Transitions.diagnoseStranded`
+*
+  * {ref "planning-index-transitions"}[Reuse a transition table for replay and route searches]
+  * {name}`Transitions.index`, {name}`Transitions.index_step`, {name}`Transitions.index_actionsAt`, {name}`Transitions.index_effective`, {name}`Transitions.index_system`, {name}`Transitions.index_follow`, {name}`Transitions.index_findRoute`
+*
+  * {ref "planning-indexed-audit"}[Separate reachable traps from rooms the player cannot enter]
+  * {name}`Transitions.auditIndexed`, {name}`Transitions.auditIndexed_eq`, {name}`Network.cannotReach`, {name}`Network.mem_cannotReach`, {name}`Transitions.findStrandedIndexed`, {name}`Transitions.diagnoseStrandedIndexed`, {name}`Transitions.reachableStatesIndexed`
 *
   * {ref "planning-repair-escapes"}[Add escape routes at minimum cost]
-  * {name}`Transitions.repairEscapes?`, {name}`Transitions.repairEscapes_spec`, {name}`Transitions.follow_append_rows`
+  * {name}`Transitions.repairEscapes?`, {name}`Transitions.repairEscapesIndexed?`, {name}`Transitions.repairEscapesIndexed_eq`, {name}`Transitions.blockedEscapes`, {name}`Transitions.blockedEscapes_sound`, {name}`Transitions.repairEscapes_spec`, {name}`Transitions.follow_append_rows`
 *
   * {ref "planning-shortest-trap"}[Find a shortest input sequence to a destination]
   * {name}`Transitions.findRoute`, {name}`Transitions.findRoute_sound`
@@ -212,13 +282,15 @@ tag := "tasks-rules-and-verification"
   * {name}`Model.countertrace`
 *
   * {ref "finite-replay-a-progress-failure"}[Distinguish an unreachable goal from a run that postpones it forever]
-  * {name}`Model.softlock`, {name}`Model.avoiding`
+  * {name}`Model.softlock`, {name}`System.softlockInputs`, {name}`System.inputsForPath`, {name}`System.softlockInputsBy`, {name}`Model.avoiding`
 :::
 
 # Routes and AI
 %%%
 tag := "tasks-routes-and-ai"
 %%%
+
+*Movement, route search and AI*
 
 :::table +header
 *
@@ -249,6 +321,9 @@ tag := "tasks-routes-and-ai"
   * {ref "platforming-check-collisions-after-boarding"}[Check clearance while riding or walking]
   * {name Gamelib.Motion.Jump.Ride.blockers}`Ride.blockers`, {name Gamelib.Motion.Jump.Ride.sweep}`Ride.sweep`
 *
+  * {ref "modeling-resolve-contact-and-bound-damping"}[Separate overlapping bodies, sweep a capsule and bound damping error]
+  * {name}`Motion.Body.separate`, {name}`Motion.Capsule.sweep`, {name}`Motion.damp`, {name}`Motion.dampAuto`, {name}`Motion.damp_error_bound`
+*
   * {ref "platforming-slide-or-bounce-after-impact"}[Calculate sliding or bouncing velocity]
   * {name Gamelib.Motion.Body.impact?}`Body.impact?`, {name Gamelib.Motion.Impact.outgoing?}`Impact.outgoing?`
 *
@@ -262,40 +337,64 @@ tag := "tasks-routes-and-ai"
   * {name Gamelib.Motion.Friction.tangent}`Friction.tangent`, {name Gamelib.Motion.TickMotion.respondWith}`TickMotion.respondWith`
 *
   * {ref "planning-count-the-fewest-inputs-to-each-state"}[Verify the minimum input count for each state]
-  * {name}`System.checkedDepths`, {name}`System.checkDepths`, {name}`System.depthIssues`, {name}`System.DepthSpec.minimal`
+  * {name}`System.checkedDepths`, {name}`System.checkDepths`, {name}`System.depthIssues`, {name}`System.DepthSpec.minimal`, {name}`System.checkedDepthsBy`, {name}`System.checkDepthsBy`, {name}`System.depthIssuesBy`
 *
   * {ref "planning-list-reachable-states"}[List states reachable within a limit or at any depth]
-  * {name}`System.checkedStates`, {name}`StateReport`
+  * {name}`System.checkedStates`, {name}`System.checkedStatesBy`, {name}`StateReport`
+*
+  * {ref "planning-check-button-availability"}[Find a rejected button or a hidden input that works]
+  * {name}`System.diagnoseAvailability`, {name}`System.diagnoseAvailabilityBy`, {name}`System.diagnoseAvailabilityBy_iff`, {name}`System.diagnoseAvailabilityByIndexed`, {name}`System.diagnoseAvailabilityByIndexed_eq`
+*
+  * {ref "planning-find-a-missing-menu-input"}[Find the shortest route to a menu that omits an accepted input]
+  * {name}`System.findMissingInput`, {name}`System.findMissingInputBy`, {name}`System.findMissingInput_covers`
 *
   * {ref "planning-choose-actions-at-each-state"}[Return the shortest route, destination and state diagnostic together]
-  * {name}`System.findStateIssueBy`, {name}`System.findStateIssue`, {name}`RouteReport.route`
+  * {name}`System.findStateIssueBy`, {name}`System.findStateIssue`, {name}`RouteReport.route`, {name}`RouteReport.map`, {name}`RouteReport.diagnostic`
 *
   * {ref "planning-choose-actions-at-each-state"}[Choose actions at each state]
-  * {name}`System.findRouteBy`
+  * {name}`System.findRouteBy`, {name}`System.endpointBy`, {name}`System.routeToBy`, {name}`System.exploreBy`, {name}`System.exploreDepthsBy`, {name}`System.excludesBy_depth`, {name}`System.findRouteBy_unreachable`, {name}`System.findRouteBy_sound_of_coverage`
+*
+  * {ref "planning-rank-target"}[Choose a single target by distance and health]
+  * {name}`bestBy?`, {name}`bestBy?_eq_head?_mergeSort`, {name}`bestBy?_spec`, {name}`preferBy`, {name}`ascending`
+*
+  * {ref "planning-hear-signal"}[Choose a sound for a guard to investigate before it expires]
+  * {name}`Stimulus`, {name}`perceive`, {name}`perceive_eq_none_iff`, {name}`perceive_spec`, {name}`perceiveIndexed`, {name}`perceiveIndexed_eq`, {name}`Network.distance_restrict`, {name}`Memory.recall`, {name}`Memory.recall_eq_none_iff`, {name}`Gate.opened`, {name}`Gate.opened_iff`
+*
+  * {ref "planning-patrol-radius"}[Check which rooms are beyond a patrol radius]
+  * {name}`Network.Walk`, {name}`Network.distance_eq_some_iff`, {name}`Network.distance_eq_none_iff`, {name}`Network.distanceIndexed`, {name}`Network.distanceIndexed_eq`, {name}`Network.unreachableIndexed`, {name}`Network.unreachableIndexed_eq`, {name}`Network.unreachable_eq_filter`
+*
+  * {ref "planning-nearest-exit"}[Find the nearest exit and replay the route]
+  * {name}`Network.route`, {name}`Network.follow`, {name}`Network.route_sound`, {name}`Network.route_le`, {name}`Network.route_length_eq_distance`, {name}`Network.route_minimal`, {name}`Network.route_none_iff`, {name}`Network.follow_walk`
+*
+  * {ref "planning-blocked-route"}[Reroute after a door closes]
+  * {name}`Network.BlockedEdge`, {name}`Network.followChecked`, {name}`Network.followChecked_ok_iff`, {name}`Network.followChecked_error_iff`, {name}`Network.follow_append`, {name}`Network.follow_replace`, {name}`Network.route`
 *
   * {ref "planning-find-a-reachable-goal"}[Separate a search cutoff from an unreachable goal]
-  * {name}`System.findRoute`
+  * {name}`System.findRoute`, {name}`System.checkRoute`, {name}`System.checkRouteBy`
+*
+  * {ref "modeling-choose-an-action-for-a-finite-horizon"}[Choose an action for a fixed number of turns]
+  * {name}`Process.optimize`
 *
   * {ref "planning-find-the-cheapest-action-sequence"}[Minimize action costs that depend on state and emitted events]
   * {name}`System.cheapest`, {name}`System.checkCost`
 *
   * {ref "planning-price-actions-available-at-each-state"}[Price actions available at each state]
-  * {name}`System.cheapestBy`, {name}`System.cheapestWithinBy`
+  * {name}`System.cheapestBy`, {name}`System.cheapestWithinBy`, {name}`System.checkCostWithinBy`, {name}`System.pricedFromBy_append`
 *
   * {ref "planning-minimize-energy-under-a-deadline"}[Minimize one cost while limiting another]
-  * {name}`System.cheapestWithin`, {name}`System.capped`
+  * {name}`System.cheapestWithin`, {name}`System.checkCostWithin`, {name}`System.capped`
 *
   * {ref "economy-minimize-two-costs"}[Minimize two natural or rational costs]
   * {name}`Pareto.frontier₂`, {name}`Pareto.frontierRat`
 *
   * {ref "planning-reuse-local-choices-across-budgets"}[Compare paths with state-dependent choices across budgets]
-  * {name}`System.tradeoffsBy`, {name Gamelib.System.FrontierBySpec.bestWithin}`FrontierBySpec.bestWithin`
+  * {name}`System.tradeoffsBy`, {name}`System.certifyTradeoffsBy`, {name Gamelib.System.FrontierBySpec.bestWithin}`FrontierBySpec.bestWithin`
 *
   * {ref "planning-query-many-budgets"}[Query many budgets]
   * {name}`BudgetIndex.build`, {name}`Tradeoff.index`
 *
   * {ref "planning-compare-time-and-energy-across-deadlines"}[Reuse time and energy alternatives across budgets]
-  * {name}`System.tradeoffs`, {name}`Tradeoff.bestWithin`
+  * {name}`System.tradeoffs`, {name}`System.certifyTradeoffs`, {name}`Tradeoff.bestWithin`
 *
   * {ref "planning-revise-a-timetable-without-moving-past-appointments"}[Reschedule appointments with travel time and shared resources]
   * {name}`Agenda.revise`, {name}`Agenda.Request.prefer`, {name}`Agenda.issue`
@@ -318,6 +417,9 @@ tag := "tasks-routes-and-ai"
   * {ref "planning-check-a-limit-on-consecutive-inputs"}[Find the shortest replay exceeding a consecutive input cap]
   * {name}`System.findRunOver`
 *
+  * {ref "planning-check-recorded-loop"}[Check whether a recorded run can repeat after setup]
+  * {name}`System.checkRun`, {name}`System.checkLoop`, {name}`System.Loops.exactRun`, {name}`System.Loops.exceedsRun`
+*
   * {ref "planning-find-a-repeatable-input-sequence"}[Find a repeatable loop or bound consecutive qualifying inputs]
   * {name}`System.findLoop`, {name}`System.longestRun`, {name}`System.Loops.repeatable`
 *
@@ -328,7 +430,7 @@ tag := "tasks-routes-and-ai"
   * {name}`Orbit.prepare`, {name}`Orbit.Table.get?`, {name}`Routine.timeline`
 *
   * {ref "planning-find-the-maximum-reachable-value"}[Find a maximum reachable value and a shortest witness]
-  * {name}`System.peak`
+  * {name}`System.peak`, {name}`System.peakBy`
 *
   * {ref "planning-check-for-an-escape-from-every-reachable-state"}[Find a trapping input or the shortest escape keys from each reachable state]
   * {name}`System.recovery`, {name}`System.recoveryKeys`
@@ -340,25 +442,36 @@ tag := "tasks-routes-and-ai"
   * {name}`System.recoveryWhen`, {name}`System.recoveryWhen_sound`
 *
   * {ref "planning-measure-the-largest-number-of-required-inputs"}[Measure the largest minimum input count after a trigger]
-  * {name}`System.worstRecoveryWhen`, {name}`System.recoveryWhen_optimal`
+  * {name}`System.worstRecoveryWhen`, {name}`System.worstRecoveryWhen_sound`, {name}`System.worstRecoveryWhen_replay`, {name}`System.recoveryWhen_optimal`
 *
   * {ref "planning-find-the-shortest-setup-that-misses-an-input-budget"}[Find the shortest setup that misses a state-dependent budget]
   * {name}`System.recoveryMiss`, {name}`System.canEscape`, {name}`System.recoveryMiss_pass`
 *
   * {ref "planning-find-the-longest-return-to-a-goal"}[Reproduce the longest minimum escape]
   * {name}`System.worstRecovery`, {name}`System.recoveryPath`
+:::
+
+*Camera motion and visibility*
+
+:::table +header
+*
+  * Task
+  * API
 *
   * {ref "modeling-follow-a-subject-inside-map-bounds"}[Follow a subject inside map bounds]
   * {name}`CameraRig.follow`, {name}`CameraRig.camera`
 *
   * {ref "modeling-check-overlapping-camera-shake"}[Check overlapping camera shake]
-  * {name}`CameraShake.project`, {name}`CameraShake.firstExcess?`, {name}`Capacity.firstFailure?`
+  * {name}`CameraShake.project`, {name}`CameraShake.firstExcess?`, {name}`Capacity.firstFailure?`, {name}`Capacity.firstFailureDuring?`, {name}`Capacity.firstFailureAfter?`
 *
-  * {ref "modeling-keep-subjects-visible-during-shake"}[Keep subjects visible during shake]
-  * {name}`CameraShake.firstIssue?`, {name}`CameraShake.issues`
+  * {ref "modeling-keep-subjects-visible-during-shake"}[Find the first tick when a shake setting can hide a subject]
+  * {name}`CameraShake.firstIssue?`, {name}`CameraShake.firstIssue_first`, {name}`CameraShake.firstSettingIssue?`, {name}`CameraShake.firstSettingIssue_first`, {name}`CameraShake.isClear`, {name}`CameraShake.issues`
 *
   * {ref "modeling-keep-several-subjects-inside-screen-windows"}[Keep several subjects inside screen windows]
   * {name}`CameraRig.frame`, {name}`CameraRig.frame_spec`
+*
+  * {ref "modeling-repair-camera-overlays"}[Hide the fewest panels to keep camera targets visible]
+  * {name}`CameraRig.frameRepair`, {name}`CameraRig.blockedOverlays`, {name}`CameraRig.frameRepair_spec`
 *
   * {ref "modeling-keep-subjects-clear-of-the-hud"}[Keep subjects clear of the HUD]
   * {name}`CameraRig.frameClear`, {name Gamelib.CameraRig.Unobscured.project}`Unobscured.project`
@@ -368,6 +481,14 @@ tag := "tasks-routes-and-ai"
 *
   * {ref "modeling-check-a-screen-animation-schedule"}[Check collisions across a screen animation schedule]
   * {name Gamelib.CameraRig.Tween.firstCollision?}`Tween.firstCollision?`, {name Gamelib.CameraRig.Tween.collisions}`Tween.collisions`, {name Gamelib.CameraRig.Tween.collisionTime?}`Tween.collisionTime?`
+*
+  * {ref "modeling-tick-grid"}[Align a flash and a chime with a video frame]
+  * {name}`TickGrid.timeAt`, {name}`TickGrid.tick?`, {name}`TickGrid.ticks?`, {name}`TickGrid.frame?`,
+    {name}`TickGrid.ticks?_eq_some_iff`, {name}`TickGrid.frame?_isSome_iff`
+*
+  * {ref "modeling-common-clock"}[Choose the smallest integer tick rate for video and audio]
+  * {name}`TickGrid.minimumRate?`, {name}`TickGrid.minimumRateWithin?`, {name}`TickGrid.minimumRate?_dvd_iff`,
+    {name}`TickGrid.fit?`, {name}`TickGrid.frame?`, {name}`TickGrid.frame?_of_fit?_iff`
 *
   * {ref "modeling-compare-transitions-on-different-clocks"}[Compare linear screen transitions on separate clocks]
   * {name Gamelib.CameraRig.Tween.overlapAt}`Tween.overlapAt`, {name Gamelib.CameraRig.Tween.sampleAt}`Tween.sampleAt`
@@ -382,13 +503,21 @@ tag := "tasks-routes-and-ai"
   * {name}`CameraShake.checkBounds`, {name Gamelib.CameraShake.breaches}`breaches`, {name Gamelib.CameraShake.gapAt}`gapAt`
 *
   * {ref "modeling-review-a-camera-move-with-shake-on-and-off"}[Review a camera move with shake on and off]
-  * {name}`CameraShake.review`, {name Gamelib.CameraShake.SafeMove}`SafeMove`, {name Gamelib.CameraShake.review_iff}`review_iff`
+  * {name}`CameraShake.checkMove`, {name}`CameraShake.review`, {name Gamelib.CameraShake.SafeMove}`SafeMove`, {name Gamelib.CameraShake.review_iff}`review_iff`
 *
-  * {ref "modeling-change-settings-during-a-camera-move"}[Change settings during a camera move]
-  * {name}`CameraShake.withSettings`, {name Gamelib.CameraShake.review_withSettings}`review_withSettings`, {name}`Booking.selectBy`
+  * {ref "modeling-change-settings-during-a-camera-move"}[Check a camera move under every sequence of shake settings]
+  * {name}`CameraShake.withSettings`, {name}`CameraShake.checkAllSettings`, {name}`CameraShake.checkAllSettings_iff`, {name Gamelib.CameraShake.review_withSettings}`review_withSettings`, {name}`Booking.selectBy`, {name}`Timed.SettingIndex.selectBy`
 *
   * {ref "modeling-combine-a-list-of-setting-timelines"}[Combine any number of setting timelines]
   * {name}`Timed.combineMany`
+:::
+
+*Resource assignments and display schedules*
+
+:::table +header
+*
+  * Task
+  * API
 *
   * {ref "modeling-assign-shared-slots-by-name"}[Assign shared slots by name or isolate a smallest conflict]
   * {name}`Booking.routePool`, {name}`Booking.routePool_spec`
@@ -402,14 +531,26 @@ tag := "tasks-routes-and-ai"
   * {ref "modeling-repair-a-slot-assignment-within-budget"}[Repair a draft while keeping fixed slots and stable positions]
   * {name}`Booking.repairStable`, {name}`Booking.repairStableWithin`
 *
+  * {ref "modeling-audit-indexed-channels"}[Audit channel changes on long schedules]
+  * {name}`Booking.checkStableIndexed`, {name}`consistentBy`, {name}`Booking.auditStableIndexed`, {name}`Booking.auditStableIndexed_eq`, {name}`conflictingPairsBy`
+*
   * {ref "modeling-check-a-proposed-slot-assignment"}[Check a proposed slot assignment]
-  * {name}`Booking.auditRouting`, {name}`Booking.auditStable`
+  * {name}`Booking.checkRouting`, {name}`Booking.checkStable`, {name}`Booking.auditRouting`, {name}`Booking.auditStable`
 *
   * {ref "modeling-keep-returning-prompts-in-the-same-slot"}[Keep a returning prompt in the same slot]
-  * {name}`Booking.routingPeak`, {name}`Booking.routeStable`, {name}`Booking.minimumStable`, {name}`Booking.stableConflict`
+  * {name}`Booking.routingPeak`, {name}`Booking.routeStable`, {name}`Booking.routeStableOrConflict`, {name}`Booking.minimumStable`, {name}`Booking.stableConflict`
 *
   * {ref "modeling-count-distinct-items-on-screen"}[Count distinct items across overlapping UI layers]
   * {name}`Window.bookingsBy`, {name}`Window.activeAt_bookingsBy`
+*
+  * {ref "modeling-seek-display-runs"}[Seek through a display schedule and inspect multiple review windows]
+  * {name}`Window.prepareRuns`, {name}`Window.RunIndex.runAt?`, {name}`Window.RunIndex.coveredUntil`, {name}`Window.RunIndex.overlapping`, {name}`Window.RunIndex.clipRuns`, {name}`Window.RunIndex.gaps`, {name}`Window.RunIndex.subtractRuns`
+*
+  * {ref "modeling-subtract-blocked-time"}[Clip a display schedule and subtract blocked time]
+  * {name}`Window.intersect?`, {name}`Window.clipRuns`, {name}`Window.subtractRuns`, {name}`Window.subtractRuns_spec`
+*
+  * {ref "modeling-compare-display-coverage"}[Find the first tick when two display schedules differ]
+  * {name}`Window.firstDifference?`, {name}`Window.firstDifference?_spec`, {name}`Window.runs_eq_iff`
 *
   * {ref "modeling-find-the-longest-display-interval-and-gap"}[Find the longest display interval or interruption]
   * {name}`Window.longestRun?`, {name}`Window.gaps`
@@ -421,19 +562,27 @@ tag := "tasks-routes-and-ai"
   * {name}`Timed.firstDifference?`, {name}`Timed.firstMatch?`
 *
   * {ref "modeling-keep-only-changes-in-effective-value"}[Remove redundant setting assignments and compare replays]
-  * {name}`Timed.compact`, {name}`Timed.compact_eq_iff`
+  * {name}`TimeOrder.checkFrom`, {name}`TimeOrder.firstViolation?`, {name}`TimeOrder.sort`, {name}`Timed.compact`, {name}`Timed.compact_sublist`, {name}`Timed.compact_eq_iff`
 *
   * {ref "modeling-combine-two-setting-timelines"}[Combine independent assignments at the same tick]
   * {name}`Timed.combine`, {name}`Timed.combine_replay`
 *
   * {ref "modeling-seek-through-setting-changes"}[Seek through setting changes]
-  * {name}`Timed.prepare`, {name}`Timed.prepare_eq`
+  * {name}`Timed.latest?`, {name}`Timed.valueAt`, {name}`Timed.sampleValues`, {name}`Timed.prepare`, {name}`Timed.prepare_eq`, {name}`TimeOrder.prepare`, {name}`TimeOrder.Index.range`, {name}`TimeOrder.Index.atTick`, {name}`TimeOrder.Cursor.start`, {name}`TimeOrder.Cursor.advance`, {name}`Timed.Cursor.start`, {name}`Timed.Cursor.advance`, {name}`Timed.Cursor.through`
+:::
+
+*Camera routes, placement and checkpoints*
+
+:::table +header
+*
+  * Task
+  * API
 *
   * {ref "modeling-search-every-valid-camera-origin"}[Search every valid camera origin]
   * {name}`CameraRig.gridRoute`, {name Gamelib.CameraRig.gridShots}`gridShots`, {name Gamelib.CameraRig.clearRegions}`clearRegions`
 *
   * {ref "modeling-route-a-camera-around-a-panel"}[Route a camera around a panel]
-  * {name}`CameraRig.cameraRoute`, {name Gamelib.CameraRig.detours}`detours`
+  * {name}`CameraRig.checkPath`, {name}`CameraRig.cameraRoute`, {name Gamelib.CameraRig.detours}`detours`
 *
   * {ref "modeling-track-a-subject-across-zoom-changes"}[Follow a subject from a fractional camera origin]
   * {name}`CameraRig.trackZoom`, {name Gamelib.CameraRig.Zoom.track_still}`Zoom.track_still`
@@ -453,11 +602,34 @@ tag := "tasks-routes-and-ai"
   * {ref "modeling-find-incompatible-occupancy-requirements"}[Identify required cells that cannot all be occupied]
   * {name}`Cover.coverageConflict?`
 *
+  * {ref "modeling-cover-a-board-with-multi-cell-pieces"}[Generate rotated footprints and enumerate exact covers]
+  * {name}`Cover.placements`, {name}`Cover.exactFit`, {name}`Cover.solve`, {name}`Cover.mem_solve_iff_validate`
+*
+  * {ref "modeling-check-a-saved-inventory-layout"}[Check a saved layout and recover unused cells]
+  * {name}`Cover.validate?`, {name}`Cover.Fits`, {name}`Cover.validate_iff`, {name}`Cover.pack_iff_validate`
+*
   * {ref "modeling-pack-an-inventory-with-spare-cells"}[Pack multi-cell items with optional rotation and required cells]
   * {name}`Cover.pack?`, {name}`Cover.pack_iff`
 *
+  * {ref "planning-grid-dash"}[Stop a grid dash before a wall or map edge]
+  * {name}`FloorPlan.dash`, {name}`FloorPlan.dash_spec`, {name}`FloorPlan.dash_full_iff`
+*
   * {ref "modeling-test-a-doorway-with-different-footprints"}[Check whether an actor fits through a doorway]
   * {name}`FloorPlan.route`, {name}`FloorPlan.follow`
+*
+  * {ref "modeling-checkpoint-crossings"}[Score race checkpoints strictly before a collision]
+  * {name}`Crossing.Trigger`, {name}`Crossing.fraction?`, {name}`Crossing.sweep`,
+    {name}`Crossing.ranked_ties`, {name}`Crossing.sweep_cutoff`, {name}`Crossing.fraction?_split`
+*
+  * {ref "modeling-finite-gates"}[Count a checkpoint only in the lane the car crosses]
+  * {name}`Crossing.Gate`, {name}`Crossing.Gate.trigger?`, {name}`Crossing.sweepGates`
+*
+  * {ref "modeling-checkpoint-path"}[Find checkpoint times between uneven position samples]
+  * {name}`Crossing.Sample`, {name}`Crossing.sweepPath`, {name}`Crossing.sweepPath_isSome_iff`,
+    {name}`Crossing.sweepPath_append`, {name}`Crossing.sweepPath_cutoff`, {name}`Crossing.sweepPath_ordered`, {name}`Crossing.sweepPath_bounds`
+*
+  * {ref "modeling-time-trial-step"}[Stop a time trial at the finish tick within a frame]
+  * {name}`TimeTrial.State.sweep`, {name}`TimeTrial.State.advance`
 *
   * {ref "modeling-wait-for-a-timed-door"}[Plan around timed doors and pressure plates]
   * {name}`PhasePlan.route`, {name}`PhasePlan.follow`
@@ -471,6 +643,8 @@ tag := "tasks-routes-and-ai"
 tag := "tasks-economy-and-strategy"
 %%%
 
+*Modifiers, balances and spending policies*
+
 :::table +header
 *
   * Task
@@ -480,28 +654,31 @@ tag := "tasks-economy-and-strategy"
   * {name}`Modifier.bounds`, {name}`Tuning.validWith`
 *
   * {ref "modeling-keep-a-resource-within-its-limits"}[Find the first recovery or depletion threshold by a deadline]
-  * {name}`TimedEffect.timeToLevel?`, {name}`Capacity.FirstAt.by_deadline`
+  * {name}`Tuning.Level.waitFor`, {name}`TimedEffect.timeToLevel?`, {name}`Capacity.FirstAt.by_deadline`
 *
   * {ref "modeling-keep-a-resource-within-its-limits"}[Cap resource recovery and depletion each tick]
   * {name}`TimedEffect.balance`, {name}`Tuning.Level.evolve`, {name}`Capacity.foldSpans`
 *
   * {ref "modeling-find-the-first-time-a-total-reaches-a-target"}[Find the earliest cumulative target crossing]
-  * {name}`TimedEffect.timeTo?`, {name}`Capacity.firstTotal?`
+  * {name}`TimedEffect.timeTo?`, {name}`Capacity.firstTotal?`, {name}`Capacity.FirstTotal.by_deadline`
+*
+  * {ref "modeling-spawn-tick"}[Choose a low-cost spawn tick and identify overlapping events]
+  * {name}`NatRange.minCost?`, {name}`NatRange.minCost_spec`, {name}`indicesWhere`, {name}`indicesWhere_eq`, {name}`Window.active`
 *
   * {ref "modeling-schedule-temporary-stat-changes"}[Sum a signed rate or count ticks above a threshold]
   * {name}`TimedEffect.total`, {name}`TimedEffect.uptime`, {name}`Capacity.integralRatOn`
 *
   * {ref "modeling-fit-the-most-requests-into-a-fixed-number-of-slots"}[Maximize complete requests under a slot limit]
-  * {name}`Window.select`, {name}`TimedEffect.selectKey`
+  * {name}`Window.select`, {name}`TimedEffect.selectKey`, {name}`TimedEffect.selectSources`, {name}`TimedEffect.selectKey_finished`
 *
   * {ref "modeling-size-a-stack-limit"}[Size stack limits and identify peak requests]
-  * {name}`TimedEffect.requiredLimit`, {name Gamelib.TimedEffect.peakSources}`peakSources`, {name Gamelib.TimedEffect.noBlocks_iff}`noBlocks_iff`
+  * {name}`TimedEffect.requiredLimit`, {name Gamelib.TimedEffect.peakSources}`peakSources`, {name Gamelib.TimedEffect.noBlocks_iff}`noBlocks_iff`, {name}`TimedEffect.count_eq_demand_iff`
 *
   * {ref "modeling-explain-a-blocked-or-replaced-effect"}[Identify blocked requests and trace replacements]
-  * {name}`TimedEffect.audit`, {name}`TimedEffect.audit_entry`
+  * {name}`TimedEffect.audit`, {name}`TimedEffect.Audit.decision?`, {name}`TimedEffect.Audit.firstBlocked?`, {name}`TimedEffect.audit_entry`, {name}`TimedEffect.audit_map`
 *
   * {ref "modeling-schedule-temporary-stat-changes"}[Schedule temporary stat changes and find the first violation]
-  * {name}`TimedEffect.compile`, {name}`TimedEffect.firstFailure?`
+  * {name}`TimedEffect.compile`, {name}`TimedEffect.valueInRange`, {name}`TimedEffect.firstFailure?`, {name}`TimedEffect.firstRangeFailure?`
 *
   * {ref "modeling-restrict-modifier-combinations"}[Restrict bonuses by equipment or prior choices]
   * {name}`Modifier.Policy.bounds`, {name}`Tuning.validUnder`
@@ -522,7 +699,7 @@ tag := "tasks-economy-and-strategy"
   * {name}`Ledger.byOwner`, {name}`Exchange.transfer`
 *
   * {ref "economy-reconcile-item-counts-with-events"}[Reconcile inventory snapshots with ordered grants and costs]
-  * {name}`Ledger.findIssue`, {name}`Exchange.discrepancy?`
+  * {name}`Ledger.findIssue`, {name}`Exchange.discrepancy?`, {name}`Ledger.auditIndexed`, {name}`Exchange.discrepancyIndexed?`, {name}`Exchange.inventoryCounts`
 *
   * {ref "economy-track-balances-when-payouts-vary-by-outcome"}[Track balances when payouts vary by outcome]
   * {name}`FirstHit.stockOutcomes`, {name}`FirstHit.PayoutAttempt`
@@ -531,7 +708,7 @@ tag := "tasks-economy-and-strategy"
   * {name}`FirstHit.minimumStock`, {name}`FirstHit.minimumGrant`, {name}`FirstHit.stockDraw`, {name}`Exchange.affordablePrefix`
 *
   * {ref "finite-find-the-fewest-attempts-at-a-fixed-budget"}[Find the fewest attempts at a fixed budget]
-  * {name}`AttemptMenu.minimumAttempts`, {name}`Threshold.findGrowing?`
+  * {name}`AttemptMenu.reaches`, {name}`AttemptMenu.reachesCached`, {name}`AttemptMenu.minimumAttempts`, {name}`Threshold.findGrowing?`
 *
   * {ref "finite-trade-attempts-for-budget"}[Trade attempts for budget at a target probability]
   * {name}`AttemptMenu.resourceFrontier`, {name}`Threshold.minimalPairs`, {name}`Threshold.minimalPairsFrom`
@@ -546,10 +723,10 @@ tag := "tasks-economy-and-strategy"
   * {name}`AttemptMenu.efficient`, {name}`AttemptPolicy.expectedSpend`
 *
   * {ref "finite-reuse-decisions-across-repeated-draws"}[Reuse optimal decisions across repeated draws]
-  * {name}`AttemptMenu.solve`, {name}`AttemptMenu.solveEfficient`, {name}`AttemptMenu.minimumBudgetCached`
+  * {name}`AttemptMenu.solve`, {name}`AttemptMenu.solveMany`, {name}`AttemptMenu.solveEfficient`, {name}`AttemptMenu.solveEfficientMany`, {name}`AttemptMenu.minimumBudgetCached`, {name}`AttemptMenu.Recurrence.prepareOnDemand`, {name}`AttemptMenu.Recurrence.prepareManyOnDemand`
 *
   * {ref "finite-choose-the-best-draw-after-each-result"}[Maximize success within a budget and an attempt limit]
-  * {name}`AttemptMenu.best`, {name}`AttemptMenu.policy`, {name}`AttemptMenu.minimumBudget`
+  * {name}`AttemptMenu.best`, {name}`AttemptMenu.best_choice_eq_find`, {name}`AttemptMenu.policy`, {name}`AttemptMenu.minimumBudget`
 *
   * {ref "finite-choose-a-draw-using-the-remaining-budget"}[Adapt each draw to remaining funds and attempts]
   * {name}`AttemptPolicy.outcomes`, {name}`AttemptPolicy.successChance`, {name}`AttemptPolicy.minimumBudget`
@@ -561,7 +738,7 @@ tag := "tasks-economy-and-strategy"
   * {name}`AttemptPolicy.exposure`, {name}`AttemptPolicy.exposureChance`, {name}`AttemptPolicy.exposureChance_eq_zero_iff`
 *
   * {ref "finite-find-a-policy-change-on-an-unrecorded-branch"}[Find a shortest ticket log that exposes a policy change]
-  * {name}`AttemptPolicy.firstChange`, {name}`AttemptPolicy.followTickets`, {name}`AttemptPolicy.changeAt`
+  * {name}`AttemptPolicy.firstChange`, {name}`AttemptPolicy.followTickets`, {name}`AttemptPolicy.followTickets_snoc`, {name}`AttemptPolicy.changeAt`
 *
   * {ref "finite-replay-a-policy-from-a-seed"}[Replay changing prices and odds from a seed]
   * {name}`AttemptPolicy.offer`, {name}`AttemptPolicy.replay`, {name}`AttemptPolicy.replay_possible`
@@ -577,15 +754,29 @@ tag := "tasks-economy-and-strategy"
 *
   * {ref "finite-find-the-earliest-attempt-for-a-target-probability"}[Find when a reward reaches or exceeds a target probability]
   * {name}`FirstHit.firstAtLeast`, {name}`FirstHit.firstAbove`
+:::
+
+*Reward odds and draws*
+
+:::table +header
+*
+  * Task
+  * API
+*
+  * {ref "modeling-measure-success-over-repeated-attempts"}[Compute success probability and variance after repeated attempts]
+  * {name}`Distribution.evolve`, {name}`Distribution.variance`, {name}`Distribution.given`
+*
+  * {ref "finite-weighted-reward"}[Compute a reward table’s mean and chance of loss]
+  * {name}`Distribution.expectation`, {name}`Distribution.probability`, {name}`Distribution.matchingTickets`
 *
   * {ref "finite-compare-rewards-after-a-win"}[Compare rewards after a win]
-  * {name}`Distribution.given`, {name}`Distribution.expectation_given`, {name}`Distribution.bayes`
+  * {name}`Distribution.given`, {name}`Distribution.probabilityGiven?`, {name}`Distribution.expectationGiven?`, {name}`Distribution.expectation_given`, {name}`Distribution.bayes`
 *
   * {ref "finite-combine-weighted-draws"}[Combine conditional and independent draws]
   * {name}`Distribution.bind`, {name}`Distribution.productWith`
 *
   * {ref "finite-prove-a-mean-stays-constant-over-time"}[Prove a mean stays constant over time]
-  * {name}`Distribution.expectation_evolve_of_step`
+  * {name}`Distribution.expectation_evolve_of_step`, {name}`Distribution.evolve_add`, {name}`Distribution.evolve_add_of_stable`, {name}`Distribution.evolve_add_of_periodic`
 *
   * {ref "finite-replay-a-policy-from-a-seed"}[Validate a saved draw log before resuming]
   * {name}`AttemptPolicy.checkedResume`
@@ -609,25 +800,43 @@ tag := "tasks-economy-and-strategy"
   * {name}`Distribution.firstReplayFailure`, {name}`Distribution.firstTicketChange`, {name}`Distribution.firstTicketWhere`
 *
   * {ref "finite-find-a-ticket-for-a-recorded-outcome"}[Find a ticket for a recorded outcome]
-  * {name}`Distribution.ticketFor`, {name}`Distribution.draw?`
+  * {name}`Distribution.ticketFor`, {name}`Distribution.draw?`, {name}`Distribution.countTickets`, {name}`Distribution.drawFrom?`
 *
   * {ref "finite-compare-two-versions-of-a-reward-table"}[Find the largest change in the probability of any group of rewards]
   * {name}`Distribution.totalVariation`, {name}`Distribution.increases`, {name}`Distribution.totalVariation_bind_le`
 *
   * {ref "finite-check-displayed-reward-probabilities"}[Check displayed reward probabilities against the draw table]
-  * {name}`Distribution.rates`, {name}`Distribution.sum_filter_rates`, {name}`ProbabilityText.audit`
+  * {name Gamelib.Distribution.rates}`Distribution.rates`, {name Gamelib.Distribution.sum_filter_rates}`Distribution.sum_filter_rates`, {name Gamelib.ProbabilityText.labels}`ProbabilityText.labels`, {name Gamelib.ProbabilityText.labelsIndexed}`ProbabilityText.labelsIndexed`, {name Gamelib.ProbabilityText.labelsIndexed_eq}`ProbabilityText.labelsIndexed_eq`, {name Gamelib.ProbabilityText.audit}`ProbabilityText.audit`, {name Gamelib.ProbabilityText.auditOrdered}`ProbabilityText.auditOrdered`, {name Gamelib.ProbabilityText.auditOrdered_perm}`ProbabilityText.auditOrdered_perm`, {name Gamelib.TableAudit.diagnoseOrdered}`TableAudit.diagnoseOrdered`
 *
   * {ref "finite-merge-repeated-outcomes"}[Merge repeated outcomes and preserve probabilities]
-  * {name}`Distribution.compact`, {name}`Distribution.probability_compact`
+  * {name}`Distribution.ofEntries?`, {name}`Distribution.totalWeight`, {name}`Distribution.compact`, {name}`Distribution.compactIndexed`, {name}`Distribution.ratesIndexed`, {name}`Distribution.ratesIndexed_eq`, {name}`Distribution.probability_compact`
+*
+  * {ref "finite-first-key"}[Measure the wait for a key that the player can spend]
+  * {name}`FirstHit.reached_project`, {name}`FirstHit.atStep_project`, {name}`FirstHit.expectedSteps_project`, {name}`FirstHit.minimumDeadline_project`, {name}`FirstHit.runUntil_probability_project`, {name}`FirstHit.runUntil_expectation_project`
+*
+  * {ref "finite-stop-collection"}[Distinguish a first success on a particular step from success by that step]
+  * {name}`FirstHit.atStep`, {name}`FirstHit.atStep_succ`, {name}`FirstHit.sum_atStep`
+*
+  * {ref "finite-stop-collection"}[Estimate the mean attempt count and the cost of one more attempt]
+  * {name}`FirstHit.expectedSteps`, {name}`FirstHit.expectedSteps_succ`, {name}`FirstHit.expectedSteps_bounds`, {name}`FirstHit.expectedSteps_of_reached`
 *
   * {ref "finite-stop-collection"}[Find the time and state at first success or timeout]
   * {name}`FirstHit.runUntil`, {name}`FirstHit.reached`, {name}`FirstHit.minimumDeadline`
+*
+  * {ref "finite-project-ownership"}[Prove that an ownership flag preserves the chance of finding an item]
+  * {name}`FirstHit.Streak.rewards_probability_project`, {name}`FirstHit.Streak.rewards_expectation_project`, {name}`FirstHit.Streak.RewardPolicy.outcomes_probability_project`, {name}`FirstHit.Streak.RewardPolicy.outcomes_expectation_project`
 *
   * {ref "finite-inventory-odds"}[Change drop rates after collecting an item]
   * {name}`FirstHit.Streak.RewardPolicy`, {name}`FirstHit.Streak.RewardPolicy.outcomes`, {name}`FirstHit.Streak.RewardPolicy.chance_one`
 *
   * {ref "finite-record-guaranteed-drops"}[Track individual items and inventory after guaranteed draws]
-  * {name}`FirstHit.Streak.Guaranteed.check`, {name}`FirstHit.Streak.rewards`, {name}`FirstHit.Streak.advanceRewards`
+  * {name}`FirstHit.Streak.Guaranteed.check`, {name}`FirstHit.Streak.Guaranteed.check_iff_probability`, {name}`FirstHit.Streak.rewards`, {name}`FirstHit.Streak.advanceRewards`
+*
+  * {ref "finite-forced-draw-cost"}[Check when reaching a target agrees with meeting it at the deadline]
+  * {name}`FirstHit.reached_eq_evolve`, {name}`FirstHit.Streak.chance_eq_reached`, {name}`FirstHit.Streak.chance_first`
+*
+  * {ref "finite-forced-draw-cost"}[Compare a fixed draw limit with a guaranteed next reward]
+  * {name}`FirstHit.Streak.reached_eq_probabilityBy`, {name}`FirstHit.Streak.reached_after_schedule`, {name}`FirstHit.Streak.expectedSteps_eq_expectedAttempts`, {name}`FirstHit.Streak.expectedSteps_after_schedule`
 *
   * {ref "finite-reset-after-each-hit"}[Count repeated rewards and carry misses across sessions]
   * {name}`FirstHit.Streak.outcomes`, {name}`FirstHit.Streak.advance`, {name}`FirstHit.Streak.chance`, {name}`FirstHit.Streak.minimumDraws`
@@ -639,7 +848,7 @@ tag := "tasks-economy-and-strategy"
   * {name}`Deck.draw`, {name}`Deck.probabilityAt`, {name}`Deck.weights`
 *
   * {ref "finite-update-event-odds-after-an-observation"}[Update event odds after an observation]
-  * {name}`Lineup.conditionalProbability`, {name}`Lineup.pairCount`
+  * {name}`Lineup.jointProbability`, {name}`Lineup.conditionalProbability`, {name}`Lineup.pairCount`
 *
   * {ref "finite-calculate-event-odds-for-one-week"}[Calculate event odds in a shuffled schedule]
   * {name}`Lineup.slotProbability`, {name}`Lineup.slotCount`
@@ -648,19 +857,45 @@ tag := "tasks-economy-and-strategy"
   * {name}`Lineup.schedule`, {name}`Lineup.scheduleIssue`, {name}`Lineup.ticketForSchedule`
 *
   * {ref "finite-pick-one-event-per-group-and-shuffle-the-schedule"}[Pick one card per group and shuffle the schedule]
-  * {name}`Lineup.draw`, {name}`Lineup.count`, {name}`Lineup.ticketFor`
+  * {name}`Lineup.pickAt?`, {name}`Lineup.matchesSlot`, {name}`Lineup.draw`, {name}`Lineup.count`, {name}`Lineup.ticketFor`
+*
+  * {ref "finite-encode-by-value"}[Encode long draw requests by card value]
+  * {name}`Deck.ticketsForIndexed`, {name}`Deck.ticketsForIndexed_eq`
+*
+  * {ref "finite-indexed-deck"}[Draw by remaining position and branch from a previous turn]
+  * {name}`Deck.prepare`, {name}`Deck.Index.draw?`, {name}`Deck.Index.size`, {name}`Deck.Index.toList`
 *
   * {ref "finite-replay-an-ordered-draw"}[Replay card draws and recover tickets from original positions]
-  * {name}`Deck.deal`, {name}`Deck.firstInvalid`, {name}`Deck.ticketsFor`
+  * {name}`Deck.deal`, {name}`Deck.recover_tickets`
+*
+  * {ref "finite-replay-an-ordered-draw"}[Report the first invalid ticket while replaying a draw log]
+  * {name}`Deck.dealChecked`, {name}`Deck.firstInvalid`, {name}`Deck.dealChecked_error_iff`
+*
+  * {ref "finite-replay-an-ordered-draw"}[Check whether a deck can supply a requested sequence]
+  * {name}`Deck.ticketsFor`, {name}`Deck.ticketsFor_iff`, {name}`Deck.ticketsFor_exists_iff`
+:::
+
+*Production, crafting and strategy*
+
+:::table +header
+*
+  * Task
+  * API
+*
+  * {ref "economy-find-repeatable-gains"}[Find a repeatable profit within a starting budget]
+  * {name}`System.profitable`, {name}`System.opportunity`, {name}`System.findTraceResult`, {name}`Trace.actions`
+*
+  * {ref "economy-reward-increase"}[Find the first reward decrease or increase above a cap]
+  * {name}`Growth.value`, {name}`Growth.firstJump`, {name}`Growth.firstJump_eq_some_iff`
 *
   * {ref "economy-fund-a-sequence-of-payments"}[Compute the starting reserve for a plan]
-  * {name}`Budget.required`, {name}`Budget.solvent_iff`
+  * {name}`Budget.required`, {name}`Budget.required_append`, {name}`Budget.closing?`, {name}`Budget.closing_append`, {name}`Budget.solvent_iff`
 *
   * {ref "economy-sum-production-and-consumption-over-many-cycles"}[Sum resource changes over repeated cycles]
   * {name}`Orbit.Table.totals`, {name}`Orbit.Totals.get?`
 *
   * {ref "economy-size-a-reserve-for-repeated-production"}[Size a sustainable reserve or quantify recurring losses]
-  * {name}`Orbit.Totals.reserve`
+  * {name}`Orbit.Totals.reserve`, {name}`Orbit.Reserve.canFund?`
 *
   * {ref "economy-find-the-first-inventory-shortage"}[Find the first tick with insufficient stock]
   * {name}`Orbit.Totals.firstShortage`
@@ -677,11 +912,26 @@ tag := "tasks-economy-and-strategy"
   * {ref "economy-fit-a-recipe-into-restricted-slots"}[Place crafting results in slots with different restrictions]
   * {name}`SlotBag.craft`, {name}`SlotBag.craft_iff`
 *
+  * {ref "economy-check-crafting-and-exchanges-across-several-resources"}[Find a production cycle or bound each resource]
+  * {name}`Exchange.canPay`, {name}`Exchange.runChecked`, {name}`Exchange.audit`, {name}`Exchange.required`, {name}`Exchange.plan`
+*
+  * {ref "economy-indexed-settlement"}[Settle many resource kinds and locate the first unpaid exchange]
+  * {name}`Exchange.settleIndexed`, {name}`Exchange.runIndexed`, {name}`Exchange.runIndexed_eq`, {name}`Exchange.runIndexed_append`
+*
   * {ref "economy-move-items-between-fixed-slots"}[Split, merge or swap stacks in fixed slots]
   * {name}`SlotBag.applyEdit`, {name}`SlotBag.replay`
 *
+  * {ref "economy-partial-pickup"}[Split a pickup between a partial stack and the ground]
+  * {name}`StackBag.roomFor`, {name}`StackBag.pickup`, {name}`StackBag.applyPickup`, {name}`StackBag.pickup_spec`,
+    {name}`StackBag.roomForIndexed`, {name}`StackBag.pickupIndexed`, {name}`StackBag.applyPickupIndexed`,
+    {name}`StackBag.applyPickups`, {name}`StackBag.applyPickupsIndexed`
+*
   * {ref "economy-check-stack-limits-after-crafting"}[Check whether a recipe fits after merging item stacks]
-  * {name}`StackBag.occupancy`, {name}`StackBag.settle`
+  * {name}`StackBag.occupancy`, {name}`StackBag.settle`,
+    {name}`StackBag.packIndexed`, {name}`StackBag.occupancyIndexed`, {name}`StackBag.settleIndexed`
+*
+  * {ref "economy-check-production"}[Check a fixed recipe sequence against a final inventory goal]
+  * {name}`Exchange.checkProduction`, {name}`Exchange.requiredFor`, {name}`Exchange.checkProduction_iff`
 *
   * {ref "economy-find-the-smallest-grants-that-unlock-crafting"}[Find grants that fit an inventory budget]
   * {name}`Exchange.supplies`
@@ -695,11 +945,32 @@ tag := "tasks-economy-and-strategy"
   * {ref "economy-check-for-unlimited-production"}[Check whether crafting can produce unlimited resources]
   * {name}`Exchange.audit`
 *
+  * {ref "finite-generator-screen"}[Audit generated maps and compare layout diversity]
+  * {name}`Distribution.screen`, {name}`GeneratorScreen.audit`, {name}`Distribution.audit_diversity`
+*
+  * {ref "finite-compare-possible-and-inevitable-progress"}[Check whether every reachable state has a route to the goal]
+  * {name}`Model.playable`, {name}`Model.playable?`, {name}`Model.trapRegion?`, {name}`Model.holds`
+*
+  * {ref "finite-estimate-progression-and-audit-generated-content"}[Solve for a stationary distribution or check a proposed one]
+  * {name}`Chain.stationary`, {name}`Chain.invariantLaw`, {name}`Chain.stationary_sound`
+*
+  * {ref "finite-separate-successful-runs-from-abandoned-attempts"}[Find why a deadline table rejects the state list]
+  * {name}`Chain.support_valid_iff`, {name}`Chain.byStep_eq_none_iff`
+*
   * {ref "finite-which-outcome-comes-first"}[Find the first outcome when restarts are possible]
   * {name}`Chain.firstOutcome`, {name}`Chain.absorb`
 *
+  * {ref "finite-separate-successful-runs-from-abandoned-attempts"}[Prove probability bounds and read the increase between two deadlines]
+  * {name}`Chain.byStep_bounds`, {name}`Chain.byStep_mono`, {name}`Chain.byStep_increment`
+*
+  * {ref "finite-separate-successful-runs-from-abandoned-attempts"}[Calculate mean play time from a cumulative probability table]
+  * {name}`Chain.byStep_expectedSteps`, {name}`FirstHit.expectedSteps_eq_sum`
+*
   * {ref "finite-separate-successful-runs-from-abandoned-attempts"}[Compare successful runs with all attempts]
   * {name}`Chain.passage`, {name}`Chain.hitting`, {name}`Chain.byStep`
+*
+  * {ref "finite-check-a-strategy-profile"}[Test a proposed strategy against unilateral changes]
+  * {name}`Contest.pureEquilibria`, {name}`Contest.nash`, {name}`Contest.balanced`
 *
   * {ref "finite-find-mixtures-beyond-two-choices"}[Find mixed strategy profiles and check deviations]
   * {name}`Contest.equilibria`, {name}`Contest.nash`
@@ -724,11 +995,26 @@ tag := "tasks-saves-and-sessions"
   * {ref "systems-partial-checkpoint"}[Restore a checkpoint without refunding retry costs]
   * {name}`Checkpoint.first`, {name}`Checkpoint.system`, {name}`Checkpoint.run_record`, {name}`Checkpoint.saved_origin`
 *
+  * {ref "finite-commit-an-event-cascade"}[Commit a chain of reactions only if it finishes within budget]
+  * {name}`Reaction`, {name}`System.react`
+*
   * {ref "systems-settle-relationship-changes-at-scene-boundaries"}[Combine relationship changes and suppress duplicate rewards]
   * {name}`Standing.settle`, {name}`Standing.system`, {name}`Standing.signal_keys`
 *
+  * {ref "systems-diagnose-circular-prerequisites"}[Identify unlocks blocked by circular prerequisites]
+  * {name}`Unlock.blocked`, {name}`Unlock.unreachable`
+*
   * {ref "systems-grant-a-reward-once-and-track-re-entry"}[Distinguish first rewards, lost access and re-entry]
   * {name}`Milestone.system`, {name}`Milestone.activeKeys`, {name}`Milestone.replay_rewards`
+*
+  * {ref "systems-batch-purchase"}[Cancel payment and receipts if delivery fails]
+  * {name}`Effect.batch`, {name}`Effect.batch_append`, {name}`Effect.batch_flatten`
+*
+  * {ref "systems-quest-parcel"}[Deliver a quest reward and play its cues only on success]
+  * {name}`Effect.focus`, {name}`Effect.focus_batch`, {name}`StackBag.applyPickup`
+*
+  * {ref "systems-quest-parcel-proof"}[Prove delivery and cue behavior for every starting quantity]
+  * {name}`StackBag.occupancy_ok_iff`, {name}`StackBag.stacks_le_iff`, {name}`Animation.Layer.eventSlice_eq`
 *
   * {ref "systems-retry-a-reward-when-inventory-is-full"}[Retry blocked rewards and prevent duplicate claims]
   * {name}`Claims.system`, {name}`Claims.request`, {name}`System.run_receipts`
@@ -747,6 +1033,12 @@ tag := "tasks-saves-and-sessions"
 *
   * {ref "systems-resume-a-queue-after-a-restart"}[Resume interrupted requests in order]
   * {name}`Outbox.recover`, {name}`Outbox.system`, {name}`Outbox.run_tickets`
+*
+  * {ref "systems-retry-a-timed-out-submission"}[Verify the queued keys and payloads after replaying a batch without dispatching it]
+  * {name}`Outbox.enqueueMany_keys`, {name}`Outbox.enqueueMany_lookup`, {name}`Outbox.runFrom_enqueueMany`, {name}`Outbox.replay_enqueueMany`
+*
+  * {ref "systems-retry-a-timed-out-submission"}[Queue a batch of submissions and keep the first payload for each key]
+  * {name}`Outbox.enqueueMany`, {name}`Outbox.enqueueMany_eq`, {name}`Outbox.enqueueMany_append`, {name}`Outbox.enqueueMany_valid`
 *
   * {ref "systems-retry-a-timed-out-submission"}[Retry saved submissions and ignore late replies]
   * {name}`Outbox.start`, {name}`Outbox.finish`, {name}`Outbox.resolve`
@@ -770,7 +1062,7 @@ tag := "tasks-saves-and-sessions"
   * {name Gamelib.Leaderboard.Index.rewardBudget}`Index.rewardBudget`, {name}`Leaderboard.grants`
 *
   * {ref "systems-include-every-player-tied-at-a-cutoff"}[Include every player tied at a cutoff]
-  * {name Gamelib.Leaderboard.Index.ranks}`Index.ranks`, {name Gamelib.Leaderboard.Index.rankOffset}`Index.rankOffset`
+  * {name Gamelib.Leaderboard.Index.ranks}`Index.ranks`, {name Gamelib.Leaderboard.Index.rankCount}`Index.rankCount`, {name Gamelib.Leaderboard.Index.rankOffset}`Index.rankOffset`
 *
   * {ref "systems-reuse-a-leaderboard-across-player-queries"}[Page through standings and center the display on a player]
   * {name Gamelib.Leaderboard.Direction.higher}`Leaderboard.higher`, {name}`Leaderboard.index`, {name Gamelib.Leaderboard.Index.page}`Index.page`, {name Gamelib.Leaderboard.Index.around}`Index.around`
@@ -779,28 +1071,58 @@ tag := "tasks-saves-and-sessions"
   * {name Gamelib.Leaderboard.Direction.lower}`Leaderboard.lower`, {name}`Leaderboard.rows`, {name}`Leaderboard.view`
 *
   * {ref "systems-rank-personal-bests-and-display-ties"}[Rank personal bests and show a player outside the top rows]
-  * {name}`Leaderboard.rows`, {name}`Leaderboard.view`
+  * {name}`Leaderboard.rows`, {name}`Leaderboard.rankSorted`, {name}`Leaderboard.view`
 *
   * {ref "systems-save-a-time-trial-after-the-final-lap"}[Check lap order, resume a time trial and update personal records]
   * {name}`TimeTrial.run`, {name}`TimeTrial.finish`, {name Gamelib.TimeTrial.Result.updated}`Result.updated`
 *
   * {ref "systems-save-and-resume-relationship-history"}[Save relationship history and replay long campaigns]
-  * {name}`Standing.Index.system`, {name Gamelib.Standing.Index.load?}`Index.load?`, {name Gamelib.Standing.Index.resume_eq}`Index.resume_eq`
+  * {name Gamelib.Standing.Index.system}`Standing.Index.system`, {name Gamelib.Standing.Index.load?}`Index.load?`, {name Gamelib.Standing.Index.loadIndexed?}`Index.loadIndexed?`, {name Gamelib.Standing.Index.loadIndexed?_eq}`Index.loadIndexed?_eq`, {name Gamelib.nodupIndexed}`nodupIndexed`, {name Gamelib.Standing.Index.loadChecked}`Index.loadChecked`, {name Gamelib.Standing.Index.LoadIssue}`Index.LoadIssue`, {name Gamelib.Standing.Index.loadChecked_toOption}`Index.loadChecked_toOption`, {name Gamelib.Standing.Index.resume_eq}`Index.resume_eq`
 *
   * {ref "systems-compare-saved-rows-with-a-trusted-checkpoint"}[Locate missing, duplicate or changed save rows]
-  * {name}`TableAudit.diagnose`, {name}`Standing.Index.rebuild`
+  * {name Gamelib.TableAudit.diagnose}`TableAudit.diagnose`, {name Gamelib.TableAudit.diagnoseOrdered}`TableAudit.diagnoseOrdered`, {name Gamelib.Standing.Index.rebuild}`Standing.Index.rebuild`, {name Gamelib.Standing.Index.saveSorted}`Standing.Index.saveSorted`, {name Gamelib.Standing.Index.saveSorted_perm}`Standing.Index.saveSorted_perm`, {name Gamelib.Standing.Index.load_saveSorted}`Standing.Index.load_saveSorted`, {name Gamelib.Standing.Index.resume_sorted_eq}`Standing.Index.resume_sorted_eq`
+*
+  * {ref "systems-save-slot-restart"}[Check which save survives a failed write and a restart]
+  * {name}`SaveSlot.write`, {name}`SaveSlot.Outcome`, {name}`SaveSlot.read`, {name}`SaveSlot.restart`, {name}`respond`
+*
+  * {ref "systems-recover-prebattle-save"}[Recover a damaged prebattle save without changing the regular save]
+  * {name}`SaveSlots.write`, {name}`SaveSlots.index`, {name}`SaveSlots.get`, {name}`SaveSlots.restart`, {name}`SaveSlot.recover`, {name}`SaveSlot.Recovery`, {name}`SaveCodec.readChecked`
+*
+  * {ref "systems-save-envelope"}[Check the version and checksum before decoding a save]
+  * {name}`SaveCodec.enveloped`, {name}`SaveCodec.readEnvelope`, {name}`SaveCodec.enveloped_restores_iff`, {name}`SaveCodec.checkExact`
+*
+  * {ref "assets-restore-equipped-icon"}[Check the equipped item and its rebuilt icon at each save point]
+  * {name}`SaveCodec.checkRestore`, {name}`SaveCodec.firstRestoreIssue?`, {name}`SaveCodec.Restores`, {name}`SaveCodec.restores_iff_firstRestoreIssue`
 *
   * {ref "systems-check-a-save-format-for-lost-progress"}[Identify changed saves and pairs of states with identical data]
-  * {name}`SaveCodec.findLoss`, {name}`SaveCodec.findCollisionIndexed`
+  * {name}`SaveCodec.findLoss`, {name}`SaveCodec.diagnoseLoss`, {name}`SaveCodec.diagnoseLossBy`, {name}`SaveCodec.findCollisionIndexed`
 *
   * {ref "systems-check-gameplay-after-a-partial-save"}[Detect changed gameplay after a partial save]
-  * {name}`SaveCodec.firstLoss`, {name}`SaveCodec.findDrift`, {name}`Observation.findDifference`, {name}`Observation.diagnose`
+  * {name}`SaveCodec.inspectReloads`, {name}`SaveCodec.firstLoss`, {name}`SaveCodec.findDrift`, {name}`Observation.findDifference`, {name}`Observation.diagnose`
 *
   * {ref "systems-check-gameplay-after-a-partial-save"}[Find reloads that fix an observed difference]
   * {name}`SaveCodec.singleRepairs`, {name}`SaveCodec.repairRecord`
 *
+  * {ref "systems-check-converted-save"}[Detect lost progress or equipment before writing an upgraded save]
+  * {name}`Migration.checkedConvert`, {name}`Migration.checkedWrite`, {name}`Migration.checkpointIssue?`, {name}`Migration.resume_checked`
+*
+  * {ref "systems-batch-save-upgrades"}[Convert existing saves and locate failed records]
+  * {name}`Migration.checkedBatch`, {name}`Migration.conversionIssues`, {name}`Migration.checkedBatch_error_iff_head`
+*
+  * {ref "systems-search-save-upgrades"}[Find the shortest route to a broken checkpoint upgrade]
+  * {name}`Migration.findCheckpointIssue`, {name}`Migration.findCheckpointIssueBy`, {name}`Migration.checkpoints_of_unreachable`
+*
+  * {ref "finite-compare-save-upgrade-paths"}[Compare a direct upgrade with one that writes an intermediate save]
+  * {name}`Migration.thenUpgrade`, {name}`Migration.convertSave_chain`, {name}`Migration.resume_converted_chain`
+*
   * {ref "systems-check-saves-across-game-versions"}[Check save compatibility across releases]
   * {name}`Migration.findFailure`, {name}`Migration.resume`
+*
+  * {ref "modeling-rematch"}[Wait for distinct rematch votes and connected players]
+  * {name}`ReadyCheck.submit`, {name}`ReadyCheck.missing`, {name}`ReadyCheck.advance`
+*
+  * {ref "modeling-rematch-serials"}[Reject a late rematch vote after a withdrawal]
+  * {name}`ReadyCheck.Sequenced.submit`, {name}`ReadyCheck.Sequenced.advance`, {name}`ReadyCheck.Sequenced.deliver`, {name}`ReadyCheck.Sequenced.deliver_preserves`, {name}`ReadyCheck.Sequenced.deliver_winner`
 *
   * {ref "modeling-recover-a-session"}[Locate the first rejected multiplayer turn]
   * {name}`Session.replayChecked`
@@ -837,7 +1159,7 @@ tag := "tasks-animation-and-particles"
   * {name}`MountContact`, {name}`Assembly.contactIssue`, {name}`Assembly.firstContactIssue`
 *
   * {ref "assets-place-a-nested-attachment-in-world-space"}[Resolve nested sockets and preserve a world pose across parents]
-  * {name}`Assembly.placeAt`, {name}`Assembly.preparePlacements`, {name}`Rigid3.attach`, {name}`Rigid3.relativeTo`
+  * {name}`Assembly.placeAt`, {name}`Assembly.preparePlacements`, {name}`Assembly.placeAt_error_iff`, {name}`Rigid3.attach`, {name}`Rigid3.relativeTo`
 *
   * {ref "assets-rotate-a-model-and-its-attachment-points"}[Sample a 3D orientation and rotate attachment offsets]
   * {name}`Rotation3.mix`, {name}`Rotation3.rotate`, {name}`Rotation3.compose`
@@ -845,14 +1167,20 @@ tag := "tasks-animation-and-particles"
   * {ref "assets-rotate-across-zero-or-keep-full-turns"}[Interpolate a heading across zero or preserve whole turns]
   * {name}`Circular.wrap`, {name}`Circular.delta`, {name}`Animation.Layer.circular`
 *
+  * {ref "assets-seek-emission"}[Seek one event or a slice across many clip loops]
+  * {name}`Animation.Layer.eventAt?`, {name}`Animation.Layer.eventAt?_eq`, {name}`Animation.Layer.eventSlice`, {name}`Animation.Layer.eventSlice_eq`
+*
   * {ref "assets-repeat-markers-after-an-intro"}[Repeat clip markers after an intro]
-  * {name}`Window.loopEvents`, {name}`Window.loopEvents_append`
+  * {name}`Window.loopEvents`, {name}`Window.loopEventCount`, {name}`Window.loopEvents_append`
 *
   * {ref "assets-choose-one-footstep-track-during-a-crossfade"}[Choose one marker source during a crossfade]
   * {name}`Animation.MarkerTrack.leader`, {name}`Animation.MarkerTrack.events`
 *
   * {ref "assets-emit-footsteps-across-playback-updates"}[Emit clip markers across loops, cuts and skipped ticks]
-  * {name}`Animation.Clip.markers`, {name}`Animation.Layer.events`
+  * {name}`Animation.Clip.markers`, {name}`Animation.Layer.events`, {name}`Animation.Layer.eventCount`, {name}`Animation.Layer.markerCount`
+*
+  * {ref "assets-find-the-next-marker-after-a-pause"}[Find the next marker after a pause]
+  * {name}`PlaybackClock.toEventGrid`, {name}`EventGrid.through`, {name}`EventGrid.nextIndex?`, {name}`EventGrid.clipIndices`
 *
   * {ref "assets-reuse-a-pause-schedule-across-frames"}[Reuse a pause schedule across frames]
   * {name}`PausePlan.index`, {name}`PausePlan.Index.apply`, {name}`PausePlan.Index.nextFree`
@@ -881,6 +1209,12 @@ tag := "tasks-animation-and-particles"
   * {ref "assets-count-overlapping-fractional-streams"}[Count births and expirations from repeating fractional streams]
   * {name Gamelib.Particle.Emitter.cycleBirthsBefore}`Emitter.cycleBirthsBefore`, {name Gamelib.Particle.Emitter.cycleLive}`Emitter.cycleLive`, {name}`Series.floorSum`
 *
+  * {ref "assets-trigger-particles-from-animation-markers"}[Trigger particles at each occurrence of a looping marker]
+  * {name}`Particle.trigger`, {name}`Particle.stopAt`, {name}`Particle.loadAt`
+*
+  * {ref "assets-window-peak"}[Find the earliest maximum and the first tick over budget]
+  * {name}`Window.peakBy`, {name}`Window.firstAbove`, {name}`Window.peakBy_eq`, {name}`Window.firstAbove_eq`
+*
   * {ref "assets-size-a-particle-pool-for-indefinite-playback"}[Size a particle pool for indefinite playback]
   * {name}`Particle.loopPeak`, {name}`Particle.loopPeakIn`, {name}`Particle.loopWindowLoad`
 *
@@ -897,7 +1231,7 @@ tag := "tasks-animation-and-particles"
   * {name}`Particle.loopCopyLimit`, {name}`Particle.copyCost`, {name}`Particle.loopCopyLimit_iff`
 *
   * {ref "assets-diagnose-the-first-particle-overload"}[Locate the first particle budget violation and identify its sources]
-  * {name}`Particle.loopOverloadReport`, {name}`Particle.loopContributions`
+  * {name}`Particle.loopOverloadReport`, {name}`Particle.loopOverloadReportIn`, {name}`Particle.loopContributions`, {name}`Particle.loopContributionsUntil`
 *
   * {ref "assets-bound-a-dense-particle-stream"}[Bound demand from dense emission before searching for a peak]
   * {name Gamelib.Particle.Emitter.liveBound}`Emitter.liveBound`, {name Gamelib.Particle.Emitter.cycleLiveBound}`Emitter.cycleLiveBound`, {name}`Particle.loopPeakBound`
@@ -935,7 +1269,7 @@ tag := "tasks-asset-edits-and-equipment"
   * {name}`MountWaiver`, {name}`Assembly.auditWithWaivers`, {name Gamelib.Assembly.repairWithWaivers}`repairWithWaivers`, {name Gamelib.Assembly.staleWaivers}`staleWaivers`
 *
   * {ref "assets-compare-exceptions-for-one-asset"}[Compare exceptions for one asset]
-  * {name}`Assembly.contentAlternatives`, {name Gamelib.Assembly.contentAlternatives_waive}`contentAlternatives_waive`
+  * {name}`Assembly.contentAlternatives`, {name}`Assembly.ContentAlternative.coveredBy`, {name Gamelib.Assembly.contentAlternatives_withWaivers}`contentAlternatives_withWaivers`, {name Gamelib.Assembly.contentAlternatives_waive}`contentAlternatives_waive`
 *
   * {ref "assets-explain-conflicting-rules-on-a-shared-asset"}[Explain conflicting rules on a shared asset]
   * {name}`Assembly.contentConflicts`, {name}`Assembly.contentRules`
@@ -1019,13 +1353,52 @@ tag := "tasks-asset-edits-and-equipment"
   * {name}`Assembly.index`, {name}`Assembly.Index.resolve`, {name}`Assembly.index_foldPath`
 *
   * {ref "assets-add-delays-along-a-mount-path"}[Add delays along a mount path]
-  * {name}`Assembly.foldPath`, {name}`PathFailure`
+  * {name}`Assembly.foldPath`, {name}`Assembly.inspectChain`, {name}`Assembly.Index.inspectChain`, {name}`PathFailure`
+*
+  * {ref "assets-check-inherited-opacity-along-a-mount-path"}[Check the contrast of a shared asset at each placement]
+  * {name}`Assembly.contrastAt`, {name}`Assembly.Index.contrastAt`, {name}`Assembly.contrastAt_iff`, {name}`Assembly.contrastAt_stable`
 *
   * {ref "assets-check-inherited-opacity-along-a-mount-path"}[Check inherited opacity along a mount path]
   * {name}`Assembly.lineage`, {name}`Assembly.opacityAt`, {name}`Assembly.checkOpacity`
 *
+  * {ref "modeling-swatch-budget"}[Limit an RGB edit to the nearest approved swatch within budget]
+  * {name}`RGB.distanceSq`, {name}`RGB.nearest?`, {name}`RGB.nearestWithin?`
+*
   * {ref "assets-check-a-character-and-its-mounted-assets"}[Check mounted assets, palettes and allowed slots]
   * {name}`Assembly.audit`, {name}`VisualRule`
+*
+  * {ref "assets-find-appearance-issue"}[Find a shortest route to a broken attachment or a visual mismatch]
+  * {name}`Assembly.firstAppearanceIssue?`, {name}`Assembly.findAppearanceIssue`, {name}`Assembly.findAppearanceIssue_found`, {name}`Assembly.appearance_of_unreachable`
+*
+  * {ref "assets-inspect-mounted-loadout"}[Check mounted revisions and compare the measured colors of a blade and its HUD icon]
+  * {name Gamelib.AssetEvidence}`AssetEvidence`, {name Gamelib.Inspection.evidenceIssue?}`Inspection.evidenceIssue?`, {name Gamelib.Assembly.evidenceIssue?}`Assembly.evidenceIssue?`, {name Gamelib.AssetEvidence.index}`AssetEvidence.index`, {name Gamelib.Assembly.Index.evidenceIssue?}`Assembly.Index.evidenceIssue?`, {name Gamelib.Assembly.index_evidenceIssue?}`Assembly.index_evidenceIssue?`, {name Gamelib.Assembly.pairEvidenceIssue?}`Assembly.pairEvidenceIssue?`, {name Gamelib.Assembly.Index.pairEvidenceIssue?}`Assembly.Index.pairEvidenceIssue?`, {name Gamelib.Assembly.index_pairEvidenceIssue?}`Assembly.index_pairEvidenceIssue?`
+*
+  * {ref "assets-check-impact-timing"}[Align impact sound with blade contact and the first spark, then diagnose conflicting windows]
+  * {name Gamelib.MarkerFacts}`MarkerFacts`, {name Gamelib.MarkerFacts.time}`MarkerFacts.time`, {name Gamelib.MarkerFacts.lag}`MarkerFacts.lag`, {name Gamelib.MarkerFacts.lagWithin}`MarkerFacts.lagWithin`, {name Gamelib.Assembly.pairEvidenceIssue?}`Assembly.pairEvidenceIssue?`, {name Gamelib.MarkerFacts.targetTicks}`MarkerFacts.targetTicks`, {name Gamelib.MarkerFacts.targetTicks_spec}`MarkerFacts.targetTicks_spec`, {name Gamelib.MarkerFacts.closestTick}`MarkerFacts.closestTick`, {name Gamelib.MarkerFacts.closestTick_spec}`MarkerFacts.closestTick_spec`, {name Gamelib.MarkerFacts.lagWithin_iff_feasible}`MarkerFacts.lagWithin_iff_feasible`, {name Gamelib.MarkerFacts.constraintFor}`MarkerFacts.constraintFor`, {name Gamelib.MarkerFacts.commonTicks}`MarkerFacts.commonTicks`, {name Gamelib.MarkerFacts.commonTicks_spec}`MarkerFacts.commonTicks_spec`, {name Gamelib.MarkerFacts.closestCommonTick}`MarkerFacts.closestCommonTick`, {name Gamelib.MarkerFacts.closestCommonTick_spec}`MarkerFacts.closestCommonTick_spec`, {name Gamelib.MarkerFacts.placementConflict}`MarkerFacts.placementConflict`, {name Gamelib.MarkerFacts.placementConflict_spec}`MarkerFacts.placementConflict_spec`
+*
+  * {ref "assets-color-issues"}[Locate failed visual rules and inspect the RGB channels to change]
+  * {name}`VisualRule.issues`, {name}`VisualRule.mem_issues`, {name}`VisualRule.Issue.channelEdits?`, {name}`VisualRule.channelEdits?_spec`, {name}`RGB.editsTo`
+*
+  * {ref "assets-sword-color"}[Detect a wrong weapon even when its socket holds the correct gem]
+  * {name}`Assembly.firstChainIssue?`, {name}`Assembly.firstChainIssue?_eq_none_iff`
+*
+  * {ref "assets-sword-color"}[Repair a sword color under multiple palette constraints]
+  * {name}`VisualRule.repairColor?`, {name}`VisualRule.repairColor?_spec`, {name}`Asset.recolor`
+*
+  * {ref "modeling-color-conflict"}[Isolate conflicting palettes and test single rule deletions]
+  * {name}`VisualRule.colorConflict?`, {name}`VisualRule.singleColorRepairs?`, {name}`VisualRule.colorConflict_spec`
+*
+  * {ref "assets-shared-sword"}[Trace conflicting requirements to the mounts that share one asset]
+  * {name}`Assembly.contentRules`, {name}`Assembly.sharedRules`, {name}`Assembly.audit_mapContent_shared_iff`
+*
+  * {ref "assets-shared-sword"}[Find the closest valid color for every shared asset]
+  * {name}`Assembly.repairColors`, {name}`Assembly.repairColors_iff`, {name}`Assembly.repairColors_resolve`
+*
+  * {ref "systems-find-stale-equipment"}[Find a shortest input sequence that leaves an equipment slot out of sync]
+  * {name}`Assembly.firstSlotFailure?`, {name}`Assembly.firstSlotFailure?_read`, {name}`Assembly.findSlotIssue`, {name}`Assembly.Index.findSlotIssue`, {name}`Assembly.index_findSlotIssue`, {name}`Assembly.findSlotIssue_found`, {name}`Assembly.slots_of_unreachable`
+*
+  * {ref "assets-check-equipped-model-and-icon"}[Find the first equipment change that leaves a stale model or HUD icon]
+  * {name}`Assembly.readSlot`, {name}`Assembly.firstSlotIssue?`, {name}`Assembly.slotIssues`, {name}`System.firstStateIssue?`, {name}`System.firstStateIssue?_eq_none`
 *
   * {ref "assets-check-a-carried-item-across-game-states"}[Check attachment and appearance changes across game states]
   * {name}`MountPlan.findIssue`, {name}`MountPlan.fullAudit`, {name}`Assembly.auditChange`
@@ -1034,19 +1407,19 @@ tag := "tasks-asset-edits-and-equipment"
   * {name}`MountPlan.attachmentLedger`, {name}`MountPlan.ledger`
 *
   * {ref "assets-check-inventory-across-several-characters"}[Verify handoffs and required owners]
-  * {name}`MountPlan.attachmentAudit`, {name}`MountPlan.ownerAudit`
+  * {name}`Assembly.attachmentPathsFor`, {name}`Assembly.attachmentPaths_nodup`, {name}`MountPlan.attachmentAudit`, {name}`MountPlan.attachmentAuditIndexed`, {name}`MountPlan.ownerAudit`, {name}`MountPlan.ownerAuditIndexed`
 *
   * {ref "assets-check-the-destination-slot-of-a-move"}[Verify recorded moves between slots]
-  * {name}`MountPlan.placementAudit`, {name}`MountPlan.placementLedger`
+  * {name}`MountPlan.placementAudit`, {name}`MountPlan.placementAuditIndexed`, {name}`MountPlan.placementLedger`
 *
   * {ref "assets-move-a-container-with-its-contents"}[Move a container with all nested items]
   * {name}`MountPlan.relocationAudit`, {name}`Relocation.check`
 *
   * {ref "assets-mix-moves-with-grants-and-consumption"}[Mix container moves, grants and consumption]
-  * {name}`MountPlan.editAudit`, {name}`PlacementEdit.check`
+  * {name}`MountPlan.editAudit`, {name}`PlacementEdit.check`, {name}`RelocationIssue.index?`, {name}`PlacementEdit.run_error`
 *
   * {ref "assets-check-joins-and-departures-during-a-handoff"}[Check party changes and equipment together]
-  * {name}`MountPlan.rosterAudit`, {name}`RosterEdit.check`
+  * {name}`MountPlan.rosterAudit`, {name}`RosterEdit.check`, {name}`RosterIssue.index?`, {name}`RosterEdit.check_members`
 *
   * {ref "assets-bring-equipment-into-and-out-of-the-party"}[Declare equipment on arrival or departure]
   * {name}`Loadout`, {name}`RosterEdit.joinWith`, {name}`RosterEdit.leaveWith`
@@ -1063,7 +1436,7 @@ tag := "tasks-catalog-selection-and-budgets"
   * API
 *
   * {ref "assets-require-a-matching-asset-in-either-hand"}[Count matching slots or distinct asset IDs across alternatives]
-  * {name}`MountQuota`, {name}`Assembly.auditQuotas`, {name}`Assembly.explainQuota`
+  * {name}`MountQuota`, {name}`Assembly.auditQuotas`, {name}`Assembly.explainQuota`, {name}`Assembly.mountCountBy`, {name}`Assembly.auditQuotasBy`, {name}`Assembly.explainQuotaBy`
 *
   * {ref "assets-check-details-under-every-matching-mount"}[Check details under every matching mount]
   * {name}`MountGroup`, {name}`Assembly.auditGroups`
@@ -1072,10 +1445,10 @@ tag := "tasks-catalog-selection-and-budgets"
   * {name}`AssetPlan.repairLayouts`, {name}`AssetPlan.repairRebuild`
 *
   * {ref "assets-minimize-penalties-for-unmet-assembly-rules"}[Minimize penalties for unmet assembly rules]
-  * {name}`AssetPlan.repairTree`, {name Gamelib.AssetPlan.TreeRules.accepts}`TreeRules.accepts`, {name Gamelib.AssetPlan.Hierarchy.bindings}`Hierarchy.bindings`
+  * {name}`AssetPlan.repairTree`, {name}`AssetPlan.TreeRules.missed`, {name Gamelib.AssetPlan.TreeRules.accepts}`TreeRules.accepts`, {name Gamelib.AssetPlan.Hierarchy.bindings}`Hierarchy.bindings`
 *
   * {ref "assets-audit-tree-rule"}[Check a nested rule across alternative layouts]
-  * {name}`AssetPlan.auditTreeRule`, {name}`AssetPlan.TreeAudit`, {name}`AssetPlan.AdmittedTree`
+  * {name}`AssetPlan.validLayout`, {name}`AssetPlan.findTree?`, {name}`AssetPlan.auditTreeRule`, {name}`AssetPlan.TreeAudit`, {name}`AssetPlan.AdmittedTree`
 *
   * {ref "assets-explain-tree-rule"}[Find which constraints force a nested rule to pass or fail]
   * {name}`AssetPlan.explainTreeRule`, {name}`AssetPlan.explainTreeRule_spec`
@@ -1159,7 +1532,7 @@ tag := "tasks-catalog-selection-and-budgets"
   * {name}`AssetPlan.minimumById`, {name}`AssetPlan.optimalIds`, {name}`Assignment.minimumByKey`, {name}`Assignment.cheapestKeys`
 *
   * {ref "assets-keep-several-budgets-while-minimizing-delay"}[Keep several budgets while minimizing delay]
-  * {name}`Assignment.Limit`, {name}`Assignment.minimizeWithin`, {name}`AssetPlan.minimizeWithin`
+  * {name}`Assignment.Limit`, {name}`Assignment.Limit.accepts`, {name}`Assignment.Limit.excess`, {name}`Assignment.minimizeWithin`, {name}`AssetPlan.minimizeWithin`
 *
   * {ref "assets-charge-once-for-shared-resources"}[Limit or price distinct resources]
   * {name}`Assignment.Limit.distinct`, {name}`Assignment.Objective.shared`, {name}`Assignment.sharedKeys`, {name}`Assignment.forcedKeys`
@@ -1168,7 +1541,7 @@ tag := "tasks-catalog-selection-and-budgets"
   * {name}`AssetPlan.minimizeWith`, {name}`Assignment.minimizeWith`, {name}`Assignment.Objective`
 *
   * {ref "assets-select-assets-under-a-shared-quota"}[Price each missing or extra unit]
-  * {name}`AssetPlan.balanceCounts`, {name}`Assignment.CountCost`, {name}`Assignment.balanceCounts`
+  * {name}`AssetPlan.balanceCounts`, {name}`Assignment.CountCost`, {name}`Assignment.CountRule.shortage`, {name}`Assignment.CountRule.excess`, {name}`Assignment.balanceCounts`
 *
   * {ref "assets-select-assets-under-a-shared-quota"}[Minimize the cost of missed quotas]
   * {name}`AssetPlan.repairCounts`, {name}`Assignment.repairCounts`
@@ -1191,8 +1564,14 @@ tag := "tasks-catalog-selection-and-budgets"
   * {ref "modeling-explain-the-cost-of-combined-requests"}[Explain the cost of combined requests]
   * {name}`Assignment.requestCost`, {name}`Assignment.compareCosts`, {name}`Assignment.compareWithin`, {name}`AssetPlan.requestCost`
 *
+  * {ref "modeling-budget-deletion"}[Minimize the cost of removing rows]
+  * {name}`Assignment.removeRows`, {name}`Assignment.repairByDeletion?`, {name}`Assignment.repairByDeletion_spec`, {name}`Assignment.repairByDeletion_none_iff`
+*
+  * {ref "modeling-prefix-repairs"}[Find single deletions that restore feasibility]
+  * {name}`Assignment.prefixConflict?`, {name}`Assignment.singleRepairs?`, {name}`Assignment.singleRepairs_spec`
+*
   * {ref "modeling-isolate-conflicting-design-requests"}[Diagnose a combination of design requests]
-  * {name}`Assignment.diagnose`, {name}`Booking.routePinned`
+  * {name}`Assignment.restrictRows`, {name}`Assignment.supportWith`, {name}`Assignment.solveWith`, {name}`Assignment.diagnose`, {name}`Booking.routePinned`
 *
   * {ref "modeling-minimize-the-cost-of-unmet-preferences"}[Find the least costly preferences to relax]
   * {name}`Assignment.repair`, {name}`Assignment.repairWithin`
@@ -1212,7 +1591,7 @@ tag := "tasks-loading-and-scene-transitions"
   * {name}`LoadBudget.transitionRule`, {name}`TransitionRule.Resources.plan?`
 *
   * {ref "transitions-minimize-peak-memory-across-loading-windows"}[Minimize peak memory across loading windows]
-  * {name}`Assignment.Objective.peakShared`, {name}`Capacity.peakBy`, {name}`Capacity.peakTimeBy`, {name}`Capacity.sharedOverloadWindows`
+  * {name}`Assignment.Objective.peakShared`, {name}`Capacity.peakBy`, {name}`Capacity.peakPointBy`, {name}`Capacity.peakTimeBy`, {name}`Capacity.sharedOverloadWindows`
 *
   * {ref "transitions-minimize-cumulative-memory-under-a-peak-limit"}[Minimize cumulative memory under a peak limit]
   * {name}`Assignment.Objective.totalShared`, {name}`Capacity.integralBy`
@@ -1230,10 +1609,10 @@ tag := "tasks-loading-and-scene-transitions"
   * {name}`LoadBudget.advance`, {name}`Assignment.Objective.peakAcquisitionsWithHistory`
 *
   * {ref "transitions-resume-a-schedule-and-find-its-remaining-peak"}[Resume a schedule and find its remaining peak]
-  * {name}`Booking.suffixAt`, {name}`Capacity.peakAfter`, {name}`Capacity.peakTimeAfter`
+  * {name}`Booking.suffixAt`, {name}`Capacity.peakAfter`, {name}`Capacity.peakPointAfter`, {name}`Capacity.peakTimeAfter`, {name}`Capacity.peakAfter_le_iff`
 *
   * {ref "transitions-find-the-earliest-affordable-transition"}[Find the earliest affordable transition]
-  * {name}`LoadBudget.earliestTransition`, {name}`Threshold.firstBetween?`
+  * {name}`LoadBudget.earliestTransition?`, {name}`Threshold.firstBetween?`
 *
   * {ref "transitions-carry-loops-across-a-scene-change"}[Carry sound, visual effects and haptics across a cut]
   * {name}`LoopScene.handoff`, {name}`LoopScene.handoff_minimal`, {name}`System.withLoopScenes`
@@ -1251,13 +1630,16 @@ tag := "tasks-loading-and-scene-transitions"
   * {name}`Capacity.roomFor`, {name}`TransitionRule.storedPlan?`, {name}`TransitionRule.Plan.reserve`
 *
   * {ref "transitions-query-one-calendar-at-many-ticks"}[Query active tasks at many ticks]
-  * {name}`Capacity.index`, {name}`BookingIndex.lookup`
+  * {name}`Capacity.index`, {name}`BookingIndex.lookup`, {name}`Capacity.auditIndex`, {name}`Capacity.AuditIndex.firstFailureDuring?`
+*
+  * {ref "transitions-first-request"}[Keep the first request for each asset]
+  * {name}`distinctFirstBy`, {name}`distinctFirstBy_cons`, {name}`distinctFirst`, {name}`find_distinctFirstBy`
 *
   * {ref "transitions-keep-a-musical-cut-within-the-resource-budget"}[Keep a musical cut within the resource budget]
   * {name Gamelib.TransitionRule.Resources.cutRule}`Resources.cutRule`, {name Gamelib.TransitionRule.Resources.planOnGrid?}`Resources.planOnGrid?`, {name Gamelib.TransitionRule.Resources.minimumHoldOnGrid?}`Resources.minimumHoldOnGrid?`, {name Gamelib.TransitionRule.Resources.minimumLimitOnGrid?}`Resources.minimumLimitOnGrid?`, {name Gamelib.TransitionRule.Resources.frontierOnGrid}`Resources.frontierOnGrid`
 *
   * {ref "transitions-budget-all-three-transition-phases"}[Budget all three transition phases]
-  * {name}`TransitionRule.Resources.plan?`, {name Gamelib.TransitionRule.Resources.bookings}`Resources.bookings`, {name Gamelib.TransitionRule.Resources.requiredLimit}`Resources.requiredLimit`, {name Gamelib.TransitionRule.Resources.peakReport}`Resources.peakReport`, {name Gamelib.TransitionRule.Resources.minimumLimit?}`Resources.minimumLimit?`
+  * {name}`TransitionRule.Resources.plan?`, {name Gamelib.TransitionRule.Resources.bookings}`Resources.bookings`, {name Gamelib.TransitionRule.Resources.requiredLimit}`Resources.requiredLimit`, {name Gamelib.TransitionRule.Resources.Fits}`Resources.Fits`, {name Gamelib.TransitionRule.Resources.firstFailure?}`Resources.firstFailure?`, {name Gamelib.TransitionRule.Resources.firstOverload?}`Resources.firstOverload?`, {name}`Capacity.FirstAt.before`, {name Gamelib.TransitionRule.Resources.peakReport}`Resources.peakReport`, {name Gamelib.TransitionRule.Resources.minimumLimit?}`Resources.minimumLimit?`
 :::
 
 # Controls and focus
@@ -1265,13 +1647,18 @@ tag := "tasks-loading-and-scene-transitions"
 tag := "tasks-controls-and-focus"
 %%%
 
+*Input timing and control mapping*
+
 :::table +header
 *
   * Task
   * API
 *
+  * {ref "modeling-give-each-press-to-one-prompt"}[Assign each press to at most one prompt]
+  * {name}`Prompt.judge`
+*
   * {ref "controls-turn-analog-readings-into-button-presses"}[Turn analog readings into button presses]
-  * {name}`Analog.Axis.read`, {name}`Analog.Gate.active`, {name}`Analog.system`
+  * {name}`Analog.Axis.read`, {name}`Analog.Gate.active`, {name}`Analog.system`, {name}`Analog.replay_isSome`
 *
   * {ref "controls-read-a-stick-with-a-circular-dead-zone"}[Read a stick with a circular dead zone]
   * {name}`Analog.Stick.read`, {name Gamelib.Analog.Stick.heading}`Stick.heading`, {name Gamelib.Analog.Stick.level}`Stick.level`
@@ -1283,13 +1670,13 @@ tag := "tasks-controls-and-focus"
   * {name Gamelib.Analog.Stick.limits}`Stick.limits`, {name Gamelib.Analog.Stick.tune}`Stick.tune`, {name Gamelib.Analog.Stick.closest}`Stick.closest`
 *
   * {ref "controls-distinguish-a-tap-from-a-held-button"}[Distinguish a tap from a held button]
-  * {name}`Hold.system`, {name}`Hold.between`, {name}`System.pipe`
+  * {name}`Hold.system`, {name}`Hold.replay_isSome`, {name}`System.runFrom_isSome_iff_checkFrom`, {name}`Hold.press`, {name}`Hold.tap`, {name}`Hold.between`, {name}`System.pipe`
 *
   * {ref "controls-hold-to-confirm-a-menu-action"}[Hold to confirm a menu action]
-  * {name}`HoldConfirm.system`, {name}`HoldConfirm.panelFrame`, {name}`Panel.hit`
+  * {name}`HoldConfirm.system`, {name}`HoldConfirm.replay_isSome`, {name}`HoldConfirm.panelFrame`, {name}`Panel.hit`
 *
   * {ref "controls-schedule-a-segmented-hold-indicator"}[Schedule a segmented hold indicator]
-  * {name}`HoldConfirm.indicator`, {name}`Hold.filled`, {name}`Hold.nextSample`
+  * {name}`HoldConfirm.progress_pending`, {name}`HoldConfirm.indicator`, {name}`Hold.filled`, {name}`Hold.nextSample`
 *
   * {ref "controls-route-a-hold-to-sound-animation-and-vibration"}[Route a hold to sound, animation and vibration]
   * {name}`System.withLoops`, {name}`LoopCommand.select`, {name}`System.withLoops_play`
@@ -1307,7 +1694,7 @@ tag := "tasks-controls-and-focus"
   * {name}`Hold.isolateInput`, {name}`Hold.isolate_run`, {name}`System.runFrom_project`
 *
   * {ref "controls-fit-hold-delays-and-repeat-periods"}[Fit hold delays and repeat periods]
-  * {name}`Hold.Trial.limit`, {name}`Hold.tune`, {name}`Hold.observed`
+  * {name}`Hold.Trial.limit`, {name}`Hold.tune`, {name}`Hold.tuneIndexed`, {name}`Hold.tuneIndexed_eq`, {name}`Hold.observed`
 *
   * {ref "controls-fit-a-shared-delay-and-period-together"}[Fit a shared delay and period together]
   * {name}`Hold.tuneRepeating`, {name}`Hold.schedule`
@@ -1322,10 +1709,10 @@ tag := "tasks-controls-and-focus"
   * {name}`DoubleTap.isolate_replay`, {name}`DoubleTap.isolate_run`
 *
   * {ref "controls-remove-intermediate-ticks-from-a-replay"}[Remove intermediate ticks from a replay]
-  * {name}`DoubleTap.compact`, {name Gamelib.DoubleTap.compactFrom_eq}`compactFrom_eq`, {name Gamelib.DoubleTap.replay_compact}`replay_compact`
+  * {name}`DoubleTap.compact`, {name}`Hold.compact`, {name}`Hold.replay_compact`, {name}`Hold.compact_idem`, {name}`DoubleTap.replay_isSome`, {name Gamelib.DoubleTap.compactFrom_eq}`compactFrom_eq`, {name Gamelib.DoubleTap.replay_compact}`replay_compact`
 *
   * {ref "controls-fit-a-double-tap-gap-and-a-single-tap-deadline"}[Fit double-tap gaps and single-tap deadlines]
-  * {name}`DoubleTap.tune`, {name}`DoubleTap.tune_spec`
+  * {name}`DoubleTap.firstFailedTrial?`, {name}`DoubleTap.tune`, {name}`DoubleTap.tuneIndexed`, {name}`DoubleTap.tuneIndexed_eq`, {name}`DoubleTap.tune_spec`, {name}`DoubleTap.gapForLatency`
 *
   * {ref "controls-choose-which-taps-form-a-double"}[Choose which taps form a double]
   * {name}`DoubleTap.Group.trialsFor`, {name Gamelib.DoubleTap.Group.forecast}`Group.forecast`, {name Gamelib.DoubleTap.Group.tune_forecast}`Group.tune_forecast`
@@ -1337,7 +1724,7 @@ tag := "tasks-controls-and-focus"
   * {name}`DoubleTap.KeyTrack.audit`, {name Gamelib.DoubleTap.KeyTrack.compare}`KeyTrack.compare`, {name}`TraceDiff.find`
 *
   * {ref "controls-fit-and-verify-overlapping-keys"}[Fit and verify overlapping keys]
-  * {name}`DoubleTap.KeyTrack.fit`, {name Gamelib.DoubleTap.KeyTrack.fit_exists_iff}`fit_exists_iff`, {name Gamelib.DoubleTap.KeyTrack.fit_iff}`fit_iff`, {name Gamelib.DoubleTap.KeyTrack.play_track}`play_track`
+  * {name}`DoubleTap.KeyTrack.fit`, {name}`DoubleTap.KeyTrack.fitIndexed`, {name}`DoubleTap.KeyTrack.fitIndexed_eq`, {name Gamelib.DoubleTap.KeyTrack.fit_exists_iff}`fit_exists_iff`, {name Gamelib.DoubleTap.KeyTrack.fit_iff}`fit_iff`, {name Gamelib.DoubleTap.KeyTrack.play_track}`play_track`, {name Gamelib.DoubleTap.KeyTrack.audit_eq_of_fits}`audit_eq_of_fits`
 *
   * {ref "controls-buffer-an-action-until-it-becomes-available"}[Buffer an action until it becomes available]
   * {name}`InputBuffer.system`, {name}`InputBuffer.replay_correct`
@@ -1346,7 +1733,16 @@ tag := "tasks-controls-and-focus"
   * {name}`InputBuffer.profile`, {name}`InputBuffer.Bounds.combine`
 *
   * {ref "controls-resolve-conflicts-between-buffer-recordings"}[Resolve conflicts between buffer recordings]
-  * {name}`InputBuffer.Bounds.tune`, {name}`Band.fit`
+  * {name}`InputBuffer.Bounds.tune`, {name}`InputBuffer.Bounds.tuneIndexed`, {name}`Band.fitIndexed`, {name}`Band.firstConflict?`, {name}`Band.singleRemovals`, {name}`Band.bestSettings`, {name}`Band.minimumRemovals`, {name}`Band.maximumFeasible`, {name}`Band.maximumFeasible_eq`, {name}`Band.maximumFeasible_feasible`, {name}`Band.maximumFeasible_longest`, {name}`Band.fitRequired`, {name}`Band.fitWeighted`, {name}`Band.prepareWeighted`, {name}`Band.prepareWeighted_ok`, {name}`Band.satisfiedWeight`, {name}`Band.fitWeighted_spec`, {name}`Band.fitWeighted_le_of_eq`, {name}`Band.fitWeighted_perm`, {name}`Band.fitWeighted_error_iff`
+*
+  * {ref "controls-show-legal-settings"}[Show legal settings before the player chooses a value]
+  * {name}`Band.feasibleRanges`, {name}`Band.feasibleRangesIndexed`, {name}`Band.feasibleRanges_spec`, {name}`Band.feasibleRangesIndexed_eq`, {name}`Band.fit_ranges_eq`
+*
+  * {ref "controls-chords"}[Detect overlapping key chords and replay held modifiers]
+  * {name}`Keymap.Chord.binding`, {name}`Keymap.Chord.overlap?`, {name}`Keymap.Chord.compatible`, {name}`Keymap.Chord.edges`
+*
+  * {ref "controls-rebind-chords"}[Reassign shortcuts while keeping locked chords and avoiding overlaps]
+  * {name}`Keymap.Chord.rebind`, {name}`Keymap.Chord.rebind_sound`, {name}`Keymap.Chord.rebind_resolves`
 *
   * {ref "controls-rebind-controls-across-contexts"}[Rebind keys across contexts with minimum changes]
   * {name}`Keymap.rebind`, {name}`Keymap.missing`
@@ -1371,6 +1767,14 @@ tag := "tasks-controls-and-focus"
 *
   * {ref "controls-find-an-action-lost-after-rebinding"}[Find a shortest replay lost after rebinding]
   * {name}`Binding.findGap`
+:::
+
+*Pointer targets, layout and dragging*
+
+:::table +header
+*
+  * Task
+  * API
 *
   * {ref "controls-find-unreachable-handler-regions"}[Find unreachable handler regions]
   * {name}`RegionWidget.branchPoints`, {name}`RegionWidget.sourceBranches`, {name}`RegionPanel.prune`
@@ -1388,10 +1792,10 @@ tag := "tasks-controls-and-focus"
   * {name}`PointerTarget.sharedArea`, {name}`PointerTarget.largestSharedArea`
 *
   * {ref "controls-measure-the-largest-usable-button"}[Measure the largest usable button]
-  * {name}`Panel.largestActionArea`, {name}`RegionPanel.largestActionArea`, {name}`Rect.largestRegionPatch`, {name}`Threshold.greatest?`, {name}`Threshold.greatestAmong?`
+  * {name}`Panel.largestActionArea`, {name}`RegionPanel.largestActionArea`, {name}`Rect.largestRegionPatch`, {name}`Threshold.greatest?`, {name}`Threshold.greatestWith?`, {name}`Threshold.greatestAmong?`
 *
   * {ref "controls-pointer-availability"}[Find a missing binding or a wrong response at a specific pixel]
-  * {name}`Panel.findPointerMismatch`, {name}`Panel.diagnosePointerMismatch`, {name}`Panel.firstPointerMismatch`, {name}`Panel.PointerConsistent`, {name}`Panel.PointerCover.findPointerMismatch_sound`, {name}`Panel.clickOutcome`, {name}`Panel.diagnoseClickMismatch`
+  * {name}`Panel.findPointerMismatch`, {name}`Panel.diagnosePointerMismatch`, {name}`Panel.firstPointerMismatch`, {name}`Panel.PointerConsistent`, {name}`Panel.PointerCover.findPointerMismatch_sound`, {name}`Panel.clickOutcome`, {name}`Panel.clickOutcome_activate_iff`, {name}`Panel.diagnoseClickMismatch`
 *
   * {ref "controls-pointer-availability"}[Find a game action with no clickable point or a click the game rejects]
   * {name}`Panel.pointerFor`, {name}`Panel.pointerMismatch`, {name}`Panel.HasPointer`, {name}`Panel.PointerCover.pointerMismatch_sound`
@@ -1406,13 +1810,16 @@ tag := "tasks-controls-and-focus"
   * {name}`RegionPanel.pointerInputs`, {name}`RegionPanel.findPointerIssue`, {name}`Rect.samplePoints`, {name}`Rect.sampleCount`, {name}`Rect.sampleAxes`
 *
   * {ref "layout-place-widgets-inside-a-safe-area"}[Place widgets and check screen margins]
-  * {name}`Rect.inset`, {name}`FrameSpec.place`, {name}`FrameSpec.minimum`, {name}`Panel.outsideSafe`
+  * {name}`Rect.inset`, {name}`FrameSpec.place`, {name}`FrameSpec.minimum`, {name}`Panel.outsideSafe`, {name}`Rect.intersection`, {name}`Panel.clip`, {name}`Panel.clip_hit`, {name}`Panel.trimToViewport`, {name}`Panel.trimToViewport_hit`
+*
+  * {ref "layout-check-proposed-slots"}[Check proposed notice slots and list safe alternatives]
+  * {name}`TimedLayout.fits`, {name}`TimedLayout.choices`, {name}`TimedLayout.mem_choices`, {name}`MovingLayout.fits`, {name}`MovingLayout.choices`, {name}`MovingLayout.mem_choices`
 *
   * {ref "layout-choose-paths-for-moving-notices"}[Choose paths that keep moving notices apart]
-  * {name}`MovingLayout.place`, {name}`MovingLayout.collisionRuns`, {name}`MovingLayout.unsafeRuns`
+  * {name}`MovingLayout.place`, {name}`MovingLayout.placeOrConflict`, {name}`MovingLayout.issues`, {name}`MovingLayout.firstIssue?`, {name}`MovingLayout.collisionRuns`, {name}`MovingLayout.unsafeRuns`
 *
   * {ref "layout-place-timed-notices-without-overlap"}[Place timed notices without shared pixels]
-  * {name}`TimedLayout.place`, {name}`TimedLayout.check`, {name}`TimedLayout.collision?`
+  * {name}`TimedLayout.place`, {name}`Assignment.solve_of_heads`, {name}`TimedLayout.placeOrConflict`, {name}`TimedLayout.issues`, {name}`TimedLayout.firstIssue?`, {name}`TimedLayout.check`, {name}`Assignment.mem_choiceIssues`, {name}`TimedLayout.collision?`
 *
   * {ref "layout-stack-notices-or-menu-buttons"}[Stack notices or buttons and fit the largest permitted gap]
   * {name}`StackLayout.place`, {name}`StackLayout.required`, {name}`StackLayout.fitGap`
@@ -1424,13 +1831,13 @@ tag := "tasks-controls-and-focus"
   * {name}`Pager.locate`, {name}`Pager.Location`
 *
   * {ref "layout-scroll-to-a-focused-control"}[Scroll to a focused control and translate pointer input]
-  * {name}`ScrollView.reveal`, {name}`Panel.revealFocus`, {name}`Panel.scrolled`
+  * {name}`ScrollView.reveal`, {name}`Panel.revealFocus`, {name}`Panel.scrolled`, {name}`Panel.scrolled_hit`
 *
   * {ref "layout-keep-a-focused-row-clear-of-fixed-overlays"}[Keep a focused row and its hint clear of overlays]
   * {name}`Panel.focusFrame`, {name}`Panel.revealFocusClear`, {name}`ScrollView.revealClear`
 *
   * {ref "layout-find-the-shortest-focus-replay-that-leaves-a-control-obscured"}[Reproduce an obscured focus target after controller input]
-  * {name}`FocusScroll.findIssue`, {name}`FocusScroll.diagnose`, {name}`FocusScroll.resolve`
+  * {name}`FocusScroll.findIssue`, {name}`FocusScroll.findIssueReport`, {name}`FocusScroll.diagnose`, {name}`FocusScroll.resolve`
 *
   * {ref "layout-set-a-scroll-speed-for-a-focus-deadline"}[Set a scroll speed for a focus deadline]
   * {name}`FocusScroll.motion`, {name}`FocusScroll.arrival`, {name}`FocusScroll.minimumSpeed`, {name}`ScrollMotion.atTick`
@@ -1457,7 +1864,15 @@ tag := "tasks-controls-and-focus"
   * {name}`Panel.checkAction`, {name}`Panel.firstActionIssue`, {name}`Panel.findActionIssue`
 *
   * {ref "modeling-find-a-region-that-triggers-one-action"}[Find a hit area that triggers one action]
-  * {name}`Panel.actionArea`, {name}`Rect.findPatch`
+  * {name}`Panel.actionArea`, {name}`Panel.largestExposed`, {name}`Panel.largestActionArea_le_largestExposed`, {name}`Rect.findPatch`
+:::
+
+*Settings and dialogs*
+
+:::table +header
+*
+  * Task
+  * API
 *
   * {ref "controls-restore-a-setting-after-changing-slider-steps"}[Restore a setting after changing slider steps]
   * {name}`Slider.nearest`, {name}`Slider.within`
@@ -1476,12 +1891,23 @@ tag := "tasks-controls-and-focus"
 *
   * {ref "controls-apply-or-discard-edits-across-tabs"}[Apply or discard a draft across tabs and audit save events]
   * {name}`EditSession.system`, {name}`EditSession.canApply`, {name}`EditSession.audit`
+:::
+
+*Focus and navigation*
+
+:::table +header
+*
+  * Task
+  * API
+*
+  * {ref "layout-pointer-aim"}[Measure click tolerance around a fixed point]
+  * {name}`RegionPanel.aimRadius?`, {name}`RegionPanel.aimIssue`, {name}`RegionPanel.aimRadius?_spec`
 *
   * {ref "modeling-find-an-exposed-input-area"}[Find focus candidates with insufficient pointer area]
-  * {name}`Panel.pointerGaps`, {name}`Panel.exposed_iff`
+  * {name}`Panel.pointerGaps`, {name}`Panel.prepareExposure`, {name}`Panel.prepareExposures`, {name}`Panel.ExposureIndex.exposed`, {name}`Panel.ExposureIndex.largestExposed`, {name}`Panel.exposed_iff`, {name}`Rect.largestSpace`, {name}`Rect.largestSpace_spec`
 *
   * {ref "controls-reserve-navigation"}[Keep direction keys from activating a button]
-  * {name}`Panel.reserveNavigation`, {name}`Panel.reserveNavigation_step`, {name}`Panel.reserveNavigation_run`
+  * {name}`Panel.reserveNavigation`, {name}`Panel.reserveNavigation_step`, {name}`Panel.reserveNavigation_run`, {name}`Transitions.selfLoops`, {name}`Transitions.step_append`
 *
   * {ref "controls-strip-boundary"}[Replay a recording without boundary presses]
   * {name}`Panel.stripBoundary`, {name}`Panel.stripBoundary_replay`, {name}`Panel.stripBoundary_idempotent`
@@ -1490,13 +1916,36 @@ tag := "tasks-controls-and-focus"
   * {name}`Panel.wrappedPlan`, {name}`Panel.wrappedTarget_reverse`, {name}`Panel.wrappedPlan_roundTrip`
 *
   * {ref "controls-derive-focus-moves-from-button-positions"}[Derive direction keys from button positions]
-  * {name}`Panel.spatialPlan`, {name}`Panel.spatialMoves`, {name}`Panel.spatialTarget`
+  * {name}`Panel.spatialPlan`, {name}`Panel.spatialMoves`, {name}`Panel.spatialTarget`, {name}`Panel.spatialTarget_first`
+*
+  * {ref "controls-beam-focus"}[Keep direction keys in the same menu row or column]
+  * {name}`Panel.beamTarget`, {name}`Panel.beamTarget_first`, {name}`Panel.beamMoves`, {name}`Panel.beamPlan`, {name}`Panel.beamPlan_step`,
+    {name}`Analog.Heading.inBeam`, {name}`Analog.Heading.beamGap`
+*
+  * {ref "controls-preferred-moves"}[Give a quick slot priority over the nearest item]
+  * {name}`Panel.preferFocusMoves`, {name}`Panel.preferredFocusTarget`, {name}`Panel.preferFocusMoves_step`,
+    {name}`Panel.replayFocus`, {name}`Panel.replayFocusIndexed`, {name}`FocusFailure`,
+    {name}`Panel.prepareFocus`, {name}`Panel.FocusIndex.keyOutcome`, {name}`Panel.FocusIndex.step`,
+    {name}`Panel.preferFocusMovesIndexed`, {name}`Transitions.prioritizeIndexed`,
+    {name}`Panel.preferFocusMoves_deterministic`, {name}`Panel.preferFocusMoves_append`
 *
   * {ref "controls-check-opposite-direction-keys"}[Find a screen where the opposite key fails to return focus]
   * {name}`Panel.focusReturnIssue`, {name}`Panel.findFocusReturnIssue`, {name}`Panel.focusReturn_replay`
 *
   * {ref "controls-find-focus-traps-on-one-screen"}[Find unreachable widgets and focus traps by device]
   * {name}`Panel.focusPaths`
+*
+  * {ref "controls-dialog-focus-audit"}[Check focus inside a dialog for one device]
+  * {name}`Panel.focusPlanAudit`, {name}`Panel.focusPlanAudit_spec`, {name}`Panel.CanNavigate`
+*
+  * {ref "controls-reproduce-focus-trap"}[Reproduce a focus trap with the fewest inputs]
+  * {name}`Panel.diagnoseFocusTrap`, {name}`Panel.diagnoseFocusTrap_found`, {name}`Panel.diagnoseFocusTrap_subset`
+*
+  * {ref "controls-repair-focus"}[Repair a focus trap within a budget]
+  * {name}`Panel.repairFocus?`, {name}`Panel.repairFocus_spec`, {name}`Panel.addFocusMoves`, {name}`Panel.addFocusMoves_replay`
+*
+  * {ref "controls-activation-budget"}[Limit key presses per action from each reachable focus position]
+  * {name}`Panel.diagnoseActivationBudget`, {name}`Panel.activationBudgetIssue?`, {name}`Panel.diagnoseActivationBudget_clear`
 *
   * {ref "controls-check-whether-a-device-can-perform-every-action"}[Verify access to each required action from every reachable focus position]
   * {name}`Panel.activationPath`, {name}`Panel.auditActions`
@@ -1511,16 +1960,20 @@ tag := "tasks-controls-and-focus"
   * {name}`Panel.diagnoseRequiredKeys`, {name}`Panel.firstKeyIssue`, {name}`Panel.diagnoseRequiredKeys_found`, {name}`Panel.diagnoseRequiredKeys_clear`
 *
   * {ref "controls-exposed-pixels"}[Find unbound pixels and wrong actions on a focused button]
-  * {name}`Panel.HitParity`, {name}`Panel.firstHitIssue`, {name}`Panel.HitCover.firstHitIssue_sound`, {name}`Panel.HitCover.findHitIssue_sound`
+  * {name}`Panel.HitParity`, {name}`Panel.firstHitIssue`, {name}`Panel.firstHitIssue_eq`, {name}`Panel.HitCover.firstHitIssue_sound`, {name}`Panel.HitCover.findHitIssue_sound`
 *
-  * {ref "controls-mixed-dialog"}[Search key sequences and clicks across the viewport]
-  * {name}`PanelInput`, {name}`Panel.mixedController`, {name}`Panel.mixedStep_click_iff`, {name}`Panel.InputParity.replaceKey`, {name}`Panel.diagnoseMixedMismatch`, {name}`Panel.HitCover.mixed`
+  * {ref "controls-mixed-dialog"}[Replay keys and clicks in batches, replace a rejected input and search the viewport]
+  * {name}`PanelInput`, {name}`Panel.mixedStepChecked`, {name}`MixedFailure`,
+    {name}`Panel.beginMixed`, {name}`Panel.MixedCursor.feed`, {name}`Panel.MixedCursor.finish`,
+    {name}`Panel.MixedCursor.feedUntil`, {name}`Panel.MixedCursor.feedUntil_error`,
+    {name}`Panel.MixedCursor.feed_append`, {name}`Panel.beginMixed_feed`,
+    {name}`Panel.replayMixed`, {name}`Panel.replayMixedIndexed`, {name}`Panel.mixedController`, {name}`Panel.mixedController_reachable`, {name}`Panel.mixedStep_click_iff`, {name}`Panel.InputParity.replaceKey`, {name}`Panel.diagnoseMixedMismatch`, {name}`Panel.HitCover.mixed`
 *
   * {ref "controls-input-parity"}[Compare confirm and click on the focused widget]
-  * {name}`Panel.InputParity`, {name}`Panel.InputParity.sameChange`, {name}`Panel.firstInputMismatch`, {name}`Panel.diagnoseInputMismatch`
+  * {name}`Panel.InputParity`, {name}`Panel.compareInputs`, {name}`Panel.InputParity.sameChange`, {name}`Panel.firstInputMismatch`, {name}`Panel.diagnoseInputMismatch`
 *
   * {ref "controls-key-outcomes"}[Check a key’s action, focus destination, emitted cues or rejection]
-  * {name}`KeyOutcome`, {name}`Panel.keyOutcome`, {name}`Panel.firstKeyMismatch`, {name}`Panel.diagnoseKeyMismatch`, {name}`Panel.diagnoseKeyMismatchBy`, {name}`Panel.diagnoseKeyMismatch_clear`
+  * {name}`KeyOutcome`, {name}`Panel.keyOutcome`, {name}`Panel.keyOutcome_activate_iff`, {name}`Panel.firstKeyMismatch`, {name}`Panel.diagnoseKeyMismatch`, {name}`Panel.diagnoseKeyMismatchBy`, {name}`Panel.diagnoseKeyMismatch_clear`
 *
   * {ref "controls-follow-controller-focus-across-screens"}[Check controller input across screens]
   * {name}`Panel.controller`, {name}`Panel.requiredKeys`
@@ -1542,6 +1995,9 @@ tag := "tasks-text-and-accessibility"
   * Task
   * API
 *
+  * {ref "text-shared-ink"}[Choose one caption luminance across background ranges]
+  * {name}`Contrast.sharedInk?`, {name}`Contrast.SharedInk`, {name}`Contrast.sharedInk?_spec`
+*
   * {ref "systems-find-the-first-unreadable-tick-on-a-panel"}[Find the first unreadable tick per visible widget]
   * {name}`TextFade.firstMiss`, {name}`Panel.fadeIssues`, {name}`Panel.readableFades`
 *
@@ -1557,14 +2013,38 @@ tag := "tasks-text-and-accessibility"
   * {ref "systems-check-a-background-transition-behind-a-label"}[Check a label throughout a background transition]
   * {name}`SRGB.rampContrast`
 *
-  * {ref "systems-check-opaque-srgb-colors"}[Check opaque sRGB colors]
-  * {name}`SRGB.contrast`
+  * {ref "systems-translucent-srgb"}[Reuse a definite contrast result at higher precision]
+  * {name}`SRGB.channel_refines`, {name}`SRGB.luminance_refines`, {name}`SRGB.contrast_stable`, {name}`SRGB.inkContrast_stable`, {name}`SRGB.rampContrast_stable`
+*
+  * {ref "systems-translucent-srgb"}[Check a translucent icon against an opaque background]
+  * {name}`SRGB.inkContrast`, {name}`SRGB.inkContrast_spec`, {name}`SRGB.inkContrast_opaque`
+*
+  * {ref "systems-linear-rgb-bytes"}[Decode linear RGB bytes with a custom channel function]
+  * {name}`RGB.relativeLuminance`, {name}`RGB.relativeLuminance_bounds`
+*
+  * {ref "systems-srgb-channel"}[Bound the linear intensity of an sRGB byte]
+  * {name}`SRGB.channel`, {name}`SRGB.channel_spec`, {name}`SRGB.channel_refines`
+*
+  * {ref "systems-check-opaque-srgb-colors"}[Check opaque sRGB colors and choose a precision]
+  * {name}`SRGB.contrast`, {name}`SRGB.iterationsFor`, {name}`SRGB.uncertaintyBound`
 *
   * {ref "systems-check-hud-contrast-over-a-changing-scene"}[Check text over changing backgrounds]
   * {name}`Contrast.passes`, {name}`Panel.readable`
 *
+  * {ref "text-reachable-palette-issue"}[Find a shortest route to a contrast problem in a changing UI]
+  * {name}`Palette.findIssue`, {name}`Palette.findIssueBy`, {name}`Palette.findIssueBy_found`, {name}`Palette.passes_of_unreachableBy`
+*
+  * {ref "text-first-palette-issue"}[Locate the first palette pair with insufficient contrast, an invalid threshold or an uncertain verdict]
+  * {name}`Palette.firstIssue?`, {name}`Palette.indexedIssues`, {name}`Palette.firstIssue?_stable`
+*
   * {ref "systems-repair-a-shared-ui-palette"}[Repair shared theme colors with the fewest edits]
   * {name}`Palette.repair`
+*
+  * {ref "systems-palette-budget-precision"}[Bound the minimum price at higher precision]
+  * {name}`Palette.choosePlausible`, {name}`Palette.totalPrice`, {name}`Palette.choose_bounds`
+*
+  * {ref "systems-palette-budget-precision"}[Check a palette budget with unresolved comparisons]
+  * {name}`Palette.checkBudget`, {name}`Palette.checkBudget_spec`, {name}`Palette.checkBudget_impossible`
 *
   * {ref "systems-price-individual-colors"}[Price individual colors]
   * {name}`Palette.choose`
@@ -1578,17 +2058,32 @@ tag := "tasks-text-and-accessibility"
   * {ref "text-check-branching-dialogue"}[Write conditional dialogue and find a shortest path to a broken menu]
   * {name}`Dialogue.Script.choices`, {name}`Dialogue.Script.audit`
 *
+  * {ref "text-audit-grant"}[Find dialogue paths that skip or repeat a quest reward]
+  * {name}`Dialogue.Script.auditReward`, {name}`Dialogue.Script.inspectReward`, {name}`Dialogue.Script.rewardIssue?`, {name}`Dialogue.Script.auditReward_spec`
+*
   * {ref "text-check-whether-every-conversation-ends"}[Find a dialogue trap, replay a loop or bound every conversation]
   * {name}`Dialogue.Script.completion`
 *
   * {ref "text-find-the-choice-that-closes-a-route"}[Identify a choice that blocks a specific ending and find a shortest alternative]
   * {name}`Dialogue.Script.endingAccess`
 *
+  * {ref "text-show-an-exact-fraction"}[Display a reduced fraction in localized text]
+  * {name}`TextPart.format`
+*
   * {ref "text-find-a-missing-translation-during-play"}[Reproduce a translation or layout error on a playable path]
   * {name}`Dialogue.Script.auditText`
 *
   * {ref "text-check-for-indistinguishable-replies"}[Find two visible replies that display the same label]
   * {name}`Dialogue.Script.auditLabels`
+*
+  * {ref "text-first-label-per-key"}[Apply scene labels before menu defaults]
+  * {name}`firstByKey`, {name}`firstByKey_eq`, {name}`firstByKey_lookup`
+*
+  * {ref "text-group-lines-by-speaker"}[Group subtitle lines by speaker in delivery order]
+  * {name}`groupValuesByKey`, {name}`groupValuesByKey_lookup`, {name}`groupValuesByKey_eq_groupByKey`
+*
+  * {ref "text-first-key-conflict"}[Find the first conflicting value for a key]
+  * {name}`keyConflictIndexed?`, {name}`keyConflict?`, {name}`keyConflictIndexed?_eq`, {name}`keyConflictIndexed?_eq_none_iff`
 *
   * {ref "text-handle-pauses-during-live-play"}[Pause, resume and restore a live countdown]
   * {name}`TimerFormat.beginLive`, {name}`TimerFormat.liveAt`
@@ -1603,13 +2098,13 @@ tag := "tasks-text-and-accessibility"
   * {name}`ProbabilityText.budget`, {name}`ProbabilityText.extent_iff`, {name}`ProbabilityText.distribution_length_le`
 *
   * {ref "text-format-a-balance-and-size-its-text-slot"}[Format a large wallet balance and bound its character count]
-  * {name}`CounterFormat.render`, {name}`CounterFormat.budget`
+  * {name}`CounterFormat.render`, {name}`CounterFormat.scientific?`, {name}`CounterFormat.nearest?`, {name}`CounterFormat.budget`
 *
   * {ref "text-check-translations-and-display-budgets"}[Check translations and substituted UI text]
   * {name}`Localization.audit`
 *
   * {ref "text-find-ambiguous-controls-after-translation"}[Find focus labels that collide after substitution]
-  * {name}`LabelPlan.audit`, {name}`LabelPlan.findFailure`
+  * {name}`LabelPlan.audit`, {name}`LabelPlan.firstIssue?`, {name}`LabelPlan.findFailure`
 *
   * {ref "text-fit-translated-dialogue-into-a-text-box"}[Fit dialogue into a fixed number of lines]
   * {name}`LineWrap.fit`, {name}`Localizer.substitute`
@@ -1617,8 +2112,11 @@ tag := "tasks-text-and-accessibility"
   * {ref "text-size-one-dialogue-box-for-several-translations"}[Size one box for several translations]
   * {name}`LineWrap.sharedWidth`
 *
+  * {ref "text-check-an-edited-caption-track"}[Check an edited caption track]
+  * {name}`Caption.Panel.auditTiming`, {name}`Caption.Panel.Retimed`, {name}`Caption.Panel.timingIssue?`
+*
   * {ref "text-adjust-caption-times-to-fit-a-shared-panel"}[Adjust caption times to fit a shared panel]
-  * {name}`Caption.Panel.retime`
+  * {name}`Caption.Panel.checkMandatoryWhere`, {name}`Caption.Panel.CanRetime`, {name}`Caption.Panel.retime`, {name}`Caption.Panel.minimumRetimed`, {name}`Caption.Panel.minimumRetimedWidth`
 *
   * {ref "text-schedule-captions-with-clipped-fades"}[Schedule clipped fades and custom per-row timing rules]
   * {name}`Caption.FadePanel.retimeTogether`, {name}`Caption.FadePanel.minimumTogether`, {name}`Caption.Panel.retimeWhere`, {name}`Caption.Panel.minimumWhere`
@@ -1659,6 +2157,9 @@ tag := "tasks-text-and-accessibility"
   * {ref "text-generate-caption-times-from-playback"}[Generate caption times from playback]
   * {name}`Caption.timeRows`, {name}`Caption.readingShortfalls`
 *
+  * {ref "text-caption-gain-trace"}[Generate and audit captions on an existing playback trace]
+  * {name}`Caption.timeTrace`, {name}`Caption.timeTrace_audit`, {name}`Caption.auditGainTrace`, {name}`Caption.gainGapTrace_spec`
+*
   * {ref "text-end-captions-when-a-voice-is-replaced"}[End captions when a protected sound takes over]
   * {name Gamelib.VoicePool.Stealing.duration_iff}`Stealing.duration_iff`, {name}`Caption.auditTrace`, {name}`Caption.gapTrace_spec`
 *
@@ -1672,7 +2173,7 @@ tag := "tasks-text-and-accessibility"
   * {name}`Caption.mixLimits`, {name}`VoicePool.Limits.shared`, {name Gamelib.VoicePool.Limits.minimum}`Limits.minimum`, {name Gamelib.VoicePool.Limits.safeFrom}`Limits.safeFrom`
 *
   * {ref "text-require-both-playback-and-captions"}[Require both playback and captions]
-  * {name}`Caption.auditPlayback`, {name}`Caption.minimumVoices`
+  * {name}`Caption.auditPlayback`, {name}`Caption.auditPlaybackDurations`, {name}`Caption.minimumVoices`
 *
   * {ref "text-align-captions-with-a-gain-threshold"}[Align captions with a gain threshold]
   * {name}`Caption.auditGain`, {name}`Caption.gainGap_spec`
@@ -1692,23 +2193,35 @@ tag := "tasks-text-and-accessibility"
   * {ref "text-fill-caption-gaps-within-budget"}[Fill caption gaps within budget]
   * {name}`Caption.completePlayback?`, {name}`Caption.completeDurations?`
 *
+  * {ref "text-check-one-playback-interval"}[Find a single playback interval that contains a caption]
+  * {name}`Window.prepareEnclosures`, {name}`Window.EnclosureIndex.lookup?`, {name}`Window.prepareEnclosures_eq_none`
+*
+  * {ref "text-measured-caption-durations"}[Check whole caption rows or measure gaps from recorded durations]
+  * {name}`Caption.slots`, {name}`Caption.slots_map`, {name}`Caption.auditDurations`, {name}`Caption.timingRuns`
+*
   * {ref "text-check-captions-against-audible-playback"}[Find missing or lingering captions after voice stealing]
   * {name}`Caption.audit`, {name}`Window.coveredUntil`
 *
   * {ref "text-size-a-panel-for-overlapping-captions"}[Fit overlapping captions within a shared line limit]
-  * {name}`Caption.Panel.minimumWidth`, {name}`Caption.Panel.crowded`
+  * {name}`Caption.Panel.minimumWidth`, {name}`Caption.Panel.crowded`, {name}`Caption.map`, {name}`Caption.Panel.readingShortfalls_rows`
 *
   * {ref "text-synchronize-caption-times-across-languages"}[Synchronize caption times across languages]
   * {name}`Caption.Panel.retimeTogether`, {name}`Caption.Panel.minimumTogether`
+*
+  * {ref "text-caption-translation-errors"}[Find every failed caption substitution]
+  * {name}`Caption.translationErrors`, {name}`Caption.mem_translationErrors`, {name}`Caption.Sync.prepare`, {name}`Caption.Sync.failures_prepare`, {name}`Caption.Sync.failures_empty_iff`
 *
   * {ref "text-check-substitutions-and-synchronize-translated-tracks"}[Check substitutions and synchronize translated tracks]
   * {name}`Caption.synchronize`, {name}`Caption.synchronizeFades`
 *
   * {ref "text-adjust-timing-independently-for-each-locale"}[Adjust timing independently for each locale]
-  * {name}`Caption.Panel.sharedRetime`, {name}`Caption.Panel.minimumRetimedWidth`
+  * {name}`Caption.Panel.sharedRetime`, {name}`Threshold.leastWith`
+*
+  * {ref "text-compare-caption-timing"}[Compare source and translated caption schedules]
+  * {name}`Caption.firstTimingDifference?`, {name}`Caption.timing`, {name}`Caption.auditDurations_eq_of_timing_eq`, {name}`Caption.timingByBooking_eq_of_timing_eq`, {name}`firstDifferenceBy?`
 *
   * {ref "text-share-a-caption-panel-across-locales"}[Size a caption panel across locales and identify failures]
-  * {name}`Caption.translate`, {name}`Caption.Panel.sharedWidth`
+  * {name}`Caption.translate`, {name}`Caption.translate_timing`, {name}`Caption.translate_audit_timing`, {name}`Caption.Panel.sharedWidth`
 :::
 
 # Audio and feedback
@@ -1716,9 +2229,9 @@ tag := "tasks-text-and-accessibility"
 tag := "tasks-audio-and-feedback"
 %%%
 
-## Audio channels and mixing
+## Audio timing and rhythm
 %%%
-tag := "tasks-audio-channels-and-mixing"
+tag := "tasks-audio-timing-and-rhythm"
 %%%
 
 :::table +header
@@ -1733,16 +2246,22 @@ tag := "tasks-audio-channels-and-mixing"
   * {name}`Cadence.Timing.bookings`, {name Gamelib.Cadence.Timing.demand}`Timing.demand`, {name Gamelib.Cadence.Timing.channels_iff}`Timing.channels_iff`
 *
   * {ref "audio-size-a-bus-for-indefinite-playback"}[Size a bus for indefinite playback]
-  * {name}`Cadence.Timing.peakDemand`, {name Gamelib.Cadence.Timing.firstDemand}`Timing.firstDemand`, {name Gamelib.Cadence.Timing.peakDemand_le_iff}`Timing.peakDemand_le_iff`
+  * {name}`Cycle.activeCopies`, {name}`Cycle.peakCopies`, {name}`Cadence.Timing.peakDemand`, {name}`Cadence.Timing.firstDemand_eq_none_iff`, {name}`Cadence.Timing.firstOverload?`, {name}`Cadence.Timing.firstPeakTick`, {name Gamelib.Cadence.Timing.firstDemand}`Timing.firstDemand`, {name Gamelib.Cadence.Timing.peakDemand_le_iff}`Timing.peakDemand_le_iff`
 *
   * {ref "audio-combine-tracks-with-different-periods"}[Combine tracks with different periods]
-  * {name}`Cadence.Mix.onBus`, {name Gamelib.Cadence.Mix.startCount}`Mix.startCount`, {name Gamelib.Cadence.Mix.firstDemand}`Mix.firstDemand`
+  * {name}`Cadence.Mix.onBus`, {name}`Cadence.Mix.firstPeakTick`, {name}`Cadence.Mix.firstDemand_eq_none_iff`, {name}`Cadence.Mix.firstOverload?`, {name Gamelib.Cadence.Mix.startCount}`Mix.startCount`, {name Gamelib.Cadence.Mix.firstDemand}`Mix.firstDemand`
+*
+  * {ref "audio-find-the-beat-index-at-a-tick"}[Find the beat index at a tick]
+  * {name}`Cycle.indexAt?`, {name}`Cycle.indices`, {name}`Cycle.before`, {name}`Cycle.count`, {name}`Cycle.nextTick`, {name}`Cycle.waitTicks`
+*
+  * {ref "audio-schedule-two-events-on-each-pulse"}[Schedule two events on each pulse]
+  * {name}`EventGrid`, {name}`EventGrid.indices`, {name}`EventGrid.waitTicks`, {name}`TransitionRule.earliestOnEvents?`
 *
   * {ref "audio-find-the-first-simultaneous-start"}[Find the first simultaneous start]
   * {name}`Cycle.intersect`, {name}`Cycle.common`, {name}`Cadence.Mix.alignedStarts`
 *
   * {ref "modeling-schedule-bars-and-subdivisions-across-tempo-changes"}[Schedule bars and subdivisions across tempo changes]
-  * {name}`BeatGrid.nextTick`, {name}`BeatGrid.events`
+  * {name}`BeatGrid.nextTick`, {name}`BeatGrid.waitTicks`, {name}`BeatGrid.events`
 *
   * {ref "modeling-change-tempo-inside-a-judgment-window"}[Change tempo inside a judgment window]
   * {name}`TempoMap.change`, {name}`TempoMap.schedule`
@@ -1752,6 +2271,15 @@ tag := "tasks-audio-channels-and-mixing"
 *
   * {ref "modeling-plan-hold-and-release-times"}[Plan hold and release times]
   * {name}`InputCue.planHeld`, {name}`InputCue.heldTrace`, {name}`InputCue.greatestHold`
+*
+  * {ref "modeling-tick-repair"}[Repair a tick chart within budget]
+  * {name}`InputCue.repairSpaced`, {name}`InputCue.repairHeld`, {name}`InputCue.repairHeld_gap`, {name}`BeatCue.compile_removeRows`
+*
+  * {ref "modeling-spaced-repairs"}[Identify a tap conflict and find single-row repairs]
+  * {name}`InputCue.spacedConflict?`, {name}`InputCue.spacedRepairs?`, {name}`InputCue.heldConflict_gap`, {name}`InputCue.heldRepairs_gap`
+*
+  * {ref "modeling-first-spaced-conflict"}[Find the first row that blocks a spaced tap plan]
+  * {name}`InputCue.planSpacedChecked`, {name}`InputCue.planSpacedChecked_spec`, {name}`InputCue.planHeldChecked_gap`, {name}`Threshold.checkPrefixes`
 *
   * {ref "modeling-require-a-gap-between-taps"}[Require a gap between taps]
   * {name}`InputCue.planSpaced`, {name}`InputCue.greatestGap`
@@ -1766,7 +2294,7 @@ tag := "tasks-audio-channels-and-mixing"
   * {name}`InputCue.HeldFits.replay`, {name}`InputCue.heldTrace_edges`
 *
   * {ref "modeling-check-a-complete-input-recording"}[Check holds, recovery, chart hits and extra presses in a recording]
-  * {name}`InputCue.review`, {name Gamelib.InputCue.Timing.audit}`Timing.audit`
+  * {name}`InputCue.review`, {name Gamelib.InputCue.Timing.audit}`Timing.audit`, {name}`KeyChange.prepareChart`, {name}`KeyChange.ChartIndex.judge`, {name}`KeyChange.prepare`, {name}`KeyChange.RecordingIndex.judge`, {name}`KeyChange.RecordingIndex.review`, {name}`KeyChange.RecordingIndex.audit`, {name}`KeyChange.RecordingIndex.quiet`
 *
   * {ref "modeling-isolate-conflicting-beat-rows"}[Isolate conflicting beat rows]
   * {name}`BeatCue.heldConflict`, {name}`InputCue.heldConflict?`
@@ -1776,6 +2304,15 @@ tag := "tasks-audio-channels-and-mixing"
 *
   * {ref "modeling-repair-a-beat-chart-within-budget"}[Repair a beat chart within budget]
   * {name}`BeatCue.repairHeld`, {name}`BeatCue.removeRows`
+*
+  * {ref "modeling-cost-then-length"}[Prefer fewer upgrades at equal cost]
+  * {name}`SublistCost.costThenLength`, {name}`SublistCost.lengthBudget`, {name}`SublistCost.costThenLength_budget_iff`, {name}`SublistCost.costThenLength_le_iff`
+*
+  * {ref "modeling-change-selection-budget"}[Filter a catalog without changing the winning selection]
+  * {name}`SublistCost.cheapest_filter`
+*
+  * {ref "modeling-change-selection-budget"}[Reuse a minimum-cost selection after a budget change]
+  * {name}`SublistCost.cheapest_change_budget`, {name}`SublistCost.cheapest_skip`, {name}`Assignment.repairByDeletion_change_budget`
 *
   * {ref "modeling-select-a-minimum-cost-subsequence"}[Select a minimum-cost subsequence]
   * {name}`SublistCost.cheapest?`, {name}`SublistCost.cheapestUpward?`, {name}`SublistCost.cheapestBetween?`
@@ -1803,21 +2340,41 @@ tag := "tasks-audio-channels-and-mixing"
 *
   * {ref "audio-hold-a-prepared-scene-until-the-beat"}[Hold a prepared scene until the beat]
   * {name}`TransitionRule.bufferedPlan?`, {name}`TransitionRule.minimumHold?`, {name}`TransitionRule.Plan.waitAfter`
+:::
+
+## Audio channels and mixing
+%%%
+tag := "tasks-audio-channels-and-mixing"
+%%%
+
+:::table +header
+*
+  * Task
+  * API
 *
   * {ref "audio-find-the-first-overlap-of-recurring-windows"}[Find the first overlap of recurring windows]
-  * {name}`Cycle.Pulse.firstCommon`, {name}`Cycle.peakPulse`, {name}`Cadence.Mix.peakPulses`
+  * {name}`Cycle.Pulse.nextActive`, {name}`Cycle.Pulse.fromTick`, {name}`Cycle.Pulse.hasOverlapBy`,
+    {name}`Cycle.Pulse.nextOverlap`, {name}`Cycle.Pulse.firstCommon`,
+    {name}`Series.hasResidue`, {name}`Cycle.peakPulse`, {name}`Cadence.Mix.peakPulses`
 *
   * {ref "audio-size-a-bus-when-only-some-tracks-can-peak-together"}[Size a bus when only some tracks can peak together]
-  * {name}`Cadence.Mix.overlapCount`, {name}`Cycle.Pulse.overlaps`
+  * {name}`Cadence.Mix.peakDemand_pair`, {name}`Cadence.Mix.decomposition`,
+    {name}`Cadence.Mix.overlapCount`, {name}`Cycle.Pulse.residues`, {name}`Cycle.Pulse.overlaps`
 *
   * {ref "audio-limit-overlapping-sounds-and-effects"}[Size an audio bus and identify overlapping clips]
-  * {name}`Capacity.peak`, {name}`Capacity.peakDuring`, {name}`Capacity.overloadWindows`
+  * {name}`Capacity.peak`, {name}`Capacity.peakPoint`, {name}`Capacity.peakDuring`, {name}`Capacity.peakPointDuring`, {name}`Capacity.peakTimeDuring`, {name}`Capacity.overloadWindows`, {name}`Capacity.overloadRuns`, {name}`Capacity.overloadTicks`, {name}`Capacity.firstOverload?`
+*
+  * {ref "audio-debounce-sound-triggers"}[Suppress repeated sound triggers before booking voices]
+  * {name}`Timeline.debounce`, {name}`Timeline.debounceIndexed`, {name}`Timeline.debounceIndexed_eq`, {name}`Timeline.Debouncer.push`, {name}`Timeline.Debouncer.pushBatches`, {name}`Timeline.Debouncer.through`, {name}`Timeline.Debouncer.prune`, {name}`Timeline.Debouncer.size`, {name}`Timeline.Debouncer.lastAccepted?`
+*
+  * {ref "audio-vary-footstep-cooldown"}[Change footstep cooldowns without losing earlier triggers]
+  * {name}`Timeline.Debouncer.Bounded.start`, {name}`Timeline.Debouncer.Bounded.push`, {name}`Timeline.Debouncer.Bounded.lastAccepted?`, {name}`Timeline.Debouncer.Bounded.Issue`, {name}`Timeline.Debouncer.Bounded.start_matches`, {name}`Timeline.Debouncer.Bounded.push_matches`
 *
   * {ref "audio-compare-extra-reservations-on-one-timeline"}[Compare extra reservations on one timeline]
-  * {name}`LoadIndex.build`, {name}`LoadIndex.add`, {name}`LoadIndex.peakDuring`, {name}`LoadIndex.firstExcess`
+  * {name}`LoadIndex.build`, {name}`LoadIndex.add`, {name}`LoadIndex.addBookings`, {name}`LoadIndex.peakDuring`, {name}`LoadIndex.peakTimeDuring?`, {name}`LoadIndex.peakPointDuring?`, {name}`LoadIndex.firstExcess`, {name}`Capacity.firstExcess`, {name}`Capacity.firstExcessAfter`, {name}`LoadIndex.Represents.firstExcess_filter`
 *
   * {ref "audio-duck-music-during-playback"}[Check music ducking during interrupted playback]
-  * {name}`VoicePool.ducks`, {name}`Duck.Request.fixedAttack`, {name}`Duck.attenuation`, {name}`Duck.firstGap`, {name}`Duck.firstExcess`
+  * {name}`VoicePool.ducks`, {name}`Duck.Request.fixedAttack`, {name}`Duck.attenuation`, {name}`Duck.firstGap`, {name}`Duck.firstExcess`, {name}`Duck.firstExcessWithValue`
 *
   * {ref "audio-size-a-pool-with-protected-voices"}[Size a pool with protected voices and playback minimums]
   * {name Gamelib.VoicePool.Stealing.minimumFor}`Stealing.minimumFor`, {name Gamelib.VoicePool.Stealing.shortfalls}`Stealing.shortfalls`, {name Gamelib.VoicePool.Stealing.leastForDurations}`Stealing.leastForDurations`
@@ -1825,8 +2382,48 @@ tag := "tasks-audio-channels-and-mixing"
   * {ref "audio-protect-dialogue-and-replace-the-oldest-ambience"}[Protect dialogue and replace the oldest ambience]
   * {name}`VoicePool.Stealing.frames`, {name Gamelib.VoicePool.Stealing.victim_spec}`Stealing.victim_spec`
 *
+  * {ref "audio-grouped-voices"}[Limit overlapping footsteps while protecting dialogue]
+  * {name}`VoicePool.Grouped`, {name}`VoicePool.Grouped.count`, {name}`VoicePool.Grouped.admit`,
+    {name}`VoicePool.Grouped.frames`, {name}`VoicePool.Grouped.durations`,
+    {name}`VoicePool.Grouped.frames_valid`, {name}`VoicePool.Grouped.follows_frames`,
+    {name}`VoicePool.Grouped.snapshot_valid`, {name}`VoicePool.Grouped.duration_iff`,
+    {name}`VoicePool.Grouped.shortfalls`, {name}`VoicePool.Grouped.shortfalls_empty_iff`
+*
+  * {ref "audio-grouped-capacity"}[Size a shared voice pool with fixed group limits]
+  * {name}`VoicePool.Grouped.withCapacity`, {name}`VoicePool.Grouped.limits`,
+    {name}`VoicePool.Grouped.leastForDurations`, {name}`VoicePool.Grouped.minimumFor`,
+    {name}`VoicePool.Grouped.minimumFor_spec`, {name}`VoicePool.Grouped.frames_stable`
+*
+  * {ref "audio-grouped-warning"}[Find a warning that disappears with more voices]
+  * {name}`VoicePool.Grouped.frameLimits`, {name}`VoicePool.Grouped.frameLimits_passes`,
+    {name}`VoicePool.Limits.minimum`, {name}`VoicePool.Limits.safeFrom`
+*
+  * {ref "audio-validate-voice-trace"}[Validate recorded playback before generating captions]
+  * {name}`VoicePool.traceIssue`, {name}`VoicePool.TraceIssue`, {name}`VoicePool.traceIssue_eq_none_iff`, {name}`VoicePool.Follows`
+*
+  * {ref "audio-compare-voice-policy"}[Check channel counts, priorities and ties against a reference policy]
+  * {name}`VoicePool.allocationIssue`, {name}`VoicePool.AllocationIssue`, {name}`VoicePool.SameAllocation`, {name}`VoicePool.allocationIssue_eq_none_iff`
+*
+  * {ref "audio-compare-voice-policy"}[Transfer playback guarantees to a reordered recording]
+  * {name}`VoicePool.SameAllocation.follows`, {name}`VoicePool.SameAllocation.snapshot_perm`, {name}`VoicePool.SameAllocation.traceDurations_eq`
+*
+  * {ref "audio-infer-channel-count"}[Infer every compatible voice limit from a recording]
+  * {name}`VoicePool.Allocation.inferCapacity`, {name}`VoicePool.CapacityMatch.accepts`, {name}`VoicePool.Allocation.inferCapacity_spec`
+*
+  * {ref "audio-shared-recorded-capacity"}[Find a common channel count or two conflicting recordings]
+  * {name}`VoicePool.CapacityMatch.shared`, {name}`VoicePool.CapacityMatch.shared_spec`, {name}`VoicePool.CapacityMatch.shared_accepts`, {name}`VoicePool.Allocation.inferCapacity_accepts`
+*
+  * {ref "audio-shared-recorded-capacity"}[Choose the smallest pool that matches recordings and gameplay checks]
+  * {name}`VoicePool.Limits.minimumMatching`, {name}`VoicePool.Limits.minimumMatching_spec`
+*
+  * {ref "audio-repair-voice-limits"}[Find a channel count that fails the fewest scene checks]
+  * {name}`VoicePool.Limits.feasible?`, {name}`VoicePool.Limits.conflict?`,
+    {name}`VoicePool.Limits.singleRepairs?`, {name}`VoicePool.Limits.failedAt`,
+    {name}`VoicePool.Limits.bestRepair`, {name}`VoicePool.Limits.bestRepair_spec`,
+    {name}`VoicePool.Limits.bestRepairKeeping`, {name}`VoicePool.Limits.bestRepairKeeping_spec`
+*
   * {ref "audio-simulate-voice-stealing-on-an-audio-bus"}[Size a voice pool and identify the first dropped clip]
-  * {name}`VoicePool.required`, {name}`VoicePool.firstLoss`, {name}`VoicePool.prepare`, {name}`VoicePool.frames`
+  * {name}`VoicePool.required`, {name}`VoicePool.firstLoss`, {name}`VoicePool.prepare`, {name}`VoicePool.frames`, {name}`VoicePool.indexTrace`, {name}`VoicePool.playbackIndex`
 *
   * {ref "audio-barriers"}[Muffle a sound behind a door and inspect path crossings]
   * {name}`AudioBarrier`, {name}`AudioBarrier.crossings`, {name}`SpatialAudio.through`, {name}`Box3.clipSegment`
@@ -1844,7 +2441,7 @@ tag := "tasks-audio-channels-and-mixing"
   * {name}`SpatialAudio.gainWindow`, {name}`SpatialAudio.gainWindow_iff`, {name}`Assembly.slideDistanceTicks`
 *
   * {ref "audio-distance-gain"}[Set distance gain and find the loudest point on a slide]
-  * {name}`DistanceGain`, {name}`Audio.spatial`, {name}`SpatialAudio.sample`, {name}`SpatialAudio.peak`
+  * {name}`DistanceGain`, {name}`Audio.spatial`, {name}`SpatialAudio.sample`, {name}`SpatialAudio.sample_positive_iff`, {name}`SpatialAudio.peak`
 *
   * {ref "audio-require-playback-above-a-gain-threshold"}[Require playback above a gain threshold]
   * {name}`VoicePool.gainMinimum`, {name}`VoicePool.gainDurations`
@@ -1856,16 +2453,16 @@ tag := "tasks-audio-channels-and-mixing"
   * {name}`GainMix.fitSlider`, {name}`GainMix.sliderVolume`
 *
   * {ref "audio-fit-a-mix-to-a-gain-limit"}[Find the first gain excess and reduce the master volume]
-  * {name}`GainMix.firstExcess`, {name}`GainMix.fit`
+  * {name}`GainMix.firstExcess`, {name}`GainMix.firstExcessWithValue`, {name}`GainMix.fit`
 *
   * {ref "audio-find-the-peak-combined-gain"}[Find the peak combined gain across overlapping fades]
-  * {name}`GainMix.peakTick`, {name}`GainMix.peak_le_iff`
+  * {name}`GainMix.peakTick`, {name}`GainMix.peak_le_iff`, {name}`VoicePool.PlaybackIndex.totalGain`
 *
   * {ref "audio-change-volume-during-a-fade"}[Change volume during a fade]
-  * {name}`GainMix.liveTotal`, {name Gamelib.GainMix.livePeak}`livePeak`, {name Gamelib.GainMix.liveFirstExcess}`liveFirstExcess`, {name}`Timed.firstFailure?`
+  * {name}`GainMix.liveTotal`, {name Gamelib.GainMix.livePeak}`livePeak`, {name Gamelib.GainMix.liveFirstExcess}`liveFirstExcess`, {name}`Timed.firstFailure?`, {name}`Timed.firstFailureWithin?`
 *
   * {ref "audio-require-uninterrupted-playback-across-volume-changes"}[Require uninterrupted playback across volume changes]
-  * {name}`GainMix.liveRuns`, {name}`Window.totalTicks`, {name}`Window.continuous`
+  * {name}`GainMix.liveRuns`, {name}`Window.totalTicks`, {name}`Window.continuous`, {name}`Window.meetsDuration`
 *
   * {ref "audio-keep-dialogue-above-background-music"}[Keep dialogue above background music]
   * {name}`GainMix.firstDeficit`, {name Gamelib.GainMix.Balance}`Balance`, {name}`Fade.knots`
@@ -1877,10 +2474,10 @@ tag := "tasks-audio-channels-and-mixing"
   * {name}`GainMix.backgroundSlider`, {name}`Slider.positions`, {name}`Slider.closest`
 *
   * {ref "audio-branch-a-replay-at-a-command-tick"}[Branch a replay at a command tick]
-  * {name}`SnapshotLog.fork?`, {name}`LoopHistory.Index.fork?`
+  * {name}`SnapshotLog.fork?`, {name}`SnapshotLog.Index.forkIndexed?`, {name}`LoopHistory.Index.forkIndexed?`
 *
   * {ref "audio-extend-an-index-during-play"}[Extend an index during play]
-  * {name}`SnapshotLog.Index.extend?`, {name}`LoopHistory.Index.retarget`
+  * {name}`SnapshotLog.extend?`, {name}`SnapshotLog.Index.extend?`, {name}`LoopHistory.Index.retarget`
 *
   * {ref "audio-index-a-fixed-history"}[Seek repeatedly through a fixed history]
   * {name}`SnapshotLog.withIndex`, {name}`LoopHistory.index`
@@ -1907,7 +2504,7 @@ tag := "tasks-audio-channels-and-mixing"
   * {name}`LoopScene.crossfade`, {name}`LoopMix.sample`, {name}`LoopMix.fits_iff`
 *
   * {ref "audio-crossfade-two-clips"}[Crossfade two clips]
-  * {name}`Fade.crossfade`, {name}`Fade.above`, {name}`VoicePool.gains`
+  * {name}`Ramp.fraction`, {name}`Fade.progress_eq_fraction`, {name}`Fade.crossfade`, {name}`Fade.above`, {name}`VoicePool.gains`, {name}`VoicePool.PlaybackIndex.gains`
 *
   * {ref "audio-carry-playback-across-scene-transitions"}[Carry playback across scene transitions]
   * {name}`Booking.Segment.compile`
@@ -1925,7 +2522,7 @@ tag := "tasks-audio-channels-and-mixing"
   * {name}`Capacity.allocate`, {name}`Capacity.frontier`
 *
   * {ref "audio-maximize-playback-value-across-a-fixed-channel-pool"}[Maximize clip value across a fixed channel pool]
-  * {name}`Booking.scheduleWithin`, {name}`Booking.scheduleWithin_channels`
+  * {name}`Booking.scheduleWithin`, {name}`Booking.scheduleWithin_channels`, {name}`Booking.scheduleWithin_one_score`, {name}`Booking.scheduleWithin_score_mono`, {name}`Booking.scheduleWithin_unit_score`
 *
   * {ref "audio-schedule-uninterrupted-clips-on-one-channel"}[Schedule whole clips on one channel]
   * {name}`Booking.schedule`
@@ -1934,7 +2531,7 @@ tag := "tasks-audio-channels-and-mixing"
   * {name}`Booking.channels`
 *
   * {ref "audio-route-clips-to-eligible-channels"}[Assign eligible channels or isolate a conflict]
-  * {name}`Booking.routeChannels`, {name}`Booking.channelConflict`
+  * {name}`Booking.routeChannels`, {name}`Booking.routeChannelsOrConflict`, {name}`Booking.channelOptions`, {name}`Booking.channelOptionsWith`, {name}`Booking.channelConflict`, {name}`Assignment.conflict_of_empty_row`
 *
   * {ref "audio-keep-channel-changes-within-budget"}[Keep fixed channels and limit the cost of reassignments]
   * {name}`Booking.routePreferred`, {name}`Booking.routeWithin`
@@ -1949,6 +2546,12 @@ tag := "tasks-feedback-timing-and-playback"
 *
   * Task
   * API
+*
+  * {ref "systems-check-a-complete-feedback-recording"}[Find unexpected cues after all feedback requirements pass]
+  * {name}`CueRule.satisfied`, {name}`CuePlan.issues`
+*
+  * {ref "systems-check-a-playback-log"}[Compare active tracks with a recorded playback log]
+  * {name}`Playback.audit`
 *
   * {ref "audio-sample-a-timeline-by-subdividing-windows"}[Skip uniform intervals while sampling a timeline]
   * {name}`Window.sampleRuns`
@@ -1972,16 +2575,16 @@ tag := "tasks-feedback-timing-and-playback"
   * {name}`System.findInputIssue`, {name}`System.firstInputIssue`
 *
   * {ref "systems-find-the-earliest-failure-in-game-time"}[Find a selected first feedback failure by time and input count]
-  * {name}`CueProgram.earliestIssue`, {name Gamelib.CueProgram.earliestIssueWithin}`earliestIssueWithin`, {name Gamelib.CueProgram.issueTradeoffs}`issueTradeoffs`, {name Gamelib.CueProgram.failureTime}`failureTime`
+  * {name}`CueProgram.earliestIssue`, {name Gamelib.CueProgram.earliestIssueWithin}`earliestIssueWithin`, {name Gamelib.CueProgram.issueTradeoffs}`issueTradeoffs`, {name Gamelib.CueProgram.failureTime}`failureTime`, {name Gamelib.CueProgram.firstFailureTime}`firstFailureTime`, {name}`TimedCueIssue`
 *
   * {ref "systems-find-the-earliest-failure-in-game-time"}[Bound consecutive pauses with pending feedback]
   * {name}`CueProgram.findStall`, {name Gamelib.CueProgram.longestStall}`longestStall`, {name Gamelib.CueProgram.findStallOver}`findStallOver`
 *
   * {ref "systems-advance-several-feedback-ticks-per-input"}[Inspect simultaneous feedback failures]
-  * {name}`CueTick.issues`, {name}`CueProgram.firstIssues`
+  * {name}`CueTick.issues`, {name}`CueProgram.firstIssues`, {name}`CueProgram.firstIssues_append`
 *
   * {ref "systems-advance-several-feedback-ticks-per-input"}[Check pauses and multi-tick inputs]
-  * {name}`CueProgram.watchBatches`, {name Gamelib.CueProgram.runTicks}`runTicks`, {name}`ReplayAudit.firstSignal`
+  * {name}`CueProgram.watchBatches`, {name}`CueProgram.watchBatches_bound`, {name Gamelib.CueProgram.runTicks}`runTicks`, {name}`ReplayAudit.firstSignal`
 *
   * {ref "systems-check-feedback-in-a-repeating-game"}[Search repeating games with bounded feedback windows]
   * {name}`CueProgram.watch`, {name Gamelib.CueProgram.findTickIssue}`findTickIssue`
@@ -2002,13 +2605,13 @@ tag := "tasks-feedback-timing-and-playback"
   * {name}`CuePlan.latestCompletion`
 *
   * {ref "systems-limit-the-number-of-new-sounds"}[Compare playback budgets and start times]
-  * {name}`CuePlan.canCompleteWithin`, {name Gamelib.CuePlan.latestCompletionWithin}`latestCompletionWithin`, {name Gamelib.CuePlan.completionCurve}`completionCurve`
+  * {name}`CuePlan.canCompleteWithin`, {name}`CuePlan.completionWithin?`, {name Gamelib.CuePlan.latestCompletionWithin}`latestCompletionWithin`, {name Gamelib.CuePlan.completionCurve}`completionCurve`
 *
   * {ref "systems-choose-sounds-under-a-simultaneous-voice-limit"}[Check fixed cues for violations that additions cannot repair]
   * {name}`CuePlan.allowed`, {name Gamelib.CuePlan.allowed_of_accepts}`allowed_of_accepts`
 *
   * {ref "systems-choose-sounds-under-a-simultaneous-voice-limit"}[Choose cues under concurrent resource limits]
-  * {name}`CuePool.firstOverload?`, {name}`CuePlan.chooseCues?`
+  * {name}`CuePool.firstOverload?`, {name}`CuePlan.chooseCues?`, {name}`CuePlan.canChooseCuesWithPools`
 *
   * {ref "systems-identify-conflicting-pool-limits"}[Isolate conflicting pool limits and replay each overload]
   * {name}`CuePlan.diagnosePools`, {name Gamelib.CuePlan.poolWitness?}`poolWitness?`
@@ -2041,22 +2644,46 @@ tag := "tasks-feedback-timing-and-playback"
   * {name}`Presentation.issues`, {name}`Presentation.command_spec`, {name}`Presentation.issues_eq_nil_iff`
 *
   * {ref "systems-find-missing-feedback-channel"}[List missing cues in a recording up to the first rejected action]
-  * {name}`System.stepReports`, {name}`System.mem_stepReports`, {name}`System.stepReports_rejected_iff`, {name}`System.findStepIssues_reports`, {name}`System.findStepIssues_clear_after`
+  * {name}`System.stepReports`, {name}`System.StepReport.map`, {name}`System.stepReports_map`, {name}`System.mem_stepReports`, {name}`System.stepReports_rejected_iff`, {name}`System.findStepIssues_reports`, {name}`System.findStepIssues_clear_after`
 *
   * {ref "systems-find-missing-feedback-channel"}[Find the shortest trace ending in a nonempty issue report]
   * {name}`System.findStepIssues`, {name}`System.findStepIssues_sound`, {name}`System.findStepIssues_clear`
 *
-  * {ref "systems-check-response-delays-and-repeated-flashes"}[Check timing and repetition of feedback]
-  * {name}`CueRule.satisfied`, {name}`Quota.violations`
+  * {ref "dash-record-inputs"}[Record two dash charges spent on the same tick]
+  * {name}`System.clockedRecording`, {name Gamelib.System.Clock.parallelRecharge}`Clock.parallelRecharge`
+*
+  * {ref "dash-return-ticks"}[Read charge returns before the player spends them again]
+  * {name Gamelib.System.Recording.readCues}`Recording.readCues`, {name Gamelib.System.Clock.Cues.parallelRestored}`Clock.Cues.parallelRestored`
+*
+  * {ref "dash-check-flashes"}[Require exactly one HUD flash per recharge]
+  * {name}`CuePlan.accepts`, {name}`CueRule`
+*
+  * {ref "dash-check-recharge-sounds"}[Distinguish a missing recharge sound from a late one]
+  * {name}`CuePlan.issues`, {name}`CueRule.timing?`, {name}`CueRule.timings`, {name}`CueRule.count_timings_onTime`
+*
+  * {ref "dash-align-recharge-sounds"}[Count timing violations by rule pair or by offset without listing every pair]
+  * {name}`CueRule.lagIssueCount`, {name}`CueRule.lagIssueCount_eq`, {name}`CuePlan.offsetIssueCounts`, {name}`CuePlan.offsetIssueCount`, {name}`CuePlan.offsetIssueCount_eq`, {name}`CuePlan.acceptsWithOffsets_iff_count`
+*
+  * {ref "dash-align-recharge-sounds"}[Check the gap between a flash and a chime for each recharge]
+  * {name}`CuePlan.acceptsWithOffsets`, {name}`CuePlan.offsetIssues`, {name}`CuePlan.issuesWithOffsets_iff`, {name}`CueRule.withinLag`, {name}`CueRule.lagIssues`
+*
+  * {ref "dash-recharge-slack"}[Find the first timing violation and the minimum extra allowance]
+  * {name}`CuePlan.firstOffsetIssue?`, {name}`CueRule.firstLagIssue?`, {name}`CuePlan.minimumOffsetSlack?`, {name}`CuePlan.minimumOffsetSlack?_spec`
+*
+  * {ref "systems-check-response-delays-and-repeated-flashes"}[Check flash timing and compare rolling windows with disjoint blocks]
+  * {name}`CueRule.satisfied`, {name}`Quota.violations`, {name}`Quota.blocks`
 *
   * {ref "systems-assign-each-cue-to-one-trigger"}[Assign one recorded output to one trigger]
   * {name}`CuePlan.assign`
+*
+  * {ref "systems-check-match-result"}[Check a matchmaker's role assignment or prove a shortage]
+  * {name}`Matching.checkResult`, {name}`Matching.checkResult_impossible`, {name}`Matching.solve`, {name}`Matching.solve_spec`, {name}`Matching.checkResult_solve`
 *
   * {ref "systems-recover-missing-cause-ids"}[List possible causes per output and fill only forced IDs]
   * {name}`CuePlan.causeSupport`, {name}`CuePlan.fillCauses`
 *
   * {ref "systems-use-channel-timing-to-recover-cause-ids"}[Use channel timing to recover cause IDs]
-  * {name}`CuePlan.explainWith?`, {name Gamelib.CuePlan.classifyCausesWith}`classifyCausesWith`, {name Gamelib.CuePlan.causeSupportWith}`causeSupportWith`, {name Gamelib.CuePlan.fillCausesWith}`fillCausesWith`
+  * {name}`CuePlan.ExplainsWith`, {name}`CuePlan.explainWith?`, {name Gamelib.CuePlan.classifyCausesWith}`classifyCausesWith`, {name Gamelib.CuePlan.causeSupportWith}`causeSupportWith`, {name Gamelib.CuePlan.fillCausesWith}`fillCausesWith`
 *
   * {ref "systems-price-timing-changes-when-cause-ids-are-missing"}[Price timing changes with missing IDs]
   * {name}`CuePlan.repairCausesAtMinimum?`, {name Gamelib.CuePlan.repairCausesWithin?}`repairCausesWithin?`, {name Gamelib.CuePlan.cheapestExplanation?}`cheapestExplanation?`
@@ -2074,7 +2701,7 @@ tag := "tasks-feedback-timing-and-playback"
   * {name}`CuePlan.knownCause`, {name}`CuePlan.explainWith_known_iff`, {name}`CuePlan.synchronize_iff`
 *
   * {ref "systems-recover-missing-cause-ids"}[Recover missing cause IDs or show two possible explanations]
-  * {name}`CuePlan.explain?`, {name}`CuePlan.classifyCauses`, {name}`CuePlan.causeChoices`
+  * {name}`CuePlan.Explains`, {name}`CuePlan.explain?`, {name}`CuePlan.classifyCauses`, {name}`CuePlan.causeChoices`
 *
   * {ref "systems-trace-feedback-errors-to-replay-signals"}[Trace feedback errors to replay signals]
   * {name}`CueProgram.occurrences`, {name}`CueProgram.planSignals`, {name}`CuePlan.locate`

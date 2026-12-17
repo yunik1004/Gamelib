@@ -1,4 +1,4 @@
-import Gamelib.Simulation.Dynamics
+import Gamelib.Simulation.Dynamics.Basic
 namespace Gamelib
 
 /-- Rows are evaluated in order for transitions, outcomes and event mappings. -/

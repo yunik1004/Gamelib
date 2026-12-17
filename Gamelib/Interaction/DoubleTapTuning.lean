@@ -1,108 +1,11 @@
-import Gamelib.Interaction.DoubleTap
-import Gamelib.Logic.Bands
+import Gamelib.Interaction.DoubleTap.Replay
+import Gamelib.Interaction.DoubleTapTuning.Trials
+
+/-! Translate timed tap groups into trials and forecast their replay. -/
 
 namespace Gamelib.DoubleTap
 
-inductive Requirement where
-  | pair (elapsed : Nat)
-  | separate (elapsed : Nat)
-  | singleWithin (ticks : Nat)
-  | singleAt (ticks : Nat)
-  deriving Repr, DecidableEq
-
-structure Trial (K Id : Type) where
-  id : Id
-  key : K
-  want : Requirement
-  deriving Repr, DecidableEq
-
 variable {K Id : Type}
-
-/-- Test the release interval or the worst delay of an isolated single. -/
-def Requirement.fits (want : Requirement) (gap : Option Nat) : Prop :=
-  match want with
-  | .pair d => d < latency gap
-  | .separate d => latency gap ≤ d
-  | .singleWithin t => latency gap ≤ t
-  | .singleAt t => latency gap = t
-
-private def decode : Nat → Option Nat
-  | 0 => none
-  | n+1 => some n
-
-private theorem latency_decode (n : Nat) : latency (decode n) = n := by
-  cases n <;> rfl
-
-private def limit (t : Trial K Id) : Band (Trial K Id) :=
-  match t.want with
-  | .pair d => ⟨"",d+1,none,t⟩
-  | .separate d | .singleWithin d => ⟨"",0,some (d+1),t⟩
-  | .singleAt d => ⟨"",d,some (d+1),t⟩
-
-private theorem limit_iff (t : Trial K Id) (g : Option Nat) :
-    (limit t).accepts (latency g) ↔ t.want.fits g := by
-  cases h : t.want <;> simp [limit,h,Band.accepts,Requirement.fits] <;> omega
-
-section
-variable [DecidableEq K] (gap : K → Option Nat) (trials : List (Trial K Id))
-
-private def limits := trials.map fun t => (t.key,limit t)
-
-/-- Minimize the change in single-tap latency per key. Conflicts retain both trials. -/
-def tune : Except (Trial K Id × Trial K Id) (K → Option Nat) :=
-  match Band.fit (limits trials) (fun k => latency (gap k)) with
-  | .error (_,a,b) => .error (a.output,b.output)
-  | .ok values => .ok fun k => decode (values k)
-
-def distance (a b : Option Nat) :=
-  (latency a - latency b) + (latency b - latency a)
-
-theorem tune_spec :
-    match tune gap trials with
-    | .error (a,b) => a ∈ trials ∧ b ∈ trials ∧ a.key = b.key ∧
-        ∀ g, ¬ (a.want.fits g ∧ b.want.fits g)
-    | .ok out =>
-        (∀ t ∈ trials, t.want.fits (out t.key)) ∧
-        ∀ k g, (∀ t ∈ trials, t.key = k → t.want.fits g) → g ≠ out k →
-          distance (out k) (gap k) < distance g (gap k) := by
-  have spec := Band.fit_spec (limits trials) (fun k => latency (gap k))
-  unfold tune
-  cases h : Band.fit (limits trials) (fun k => latency (gap k)) <;> rw [h] at spec
-  · rename_i err
-    obtain ⟨k,r,s⟩ := err
-    obtain ⟨hr,hs,bad⟩ := spec
-    obtain ⟨a,ha,eq⟩ := List.mem_map.mp hr
-    obtain ⟨b,hb,eq'⟩ := List.mem_map.mp hs
-    simp only [Prod.mk.injEq] at eq eq'
-    obtain ⟨ka,rfl⟩ := eq
-    obtain ⟨kb,rfl⟩ := eq'
-    have out : ∀ t : Trial K Id, (limit t).output = t := by
-      intro t
-      cases e : t.want <;> simp [limit,e]
-    simp only [out]
-    refine ⟨ha,hb,ka.trans kb.symm,fun g => ?_⟩
-    simpa only [limit_iff] using bad (latency g)
-  · rename_i values
-    constructor
-    · intro t ht
-      apply (limit_iff t _).mp
-      rw [latency_decode]
-      exact spec.1 t.key (limit t) (List.mem_map_of_mem ht)
-    · intro k g valid ne
-      simp only [distance,latency_decode]
-      apply spec.2 k (latency g)
-      · intro r hr
-        obtain ⟨t,ht,eq⟩ := List.mem_map.mp hr
-        simp only [Prod.mk.injEq] at eq
-        rw [← eq.2]
-        exact (limit_iff t _).mpr (valid t ht eq.1)
-      · intro eq
-        apply ne
-        change g = decode (values k)
-        rw [← eq]
-        cases g <;> rfl
-
-end
 
 /-- A single release or a pair on one key. Measure the first delay from
 the preceding group's last release, or from the start of the recording. -/
@@ -129,6 +32,31 @@ def trialsFor (k : K) : List (Group Id) → List (Trial K Id)
       | [] => []
       | y :: ys => ⟨x.id,k,.separate y.delay⟩ :: trialsFor k (y :: ys)
 
+private def trialsLoop (key : K) (acc : List (Trial K Id)) :
+    List (Group Id) → List (Trial K Id)
+  | [] => acc.reverse
+  | x :: xs =>
+    match x.second with
+    | some d => trialsLoop key (⟨x.id,key,.pair d⟩ :: acc) xs
+    | none =>
+      match xs with
+      | [] => acc.reverse
+      | y :: ys => trialsLoop key (⟨x.id,key,.separate y.delay⟩ :: acc) (y :: ys)
+
+private theorem trialsLoop_eq (key : K) (acc : List (Trial K Id)) (groups : List (Group Id)) :
+    trialsLoop key acc groups = acc.reverse ++ trialsFor key groups := by
+  induction groups generalizing acc with
+  | nil => simp [trialsLoop,trialsFor]
+  | cons x xs ih =>
+    cases xs <;> cases h : x.second <;>
+      simp [trialsLoop,trialsFor,h,ih]
+
+private def trialsFast (key : K) (groups : List (Group Id)) := trialsLoop key [] groups
+
+@[csimp] private theorem trialsFor_eq : @trialsFor = @trialsFast := by
+  funext K Id key groups
+  simp [trialsFast,trialsLoop_eq]
+
 /-- Generate raw input and flush the final single at its deadline. -/
 def inputs (k : K) (wait : Nat) (a : Nat) : List (Group Id) → Timeline Nat (Hold.Input K)
   | [] => [⟨a+wait,.tick⟩]
@@ -137,6 +65,30 @@ def inputs (k : K) (wait : Nat) (a : Nat) : List (Group Id) → Timeline Nat (Ho
     tap k t ++ match x.second with
     | none => inputs k wait t xs
     | some d => tap k (t+d) ++ inputs k wait (t+d) xs
+
+private def inputsLoop (k : K) (wait a : Nat) (acc : Timeline Nat (Hold.Input K)) :
+    List (Group Id) → Timeline Nat (Hold.Input K)
+  | [] => acc.reverseAux [⟨a+wait,.tick⟩]
+  | x :: xs =>
+    let t := a+x.delay
+    let acc := (tap k t).reverseAux acc
+    match x.second with
+    | none => inputsLoop k wait t acc xs
+    | some d => inputsLoop k wait (t+d) ((tap k (t+d)).reverseAux acc) xs
+
+private theorem inputsLoop_eq (k : K) (wait a : Nat) (acc : Timeline Nat (Hold.Input K))
+    (xs : List (Group Id)) :
+    inputsLoop k wait a acc xs = acc.reverse ++ inputs k wait a xs := by
+  induction xs generalizing a acc with
+  | nil => simp [inputsLoop,inputs,List.reverseAux_eq]
+  | cons x xs ih => cases h : x.second <;> simp [inputsLoop,inputs,h,ih,List.reverseAux_eq]
+
+private def inputsFast (k : K) (wait a : Nat) (xs : List (Group Id)) :=
+  inputsLoop k wait a [] xs
+
+@[csimp] private theorem inputs_eq : @inputs = @inputsFast := by
+  funext K Id k wait a xs
+  simp [inputsFast,inputsLoop_eq]
 
 variable [DecidableEq K] (config : K → Hold) (gap : K → Option Nat) (k : K)
 
@@ -183,6 +135,31 @@ def forecast (key : K) (wait a : Nat) : List (Group Id) → Change (State K) (Ou
     match x.second with
     | none => prepend ⟨t+wait,key,.single⟩ (forecast key wait t xs)
     | some d => prepend ⟨t+d,key,.double⟩ (forecast key wait (t+d) xs)
+
+private def forecastLoop (key : K) (wait a : Nat) (acc : List (Output K)) :
+    List (Group Id) → Change (State K) (Output K)
+  | [] => ⟨(⟨a+wait,[]⟩,[]),acc.reverse⟩
+  | x :: xs =>
+    let t := a+x.delay
+    match x.second with
+    | none => forecastLoop key wait t (⟨t+wait,key,.single⟩ :: acc) xs
+    | some d => forecastLoop key wait (t+d) (⟨t+d,key,.double⟩ :: acc) xs
+
+omit [DecidableEq K] in
+private theorem forecastLoop_eq (k : K) (wait a : Nat) (acc : List (Output K))
+    (xs : List (Group Id)) :
+    forecastLoop k wait a acc xs =
+      {forecast k wait a xs with signals := acc.reverse ++ (forecast k wait a xs).signals} := by
+  induction xs generalizing a acc with
+  | nil => simp [forecastLoop,forecast]
+  | cons x xs ih => cases h : x.second <;> simp [forecastLoop,forecast,h,ih,prepend]
+
+private def forecastFast (k : K) (wait a : Nat) (xs : List (Group Id)) :=
+  forecastLoop k wait a [] xs
+
+@[csimp] private theorem forecast_eq : @forecast = @forecastFast := by
+  funext K Id k wait a xs
+  simp [forecastFast,forecastLoop_eq]
 
 omit [DecidableEq K] in
 theorem forecast_kinds (key : K) (wait a : Nat) (xs : List (Group Id)) :
@@ -291,6 +268,55 @@ def record (k : K) (threshold wait a : Nat) : List (Stroke Id) →
       let stop := a+s.elapsed
       (record k threshold wait stop ss).map (press k (stop-s.duration) stop ++ ·)
 
+private def instantLoop (k : K) (wait a : Nat) (rev : Timeline Nat (Hold.Input K)) :
+    List (Stroke Id) → Timeline Nat (Hold.Input K)
+  | [] => rev.reverseAux [⟨a+wait,.tick⟩]
+  | s :: ss =>
+    let stop := a+s.elapsed
+    instantLoop k wait stop ((tap k stop).reverseAux rev) ss
+
+private def instantFast (k : K) (wait a : Nat) (ss : List (Stroke Id)) :=
+  instantLoop k wait a [] ss
+
+@[csimp] private theorem instant_eq : @instant = @instantFast := by
+  funext K Id k wait a ss
+  have loop (rev : Timeline Nat (Hold.Input K)) :
+      instantLoop k wait a rev ss = rev.reverse ++ instant k wait a ss := by
+    induction ss generalizing a rev with
+    | nil => simp [instantLoop,instant,List.reverseAux_eq]
+    | cons s ss ih => simp [instantLoop,ih,instant,List.reverseAux_eq]
+  simpa [instantFast] using (loop []).symm
+
+private def recordLoop (k : K) (threshold wait a : Nat) (rev : Timeline Nat (Hold.Input K)) :
+    List (Stroke Id) → Except (Stroke Id × Issue) (Timeline Nat (Hold.Input K))
+  | [] => .ok (rev.reverseAux [⟨a+wait,.tick⟩])
+  | s :: ss =>
+    match s.issue threshold with
+    | some err => .error (s,err)
+    | none =>
+      let stop := a+s.elapsed
+      recordLoop k threshold wait stop ((press k (stop-s.duration) stop).reverseAux rev) ss
+
+private def recordFast (k : K) (threshold wait a : Nat) (ss : List (Stroke Id)) :=
+  recordLoop k threshold wait a [] ss
+
+@[csimp] private theorem record_eq : @record = @recordFast := by
+  funext K Id k threshold wait a ss
+  have loop (rev : Timeline Nat (Hold.Input K)) :
+      recordLoop k threshold wait a rev ss =
+        (record k threshold wait a ss).map (rev.reverse ++ ·) := by
+    induction ss generalizing a rev with
+    | nil => simp [recordLoop,record,Except.map,List.reverseAux_eq]
+    | cons s ss ih =>
+      rw [recordLoop,record]
+      cases h : s.issue threshold with
+      | some err => rfl
+      | none =>
+        simp only [ih]
+        cases record k threshold wait (a+s.elapsed) ss <;> simp [Except.map,List.reverseAux_eq]
+  rw [recordFast,loop]
+  cases record k threshold wait a ss <;> rfl
+
 omit [DecidableEq K] in
 theorem record_spec (threshold wait a : Nat) (ss : List (Stroke Id)) :
     match record k threshold wait a ss with
@@ -343,6 +369,20 @@ def strokes (durations : Id → Durations) : List (Group Id) → List (Stroke Id
     ⟨x.id,false,x.delay,lengths.first⟩ :: match x.second with
     | none => strokes durations xs
     | some d => ⟨x.id,true,d,lengths.second⟩ :: strokes durations xs
+
+private def strokesFast (durations : Id → Durations) (groups : List (Group Id)) :=
+  groups.flatMap fun x =>
+    let lengths := durations x.id
+    Stroke.mk x.id false x.delay lengths.first :: match x.second with
+    | none => []
+    | some d => [⟨x.id,true,d,lengths.second⟩]
+
+@[csimp] private theorem strokes_eq : @strokes = @strokesFast := by
+  funext Id durations groups
+  unfold strokesFast
+  induction groups with
+  | nil => rfl
+  | cons x xs ih => cases h : x.second <;> simp [strokes,h,ih]
 
 variable (durations : Id → Durations) (xs : List (Group Id))
 
@@ -400,7 +440,7 @@ theorem Stroke.record_shape (threshold wait a : Nat) (ss : List (Stroke Id))
       · cases ok
       · cases ok
         obtain ⟨_,sorted,info⟩ := ih _ r
-        simp [press,sorted]
+        simp [press,Hold.press,sorted]
         refine ⟨⟨fun i m => Nat.le_trans (info i m).1 (Nat.le_add_right ..),
           fun i m => (info i m).1⟩,by omega,?_⟩
         intro i m
@@ -410,4 +450,5 @@ theorem Stroke.record_shape (threshold wait a : Nat) (ss : List (Stroke Id))
     · cases ok
 
 end Group
+
 end Gamelib.DoubleTap

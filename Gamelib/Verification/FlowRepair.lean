@@ -46,6 +46,12 @@ theorem not_recoverable_no_goals (start : S) : ¬ edges.Recoverable start [] := 
 variable (start : S) (goals : List S) (candidates : Transitions S A)
   (cost : Edge S A → Nat) (budget : Nat)
 
+private theorem goalCandidate {rows : Transitions S A} (sub : rows.Sublist candidates)
+    (ok : (edges ++ rows).Recoverable start goals) :
+    Transitions.hasGoalCandidate (edges ++ candidates) start goals := by
+  obtain ⟨xs,t,goal,hit⟩ := ok [] start rfl
+  exact hasGoalCandidate_of_follow _ (List.Sublist.append (List.Sublist.refl edges) sub).subset hit goal
+
 private def passes (extra : Transitions S A) :=
   ((edges ++ extra).audit [] start goals).stranded.isEmpty
 
@@ -57,7 +63,7 @@ private theorem passes_iff (extra : Transitions S A) :
 On equal costs, skip the earliest differing candidate. An empty result list means
 the original table already works. A missing result means no affordable repair exists. -/
 def repairEscapes? : Option (Transitions S A) :=
-  if goals.isEmpty then none else
+  if !Transitions.hasGoalCandidate (edges ++ candidates) start goals then none else
     SublistCost.cheapest? cost candidates (edges.passes start goals) budget
 
 /-- The returned rows restore recovery after every accepted trace and minimize total cost.
@@ -72,10 +78,11 @@ theorem repairEscapes_spec :
           (rows.map cost).sum ≤ (other.map cost).sum := by
   have h := SublistCost.cheapest_spec cost candidates (edges.passes start goals) budget
   unfold repairEscapes?
-  by_cases empty : goals.isEmpty = true
-  · rw [ite_eq_left empty, List.isEmpty_iff.mp empty]
-    exact fun rows _ ok => absurd ok ((edges ++ rows).not_recoverable_no_goals start)
-  rw [ite_eq_right empty]
+  by_cases missing : (!Transitions.hasGoalCandidate (edges ++ candidates) start goals) = true
+  · rw [ite_eq_left missing]
+    intro rows sub ok
+    simp [edges.goalCandidate start goals candidates sub ok] at missing
+  rw [ite_eq_right missing]
   cases he : SublistCost.cheapest? cost candidates (edges.passes start goals) budget <;>
     rw [he] at h <;> simpa only [passes_iff] using h
 
@@ -91,8 +98,8 @@ theorem repairEscapes_empty_iff :
     unfold repairEscapes?
     split
     · rename_i empty
-      rw [List.isEmpty_iff.mp empty] at ok
-      exact absurd ok (edges.not_recoverable_no_goals start)
+      have hit := edges.goalCandidate start goals candidates (List.nil_sublist candidates) (by simpa using ok)
+      simp [hit] at empty
     apply SublistCost.cheapest_empty
     exact (edges.passes_iff start goals []).mpr (by simpa using ok)
 

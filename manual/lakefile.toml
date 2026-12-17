@@ -20,7 +20,16 @@ root = "Main"
 [[lean_lib]]
 name = "Guide"
 
+[[lean_lib]]
+name = "CheckImports"
+
+[[lean_lib]]
+name = "CheckLinks"
+
+[[lean_lib]]
+name = "Publish"
+
 [[lean_exe]]
 name = "checkExamples"
 root = "CheckExamples"
-needs = ["gamelib/Gamelib"]
+needs = ["gamelib/Gamelib", "Guide", "Publish"]

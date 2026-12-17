@@ -1,5 +1,6 @@
 import Std.Data.HashMap
 import Gamelib.Core.BudgetIndex
+import Gamelib.Core.Minimum
 import Gamelib.Core.Pareto
 
 namespace Gamelib.Pareto
@@ -52,22 +53,9 @@ private theorem lookup_spec (width : Nat) (xs : List A) (i b : Nat) :
     | some p => p ∈ xs.zipIdx i ∧ usage p.1 ≤ b ∧
         ∀ q ∈ xs.zipIdx i, usage q.1 ≤ b → rank price usage width p ≤ rank price usage width q := by
   rw [table,BudgetIndex.lookup_build]
-  cases h : List.minOn? (rank price usage width) _ with
-  | none =>
-    intro x m le
-    have mem := (List.mem_filter (p := fun y : A × Nat => decide (usage y.1 ≤ b))).mpr
-      ⟨List.mem_reverse.mpr m,decide_eq_true le⟩
-    have yes := List.isSome_minOn?_of_mem (f := rank price usage width) mem
-    rw [h] at yes
-    contradiction
-  | some p =>
-    obtain ⟨m,ok⟩ := List.mem_filter.mp (List.minOn?_mem h)
-    refine ⟨List.mem_reverse.mp m,of_decide_eq_true ok,fun q mq le => ?_⟩
-    have mem := (List.mem_filter (p := fun y : A × Nat => decide (usage y.1 ≤ b))).mpr
-      ⟨List.mem_reverse.mpr mq,decide_eq_true le⟩
-    have best := List.apply_get_minOn?_le_of_mem (f := rank price usage width) mem
-    rw [Option.get_of_eq_some _ h] at best
-    exact best
+  have spec := minOn?_filter_spec (rank price usage width) (fun y => decide (usage y.1 ≤ b))
+    (xs.zipIdx i).reverse
+  cases h : List.minOn? (rank price usage width) _ <;> rw [h] at spec <;> simpa using spec
 
 private def strict (a b : A) := noMore price usage a b && !noMore price usage b a
 

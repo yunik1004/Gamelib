@@ -1,5 +1,5 @@
 import Gamelib.Core.SublistCost
-import Gamelib.Presentation.Captions
+import Gamelib.Presentation.Captions.Playback
 import Gamelib.Presentation.CaptionPanel
 
 namespace Gamelib.Caption

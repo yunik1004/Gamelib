@@ -1,4 +1,4 @@
-import Gamelib.Simulation.AttemptMenu
+import Gamelib.Simulation.AttemptMenu.Cache
 
 namespace Gamelib.AttemptMenu
 variable {S A : Type}
@@ -179,7 +179,8 @@ theorem efficient_chance (s : S) (b n : Nat) :
   rw [← menu.policy_successChance,(menu.efficient_spec s b n).1]
   exact (menu.efficient_optimal menu.allows_policy s b n).1
 
-private def efficiencyRule : Recurrence menu (Decision A) where
+/-- Recurrence for minimum mean spending among optimal choices. -/
+def efficiencyRule : Recurrence menu (Decision A) where
   direct := menu.efficient
   step s b _ next :=
     selectBest ⟨none,⟨0,0⟩⟩ (menu.options s b fun t c => (next t c).score)
@@ -194,16 +195,29 @@ structure EfficientSolution (S A : Type) where
 
 variable [Hashable S]
 
-/-- Cache the minimum-spending policy among those with maximal success. -/
+/-- Cache the minimum-spending policy among those with maximal success.
+Outside queries reuse prepared decisions across branches without changing the count. -/
 def solveEfficient (s : S) (budget limit : Nat) : EfficientSolution S A :=
-  let (decideAt,count) := menu.efficiencyRule.prepare s budget limit
+  let (decideAt,count) := menu.efficiencyRule.prepareOnDemand s budget limit
   ⟨decideAt s budget limit,
     ⟨menu.goal,fun t b n => (decideAt t b n).choice.map (menu.draw t)⟩,count⟩
 
 theorem solveEfficient_spec (s : S) (budget limit : Nat) :
     (menu.solveEfficient s budget limit).first = menu.efficient s budget limit ∧
     (menu.solveEfficient s budget limit).policy = menu.efficientPolicy := by
-  simp only [solveEfficient,Recurrence.prepare_eq]
+  simp only [solveEfficient,Recurrence.prepareOnDemand_eq,Recurrence.prepare_eq]
   exact ⟨rfl,rfl⟩
+
+/-- Compare success and mean spending for multiple starting conditions with one cache. -/
+def solveEfficientMany (requests : List (S × Nat × Nat)) : List (Decision A) × Nat :=
+  menu.efficiencyRule.evaluateMany requests
+
+theorem solveEfficientMany_eq (requests : List (S × Nat × Nat)) :
+    (menu.solveEfficientMany requests).1 = requests.map (fun (s,b,n) => menu.efficient s b n) :=
+  menu.efficiencyRule.evaluateMany_eq requests
+
+theorem solveEfficientMany_singleton (s : S) (b n : Nat) :
+    menu.solveEfficientMany [(s,b,n)] =
+      ([(menu.solveEfficient s b n).first],(menu.solveEfficient s b n).count) := rfl
 
 end Gamelib.AttemptMenu

@@ -43,9 +43,20 @@ private def compare (n : Nat) : Bool := Id.run do
   let expected := (List.range' start (stop-start)).flatMap fun t =>
     raw.filterMap fun m =>
       if (l.localTick t).map Fin.val == some m.atTime then some (Timed.mk t m.event) else none
-  return l.events markers start stop == expected
+  return l.events markers start stop == expected &&
+    l.eventCount markers start stop == expected.length
 
 #guard (List.range 68590).all compare
+
+-- Count repeats without constructing the emitted list.
+#guard Id.run do
+  let some clip := idle.prepare 4 | return false
+  let .ok markers := clip.markers source | return false
+  let l : Layer Unit := {
+    clip, slot := ⟨0,4*10^50,by decide⟩, mode := .override, looping := true }
+  return l.eventCount markers 0 (4*10^50) == 5*10^50 &&
+    l.eventCount markers (4*10^50-2) (4*10^50+1) == 4 &&
+    l.eventCount (List.replicate 100000 ⟨⟨0,clip.positive⟩,()⟩) 0 8 == 200000
 
 private def crossfade (reverse : Bool) (cut : Option Nat) : Option (Timeline Nat Nat) := do
   let c ← idle.prepare 2
@@ -219,6 +230,7 @@ example (c : PlaybackClock) (p : PausePlan) (xs : List (MarkerTrack Unit Nat))
   p.events_hold c _ (MarkerTrack.events_inside xs) a b le h
 
 private def region : Window := ⟨2,4,by decide⟩
+#guard region.loopEventCount source 0 (2+2*10^50) == 1+4*10^50
 #guard region.loopEvents source 0 5 ==
   [⟨0,4⟩,⟨2,7⟩,⟨2,3⟩,⟨2,7⟩,⟨3,5⟩,⟨4,7⟩,⟨4,3⟩,⟨4,7⟩]
 #guard region.loopEvents source (10^12) (10^12+1) ==
@@ -235,11 +247,13 @@ private def region : Window := ⟨2,4,by decide⟩
       (List.range 16).all fun b =>
         let expected := (List.range' a (b-a)).flatMap fun t =>
           (source.filter (·.atTime == w.loopTick t)).map fun m => Timed.mk t m.event
-        w.loopEvents source a b == expected
+        w.loopEvents source a b == expected && w.loopEventCount source a b == expected.length
 
 example (c : PlaybackClock) (p : PausePlan) (a b : Nat) (le : a ≤ b)
     (h : ∀ t, a ≤ t → t < b → p.paused t) :
     (p.apply c).events (region.loopEvents source) (a+1) (b+1) = [] :=
   p.events_hold c _ (region.loopEvents_inside source) a b le h
+
+#guard Window.loopEventCount ⟨0,2,by decide⟩ (List.replicate 100000 ⟨1,()⟩) 0 2 == 100000
 
 end GamelibTest.Markers

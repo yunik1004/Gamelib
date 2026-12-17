@@ -1,7 +1,7 @@
 import Gamelib.Core.Circular
-import Gamelib.Core.Threshold
-import Gamelib.Presentation.Feedback
-import Gamelib.Time.Fade
+import Gamelib.Core.Threshold.Basic
+import Gamelib.Presentation.Feedback.Animation
+import Gamelib.Time.Fade.Basic
 
 namespace Gamelib.Animation
 

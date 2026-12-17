@@ -1,5 +1,6 @@
 import Gamelib.Presentation.Timer
-import Gamelib.Time.Spacetime
+import Gamelib.Time.Spacetime.Delivery
+import Gamelib.Time.Spacetime.Order
 
 namespace Gamelib.TimerFormat
 

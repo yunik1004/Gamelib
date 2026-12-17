@@ -1,17 +1,11 @@
+import Gamelib.Core.Slider
+import Gamelib.Core.Foundation.Types
+import Gamelib.Core.Threshold.Basic
 import Gamelib.Core.LinearLimit
 import Gamelib.Time.LiveMix
+import Gamelib.Time.Settings.Windows
 
 namespace Gamelib.Fade
-
-private theorem progress_mono (d a b : Nat) (h : a ≤ b) :
-    progress d a ≤ progress d b := by
-  by_cases full : d ≤ b
-  · rw [show progress d b = 1 by simp [progress,full]]
-    exact (progress_bounds _ _).2
-  simp only [progress,ite_eq_right full,ite_eq_right (show ¬d ≤ a by omega)]
-  rw [Rat.div_def,Rat.div_def]
-  exact Rat.mul_le_mul_of_nonneg_right (Rat.natCast_le_natCast.mpr h)
-    (Rat.le_of_lt (Rat.inv_pos.mpr (Rat.natCast_pos.mpr (by omega))))
 
 private theorem straight (d n : Nat) (cut : d ≠ n+1) (next : d ≠ n+2) :
     progress d n + progress d (n+2) = progress d (n+1) + progress d (n+1) := by
@@ -37,8 +31,8 @@ private theorem switch_spec :
     | some n => Down f w n ∧ n ≤ w.stop ∧ ∀ k, Down f w k → n ≤ k := by
   apply Threshold.find_spec _ _ (fun _ => decide_eq_true_iff)
   intro a b h le
-  exact Rat.le_trans (progress_mono _ _ _ (Nat.sub_le_sub_left le _))
-    (Rat.le_trans h (progress_mono _ _ _ (Nat.sub_le_sub_right le _)))
+  exact Rat.le_trans (progress_mono _ (Nat.sub_le_sub_left le _))
+    (Rat.le_trans h (progress_mono _ (Nat.sub_le_sub_right le _)))
 
 /-- Candidate ticks where the active ramp or its slope can change. -/
 def knots :=
@@ -52,8 +46,8 @@ theorem gain_linear (t : Nat) (lo : w.start ≤ t) (hi : t+2 < w.stop)
     ramps f w (t+1) (by omega) (by omega)]
   simp only [knots,List.mem_append,List.mem_cons,List.not_mem_nil,or_false,not_or] at a b
   have mono {u v} (h : Down f w u) (le : u ≤ v) : Down f w v :=
-    Rat.le_trans (progress_mono _ _ _ (Nat.sub_le_sub_left le _))
-      (Rat.le_trans h (progress_mono _ _ _ (Nat.sub_le_sub_right le _)))
+    Rat.le_trans (progress_mono _ (Nat.sub_le_sub_left le _))
+      (Rat.le_trans h (progress_mono _ (Nat.sub_le_sub_right le _)))
   have min_eq_left {x y : Rat} (h : x ≤ y) : min x y = x := by grind
   have min_eq_right {x y : Rat} (h : y ≤ x) : min x y = y := by grind
   by_cases falling : Down f w (t+2)
@@ -127,9 +121,10 @@ def deficit (s : S) (t : Nat) :=
 
 /-- Search the entire requested window, including gaps and interrupted voices. -/
 def firstDeficit (w : Window) :=
-  Timed.firstFailure? initial changes (fun s part =>
-    firstAbove (deficit fade foreground background volume rule s)
-      (cuts foreground fade ++ cuts background fade) part 0) w
+  let edges := cuts foreground fade ++ cuts background fade
+  Timed.firstFailureWithin? initial changes (fun s part =>
+    firstAbove (deficit fade foreground background volume rule s) edges part 0) w
+    (fun _ _ _ hit => firstAbove_active _ _ _ _ hit)
 
 theorem firstDeficit_spec (w : Window) :
     let gap := fun t =>
@@ -153,7 +148,7 @@ theorem firstDeficit_spec (w : Window) :
       have r := firstAbove_spec _ _ (curve s) part 0
       cases eq : firstAbove (f s) edges part 0 <;>
         rw [eq] at r <;> simpa only [Rat.not_le] using r) w
-  simp only [firstDeficit]
+  simp only [firstDeficit,Timed.firstFailureWithin?]
   split <;> rename_i eq <;> rw [eq] at h <;> simpa only [Rat.not_le] using h
 
 private theorem endpoints (g : Nat → Rat) (s : Window)

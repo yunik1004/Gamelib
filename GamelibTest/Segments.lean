@@ -38,6 +38,15 @@ private def bad : Segment Bool Nat := { introScene true with duration := 1 }
   | .error e => e == ⟨4,0,0,0⟩
   | _ => false
 
+-- A pause shifts later bookings and counts toward the next error index.
+private def pause : Segment Bool Nat := {duration := 5, bookings := []}
+#guard match Segment.compile [pause,next,silent,pause,next,pause] 17 42 with
+  | .ok bs => bs.map (fun b => (b.slot.start,b.slot.stop)) == [(22,24),(29,31)]
+  | .error _ => false
+#guard match Segment.compile [pause,next,silent,pause,bad] 17 42 with
+  | .error e => e == ⟨46,1,1,1⟩
+  | .ok _ => false
+
 -- Compare absolute activity to local playback for every tick through the tail.
 private def check (offset len start extra : Nat) (carry : Bool) :=
   let b : Booking Unit Unit := ⟨(),(),⟨start,start+extra+1,by omega⟩⟩
@@ -52,5 +61,16 @@ private def check (offset len start extra : Nat) (carry : Bool) :=
 #guard (List.range 4).all fun offset => (List.range 5).all fun len =>
   (List.range 5).all fun start => (List.range 4).all fun extra =>
     [false,true].all (check offset len start extra)
+
+-- Large sequences preserve absolute offsets and report the first late
+-- start even when the supplied segment index does not begin at zero.
+#guard match Segment.compile (List.replicate 100000 next) 17 42 with
+  | .ok bs => bs.length == 100000 && bs.zipIdx.all fun (b,i) =>
+      b.slot.start == 17 + 2*i && b.slot.stop == 19 + 2*i
+  | .error _ => false
+
+#guard match Segment.compile (List.replicate 100000 silent ++ [bad,bad]) 17 42 with
+  | .error e => e == ⟨100042,1,1,1⟩
+  | .ok _ => false
 
 end GamelibTest.Segments

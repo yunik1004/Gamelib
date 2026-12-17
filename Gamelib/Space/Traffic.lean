@@ -1,4 +1,4 @@
-import Gamelib.Physics.Sweep
+import Gamelib.Physics.Sweep.Basic
 import Gamelib.Space.PhasePlan
 
 namespace Gamelib

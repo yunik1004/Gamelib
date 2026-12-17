@@ -1,7 +1,8 @@
-import Gamelib.Presentation.Captions
+import Gamelib.Core.Foundation.Sum
+import Gamelib.Presentation.Captions.Basic
 import Gamelib.Presentation.Wrapping
-import Gamelib.Core.Threshold
-import Gamelib.Time.Capacity
+import Gamelib.Core.Threshold.Basic
+import Gamelib.Time.Capacity.Overload
 
 namespace Gamelib.Caption
 
@@ -36,6 +37,17 @@ def capacity : Capacity (Entry C T) :=
 
 def tooBrief := rows.filter fun r => r.slot.stop - r.slot.start < p.ticks r.content
 
+/-- Dropping deficits keeps every short row in input order, including duplicates. -/
+theorem readingShortfalls_rows :
+    (readingShortfalls p.ticks rows).map Prod.fst = p.tooBrief rows := by
+  induction rows with
+  | nil => rfl
+  | cons r rs ih =>
+    have pos : 0 < p.ticks r.content - (r.slot.stop - r.slot.start) ↔
+        r.slot.stop - r.slot.start < p.ticks r.content := by omega
+    by_cases h : r.slot.stop - r.slot.start < p.ticks r.content <;>
+      simp [readingShortfalls,tooBrief,pos,h] at ih ⊢ <;> exact ih
+
 def unwrappable (width : Nat) := rows.filter fun r => (p.render width r).isNone
 
 /-- Unwrappable rows contribute zero lines. Check them separately with unwrappable. -/
@@ -47,7 +59,7 @@ def check (width : Nat) : Bool :=
     (p.capacity.overloads () bs).isEmpty
 
 def demand (layout : Caption C → List (List T)) (t : Nat) :=
-  ((rows.filter fun r => r.slot.active t).map fun r => (layout r).length).sum
+  sumBy (fun r => (layout r).length) (rows.filter fun r => r.slot.active t)
 
 /-- Some choice of line breaks respects the panel limit at every tick. -/
 def Fits (width : Nat) : Prop :=
@@ -86,7 +98,7 @@ private theorem demand_le (a b : Caption C → List (List T))
   | cons r rs ih =>
     obtain ⟨head,tail⟩ := List.forall_mem_cons.mp le
     specialize ih tail
-    unfold demand at *
+    simp only [demand,sumBy_eq] at *
     cases h : r.slot.active t <;> simp [h] <;> omega
 
 /-- The panel's own wrapping realizes the minimum line demand at each tick. -/
@@ -117,6 +129,9 @@ theorem check_iff (width : Nat) : p.check rows width ↔ p.Fits rows width := by
       | some ls => exact ⟨rfl,(LineWrap.wrap_sound _ h).2 _ (valid r m)⟩
     exact ⟨⟨duration,fun r m => (opt r m).1⟩,fun t =>
       Nat.le_trans (demand_le rows _ layout (fun r m => (opt r m).2) t) (bound t)⟩
+
+instance instDecidableFits (width : Nat) : Decidable (p.Fits rows width) :=
+  decidable_of_iff _ (p.check_iff rows width)
 
 theorem Fits.mono {p : Panel C T} {rows : List (Caption C)} {a b : Nat}
     (h : p.Fits rows a) (le : a ≤ b) : p.Fits rows b := by
@@ -177,6 +192,10 @@ def sharedWidth (screen : Nat) : Shared L E C :=
 private theorem passes_iff (w : Nat) (l : L) :
     passes panel w (l,track l) ↔ ∃ rs, track l = .ok rs ∧ (panel l).Fits rs w := by
   cases track l <;> simp [passes,check_iff]
+
+instance instDecidableFitsAll (w : Nat) : Decidable (FitsAll panel track locales w) :=
+  decidable_of_iff ((locales.all fun l => passes panel w (l,track l)) = true) (by
+    simp only [FitsAll,List.all_eq_true,passes_iff])
 
 theorem sharedWidth_spec (screen : Nat) :
     match sharedWidth panel track locales screen with

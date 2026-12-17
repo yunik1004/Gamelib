@@ -38,10 +38,11 @@ private def crossing (rate : Rat) (threshold : Tuning.Threshold) :=
 
 #guard ([-3/2,-1/3,0,1/3,3/2] : List Rat).all fun rate =>
   ((levelGame.clockedRecording (.level tuning rate)).resume [⟨5,()⟩,⟨8,()⟩]).toOption.any fun r =>
+    let reader := r.prepare
     (List.range 9).all fun n =>
       let v := (n : Rat)-1
       let cues := (crossing rate (.atLeast v)).append (crossing rate (.atMost v))
-      let read := r.readCues cues
+      let read := reader.readCues cues
       let dense := r.signalReader cues.observe
       (List.range 15).all fun t => read t (t+8) == dense t (t+8)
 
@@ -118,5 +119,11 @@ private def expiry := (Clock.Cues.remaining 0 "expired").pausable
 #guard match pausing.resume [⟨2,.inl true⟩,⟨3,.inr 0⟩] with
   | .error stop => stop.index == 1 && stop.reason == .rejected
   | _ => false
+
+#guard ((use.clockedRecording clock).prepare.resume [⟨0,3⟩]).toOption.any fun ⟨_,first⟩ =>
+  (first.resume [⟨3,1⟩]).toOption.any fun ⟨_,updated⟩ =>
+    first.readCues combined 3 5 == [⟨3,.inl "expired"⟩,⟨3,.inl "ready"⟩] &&
+    updated.readCues combined 3 5 ==
+      [⟨3,.inl "expired"⟩,⟨3,.inl "ready"⟩,⟨3,.inr "use"⟩,⟨4,.inl "expired"⟩]
 
 end GamelibTest.ClockCues

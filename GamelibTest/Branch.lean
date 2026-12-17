@@ -73,6 +73,13 @@ private def checkGraph (mask : Nat) : Bool :=
 
 private def score (s a : Nat) (_ : Change Nat Nat) := 3*s+a+1
 
+-- The last signal encodes the final accepted edge. Rejections have no score.
+#guard (List.range 512).all fun mask =>
+  let m := graph mask
+  ([0,1,2,3].flatMap paths).all fun path =>
+    m.inspectLast 0 score path ==
+      (m.replay path).map fun out => ((out.signals.getLast?).map (· + 1)).getD 0
+
 -- Every edge has a shortest witness of at most three actions, including self-loops.
 private def checkPeaks (mask : Nat) : Bool := Id.run do
   let m := graph mask

@@ -1,5 +1,7 @@
-import Gamelib.Core.FirstHit
-import Gamelib.Simulation.Exchange
+import Gamelib.Core.Probability.Bind
+import Gamelib.Core.Probability.Compact
+import Gamelib.Core.FirstHit.Schedule
+import Gamelib.Simulation.Exchange.Basic
 
 namespace Gamelib.FirstHit
 
@@ -190,19 +192,73 @@ private def replayFrom (s : Stock K) (n : Nat) (rev : List (A × List (K × Nat)
     (tickets : List Nat) : List (PayoutAttempt K A) → Except ReplayError (StockReplay K A)
   | [] => finish s .missed n rev tickets
   | step::rest =>
-    if paid : step.costs.all (fun x => Exchange.amount step.costs x.1 ≤ s x.1) then
+    if paid : Exchange.canPay step.costs s then
       match tickets with
       | [] => .error (.missing n)
       | t::ts =>
-        if h : t < (step.table.entries.map Prod.snd).sum then
+        let bound := Distribution.totalWeight step.table.entries
+        if h : t < bound then
           let draw := step.table.draw ⟨t,h⟩
           match he : (Exchange.mk step.costs draw.2).settleCached s with
-          | none => by simp [Exchange.settleCached_eq,Exchange.settle,paid] at he
+          | none => by simp [Exchange.settleCached_eq,Exchange.settle,← Exchange.canPay_eq,paid] at he
           | some next =>
             if hit draw.1 then finish next (.hit draw.1) (n+1) (draw::rev) ts
             else replayFrom next (n+1) (draw::rev) ts rest
-        else .error (.invalid n t (step.table.entries.map Prod.snd).sum)
+        else .error (.invalid n t bound)
     else finish s .shortfall n rev tickets
+
+open Exchange.Internal in
+private def replayBalances (base : Stock K) (saved : List (K × Nat)) (n : Nat)
+    (rev : List (A × List (K × Nat))) (tickets : List Nat) :
+    List (PayoutAttempt K A) → Except ReplayError (StockReplay K A)
+  | [] => finish (read base saved) .missed n rev tickets
+  | step::rest =>
+    if Exchange.canPay step.costs (read base saved) then
+      match tickets with
+      | [] => .error (.missing n)
+      | t::ts =>
+        let bound := Distribution.totalWeight step.table.entries
+        if h : t < bound then
+          let draw := step.table.draw ⟨t,h⟩
+          let next := applyPaid base saved ⟨step.costs,draw.2⟩
+          if hit draw.1 then finish (read base next) (.hit draw.1) (n+1) (draw::rev) ts
+          else replayBalances base next (n+1) (draw::rev) ts rest
+        else .error (.invalid n t bound)
+    else finish (read base saved) .shortfall n rev tickets
+termination_by structural remaining => remaining
+
+private theorem replayBalances_eq (base : Stock K) (saved : List (K × Nat)) (n : Nat)
+    (rev : List (A × List (K × Nat))) (tickets : List Nat) (steps : List (PayoutAttempt K A)) :
+    replayBalances hit base saved n rev tickets steps =
+      replayFrom hit (Exchange.Internal.read base saved) n rev tickets steps := by
+  induction steps generalizing saved n rev tickets with
+  | nil => rw [replayBalances.eq_1,replayFrom.eq_1]
+  | cons step rest ih =>
+    cases tickets with
+    | nil => simp [replayBalances,replayFrom]
+    | cons t ts =>
+      rw [replayBalances,replayFrom]
+      split
+      · rename_i paid
+        dsimp only
+        split
+        · rename_i valid
+          let draw := step.table.draw ⟨t,valid⟩
+          have eq := Exchange.Internal.applyPaid_eq base saved ⟨step.costs,draw.2⟩ paid
+          symm
+          split <;> rename_i he <;> rw [eq] at he
+          · contradiction
+          · cases he
+            simp only [ih]
+            rfl
+        · rfl
+      · rfl
+
+private def replayFlat (s : Stock K) := replayBalances (A := A) hit s []
+
+@[csimp] private theorem replayFrom_eq : @replayFrom = @replayFlat := by
+  funext K A inst hit s n rev tickets steps
+  exact (replayBalances_eq hit s [] n rev tickets steps).symm
 
 /-- Validate an exact recording against the original tables. A shortfall
 consumes no ticket. No tickets may follow a hit or a shortfall. -/
@@ -236,7 +292,7 @@ private theorem replayFrom_spec (steps : List (PayoutAttempt K A)) (s : Stock K)
           let draw := step.table.draw ⟨t,valid⟩
           split at ok
           · rename_i he
-            simp [Exchange.settleCached_eq,Exchange.settle,paid] at he
+            simp [Exchange.settleCached_eq,Exchange.settle,← Exchange.canPay_eq,paid] at he
           rename_i next he
           have settled : (ledger step draw).settle s = some next :=
             (Exchange.settleCached_eq _ _).symm.trans he

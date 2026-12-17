@@ -1,4 +1,6 @@
+import Gamelib.Simulation.Dynamics.Reachability
 import Gamelib.Simulation.ReceiptBook
+import Std.Data.HashSet
 
 namespace Gamelib
 
@@ -44,6 +46,16 @@ variable [DecidableEq K]
 def enqueue (x : K × A) : Outbox K A :=
   if x.1 ∈ q.keys then q else {q with jobs := q.jobs ++ [x]}
 
+-- Stop at the first matching job without allocating a list of keys.
+private def enqueueFast (x : K × A) : Outbox K A :=
+  if q.jobs.any (fun job => job.1 == x.1) then q else {q with jobs := q.jobs ++ [x]}
+
+@[csimp] private theorem enqueue_fast : @enqueue = @enqueueFast := by
+  funext K A q inst x
+  have same : x.1 ∈ q.keys ↔ q.jobs.any (fun job => job.1 == x.1) := by
+    simp [keys,List.mem_map,List.any_eq_true]
+  simp only [enqueue,enqueueFast,same]
+
 theorem enqueue_keys (x : K × A) :
     (q.enqueue x).keys = if x.1 ∈ q.keys then q.keys else q.keys ++ [x.1] := by
   unfold enqueue
@@ -58,11 +70,124 @@ theorem enqueue_valid (valid : q.Valid) (x : K × A) : (q.enqueue x).Valid := by
     simp [keys,List.nodup_append]
     exact ⟨valid.1,fun a b mem e => h (List.mem_map.mpr ⟨(a,b),mem,e⟩)⟩
 
+section Batch
+variable [Hashable K]
+
+-- Keep new jobs in reverse order and append once. Duplicate-only batches share the old queue.
+private def appendFresh (rev : List (K × A)) : Outbox K A :=
+  if rev.isEmpty then q else {q with jobs := q.jobs ++ rev.reverse}
+
+omit [DecidableEq K] [Hashable K] in
+private theorem appendFresh_eq (rev : List (K × A)) :
+    q.appendFresh rev = {q with jobs := q.jobs ++ rev.reverse} := by
+  cases rev <;> simp [appendFresh]
+
+private def collect (seen : Std.HashSet K) (rev : List (K × A)) :
+    List (K × A) → Outbox K A
+  | [] => q.appendFresh rev
+  | job :: rest =>
+    if job.1 ∈ seen then collect seen rev rest
+    else collect (seen.insert job.1) (job :: rev) rest
+
+private theorem collect_eq (seen : Std.HashSet K) (rev xs : List (K × A))
+    (indexed : ∀ k, k ∈ seen ↔ k ∈ (q.appendFresh rev).keys) :
+    q.collect seen rev xs = xs.foldl (fun queue job => queue.enqueue job) (q.appendFresh rev) := by
+  induction xs generalizing seen rev with
+  | nil => rfl
+  | cons job rest ih =>
+    rw [collect,List.foldl_cons,enqueue]
+    simp only [← indexed]
+    split
+    · exact ih _ _ indexed
+    · have added : {q.appendFresh rev with jobs := (q.appendFresh rev).jobs ++ [job]} =
+          q.appendFresh (job :: rev) := by
+        simp [appendFresh_eq]
+      rw [added]
+      apply ih
+      intro k
+      simp [indexed,appendFresh_eq,keys]
+      grind
+
+/-- Enqueue jobs in input order. Keep all active and waiting jobs and the first payload
+for each new key. For batches of two or more jobs, index existing keys once.
+This operation neither validates nor repairs the starting queue. It preserves the
+running flag and ticket even when the starting queue has no active job. -/
+def enqueueMany (jobs : List (K × A)) : Outbox K A :=
+  match jobs with
+  | [] => q
+  | [job] => q.enqueue job
+  | _ => q.collect (Std.HashSet.ofList q.keys) [] jobs
+
+theorem enqueueMany_eq (jobs : List (K × A)) :
+    q.enqueueMany jobs = jobs.foldl (fun queue job => queue.enqueue job) q := by
+  match jobs with
+  | [] | [_] => rfl
+  | x :: y :: rest =>
+    exact q.collect_eq (Std.HashSet.ofList q.keys) [] (x :: y :: rest) (by simp [appendFresh])
+
+theorem enqueueMany_cons (job : K × A) (jobs : List (K × A)) :
+    q.enqueueMany (job :: jobs) = (q.enqueue job).enqueueMany jobs := by
+  simp only [enqueueMany_eq,List.foldl_cons]
+
+theorem enqueueMany_append (xs ys : List (K × A)) :
+    q.enqueueMany (xs ++ ys) = (q.enqueueMany xs).enqueueMany ys := by
+  simp only [enqueueMany_eq,List.foldl_append]
+
+theorem enqueueMany_valid (valid : q.Valid) (jobs : List (K × A)) :
+    (q.enqueueMany jobs).Valid := by
+  rw [enqueueMany_eq]
+  induction jobs generalizing q with
+  | nil => exact valid
+  | cons x xs ih => exact ih _ (q.enqueue_valid valid x)
+
+/-- Leave existing keys in place. Append the first occurrence of each new key in order. -/
+theorem enqueueMany_keys (jobs : List (K × A)) :
+    (q.enqueueMany jobs).keys =
+      q.keys ++ ((jobs.map Prod.fst).removeAll q.keys).eraseDups := by
+  induction jobs generalizing q with
+  | nil => simp [enqueueMany_eq,List.removeAll]
+  | cons job rest ih =>
+    rw [enqueueMany_cons,ih,enqueue_keys,List.map_cons,List.removeAll,List.removeAll]
+    by_cases seen : job.1 ∈ q.keys
+    · simp [seen]
+    · simp [seen,List.eraseDups_cons,List.filter_filter,Bool.and_comm]
+      rfl
+
+/-- A lookup finds the original payload when present, otherwise the first incoming one. -/
+theorem enqueueMany_lookup (jobs : List (K × A)) (k : K) :
+    (q.enqueueMany jobs).jobs.lookup k = (q.jobs ++ jobs).lookup k := by
+  induction jobs generalizing q with
+  | nil => simp [enqueueMany_eq]
+  | cons job rest ih =>
+    rw [enqueueMany_cons,ih,enqueue]
+    split
+    · rename_i seen
+      rw [List.lookup_append,List.lookup_append,List.lookup_cons]
+      cases prior : q.jobs.lookup k with
+      | some _ => rfl
+      | none =>
+        obtain ⟨x,m,h⟩ := List.mem_map.mp seen
+        have ne := List.lookup_eq_none_iff.mp prior x m
+        simp [← h, beq_eq_false_iff_ne.mpr (bne_iff_ne.mp ne)]
+    · simp
+
+end Batch
+
 /-- Consume one attempt, including on timeout. The caller decides when to retry. -/
 def finish (t : Nat) (k : K) : Option (Outbox K A) :=
   if q.running = true ∧ t = q.ticket ∧ q.keys.head? = some k then
     some ⟨q.jobs.tail,false,q.ticket + 1⟩
   else none
+
+-- Read the active key directly so draining a queue takes one pass.
+private def finishHead (t : Nat) (k : K) : Option (Outbox K A) :=
+  if q.running = true ∧ t = q.ticket ∧ q.jobs.head?.map Prod.fst = some k then
+    some ⟨q.jobs.tail,false,q.ticket + 1⟩
+  else none
+
+@[csimp] private theorem finish_fast : @finish = @finishHead := by
+  funext K A q inst t k
+  simp only [finish,finishHead,keys,List.head?_map]
 
 theorem finish_iff {t : Nat} {k : K} {next : Outbox K A} :
     q.finish t k = some next ↔
@@ -156,6 +281,22 @@ def step : Action K A → Change (Outbox K A) (Nat × K × A)
 
 def system : System (Outbox K A) (Action K A) (Nat × K × A) :=
   ⟨q,fun s a => some (s.step a)⟩
+
+theorem runFrom_enqueueMany [Hashable K] (s : Outbox K A) (jobs : List (K × A)) :
+    q.system.runFrom s (jobs.map Action.enqueue) = some ⟨s.enqueueMany jobs,[]⟩ := by
+  induction jobs generalizing s with
+  | nil => rfl
+  | cons job rest ih =>
+    rw [List.map_cons,System.runFrom,enqueueMany_cons]
+    change ((q.system.runFrom (s.enqueue job) (rest.map Action.enqueue)).bind some) = _
+    rw [ih]
+    rfl
+
+/-- Enqueuing alone emits no dispatches. Replaying each action reaches exactly the
+same state as inserting the batch, even when a job is already running. -/
+theorem replay_enqueueMany [Hashable K] (jobs : List (K × A)) :
+    q.system.replay (jobs.map Action.enqueue) = some ⟨q.enqueueMany jobs,[]⟩ :=
+  q.runFrom_enqueueMany q jobs
 
 theorem step_valid (valid : q.Valid) (a : Action K A) : (q.step a).state.Valid := by
   cases a with

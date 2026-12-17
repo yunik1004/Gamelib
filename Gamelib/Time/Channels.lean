@@ -1,3 +1,5 @@
+import Gamelib.Time.Admission.Fits
+import Gamelib.Time.Capacity.Limits
 import Gamelib.Time.Playback
 
 namespace Gamelib.Booking
@@ -239,24 +241,6 @@ theorem channels_packing : Packing owner bookings (channels owner bookings) := b
   intro a b h
   simp [Compatible,Window.overlap,Nat.not_lt.mpr h]
 
-omit [DecidableEq I] in
-private theorem single_le {row : List (Booking I T)} (ok : row.Pairwise Compatible) (t : Nat) :
-    countAt row t ≤ 1 := by
-  induction row with
-  | nil => simp [countAt]
-  | cons x xs ih =>
-    obtain ⟨avoid,tail⟩ := List.pairwise_cons.mp ok
-    rw [countAt,List.filter_cons]
-    split
-    · rename_i active
-      have empty : (xs.filter fun b => b.slot.active t) = [] := by
-        apply List.filter_eq_nil_iff.mpr
-        intro y mem hit
-        have both := (Window.shared x.slot y.slot).mpr ⟨t,active,hit⟩
-        exact Bool.noConfusion ((avoid y mem).symm.trans both)
-      simp [empty]
-    · exact ih tail
-
 theorem Packing.bound {rows : List (List (Booking I T))}
     (ok : Packing owner bookings rows) (t : Nat) :
     (Capacity.activeAt owner bookings t).length ≤ rows.length := by
@@ -269,9 +253,10 @@ theorem Packing.bound {rows : List (List (Booking I T))}
   induction rows with
   | nil => simp
   | cons row rows ih =>
-    have one := single_le (valid row (by simp)) t
+    have one := (fits_one_iff row).mpr (valid row (by simp)) t
+    rw [List.countP_eq_length_filter] at one
     have rest := ih (fun r m => valid r (by simp [m]))
-    simp only [countAt,List.flatten_cons,List.filter_append,List.length_append,List.length_cons] at *
+    simp only [List.flatten_cons,List.filter_append,List.length_append,List.length_cons] at *
     omega
 
 theorem channels_minimal {rows : List (List (Booking I T))} (h : Packing owner bookings rows) :
@@ -298,5 +283,22 @@ theorem channels_fit_iff (limit : Nat) :
     (channels owner bookings).length ≤ limit ↔
       ({limit} : Capacity T).overloads owner bookings = [] := by
   rw [channels_eq_peak owner bookings limit,Capacity.peak_le_iff]
+
+/-- Channel count measures the demand of the specified owner only. -/
+theorem channels_le_iff_fits (limit : Nat) :
+    (channels owner bookings).length ≤ limit ↔
+      Window.Fits Booking.slot limit (bookings.filter (·.owner == owner)) := by
+  have eq (t : Nat) : (Capacity.activeAt owner bookings t).length =
+      (bookings.filter (·.owner == owner)).countP (fun b => b.slot.active t) := by
+    simp only [Capacity.activeAt,List.length_map,List.countP_eq_length_filter,
+      List.filter_filter,Bool.and_comm]
+  constructor
+  · intro bound t
+    rw [← eq]
+    exact Nat.le_trans ((channels_packing owner bookings).bound owner bookings t) bound
+  · intro fits
+    obtain ⟨t,h⟩ := (channels_spec owner bookings).2.2
+    rw [eq] at h
+    exact Nat.le_trans h (fits t)
 
 end Gamelib.Booking

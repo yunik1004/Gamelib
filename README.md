@@ -4,7 +4,7 @@ gamelib is a Lean 4 library for modeling game rules, checking input traces and p
 
 ## Installation
 
-Use [Lean 4.36.0](lean-toolchain). Add this dependency to your project's `lakefile.toml`.
+Use [Lean 4.36.0](lean-toolchain). Add the following dependency to your project's `lakefile.toml`.
 
 ```toml
 [[require]]
@@ -22,7 +22,7 @@ lake build Gamelib
 
 ## Example
 
-Save this code as `Check.lean` and run `lake env lean Check.lean`.
+A window includes its first tick and excludes its end tick. Save this example as `Check.lean` and run `lake env lean Check.lean`.
 
 ```lean
 import Gamelib
@@ -36,8 +36,6 @@ def inputWindow : Window := ⟨0, 10, by decide⟩
 
 ## Documentation
 
-- [Build the API reference and manual](docs/Modules.md#build-the-documentation) with doc-gen4 and Verso.
-- [Find an API by task](manual/Guide/Tasks.lean) links design questions to examples.
-- [Show a dash recharge on the HUD](manual/Guide/Dash.lean) connects a clock forecast to a visual cue.
-- [Module guide](docs/Modules.md) covers available APIs and their boundary conditions.
-- [Verification guide](manual/Guide/Verification.lean) shows how to audit rules, diagnose failed transitions and prove reachability.
+- [Find a checked example by task](manual/Guide/Tasks.lean)
+- [Look up a module and its imports](docs/Modules.md#module-index)
+- [Build the manual and API reference](docs/Modules.md#build-the-documentation)

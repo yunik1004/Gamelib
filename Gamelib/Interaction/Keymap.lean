@@ -1,6 +1,7 @@
+import Gamelib.Simulation.Dynamics.Reachability
 import Gamelib.Interaction.Rebinding
 import Gamelib.Interaction.Remap
-import Gamelib.Verification.Branch
+import Gamelib.Verification.Branch.Transition
 
 namespace Gamelib.Binding
 variable {C I K A S E : Type} (source : Binding C I A) (target : Binding C K A)

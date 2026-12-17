@@ -1,5 +1,5 @@
 import Gamelib.Interaction.Stick
-import Gamelib.Logic.Bands
+import Gamelib.Logic.Bands.Basic
 
 namespace Gamelib.Analog.Stick
 

@@ -1,3 +1,4 @@
+import Gamelib.Core.Tickets.Replay
 import Gamelib.Core.TicketSource
 
 namespace GamelibTest.TicketSource
@@ -53,5 +54,33 @@ private def stuck : TicketSource Nat 8 where
   next n := (7,n+1)
 
 #guard stuck.run 100000 0 [patch] == ⟨[],100000,.exhausted 100000⟩
+
+private def longComparison (n : Nat) : Bool :=
+  let draws := (List.range n).map fun i => TicketSource.Row.mk i i 1
+  let a : TicketSource.Trace Unit Nat := ⟨draws,(),.complete⟩
+  let b : TicketSource.Trace Bool Nat := ⟨draws,true,.exhausted 2⟩
+  a.firstDifference a == none && a.firstDifference b == some n &&
+    a.firstDifference {b with rows := draws.dropLast} == some (n-1)
+
+#guard longComparison 100000
+
+-- Every draw consumes one word. A late rejection consumes one more and stops the run.
+private def longRun (n : Nat) : Bool :=
+  let tables : List (Distribution Nat) := (List.range n).map fun i => ⟨[(i,1)],by simp⟩
+  let rows := (List.range n).map fun i => TicketSource.Row.mk i 0 1
+  let complete := stuck.run 1 0 tables
+  let failed := stuck.run 1 0 (tables ++ [⟨[(n,3)],by simp⟩,⟨[(n+1,1)],by simp⟩])
+  complete == ⟨rows,n,.complete⟩ && failed == ⟨rows,n+1,.exhausted 1⟩ &&
+    complete.consumed == n && failed.consumed == n+1
+
+#guard longRun 100000
+
+-- A single draw can scan as many rows as a long run has tables.
+private def sparse (n : Nat) : Distribution String :=
+  ⟨List.replicate n ("skip",0) ++ [("key",1)], by simp⟩
+
+#guard (sparse 100000).draw ⟨0,(sparse 100000).positive⟩ == "key"
+#guard stuck.run 1 0 [sparse 100000] == ⟨[⟨"key",0,1⟩],1,.complete⟩
+#guard stuck.run 0 0 [sparse 100000] == ⟨[],0,.exhausted 0⟩
 
 end GamelibTest.TicketSource

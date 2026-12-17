@@ -1,52 +1,13 @@
-import Gamelib.Interaction.ScrollClear
-import Gamelib.Verification.Reachability
+import Gamelib.Interaction.FocusScroll.Basic
+import Gamelib.Verification.Reachability.Issues
+
+/-! Diagnose controller paths and search for a focus target hidden at every offset. -/
 
 namespace Gamelib
-
-/-- Screen geometry after a focus transition. Companion frames use content
-coordinates and fixed overlays use screen coordinates. -/
-structure FocusScroll (S I : Type) where
-  screen : S → Rect
-  companions : S → I → List Rect := fun _ _ => []
-  overlays : S → I → List Rect := fun _ _ => []
-
 namespace FocusScroll
 
 variable {I S P A K E : Type} [DecidableEq I]
   (layout : FocusScroll S I) (panel : Panel I S P A)
-
-/-- Recompute the nearest offset after a move, activation or focus restoration. -/
-def resolve (state : S × I) (current : Point2) : Except ScrollIssue Point2 :=
-  match panel.focusFrame state.1 state.2 with
-  | none => .error .unavailable
-  | some target =>
-    let v : ScrollView := ⟨panel.viewport,layout.screen state.1⟩
-    v.resolveClear target (layout.companions state.1 state.2)
-      (layout.overlays state.1 state.2) current
-
-def CanShow (state : S × I) : Prop :=
-  let v : ScrollView := ⟨panel.viewport,layout.screen state.1⟩
-  ∃ t, panel.focusFrame state.1 state.2 = some t ∧
-    ∃ offset, v.Clear (t :: layout.companions state.1 state.2)
-      (layout.overlays state.1 state.2) offset
-
-/-- Whether an offset exists is independent of the starting scroll position. -/
-theorem resolve_iff (state : S × I) (current : Point2) :
-    (layout.resolve panel state current).toOption.isSome ↔ layout.CanShow panel state := by
-  unfold resolve CanShow
-  cases h : panel.focusFrame state.1 state.2 with
-  | none => simp [Except.toOption]
-  | some t =>
-    let v : ScrollView := ⟨panel.viewport,layout.screen state.1⟩
-    let extra := layout.companions state.1 state.2
-    let bars := layout.overlays state.1 state.2
-    simp only [Option.some.injEq,exists_eq_left']
-    change (v.revealClear t extra bars current).isSome ↔ ∃ offset, v.Clear (t :: extra) bars offset
-    have spec := v.revealClear_spec t extra bars current
-    cases e : v.revealClear t extra bars current <;> rw [e] at spec
-    · simp [spec]
-    · exact ⟨fun _ => ⟨_,spec.1⟩,fun _ => rfl⟩
-
 variable (ui : System (S × I) K E) (keys : List K)
 
 /-- A successful controller replay whose final target cannot be fully displayed. -/
@@ -84,6 +45,44 @@ theorem findIssue_sound (limit : Nat) :
   intro path
   simp only [System.Reaches,FailsAfter,← layout.resolve_iff panel _ (0,0)]
   simp
+
+private def issueAt (st : S × I) : Option ScrollIssue :=
+  match layout.resolve panel st (0,0) with
+  | .error why => some why
+  | .ok _ => none
+
+/-- Search for a shortest failing controller path and include its final state,
+focused widget and display failure in the same report. -/
+def findIssueReport (limit : Nat) : RouteReport (S × I) K ScrollIssue :=
+  ui.findStateIssue (layout.issueAt panel) keys limit
+
+theorem findIssueReport_route (limit : Nat) :
+    (layout.findIssueReport panel ui keys limit).route =
+      layout.findIssue panel ui keys limit := by
+  have check : (fun st => (layout.issueAt panel st).isSome) =
+      (fun st => (layout.resolve panel st (0,0)).toOption.isNone) := by
+    funext st
+    unfold issueAt
+    cases layout.resolve panel st (0,0) <;> rfl
+  rw [findIssueReport,System.findStateIssue_route,check,findIssue]
+
+theorem findIssueReport_sound (limit : Nat) :
+    RouteResult.Spec (layout.FailsAfter panel ui keys) limit
+      (layout.findIssueReport panel ui keys limit).route := by
+  rw [findIssueReport_route]
+  exact layout.findIssue_sound panel ui keys limit
+
+theorem findIssueReport_found {limit : Nat} {path : List K} {st : S × I} {why : ScrollIssue}
+    (hit : layout.findIssueReport panel ui keys limit = .found path st why) :
+    layout.diagnose panel ui path = some (st,why) := by
+  obtain ⟨endpoint,cause⟩ := ui.findStateIssue_found (layout.issueAt panel) keys limit hit
+  rw [System.endpoint_eq] at endpoint
+  obtain ⟨out,run,rfl⟩ := Option.map_eq_some_iff.mp endpoint
+  unfold diagnose System.replay
+  rw [run]
+  unfold issueAt at cause
+  cases h : layout.resolve panel out.state (0,0) <;> simp [h] at cause ⊢
+  exact cause
 
 end FocusScroll
 end Gamelib

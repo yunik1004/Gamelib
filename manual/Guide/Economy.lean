@@ -1,8 +1,9 @@
 import VersoManual
 import Gamelib.Core.Frontier
-import Gamelib.Core.Resources
+import Gamelib.Core.Budget
+import Gamelib.Simulation.Exchange.Batch
 import Gamelib.Simulation.SlotBag
-import Gamelib.Simulation.SlotCraft
+import Gamelib.Simulation.SlotCraft.Preview
 import Gamelib.Simulation.StackBag
 import Gamelib.Simulation.StockAttempt
 import Gamelib.Verification.Balance
@@ -11,6 +12,7 @@ import Gamelib.Verification.Ledger
 import Gamelib.Verification.Orbit
 import Gamelib.Verification.Production
 import Gamelib.Verification.RecipeCost
+import Gamelib.Simulation.StackBag.Batch
 
 open Verso.Genre Manual InlineLean
 
@@ -28,7 +30,7 @@ tag := "economy-fund-a-sequence-of-payments"
 
 A workshop spends four coins on materials, earns two, pays three for delivery and collects six on completion. The order earns one coin overall. Before the last payment arrives, the workshop has spent five more coins than it has received.
 
-Import `Gamelib.Core.Resources`.
+Import `Gamelib.Core.Budget`.
 
 ```lean
 namespace EconomyExamples.Workshop
@@ -36,6 +38,10 @@ open Gamelib
 
 def order : List Int := [-4, 2, -3, 6]
 #guard Budget.required order == 5
+#guard Budget.closing? 5 order == some 6
+#guard Budget.closing? 4 order == none
+#guard Budget.required ([5, -2] ++ [-6]) == 3
+#guard Budget.required ([-6] ++ [5, -2]) == 6
 #guard Budget.required [6, -4, 2, -3] == 0
 
 example (coins : Int) : Budget.solvent coins order ↔ 5 ≤ coins := by
@@ -49,7 +55,11 @@ example : ¬ Budget.solvent 4 order := by
 end EconomyExamples.Workshop
 ```
 
-{name Gamelib.Budget.solvent_iff}`Budget.solvent_iff` covers the opening balance and every settlement. Moving the final payment to the start lets the workshop accept the order with no reserve.
+{name Gamelib.Budget.solvent_iff}`Budget.solvent_iff` covers the opening balance and every settlement. {name Gamelib.Budget.closing?}`Budget.closing?` computes the final balance in one pass. With 4 coins the balance falls to −1 before the payment of 6 arrives. `Budget.closing_isSome` proves that the calculation succeeds exactly when the order stays solvent. Moving the final payment to the start lets the workshop accept the order with no reserve.
+
+To combine two batches, subtract the first batch’s net change from the second batch’s reserve. Take the larger of that amount and the first batch’s reserve. {name Gamelib.Budget.required_append}`Budget.required_append` proves this rule. In the example, receiving 5 and paying 2 leaves 3 toward the bill of 6. Paying that bill first requires the full 6 up front.
+
+{name Gamelib.Budget.closing_append}`Budget.closing_append` lets you settle the batches separately. Pass the first closing balance to the second batch. If the first batch fails, the combined order fails too.
 
 # Reconcile item counts with events
 %%%
@@ -84,12 +94,19 @@ def book : Ledger Nat String String where
 #guard book.diagnose rewards [(),()] == some (.count "token" 1 2)
 #guard Exchange.discrepancy? [] [] [credit,debit] == none
 #guard Exchange.discrepancy? [] [] [debit,credit] == some (.unfunded 0)
+#guard (book.auditIndexed []).diagnose rewards [(),()] == some (.count "token" 1 2)
+#guard Exchange.discrepancyIndexed? ["gem","gem","coin"] ["coin","coin"] [] ==
+  some (.count "gem" 2 0)
+#guard Exchange.discrepancyIndexed? ["coin","gem","gem"] ["coin","coin"] [] ==
+  some (.count "coin" 1 2)
 end EconomyExamples.ReconcileItemCountsWithEvents
 ```
 
-Each list entry represents one item. Order does not affect counts. `entries` turns each emitted event into zero or more exchanges. The ledger applies them in order and charges costs before crediting outputs. It checks inventory after every accepted action. `Ledger.findIssue` uses the observed opening inventory as its starting balance. Use `book.audit opening` to require specific opening counts. Repeated items contribute one unit each. This check can {ref "verification-search-several-checks-in-one-pass"}[run alongside other audits].
+Each list entry represents one item. Order does not affect counts. `entries` turns each emitted event into zero or more exchanges. The ledger applies them in order and charges costs before crediting outputs. It checks inventory after every accepted action. `Ledger.findIssue` uses the observed opening inventory as its starting balance. Use `book.audit opening` to require specific opening counts. This check can {ref "verification-search-several-checks-in-one-pass"}[run alongside other audits].
 
 `.unfunded i` identifies the first unpaid exchange, numbered from zero within the action. `.count kind expected actual` reports the first discrepancy in the order of the opening items, closing items and exchange kinds for that step. The check includes items mentioned only by the events. `Exchange.discrepancy_none` proves that a clear result means settlement succeeds and every count agrees.
+
+For many distinct items, use `book.auditIndexed opening` or `Exchange.discrepancyIndexed?`. Both require `Hashable` on item kinds. The last two checks have the same counts. Moving the coin to the front changes which error appears first. `Exchange.discrepancyIndexed_eq` and `Ledger.auditIndexed_eq` prove that both implementations agree for every input.
 
 `Ledger.findIssue_spec` and `findIssue_last` prove that the shortest failing replay ends at the reported discrepancy. Rejected inputs stop a branch. A cutoff covers the supplied depth. If the input list covers every enabled action and the search returns `.unreachable`, `Ledger.replay_balance` proves the complete event history of any successful replay settles to the observed final inventory.
 
@@ -129,7 +146,7 @@ end EconomyExamples.VerifyTheSenderAndRecipient
 tag := "economy-find-repeatable-gains"
 %%%
 
-Import `Gamelib.Verification.Balance`.
+Import `Gamelib.Verification.Balance.Cash`.
 
 ```lean
 namespace EconomyExamples.FindRepeatableGains
@@ -146,9 +163,36 @@ end EconomyExamples.FindRepeatableGains
 
 Use signed signals for cash changes in settlement order. Include inventory, remaining stock, cooldowns and other constraints in the state. The model assumes cash affects feasibility only through solvency. The search requires a return to the initial state. Use `opportunity` with separate setup and cycle limits when a purchase or unlock must come first.
 
+For a custom search, pass {name Gamelib.System.findTraceResult}`System.findTraceResult` an evaluator that returns `none` to skip a trace or `some result` to keep it. The search tries the empty trace first, then accepted histories up to the input limit in increasing length and action-list order. It returns the first successful trace together with the evaluator’s result. Histories that end in the same state remain distinct.
+
+`findTraceResult_sound` proves that replay produces the reported outcome and that the evaluator returns the reported value. `findTraceResult_none` rules out success only for accepted histories built from the supplied choices through the limit.
+
 `profitable_sound` proves that the first run stays solvent and repeating the same actions yields a positive gain multiplied by the repetition count. `Budget.solvent_repeat` proves that every repetition stays solvent given the same cash flows.
 
-`Growth.firstJump` reports the first destination level where the value drops or the increase exceeds the cap. `dominates` checks weak dominance over the listed opposing choices. One strategy must do at least as well on each and better on at least one.
+Import `Gamelib.Verification.Balance` for `dominates`, which checks weak dominance over the listed opposing choices. One strategy must do at least as well on each and better on at least one.
+
+## Find the first invalid reward increase
+%%%
+tag := "economy-reward-increase"
+%%%
+
+Import `Gamelib.Verification.Balance.Growth`.
+
+```lean
+namespace EconomyExamples.RewardIncrease
+open Gamelib
+
+def rewards : Growth Nat := ⟨[1, 2], 4, 2⟩
+#guard (List.range 4).map rewards.value == [1, 2, 4, 8]
+#guard rewards.firstJump 2 2 == none
+#guard rewards.firstJump 2 3 == some 3
+#guard (Growth.mk [5] 4 1 : Growth Nat).firstJump 2 1 == some 1
+end EconomyExamples.RewardIncrease
+```
+
+Levels start at zero. The increase from 2 to 4 meets the cap of 2 exactly. The next increase reaches 8, so the first invalid destination is level 3. A decrease also fails, as the last check shows.
+
+`firstJump` scans up to and including the requested destination level and stops at the first failure. `Growth.firstJump_eq_some_iff` proves that the reported step fails and all earlier steps pass. `Growth.firstJump_iff` describes what a result of `none` guarantees through the selected level.
 
 ## Bound cash over any number of trades
 %%%
@@ -175,6 +219,8 @@ def market : Gamelib.System Nat Nat Int :=
 #guard market.auditCash [0,1,2] 6 2 == .stateLimit
 end EconomyExamples.BoundCashOverAnyNumberOfTrades
 ```
+
+The audit applies each action’s cash flows in order and stops at the first negative balance. With 1 in hand, paying 2 before receiving 3 fails even though the net gain is positive. Receiving 3 first succeeds.
 
 Starting with 5, the player cannot afford the first item after unlocking the shop. The empty path attains the maximum balance of 5. Starting with 6, the player can pay the fee once and repeat the buy and sell cycle for a gain of 1 each time.
 
@@ -347,7 +393,18 @@ def stock : Stock Material := fun k => match k with
   | tool => 1
   | bar => 0
 
+#guard Exchange.canPay smelt.costs stock
+#guard !Exchange.canPay [(ore,2),(tool,1),(ore,2)] stock
 #guard [ore,tool,bar].map (Exchange.required [smelt,salvage]) == [3,1,0]
+def firstUnpaid (steps : List (Exchange Material)) : Option Nat :=
+  match Exchange.runChecked stock steps with
+  | .ok _ => none
+  | .error index => some index
+
+#guard firstUnpaid [smelt,smelt] == some 1
+#guard (Exchange.runChecked stock [smelt,salvage]).toOption.any fun final =>
+  [ore,tool,bar].map final == [4,1,0]
+
 def goal := [(ore,1),(tool,1),(bar,1)]
 #guard Exchange.plan [smelt,salvage] stock goal 2 == .cutoff
 #guard Exchange.plan [smelt,salvage] stock goal 3 == .found [smelt,salvage,smelt]
@@ -369,11 +426,87 @@ end EconomyExamples.CheckCraftingAndExchangesAcrossSeveralResources
 
 Returning the tool lets the player gain one ore per cycle forever. Consuming it instead leaves at most four ore. The three bounds apply separately. A player cannot hold four ore, a tool and a bar together in this example.
 
+{name Gamelib.Exchange.canPay}`Exchange.canPay` checks the cost list against the opening stock. The two ore charges of 2 require 4 ore together. The tool between them does not split the bill.
+
+{name Gamelib.Exchange.runChecked}`Exchange.runChecked` returns the final inventory on success. Smelting twice without salvaging fails at index 1 because the first smelt spends all three ore. `runChecked_error` proves that every exchange before the reported index succeeds and the next one fails. `runChecked_toOption` recovers the result of `Exchange.run` when the index is unnecessary.
+
 Use `Exchange.required` to calculate the minimum opening inventory for a fixed sequence. `run_iff` proves that the sequence succeeds exactly when the player has enough of each kind. Duplicate costs add together. A returned tool still counts toward the opening requirement.
 
 Use `Exchange.requiredFor goal steps` when the player must keep specific items after the last step. To find the steps, call `Exchange.plan rules stock goal limit`. The first smelt uses all three ore. Salvaging the bar gives four ore, so the second smelt leaves one ore alongside the tool and bar.
 
 `Exchange.plan_spec` proves that a returned plan uses the fewest recipes. The search works backwards from the combined goal, adding duplicate quantities. At each depth it can discard a sequence if another needs no more opening stock of any kind. If no new requirements survive and no plan fits the stock, `.unreachable` rules out every length. A `.cutoff` rules out plans up to and including the recipe limit. The limit counts recipe applications, so a single depth can still contain many competing inventories.
+
+## Settle many resource kinds in one batch
+%%%
+tag := "economy-indexed-settlement"
+%%%
+
+A workshop starts with three boards and a saw. Building a crate spends the boards in two debits and returns the saw. A second build fails unless the workshop dismantles the crate first.
+
+Import `Gamelib.Simulation.Exchange.Batch`.
+
+```lean
+namespace EconomyExamples.IndexedSettlement
+open Gamelib
+
+def opening : Stock String
+  | "board" => 3
+  | "saw" => 1
+  | _ => 0
+
+def build : Exchange String :=
+  ⟨[("board",2),("saw",1),("board",1)], [("crate",1),("saw",1)]⟩
+def dismantle : Exchange String := ⟨[("crate",1)], [("board",3)]⟩
+
+#guard (build.settleIndexed opening).any fun s =>
+  s "board" == 0 && s "saw" == 1 && s "crate" == 1
+
+def failure (steps : List (Exchange String)) : Option Nat :=
+  match Exchange.runIndexed opening steps with
+  | .error i => some i
+  | .ok _ => none
+
+#guard failure [build,build] == some 1
+#guard failure [build,dismantle,build] == none
+#guard failure [build,dismantle,build,build] == some 3
+
+example (steps : List (Exchange String)) :
+    Exchange.runIndexed opening steps = Exchange.runChecked opening steps :=
+  Exchange.runIndexed_eq opening steps
+end EconomyExamples.IndexedSettlement
+```
+
+Use `settleIndexed` for one exchange or `runIndexed` to share a hash map across steps. Each debit reads the current balance, including any earlier debits for the same kind. Outputs arrive only after all costs have been paid. A stored zero overrides the opening quantity.
+
+The indexed functions require `DecidableEq` and `Hashable`. They work well for many distinct kinds with well-distributed hashes. For a single kind repeated many times in one exchange, `settleCached` can be faster. Hash collisions can slow lookups. `settleIndexed_eq` and `runIndexed_eq` prove agreement with ordinary settlement even when keys collide.
+
+The failure index starts at zero. When splitting a run into two batches, add the first batch's length to a failure index from the second. `runIndexed_append` and `runChecked_append` prove this rule for both methods.
+
+## Check a fixed recipe sequence
+%%%
+tag := "economy-check-production"
+%%%
+
+A dye shop needs two berries to make one vial. The order requires a full vial and one berry left in storage. Two berries pay for the recipe. Three cover the order.
+
+Import `Gamelib.Verification.Production.Requirements`.
+
+```lean
+namespace EconomyExamples.DyeOrder
+open Gamelib
+
+def mix : Exchange String := ⟨[("berry",2)],[("vial",1)]⟩
+def order := [("vial",1),("berry",1)]
+def pantry (n : Nat) := Exchange.amount [("berry",n)]
+
+#guard Exchange.requiredFor order [mix] "berry" == 3
+#guard Exchange.checkProduction [mix] (pantry 3) order [mix]
+#guard !Exchange.checkProduction [mix] (pantry 2) order [mix]
+#guard !Exchange.checkProduction [] (pantry 3) order [mix]
+end EconomyExamples.DyeOrder
+```
+
+`checkProduction_iff` proves that the check accepts exactly the sequences that use listed recipes, pay each cost before receiving outputs and finish with enough stock for the entire order. The last check fails because the recipe list is empty. Use `Exchange.plan` from `Gamelib.Verification.Production.Planning` to search for a shortest sequence.
 
 ## Find the smallest grants that unlock crafting
 %%%
@@ -382,7 +515,7 @@ tag := "economy-find-the-smallest-grants-that-unlock-crafting"
 
 A player has two ore. Smelting a bar costs three ore and requires a reusable tool. The designer can grant one ore and one tool, or give the player a bar directly.
 
-Import `Gamelib.Verification.Production`.
+Import `Gamelib.Verification.Production.Planning`.
 
 ```lean
 namespace EconomyExamples.FindTheSmallestGrantsThatUnlockCrafting
@@ -444,7 +577,7 @@ tag := "economy-trade-off-grants-against-crafting-steps"
 
 Use `Exchange.supplyFrontier` when a faster route can justify a larger grant. A player can gather one token per action and spend two tokens on a pass. With no starting inventory, granting one token saves one action.
 
-Import `Gamelib.Verification.Production`.
+Import `Gamelib.Verification.Production.Planning`.
 
 ```lean
 namespace EconomyExamples.TradeOffGrantsAgainstCraftingSteps
@@ -518,6 +651,87 @@ tag := "economy-check-for-unlimited-production"
 
 See the example in {ref "economy-check-crafting-and-exchanges-across-several-resources"}[Check crafting and exchanges across several resources].
 
+# Take part of a pickup
+%%%
+tag := "economy-partial-pickup"
+%%%
+
+The player has one jar and three berries in two slots. Each berry stack holds five. The two berry rows share a slot, so the player can take two more berries and leave five on the ground.
+
+Import `Gamelib.Simulation.StackBag.Batch`.
+
+```lean
+namespace EconomyExamples.Pickup
+open Gamelib
+
+inductive Item where
+  | berry | jar | stone
+  deriving DecidableEq, Hashable
+
+open Item
+
+def bag : StackBag Item := ⟨2, fun
+  | berry => 5
+  | jar => 1
+  | stone => 0⟩
+
+def items := [(berry,2),(jar,1),(berry,1)]
+
+def collect (kind : Item) (offer : Nat) := do
+  let part ← (bag.pickup items kind offer).toOption
+  return (part.accepted,part.leftover)
+
+#guard (bag.roomFor items berry).toOption == some 2
+#guard collect berry 7 == some (2,5)
+#guard collect berry 2 == some (2,0)
+#guard collect stone 1 == some (0,1)
+#guard (bag.roomFor ((stone,1)::items) berry).toOption == none
+
+#guard (bag.applyPickup items berry 7).toOption == some ([(berry,5),(jar,1)],⟨2,5⟩)
+#guard (bag.applyPickup items stone 1).toOption == some ([(berry,3),(jar,1)],⟨0,1⟩)
+#guard (bag.applyPickup ((stone,1)::items) berry 0).toOption.isNone
+#guard (bag.applyPickup [(jar,1)] berry 2).toOption == some ([(jar,1),(berry,2)],⟨2,0⟩)
+#guard (bag.applyPickup [(berry,0),(jar,1)] berry 2).toOption == some ([(berry,2),(jar,1)],⟨2,0⟩)
+
+#guard (bag.roomForIndexed items berry).toOption == some 2
+#guard (bag.pickupIndexed items berry 7).toOption == some ⟨2,5⟩
+example (offer : Nat) : bag.applyPickupIndexed items berry offer = bag.applyPickup items berry offer :=
+  bag.applyPickupIndexed_eq items berry offer
+
+def offers := [(berry,7),(jar,1),(berry,2)]
+#guard (bag.applyPickupsIndexed items offers).toOption ==
+  some ([(berry,5),(jar,1)],[⟨2,5⟩,⟨0,1⟩,⟨0,2⟩])
+
+example (xs : List (Item × Nat)) : bag.applyPickupsIndexed items xs = bag.applyPickups items xs :=
+  bag.applyPickupsIndexed_eq items xs
+end EconomyExamples.Pickup
+```
+
+Use `pickup` to preview the accepted and leftover counts. Use {name Gamelib.StackBag.applyPickup}`applyPickup` to get the packed inventory and the same report together. Even when the bag accepts zero units, the result merges repeated kinds and drops zero totals.
+
+For hashable kinds, use {name Gamelib.StackBag.roomForIndexed}`roomForIndexed`,
+{name Gamelib.StackBag.pickupIndexed}`pickupIndexed` or
+{name Gamelib.StackBag.applyPickupIndexed}`applyPickupIndexed` to group rows by key.
+{name Gamelib.StackBag.applyPickupIndexed_eq}`applyPickupIndexed_eq` covers every offer,
+including an empty offer on an invalid bag.
+
+The first occurrence of each kind determines its position. A new kind goes last. In the final check the empty berry row puts berries before the jar once the player picks up two berries.
+
+Offering a stone leaves it on the ground because the bag excludes stones. A stone already in the bag makes the opening inventory invalid. Both operations then return the original inventory fault, even for a zero offer. Keep the `Except` result to display the cause. The example uses `toOption` to convert errors to `none`.
+
+For several offers, {name Gamelib.StackBag.applyPickups}`applyPickups` feeds each
+result into the next pickup. The first offer fills the berry stack. Neither
+the jar nor the last two berries fit, so their reports show zero accepted.
+{name Gamelib.StackBag.applyPickups_conserves}`applyPickups_conserves` proves
+that accepted and leftover counts sum to the corresponding offer.
+{name Gamelib.StackBag.applyPickups_append}`applyPickups_append` lets you
+split the list and concatenate the reports.
+
+{name Gamelib.StackBag.applyPickupsIndexed}`applyPickupsIndexed` keeps a running
+slot count and a balance map. {name Gamelib.StackBag.applyPickupsIndexed_eq}`applyPickupsIndexed_eq`
+proves that the final rows, reports and errors agree. An empty batch returns
+the opening rows unchanged without validating them.
+
 # Check stack limits after crafting
 %%%
 tag := "economy-check-stack-limits-after-crafting"
@@ -533,7 +747,7 @@ open Gamelib
 
 inductive Item where
   | fruit | jam | key
-  deriving DecidableEq
+  deriving DecidableEq, Hashable
 
 open Item
 
@@ -564,8 +778,20 @@ def craft (items : List (Item × Nat)) :=
   (bag.settle items cook).toOption.getD items
 
 #guard craft [(fruit,4),(jam,1)] == [(fruit,4),(jam,1)]
+
+def saved := [(jam,0),(fruit,3),(jam,1),(fruit,1)]
+#guard StackBag.packIndexed saved == [(jam,1),(fruit,4)]
+#guard (bag.occupancyIndexed saved).toOption == some 2
+example (xs : List (Item × Nat)) : bag.settleIndexed xs cook = bag.settle xs cook :=
+  bag.settleIndexed_eq xs cook
 end EconomyExamples.CheckStackLimitsAfterCrafting
 ```
+
+In `saved`, the empty jam row puts jam first when another row adds a jar.
+{name Gamelib.StackBag.packIndexed}`packIndexed` groups the quantities by kind
+and preserves that order. Use {name Gamelib.StackBag.occupancyIndexed}`occupancyIndexed`
+for the slot count and {name Gamelib.StackBag.settleIndexed}`settleIndexed` for the recipe.
+{name Gamelib.StackBag.settleIndexed_eq}`settleIndexed_eq` guarantees identical rows and errors.
 
 Use `occupancy` to check a saved bag. It merges duplicate rows and ignores zero counts. A zero stack limit excludes that kind. The check reports the first excluded kind before checking the total slot count. `.full required available` gives both counts.
 
@@ -641,7 +867,7 @@ tag := "economy-fit-a-recipe-into-restricted-slots"
 
 A satchel holds two berries or two jars. A cooler holds only berries. A recipe uses two of four berries to make a jar. Keeping the remaining berries in the satchel would leave no place for the jar.
 
-Import `Gamelib.Simulation.SlotCraft`.
+Import `Gamelib.Simulation.SlotCraft.Basic`.
 
 ```lean
 namespace EconomyExamples.FitARecipeIntoRestrictedSlots
@@ -691,7 +917,7 @@ tag := "economy-protect-equipment-and-reserved-space"
 
 Use `craftWithin` to choose the slots a recipe can spend from and refill. The player has three berries, but the quick slot reserves one. The pocket can pay for a two-berry recipe. The three-berry recipe fails even if it would return a berry to the quick slot.
 
-Import `Gamelib.Simulation.SlotCraft`.
+Import `Gamelib.Simulation.SlotCraft.Restricted`.
 
 ```lean
 namespace EconomyExamples.ProtectEquipmentAndReservedSpace
@@ -734,7 +960,7 @@ tag := "economy-explain-a-failed-recipe"
 
 Use `SlotBag.preview` to show the missing ingredients or tell the player that the result needs a different layout. On success, use the returned state to display the proposed arrangement. Keep the original state until the player confirms.
 
-Import `Gamelib.Simulation.SlotCraft`.
+Import `Gamelib.Simulation.SlotCraft.Preview`.
 
 ```lean
 namespace EconomyExamples.ExplainAFailedRecipe
@@ -798,7 +1024,7 @@ tag := "economy-sum-production-and-consumption-over-many-cycles"
 
 A workshop spends two units on setup. Each cycle spends another two units and produces seven. After one million cycles its net change is 4,999,998 units.
 
-Import `Gamelib.Verification.Orbit`.
+Import `Gamelib.Verification.Orbit.Totals`.
 
 ```lean
 namespace EconomyExamples.SumProductionAndConsumptionOverManyCycles
@@ -827,7 +1053,7 @@ tag := "economy-size-a-reserve-for-repeated-production"
 
 A workshop spends two units on setup and another two before the first delivery. Even if each later cycle earns a profit, the opening stock must cover both expenses.
 
-Import `Gamelib.Verification.Orbit`.
+Import `Gamelib.Verification.Orbit.Reserve`.
 
 ```lean
 namespace EconomyExamples.SizeAReserveForRepeatedProduction
@@ -844,6 +1070,12 @@ def stock (delivery : Int) (limit : Nat) :=
 #guard stock 2 3 == .sufficient 4
 #guard stock 1 3 == .draining 1 2
 #guard stock 7 1 == .cutoff 2
+
+def reserve := stock 7 3
+#guard [3,4,5].map reserve.canFund? == [some false,some true,some true]
+#guard (stock 7 1).canFund? 1 == some false
+#guard (stock 7 1).canFund? 2 == none
+#guard (stock 1 3).canFund? (10^30) == some false
 end EconomyExamples.SizeAReserveForRepeatedProduction
 ```
 
@@ -852,6 +1084,8 @@ end EconomyExamples.SizeAReserveForRepeatedProduction
 - `.sufficient amount` gives the minimum that keeps every balance nonnegative. This covers stopped runs and cycles with zero or positive net change.
 - `.draining loss period` reports the units lost per period and the number of transitions in that period. Every finite stock eventually falls short, even after a profitable setup.
 - `.cutoff amount` gives the minimum through the observed transitions only. Later costs can increase it.
+
+Reuse the reserve to check several opening stocks without scanning the balances again. `canFund?` returns `some true` when the stock covers every tick and `some false` when a deficit is certain. After one tick the workshop has spent two units. Starting with one unit already fails. Starting with two leaves zero, so the scan ends before it can decide whether the stock lasts. That case returns `none`.
 
 Each transition applies one signed change. If a recipe spends inputs before crediting outputs and both balances matter, model the debit and credit as separate transitions.
 
@@ -862,7 +1096,7 @@ tag := "economy-find-the-first-inventory-shortage"
 
 The workshop spends two units and recovers one each cycle. With four units on hand, the third debit leaves zero. The fourth debit at tick 7 is the first one that cannot be covered.
 
-Import `Gamelib.Verification.Orbit`.
+Import `Gamelib.Verification.Orbit.Shortage`.
 
 ```lean
 namespace EconomyExamples.FindTheFirstInventoryShortage
@@ -881,4 +1115,4 @@ end EconomyExamples.FindTheFirstInventoryShortage
 
 Tick zero holds the opening stock. A balance of zero is valid. `firstShortage` checks the recorded balances and, for a losing cycle, calculates when each phase first falls below zero. Its work scales with the recorded states and integer sizes. It skips complete cycles even when the shortage is far in the future.
 
-`Orbit.firstShortage_spec` proves that `.atTick n` identifies the first negative balance. `.safe` covers all ticks. `.cutoff` guarantees enough stock through the scan limit only. These results assume the planned sequence of changes continues until the first shortage.
+`Orbit.firstShortage_spec` proves that `.atTick n` identifies the first negative balance. `.safe` covers all ticks. `.cutoff` guarantees enough stock through the scan limit only. These results assume the planned sequence of changes continues until the first shortage. Import `Gamelib.Verification.Orbit` for `Orbit.canFund_eq_firstShortage`, which proves that checking the reserve gives the same decision as finding the first shortage.

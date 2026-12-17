@@ -1,9 +1,23 @@
-import Gamelib.Time.TrackPeak
-import Gamelib.Time.TrackBookings
+import Gamelib.Time.TrackPeak.Channels
 import Gamelib.Time.Tracks
 
 namespace GamelibTest.Cadence
 open Gamelib Gamelib.Cadence
+
+private def delayed : Cycle := ⟨3,4,by decide⟩
+
+#guard (Cycle.mk 0 1 (by decide)).indexAt? 0 == some 0
+#guard delayed.nextTick 0 == 3
+#guard delayed.waitTicks 0 == 3
+#guard delayed.waitTicks 3 == 0
+#guard delayed.waitTicks 4 == 3
+#guard delayed.nextTick (4 + 4 * 10^30) == 7 + 4 * 10^30
+#guard delayed.indexAt? 2 == none
+#guard delayed.indexAt? 3 == some 0
+#guard delayed.indexAt? 4 == none
+#guard delayed.indexAt? (3 + 4 * 10^30) == some (10^30)
+#guard delayed.indices ⟨3,11,by decide⟩ == [0,1]
+#guard delayed.indices ⟨4,7,by decide⟩ == []
 
 private def tracks : Tracks String String where
   keys := ["flash","chime","flash"]
@@ -62,6 +76,18 @@ private def compare (a b x y : Nat) :=
 example : ((List.range 7).all fun a => (List.range 7).all fun b =>
     (List.range 7).all fun x => (List.range 7).all (compare a b x)) = true := by native_decide
 
+-- Count the starts whose half-open intervals contain each tick.
+private def copyCounts (n : Nat) : Bool :=
+  let c : Cycle := ⟨n % 4, n / 4 % 5 + 1, by omega⟩
+  let duration := n / 20
+  let counts := (List.range 24).map fun t =>
+    ((List.range (t+1)).filter fun i => c.due i ≤ t && t < c.due i + duration).length
+  (List.range 24).all (fun t => c.activeCopies duration t == counts[t]!) &&
+    c.peakCopies duration == counts.foldl max 0
+
+#guard (List.range 260).all copyCounts
+#guard (Cycle.mk 1 4 (by decide)).activeCopies (10^12) (10^15) == 250000000000
+
 private def music : Timing String := ⟨4,fun k => if k == "bell" then 1 else 3,by decide⟩
 private def bus (k : String) := if k == "flash" then "visual" else "audio"
 private def length (k : String) := if k == "bell" then 6 else 2
@@ -103,15 +129,25 @@ example : ((List.range 4).all fun p => (List.range 8).all fun a =>
     (List.range 7).all fun x => (List.range 7).all (playback p a x)) = true := by native_decide
 
 #guard music.peakDemand clips bus length "audio" == 2
+#guard music.firstOverload? clips bus length "audio" 1 == some 3
+#guard music.firstOverload? clips bus length "audio" 2 == none
+#guard music.firstOverload? clips bus length "empty" 0 == none
 #guard music.firstDemand clips bus length "audio" 2 == some 3
 #guard music.firstDemand clips bus length "audio" 3 == none
 #guard music.firstDemand clips bus length "visual" 1 == some 3
 #guard music.firstDemand clips bus length "empty" 0 == some 0
 #guard music.firstDemand clips bus length "empty" 1 == none
+#guard music.firstPeakTick clips bus length "empty" == 0
+#guard music.firstPeakTick clips bus length "audio" == 3
 #guard music.peakDemand [] bus length "audio" == 0
 #guard music.peakDemand ["bell"] bus (fun _ => 10^12) "audio" == 250000000000
 #guard music.firstDemand ["bell"] bus (fun _ => 10^12) "audio" 250000000000 ==
   some 999999999997
+
+example (limit : Nat) :
+    music.firstDemand clips bus length "audio" (limit + 1) = none ↔
+      ∀ w, (Booking.channels "audio" (music.bookings clips bus length w)).length ≤ limit := by
+  rw [Timing.firstDemand_eq_none_iff, Nat.lt_succ_iff, Timing.peakDemand_le_iff]
 
 private def sparse : Timing Nat := ⟨10^12,fun k => 10^15+k,by decide⟩
 #guard sparse.firstDemand [0,1] id (fun _ => 0) 0 1 == none
@@ -128,151 +164,14 @@ private def lifetime (p a x y : Nat) :=
   let loads := (List.range (11+p)).map fun t => (Capacity.activeAt () jobs t).length
   let peak := loads.foldl max 0
   timing.peakDemand keys (fun _ => ()) size () == peak &&
+    timing.firstPeakTick keys (fun _ => ()) size () == loads.idxOf peak &&
     (List.range (peak+2)).all fun target =>
+      timing.firstOverload? keys (fun _ => ()) size () target ==
+        (List.range loads.length).find? (fun t => target < loads[t]!) &&
       timing.firstDemand keys (fun _ => ()) size () target ==
         (List.range loads.length).find? (fun t => target ≤ loads[t]!)
 
 example : ((List.range 4).all fun p => (List.range 5).all fun a =>
     (List.range 7).all fun x => (List.range 7).all (lifetime p a x)) = true := by native_decide
-
-private def rhythm : String → Cycle
-  | "bell" => ⟨1,4,by decide⟩
-  | "tap" => ⟨3,6,by decide⟩
-  | _ => ⟨0,1000000007,by decide⟩
-
-private def mix := Mix.onBus ("silent" :: clips) rhythm bus
-  (fun k => if k == "silent" then 0 else 1) "audio"
-#guard mix.period == 12 && mix.startCount == 5
-#guard mix.peakDemand == 2 && mix.firstDemand 2 == some 9
-#guard mix.firstDemand 3 == none
-#guard mix.firstDemand 0 == some 0
-#guard mix.demand 21 == 2 && mix.demand 22 == 0
-#guard (Booking.channels "audio" (Cadence.bookings rhythm clips bus (fun _ => 1)
-  ⟨0,10,by decide⟩)).length == 2
-#guard (Mix.onBus clips rhythm bus length "absent").peakDemand == 0
-
-private def primeCycles (k : Bool) : Cycle :=
-  if k then ⟨0,1000000007,by decide⟩ else ⟨0,1000000009,by decide⟩
-#guard (Mix.onBus [true,false] primeCycles (fun _ => ()) (fun _ => 1) ()).startCount ==
-  2000000016
-#guard (Mix.onBus [true,false] primeCycles (fun _ => ()) (fun _ => 1) ()).firstDemand 2 == some 0
-
--- The first clips end by tick 8. Check a full product of the periods
--- after that point against independent enumeration of every start.
-private def mixed (p q a x y : Nat) :=
-  let cycles := fun k : Bool =>
-    if k then (⟨a,p+1,by omega⟩ : Cycle) else ⟨0,q+1,by omega⟩
-  let size := fun k : Bool => if k then x else y
-  let m := Mix.onBus [false,true,false] cycles (fun _ => ()) size ()
-  let ticks := List.range (9+(p+1)*(q+1))
-  let loads := ticks.map fun t =>
-    let count := fun start period len =>
-      ((List.range (t+1)).filter fun u =>
-        start ≤ u && (u-start)%period == 0 && t < u + len).length
-    count a (p+1) x + count 0 (q+1) y
-  let peak := loads.foldl max 0
-  m.peakDemand == peak && m.demand m.peakTick == peak &&
-    (List.range (peak+2)).all fun threshold =>
-      m.firstDemand threshold == ticks.find? (fun t => threshold ≤ loads[t]!)
-
-example : ((List.range 4).all fun p => (List.range 4).all fun q =>
-    (List.range 4).all fun a => (List.range 6).all fun x =>
-      (List.range 6).all (mixed p q a x)) = true := by native_decide
-
-private def offsetCycles (k : Bool) : Cycle :=
-  if k then ⟨0,1000000007,by decide⟩ else ⟨1,1000000009,by decide⟩
-private def offsetMix := Mix.onBus [true,false] offsetCycles (fun _ => ()) (fun _ => 1) ()
-#guard offsetMix.peakDemand == 2
-#guard offsetMix.firstDemand 1 == some 0
-#guard (Mix.onBus [true,false] (fun k => {offsetCycles k with first := if k then 19 else 23})
-  (fun _ => ()) (fun _ => 1) ()).firstDemand 1 == some 19
-#guard offsetMix.firstDemand 2 == some (500000004 * 1000000007)
-#guard offsetMix.firstDemand 3 == none
-#guard (Mix.onBus [true,false] offsetCycles (fun _ => ())
-  (fun k => (offsetCycles k).period * 3 + 1) ()).peakDemand == 8
-
-private def staggered := Mix.onBus [true,false]
-  (fun k => if k then ⟨0,4,by decide⟩ else ⟨1,6,by decide⟩)
-  (fun _ => ()) (fun _ => 2) ()
-#guard staggered.alignedStarts.isNone
-#guard staggered.peakDemand == 2 && staggered.firstDemand 2 == some 1
-
-private def fires (c : Cycle) (t : Nat) : Bool :=
-  c.first ≤ t && (t - c.first) % c.period == 0
-
-private def compareCycles (x y a b : Nat) :=
-  let left : Cycle := ⟨x,a+1,by omega⟩
-  let right : Cycle := ⟨y,b+1,by omega⟩
-  let both := left.intersect right
-  let ticks := List.range (max x y + 2*(a+1)*(b+1))
-  let simultaneous := fun t => fires left t && fires right t
-  both.map Cycle.first == ticks.find? simultaneous &&
-    ticks.all fun t => both.any (fun c => fires c t) == simultaneous t
-
-example : ((List.range 8).all fun x => (List.range 8).all fun y =>
-    (List.range 8).all fun a => (List.range 8).all (compareCycles x y a)) = true := by native_decide
-
-#guard (Cycle.common []).any fun c => c.first == 0 && c.period == 1
-#guard (Cycle.common [⟨1,4,by decide⟩,⟨3,6,by decide⟩,⟨0,5,by decide⟩]).any
-  fun c => c.first == 45 && c.period == 60
-#guard (Cycle.common [⟨1,4,by decide⟩,⟨3,6,by decide⟩,⟨0,2,by decide⟩]).isNone
-
-private def longCycles (k : Bool) : Cycle :=
-  if k then ⟨0,1000000008,by decide⟩ else ⟨1,1000000010,by decide⟩
-private def longMix := Mix.onBus [true,false] longCycles (fun _ => ())
-  (fun k => 3 * (longCycles k).period + 2) ()
-#guard longMix.alignedStarts.isNone
-#guard longMix.startCount == 1000000009
-#guard Cycle.Pulse.combinations longMix.peakPulses == 4
-#guard longMix.peakDemand == 8
-#guard longMix.firstDemand 8 == some (1000000008 * 500000004)
-
-#guard Cycle.Pulse.firstCommon [] == some 0
-#guard Cycle.Pulse.firstCommon [⟨⟨2,4,by decide⟩,0⟩] == none
-#guard Cycle.Pulse.firstCommon [⟨⟨2,4,by decide⟩,2⟩,⟨⟨4,4,by decide⟩,2⟩] == none
-#guard Cycle.Pulse.firstCommon [⟨⟨5,10^12,by decide⟩,10^12⟩,⟨⟨1,6,by decide⟩,1⟩] == some 7
-
-private def active (p : Cycle.Pulse) (t : Nat) :=
-  p.cycle.first ≤ t && (t-p.cycle.first)%p.cycle.period < p.width
-
-private def overlap (a b offset x y : Nat) :=
-  let p : Cycle.Pulse := ⟨⟨1,a+1,by omega⟩,x⟩
-  let q : Cycle.Pulse := ⟨⟨offset,b+1,by omega⟩,y⟩
-  let ticks := List.range (max 1 offset + (a+1)*(b+1))
-  Cycle.Pulse.firstCommon [p,q] == ticks.find? (fun t => active p t && active q t)
-
-example : ((List.range 5).all fun a => (List.range 5).all fun b =>
-    (List.range 5).all fun offset => (List.range 7).all fun x =>
-      (List.range 7).all (overlap a b offset x)) = true := by native_decide
-
--- The extra copies occupy opposite parities, so only one can play at once.
-private def alternating := Mix.onBus [true,false] longCycles (fun _ => ())
-  (fun k => 3 * (longCycles k).period + 1) ()
-
-#guard alternating.startCount == 1000000009 && alternating.overlapCount == 4
-#guard alternating.upperBound == 8 && alternating.peakDemand == 7
-#guard (List.range 9).map alternating.firstDemand ==
-  [some 0,some 0,some 1,some 1000000008,some 1000000011,some 2000000016,
-   some 2000000021,some 3000000024,none]
-
-private def compareSubsets (offset d e x y : Nat) :=
-  let cycles := fun k : Bool =>
-    if k then (⟨0,6,by decide⟩ : Cycle) else ⟨offset,10,by decide⟩
-  let size := fun k : Bool => if k then d*6+x+1 else e*10+y+1
-  let m := Mix.onBus [true,false] cycles (fun _ => ()) size ()
-  let ticks := List.range 70
-  let loads := ticks.map fun t =>
-    let count := fun start period len =>
-      ((List.range (t+1)).filter fun u =>
-        start ≤ u && (u-start)%period == 0 && t < u + len).length
-    count 0 6 (size true) + count offset 10 (size false)
-  let peak := loads.foldl max 0
-  m.peakDemand == peak && m.demand m.peakTick == peak &&
-    (List.range (peak+2)).all fun threshold =>
-      m.firstDemand threshold == ticks.find? (fun t => threshold ≤ loads[t]!)
-
-example : ((List.range 6).all fun offset => (List.range 4).all fun d =>
-    (List.range 4).all fun e => (List.range 2).all fun x =>
-      (List.range 2).all (compareSubsets offset d e x)) = true := by native_decide
 
 end GamelibTest.Cadence

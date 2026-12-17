@@ -1,3 +1,7 @@
+import Gamelib.Core.Foundation.Types
+import Gamelib.Time.Spacetime.Order
+import Gamelib.Interaction.Review
+import Gamelib.Time.Order
 import Gamelib.Interaction.TapReplay
 import Gamelib.Interaction.TimingAudit
 
@@ -150,7 +154,7 @@ private theorem all_fresh (es : Timeline Nat (KeyChange K))
   have good : valid ([].eraseDups : List K) (es.zipIdx.map Prod.fst) := by
     rw [List.zipIdx_map_fst]; exact ok
   have nd : ([].eraseDups : List K).Nodup := List.nodup_nil
-  unfold Press.edges
+  unfold Press.edges Press.edgesWith TimeOrder.sort
   rw [List.mergeSort_of_pairwise order,← List.nil_append (fresh es.zipIdx)]
   change _ = (#[] : Array (Press K)).toList ++ fresh es.zipIdx
   generalize (#[] : Array (Press K)) = arr
@@ -252,7 +256,7 @@ theorem heldTrace_quiet (timing : K → Timing) (xs : Timeline Nat K)
     rw [← lane_eq timing xs sep k,List.filter_filter]
     simp only [Bool.and_comm]
   obtain ⟨last,none⟩ := before timing _ s safeLane
-  unfold KeyChange.quiet
+  unfold KeyChange.quiet TimeOrder.sort
   rw [List.mergeSort_of_pairwise (ord.imp (fun h => decide_eq_true h)),select]
   simp [last,none]
 
@@ -268,14 +272,6 @@ theorem HeldFits.replay {timing : K → Timing} {cs : List (InputCue K)} {xs : T
   intro x mem eq
   subst k
   exact fit.2.2 x mem s m
-
-private def cueEnd : InputCue K → Nat
-  | .press p => p.stop
-  | .rest _ s => s.last
-
-/-- A complete recording includes every prompt deadline, rest endpoint and input event. -/
-def reviewEnd (cs : List (InputCue K)) (events : Timeline Nat (KeyChange K)) : Nat :=
-  (0 :: (cs.map cueEnd ++ events.map (·.atTime))).max (by simp)
 
 omit [DecidableEq K] in
 theorem reviewEnd_bounds (cs : List (InputCue K)) (events : Timeline Nat (KeyChange K)) :
@@ -301,27 +297,6 @@ theorem reviewEnd_bounds (cs : List (InputCue K)) (events : Timeline Nat (KeyCha
   unfold reviewEnd
   apply List.le_max_of_mem
   exact List.mem_cons_of_mem _ (List.mem_append_right _ (List.mem_map_of_mem m))
-
-structure RecordingReport (K : Type) where
-  judgments : Judgments K
-  issues : List (K × Timing.Issue)
-
-def RecordingReport.passed (r : RecordingReport K) : Bool :=
-  r.issues.isEmpty && r.judgments.unused.isEmpty &&
-    r.judgments.results.all (·.1 == Judgment.hit)
-
-/-- Judge the complete recording, including extra presses after the last prompt. -/
-def review (timing : K → Timing) (cs : List (InputCue K))
-    (events : Timeline Nat (KeyChange K)) : RecordingReport K :=
-  ⟨judge cs events (reviewEnd cs events), Timing.audit timing events⟩
-
-theorem review_passed_iff (timing : K → Timing) (cs : List (InputCue K))
-    (events : Timeline Nat (KeyChange K)) :
-    (review timing cs events).passed ↔
-      Timing.Valid timing events ∧
-      (judge cs events (reviewEnd cs events)).unused = [] ∧
-      ∀ r ∈ (judge cs events (reviewEnd cs events)).results, r.1 = .hit := by
-  simp [review,RecordingReport.passed,Timing.audit_iff,and_assoc]
 
 theorem HeldFits.review_passed {timing : K → Timing} {cs : List (InputCue K)}
     {xs : Timeline Nat K} (fit : HeldFits timing cs xs) :

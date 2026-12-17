@@ -43,7 +43,7 @@ At tick 4, the second request needs two uses and only one remains. The rejection
 
 The trace requests 14 uses over 15 ticks. To accept every request at its original time, start with 11 uses and recover three along the way. For other traces, an earlier burst can determine the minimum. {name}`Recharge.minimumCapacity_spec` proves that a full pool accepts the entire trace exactly when its capacity reaches the computed minimum.
 
-For live state, call `advance` before `spend?`. Spending while a charge is in progress preserves that progress. Extra time at full capacity earns nothing. `debt` counts ticks to full, so you can resume from `result.1` without replaying earlier requests. Use zero elapsed ticks during a pause or between simultaneous requests. The pool processes ties in input order. For a single cooldown per key, see `Timeline.debounce`.
+For live state, call `advance` before `spend?`. Spending while a charge is in progress preserves that progress. Extra time at full capacity earns nothing. `debt` counts ticks to full, so you can resume from `result.1` without replaying earlier requests. Use zero elapsed ticks during a pause or between simultaneous requests. The pool processes ties in input order. For a single cooldown per key, see {ref "audio-debounce-sound-triggers"}[the footstep example].
 
 # Recharge spent uses independently
 %%%

@@ -1,5 +1,5 @@
+import Gamelib.Verification.Reachability.Search
 import Gamelib.Interaction.DragArea
-import Gamelib.Verification.Reachability
 
 namespace Gamelib.DragDrop
 

@@ -1,4 +1,4 @@
-import Gamelib.Core.Resources
+import Gamelib.Core.Budget
 import Gamelib.Verification.Orbit
 
 namespace GamelibTest.Orbit
@@ -96,6 +96,14 @@ private def directTotal (code start count : Nat) : Int := Id.run do
 #guard ((Orbit.prepare next 0 2).totals change).reserve == .cutoff 4
 #guard ((Orbit.prepare next 0 0).totals change).reserve == .cutoff 0
 
+#guard income.reserve.canFund? 5 == some false
+#guard income.reserve.canFund? 6 == some true
+#guard ((Orbit.prepare next 0 2).totals change).reserve.canFund? 3 == some false
+#guard ((Orbit.prepare next 0 2).totals change).reserve.canFund? 4 == none
+#guard ((Orbit.prepare next 0 0).totals change).reserve.canFund? 0 == none
+#guard ((Orbit.prepare next 6 1).totals change).reserve.canFund? 0 == some true
+#guard (cycleTable.totals (fun _ => -1)).reserve.canFund? (10^30) == some false
+
 -- Compare prefix minima with the backward reserve calculation over individual deltas.
 private def referenceReserve (code start limit : Nat) : Orbit.Reserve :=
   let deltas := (List.range limit).filterMap fun n =>
@@ -144,11 +152,16 @@ private def compareShortages (code start limit : Nat) :=
   let bounded := match reference (graph code) start limit with
     | .cutoff _ => true
     | _ => false
+  let reserve := totals.reserve
   [0,1,2,7,12].all fun stock =>
     let expected := match firstByReplay code start stock (if bounded then limit else 24) with
       | some n => Orbit.Shortage.atTick n
       | none => if bounded then .cutoff else .safe
-    totals.firstShortage stock == expected
+    let funded := match expected with
+      | .atTick _ => some false
+      | .safe => some true
+      | .cutoff => none
+    totals.firstShortage stock == expected && reserve.canFund? stock == funded
 
 #guard (List.range 625).all fun code => (List.range 4).all fun start =>
   (List.range 6).all fun limit => compareShortages code start limit

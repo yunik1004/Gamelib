@@ -1,6 +1,7 @@
 import Gamelib.Interaction.SRGB
-import Gamelib.Time.Fade
-import Gamelib.Time.Runs
+import Gamelib.Time.Fade.Thresholds
+import Gamelib.Time.Runs.Duration
+import Gamelib.Time.Runs.Sampling
 
 namespace Gamelib
 

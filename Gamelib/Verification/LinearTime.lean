@@ -1,6 +1,7 @@
+import Gamelib.Core.Foundation.Sum
+import Gamelib.Verification.Model.Shortest
 import Gamelib.Verification.Replay
 import Gamelib.Verification.Recurrence
-import Gamelib.Verification.Witness
 
 namespace Gamelib
 
@@ -84,7 +85,7 @@ private def search (m : Model S) (start : S) (p : LTL S) (budget : Nat) :
     Except TemporalError (Sum (Certificate S) (Lasso S)) := do
   unless m.indexedValid do throw .invalidModel
   unless m.states.contains start do throw .unknownStart
-  let cost := (m.states.length + (m.states.map fun s => (m.successors s).length).sum) * choices p
+  let cost := (m.states.length + sumBy (fun s => (m.successors s).length) m.states) * choices p
   if budget < cost then throw (.budget cost)
   let table := compile p
   let roots := (table.letters.map (start,·)).filter fun x => !table.read x

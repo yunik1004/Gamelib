@@ -1,4 +1,5 @@
-import Gamelib.Presentation.Feedback
+import Gamelib.Core.Foundation.Types
+import Gamelib.Presentation.Feedback.Plan
 
 namespace Gamelib.CuePlan
 variable {E C I : Type} [DecidableEq E] [DecidableEq C] [DecidableEq I]

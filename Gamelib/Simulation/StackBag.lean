@@ -1,4 +1,8 @@
-import Gamelib.Simulation.Exchange
+import Gamelib.Core.Foundation.Lists
+import Gamelib.Core.Foundation.Sum
+import Gamelib.Core.Grouping.Distinct
+import Gamelib.Simulation.Exchange.Basic
+import Gamelib.Simulation.Exchange.Indexed
 
 namespace Gamelib
 
@@ -59,17 +63,138 @@ theorem pack_count (items : List (K × Nat)) :
     simp only [List.mem_eraseDups, List.mem_map, not_exists, not_and] at h
     exact (Exchange.amount_absent h).symm
 
+theorem pack_nodup (items : List (K × Nat)) : ((pack items).map Prod.fst).Nodup := by
+  simp only [pack,rows,List.map_map,Function.comp_def,List.map_id_fun']
+  exact List.Nodup.sublist List.filter_sublist (eraseDups_nodup _)
+
+private theorem packed_keys (xs : List (K × Nat)) (j : K) :
+    j ∈ (xs.map Prod.fst).eraseDups.filter (fun i => 0 < Exchange.amount xs i) ↔
+      0 < Exchange.amount xs j := by
+  simp only [List.mem_filter,List.mem_eraseDups,decide_eq_true_eq]
+  refine ⟨And.right,fun pos => ⟨?_,pos⟩⟩
+  apply Classical.byContradiction
+  intro absent
+  have zero : Exchange.amount xs j = 0 :=
+    Exchange.amount_absent fun x mem eq => absent (List.mem_map.mpr ⟨x,mem,eq⟩)
+  omega
+
+/-- Two inventories with the same totals pack to the same rows up to order. -/
+theorem pack_perm_of_amount_eq {xs ys : List (K × Nat)}
+    (counts : Exchange.amount xs = Exchange.amount ys) :
+    (pack xs).Perm (pack ys) := by
+  let keys := fun rows : List (K × Nat) =>
+    (rows.map Prod.fst).eraseDups.filter (fun i => 0 < Exchange.amount rows i)
+  have unique (rows) : (keys rows).Nodup :=
+    List.Nodup.sublist List.filter_sublist (eraseDups_nodup _)
+  have perm := (List.perm_ext_iff_of_nodup (unique xs) (unique ys)).mpr
+    (fun j => by unfold keys; rw [packed_keys,packed_keys,counts])
+  change ((keys xs).map (fun i => (i,Exchange.amount xs i))).Perm
+    ((keys ys).map (fun i => (i,Exchange.amount ys i)))
+  rw [counts]
+  exact perm.map _
+
+/-- Placing a pickup first combines its count with the original stock of
+that kind. The other packed rows retain their order. -/
+theorem pack_cons (k : K) (n : Nat) (items : List (K × Nat)) :
+    pack ((k,n) :: items) =
+      let total := n + Exchange.amount items k
+      let rest := (pack items).filter (fun row => row.1 != k)
+      if 0 < total then (k,total) :: rest else rest := by
+  have same (j : K) (ne : j ≠ k) :
+      Exchange.amount ((k,n) :: items) j = Exchange.amount items j := by
+    simp [Exchange.amount,Ne.symm ne]
+  have head : Exchange.amount ((k,n) :: items) k = n + Exchange.amount items k := by
+    simp [Exchange.amount]
+  have tail :
+      rows (((items.map Prod.fst).filter fun j => j != k).eraseDups)
+        (Exchange.amount ((k,n) :: items)) =
+      (pack items).filter (fun row => row.1 != k) := by
+    rw [← filter_eraseDups]
+    simp only [rows,pack,List.filter_map,Function.comp_def,List.filter_filter]
+    rw [List.filter_congr (p := fun j => decide (0 < Exchange.amount ((k,n) :: items) j) && (j != k))
+      (q := fun j => (j != k) && decide (0 < Exchange.amount items j))
+      (by intro j _; by_cases eq : j = k <;> simp [eq,same, Bool.and_comm])]
+    apply List.map_congr_left
+    intro j h
+    have ne : j ≠ k := by simpa using (Bool.and_eq_true_iff.mp (List.mem_filter.mp h).2).1
+    rw [same j ne]
+  rw [pack,List.map_cons,List.eraseDups_cons]
+  dsimp only
+  rw [← tail]
+  simp [rows,head,List.filter_cons]
+  split
+  · rw [List.map_cons,head]
+    rfl
+  · rfl
+
 variable (bag : StackBag K)
 
 private def check (items : List (K × Nat)) : Except (Fault K) Nat :=
   match items.find? (fun x => bag.limit x.1 == 0) with
   | some x => .error (.excluded x.1)
   | none =>
-    let needed := (items.map fun x => stacks (bag.limit x.1) x.2).sum
+    let needed := sumBy (fun x => stacks (bag.limit x.1) x.2) items
     if needed ≤ bag.slots then .ok needed else .error (.full needed bag.slots)
 
 /-- Minimum occupancy after merging, or the first excluded kind or slot deficit. -/
 def occupancy (items : List (K × Nat)) := bag.check (pack items)
+
+/-- A successful occupancy check counts the stacks of all packed rows. -/
+theorem occupancy_ok_iff (items : List (K × Nat)) (n : Nat) :
+    bag.occupancy items = .ok n ↔
+      (∀ row ∈ pack items, 0 < bag.limit row.1) ∧
+      ((pack items).map (fun row => stacks (bag.limit row.1) row.2)).sum = n ∧ n ≤ bag.slots := by
+  unfold occupancy check
+  split
+  · rename_i found
+    have eq := List.find?_some found
+    simp only [reduceCtorEq,false_iff]
+    exact fun h => Nat.ne_of_gt (h.1 _ (List.mem_of_find?_eq_some found)) (eq_of_beq eq)
+  · rename_i none
+    have pos : ∀ row ∈ pack items, 0 < bag.limit row.1 := by
+      intro row mem
+      exact Nat.pos_of_ne_zero fun eq => List.find?_eq_none.mp none row mem (beq_iff_eq.mpr eq)
+    rw [and_iff_right pos]
+    dsimp only [sumBy]
+    split
+    · rename_i fits
+      rw [Except.ok.injEq]
+      exact ⟨fun eq => ⟨eq,eq ▸ fits⟩,And.left⟩
+    · rename_i full
+      exact ⟨by intro h; contradiction,fun h => (full (h.1.symm ▸ h.2)).elim⟩
+
+/-- When only one kind gains units, replace its old stack count with the new one.
+The two inventories may split and order rows differently. -/
+theorem occupancy_update {xs ys : List (K × Nat)} {used next : Nat} (k : K) (n : Nat)
+    (before : bag.occupancy xs = .ok used) (after : bag.occupancy ys = .ok next)
+    (counts : ∀ j, Exchange.amount ys j = Exchange.amount xs j + if j = k then n else 0) :
+    next = used - stacks (bag.limit k) (Exchange.amount xs k) +
+      stacks (bag.limit k) (Exchange.amount xs k + n) := by
+  let slots := fun row : K × Nat => stacks (bag.limit row.1) row.2
+  let other := (((pack xs).filter fun row => row.1 != k).map slots).sum
+  have split (zs : List (K × Nat)) (m total : Nat) (ok : bag.occupancy zs = .ok total)
+      (eq : ∀ j, Exchange.amount zs j = Exchange.amount xs j + if j = k then m else 0) :
+      total = stacks (bag.limit k) (Exchange.amount xs k + m) + other := by
+    have same : Exchange.amount zs = Exchange.amount ((k,m) :: xs) := by
+      funext j
+      rw [eq]
+      by_cases h : j = k
+      · simp [Exchange.amount,h,Nat.add_comm]
+      · simp [Exchange.amount,h,Ne.symm h]
+    have sum := ((pack_perm_of_amount_eq same).map slots).sum_nat
+    rw [← ((bag.occupancy_ok_iff zs total).mp ok).2.1]
+    refine sum.trans ?_
+    rw [pack_cons]
+    dsimp only
+    rw [Nat.add_comm m]
+    split
+    · rfl
+    · rename_i zero
+      rw [Nat.eq_zero_of_not_pos zero,stacks,Nat.zero_add]
+  have start := split xs 0 used before (by intro j; simp)
+  have finish := split ys n next after counts
+  rw [Nat.add_zero] at start
+  omega
 
 /-- Check capacity after all costs and outputs. The opening bag may be over capacity. -/
 def settle (items : List (K × Nat)) (e : Exchange K) :
@@ -81,6 +206,45 @@ def settle (items : List (K × Nat)) (e : Exchange K) :
     match bag.check out with
     | .error f => .error f
     | .ok _ => .ok out
+
+section Indexed
+
+variable [Hashable K]
+
+/-- Sum quantities by kind in a hash map. Even a zero row reserves its kind's
+position if a later row contributes units. Drop kinds whose final total is zero. -/
+def packIndexed (items : List (K × Nat)) :=
+  rows (distinctFirst (items.map Prod.fst)) (Exchange.readStock (fun _ => 0) (Exchange.indexAmounts items))
+
+theorem packIndexed_eq (items : List (K × Nat)) : packIndexed items = pack items := by
+  rw [packIndexed,distinctFirst_eq,Exchange.readStock_indexAmounts,pack]
+
+/-- Check the indexed inventory in first-occurrence order, reporting the same
+excluded kind or slot deficit as `occupancy`. -/
+def occupancyIndexed (items : List (K × Nat)) := bag.check (packIndexed items)
+
+theorem occupancyIndexed_eq (items : List (K × Nat)) :
+    bag.occupancyIndexed items = bag.occupancy items := by
+  rw [occupancyIndexed,packIndexed_eq,occupancy]
+
+/-- Index the opening stock, debit costs and credit outputs before checking
+capacity. New kinds follow all opening kinds in first-output order. -/
+def settleIndexed (items : List (K × Nat)) (e : Exchange K) :
+    Except (Fault K) (List (K × Nat)) :=
+  match e.settleIndexed (Exchange.readStock (fun _ => 0) (Exchange.indexAmounts items)) with
+  | none => .error .unfunded
+  | some s =>
+    let out := rows (distinctFirst ((items ++ e.outputs).map Prod.fst)) s
+    match bag.check out with
+    | .error f => .error f
+    | .ok _ => .ok out
+
+theorem settleIndexed_eq (items : List (K × Nat)) (e : Exchange K) :
+    bag.settleIndexed items e = bag.settle items e := by
+  simp only [settleIndexed,Exchange.settleIndexed_eq,Exchange.readStock_indexAmounts,
+    distinctFirst_eq,settle]
+
+end Indexed
 
 private theorem rows_settled {items : List (K × Nat)} {e : Exchange K} {s : Stock K}
     (h : e.settle (Exchange.amount items) = some s) :

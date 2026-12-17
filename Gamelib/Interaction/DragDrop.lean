@@ -1,3 +1,4 @@
+import Gamelib.Simulation.Dynamics.Basic
 import Gamelib.Interaction.Interface
 
 namespace Gamelib.DragDrop

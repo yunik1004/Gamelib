@@ -1,5 +1,6 @@
-import Gamelib.Core.Grouping
-import Gamelib.Verification.Assignment.Optimization
+import Gamelib.Core.Foundation.Types
+import Gamelib.Core.Grouping.Distinct
+import Gamelib.Verification.Assignment.Optimization.Feasibility
 
 namespace Gamelib.Assignment
 

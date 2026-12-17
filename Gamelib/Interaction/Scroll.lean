@@ -89,22 +89,18 @@ only for points in the displayed portion of the document. -/
 def toContent (offset p : Point2) : Point2 :=
   (v.window offset).offset (p.1 - v.screen.x,p.2 - v.screen.y)
 
-private def clipAxis (screen base span first len : Nat) :=
-  (screen + (first-base), min (base+span) (first+len) - max base first)
-
 /-- Clip to the visible content before translating to screen coordinates. -/
 def clip (offset : Point2) (r : Rect) : Rect :=
   let w := v.window offset
-  let x := clipAxis v.screen.x w.x w.width r.x r.width
-  let y := clipAxis v.screen.y w.y w.height r.y r.height
-  ⟨x.1,y.1,x.2,y.2⟩
+  let shared := w.intersection r
+  ⟨v.screen.x + (r.x-w.x),v.screen.y + (r.y-w.y),shared.width,shared.height⟩
 
 private theorem clip_axis (screen base span first len p : Nat) :
-    let x := clipAxis screen base span first len
-    (x.1 ≤ p ∧ p < x.1+x.2) ↔
+    let start := screen + (first-base)
+    (start ≤ p ∧ p < start + (min (base+span) (first+len) - max base first)) ↔
       screen ≤ p ∧ base+(p-screen) < base+span ∧
       first ≤ base+(p-screen) ∧ base+(p-screen) < first+len := by
-  simp only [clipAxis]
+  dsimp only
   omega
 
 theorem clip_contains (offset p : Point2) (r : Rect) :
@@ -113,7 +109,7 @@ theorem clip_contains (offset p : Point2) (r : Rect) :
   have dims : (v.window offset).width ≤ v.screen.width ∧
       (v.window offset).height ≤ v.screen.height := by simp [window]; omega
   simp only [Rect.contains,decide_eq_true_eq]
-  simp only [clip,toContent,Rect.offset]
+  simp only [clip,Rect.intersection,toContent,Rect.offset]
   rw [← and_assoc]
   simp only [clip_axis]
   omega
@@ -191,11 +187,15 @@ private theorem projected_ids (v : ScrollView) (offset : Point2) (ws : List (Wid
         exact .cons_cons _ ih
       · contradiction
 
-theorem scrolled_valid [DecidableEq I] (screen : Rect) (offset : Point2) (ok : p.valid) :
-    (p.scrolled screen offset).valid := by
+/-- Projection clips every frame to the screen, even if a source frame
+extends beyond the content. Only the retained IDs need to be distinct. -/
+theorem scrolled_valid_iff [DecidableEq I] (screen : Rect) (offset : Point2) :
+    (p.scrolled screen offset).valid ↔
+      ((p.scrolled screen offset).widgets.map Widget.id).Nodup := by
+  simp only [valid,Bool.and_eq_true,decide_eq_true_eq,List.all_eq_true]
+  refine ⟨And.left,fun unique => ⟨unique,?_⟩⟩
   let v : ScrollView := ⟨p.viewport,screen⟩
-  simp only [valid,Bool.and_eq_true,decide_eq_true_eq,List.all_eq_true] at ok ⊢
-  refine ⟨(projected_ids v offset p.widgets).nodup ok.1,?_⟩
+
   intro b m
   obtain ⟨w,_,eq⟩ := List.mem_filterMap.mp m
   unfold ScrollView.project at eq
@@ -215,20 +215,49 @@ theorem scrolled_valid [DecidableEq I] (screen : Rect) (offset : Point2) (ok : p
     omega
   · contradiction
 
-theorem scrolled_binding (screen : Rect) (offset : Point2) (ctx : C) (i : Input Unit K Point2) :
+theorem scrolled_valid [DecidableEq I] (screen : Rect) (offset : Point2) (ok : p.valid) :
+    (p.scrolled screen offset).valid := by
+  rw [scrolled_valid_iff]
+  exact (projected_ids ⟨p.viewport,screen⟩ offset p.widgets).nodup
+    (of_decide_eq_true (Bool.and_eq_true_iff.mp ok).1)
+
+theorem scrolled_focusOrder (screen : Rect) (offset : Point2) (ctx : C) :
+    ((p.scrolled screen offset).focusOrder ctx).Sublist (p.focusOrder ctx) := by
+  simp only [scrolled,focusOrder,shown]
+  induction p.widgets with
+  | nil => exact .slnil
+  | cons w ws ih =>
+    rw [List.filterMap_cons]
+    cases h : (ScrollView.mk p.viewport screen).project offset w with
+    | none =>
+      cases vis : w.visible ctx <;> cases on : w.enabled ctx <;>
+        simp only [List.filter_cons,vis,on,Bool.false_eq_true,↓reduceIte,List.map_cons] <;>
+          first | exact ih | exact .cons _ ih
+    | some b =>
+      unfold ScrollView.project at h
+      dsimp only at h
+      split at h
+      · cases h
+        cases vis : w.visible ctx <;> cases on : w.enabled ctx <;>
+          simp only [List.filter_cons,vis,on,Bool.false_eq_true,↓reduceIte,List.map_cons] <;>
+            first | exact ih | exact .cons_cons _ ih
+      · contradiction
+
+private theorem scrolled_input (screen : Rect) (offset : Point2) (ctx : C) (pt : Point2) :
     let v : ScrollView := ⟨p.viewport,screen⟩
-    let q := v.toContent offset i.value
-    (p.scrolled screen offset).binding.resolve ctx i =
-      if screen.contains i.value && (v.window offset).contains q then
-        p.binding.resolve ctx {i with value := q}
-      else none := by
+    let q := v.toContent offset pt
+    let panel := p.scrolled screen offset
+    (panel.hit ctx pt, fun k => panel.binding.resolve ctx ⟨(),k,pt⟩) =
+      if screen.contains pt && (v.window offset).contains q then
+        (p.hit ctx q, fun k => p.binding.resolve ctx ⟨(),k,q⟩)
+      else (none,fun _ => none) := by
   let v : ScrollView := ⟨p.viewport,screen⟩
-  let q := v.toContent offset i.value
-  have hit := fun w : Widget I C K A => v.projected_hit offset i.value ctx w
+  let q := v.toContent offset pt
+  have projected := fun w : Widget I C K A => v.projected_hit offset pt ctx w
   dsimp only
-  simp only [binding,top,scrolled,List.findRev?_eq_find?_reverse,← List.filterMap_reverse,
+  simp only [hit,binding,top,scrolled,List.findRev?_eq_find?_reverse,← List.filterMap_reverse,
     List.find?_filterMap,ScrollView.projected_hit]
-  by_cases inside : screen.contains i.value
+  by_cases inside : screen.contains pt
   · by_cases visible : (v.window offset).contains q
     · have inDoc : p.viewport.contains q := v.window_inside visible
       unfold q v at visible inDoc
@@ -237,7 +266,7 @@ theorem scrolled_binding (screen : Rect) (offset : Point2) (ctx : C) (i : Input 
       | none => rfl
       | some w =>
         have found := List.find?_some h
-        have live := hit w
+        have live := projected w
         unfold q v at found
         unfold v at live
         simp only [inside,visible,found,Bool.true_and] at live
@@ -253,6 +282,85 @@ theorem scrolled_binding (screen : Rect) (offset : Point2) (ctx : C) (i : Input 
       unfold q v at visible
       simp [inside,visible,noHit]
   · simp [inside]
+
+/-- The hit ID follows the same coordinate translation as the action.
+Blank screen space and disabled foreground widgets produce no hit. -/
+theorem scrolled_hit (screen : Rect) (offset : Point2) (ctx : C) (pt : Point2) :
+    let v : ScrollView := ⟨p.viewport,screen⟩
+    let q := v.toContent offset pt
+    (p.scrolled screen offset).hit ctx pt =
+      if screen.contains pt && (v.window offset).contains q then p.hit ctx q else none := by
+  simpa only [apply_ite Prod.fst] using congrArg Prod.fst (p.scrolled_input screen offset ctx pt)
+
+theorem scrolled_binding (screen : Rect) (offset : Point2) (ctx : C) (i : Input Unit K Point2) :
+    let v : ScrollView := ⟨p.viewport,screen⟩
+    let q := v.toContent offset i.value
+    (p.scrolled screen offset).binding.resolve ctx i =
+      if screen.contains i.value && (v.window offset).contains q then
+        p.binding.resolve ctx {i with value := q}
+      else none := by
+  let read := fun x : Option I × (K → Option A) => x.2 i.control
+  simpa only [apply_ite read] using congrArg read (p.scrolled_input screen offset ctx i.value)
+
+/-- Intersect widget frames with the viewport and drop empty intersections.
+Use this panel for size and overlap checks on the screen. Keep the original
+panel for navigation to controls outside the viewport. -/
+def trimToViewport : Panel I C K A := p.scrolled p.viewport (0,0)
+
+private theorem same_window (r : Rect) : (ScrollView.mk r r).window (0,0) = r := by
+  simp [ScrollView.window,ScrollView.clamp]
+
+private theorem same_point (r : Rect) (pt : Point2) (inside : r.contains pt) :
+    (ScrollView.mk r r).toContent (0,0) pt = pt := by
+  simp [ScrollView.toContent,same_window,Rect.offset,Prod.ext_iff]
+  simp [Rect.contains] at inside
+  omega
+
+theorem trimToViewport_hit (ctx : C) (pt : Point2) :
+    p.trimToViewport.hit ctx pt = p.hit ctx pt := by
+  rw [trimToViewport,scrolled_hit]
+  by_cases inside : p.viewport.contains pt
+  · simp [same_window,same_point _ _ inside,inside]
+  · simp [inside,hit,top]
+
+theorem trimToViewport_binding (ctx : C) (i : Input Unit K Point2) :
+    p.trimToViewport.binding.resolve ctx i = p.binding.resolve ctx i := by
+  rw [trimToViewport,scrolled_binding]
+  by_cases inside : p.viewport.contains i.value
+  · simp [same_window,same_point _ _ inside,inside]
+  · simp [inside,binding,top]
+
+theorem trimToViewport_valid [DecidableEq I] (unique : (p.widgets.map Widget.id).Nodup) :
+    p.trimToViewport.valid := by
+  rw [trimToViewport,scrolled_valid_iff]
+  exact (projected_ids ⟨p.viewport,p.viewport⟩ (0,0) p.widgets).nodup unique
+
+private theorem same_clip (r b : Rect) : (ScrollView.mk r r).clip (0,0) b = r.intersection b := by
+  simp only [ScrollView.clip,same_window,Rect.intersection,Rect.mk.injEq]
+  simp only [and_true]
+  omega
+
+/-- Retain each overlapping frame in declaration order, including hidden
+or disabled widgets. Visibility and enablement still depend on context. -/
+theorem trimToViewport_frames :
+    p.trimToViewport.widgets.map Widget.frame =
+      (p.widgets.filter fun w => p.viewport.overlaps w.frame).map
+        fun w => p.viewport.intersection w.frame := by
+  simp only [trimToViewport,scrolled]
+  induction p.widgets with
+  | nil => rfl
+  | cons w ws ih =>
+    rw [List.filterMap_cons,List.filter_cons]
+    have pos : (0 < (p.viewport.intersection w.frame).width ∧
+        0 < (p.viewport.intersection w.frame).height) ↔ p.viewport.overlaps w.frame := by
+      simp [Rect.intersection,Rect.overlaps]
+      omega
+    simp only [ScrollView.project,same_clip,pos] at ih ⊢
+    cases p.viewport.overlaps w.frame <;> simp [ih]
+
+theorem trimToViewport_focusOrder (ctx : C) :
+    (p.trimToViewport.focusOrder ctx).Sublist (p.focusOrder ctx) :=
+  p.scrolled_focusOrder p.viewport (0,0) ctx
 
 end Panel
 end Gamelib

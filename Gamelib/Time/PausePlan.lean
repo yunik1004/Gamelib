@@ -1,4 +1,4 @@
-import Gamelib.Core.Threshold
+import Gamelib.Core.Threshold.Basic
 import Gamelib.Time.PlaybackRate
 import Gamelib.Time.Coverage
 
@@ -158,14 +158,25 @@ theorem elapsed_hold (a b : Nat) (ab : a ≤ b)
     rw [elapsed_step, ite_eq_left (cover b (by omega) (by omega))]
     exact ih (by omega) fun t lo hi => cover t lo (by omega)
 
+theorem boundary_hold (c : PlaybackClock) (a b : Nat) (ab : a ≤ b)
+    (cover : ∀ t, a ≤ t → t < b → p.paused t) :
+    (p.apply c).boundary (b+1) = (p.apply c).boundary (a+1) := by
+  simp only [PlaybackClock.boundary, PlaybackClock.sourceAt, apply, p.elapsed_hold a b ab cover]
+
+/-- Events due at the start of a pause stay delivered. No new index falls
+after that tick through the end of the pause, including the resume tick. -/
+theorem clipIndices_hold (c : PlaybackClock) (grid : EventGrid) (size a b : Nat)
+    (ab : a ≤ b) (cover : ∀ t, a ≤ t → t < b → p.paused t) :
+    (grid.through (p.apply c).toEventGrid).clipIndices size (a+1) (b+1) = [] := by
+  rw [EventGrid.clipIndices_through]
+  simp [PlaybackClock.toEventGrid, p.boundary_hold c a b ab cover, EventGrid.clipIndices]
+
 /-- No marker repeats while holding the pose reached at a, including at b. -/
 theorem events_hold {E : Type} (c : PlaybackClock) (emit : Nat → Nat → Timeline Nat E)
     (inside : ∀ a b, ∀ e ∈ emit a b, a ≤ e.atTime ∧ e.atTime < b)
     (a b : Nat) (ab : a ≤ b) (cover : ∀ t, a ≤ t → t < b → p.paused t) :
     (p.apply c).events emit (a+1) (b+1) = [] := by
-  have same : (p.apply c).sourceAt b = (p.apply c).sourceAt a := by
-    simp only [PlaybackClock.sourceAt, apply, p.elapsed_hold a b ab cover]
-  rw [PlaybackClock.events, PlaybackClock.boundary, PlaybackClock.boundary, same]
+  rw [PlaybackClock.events, p.boundary_hold c a b ab cover]
   have empty (n : Nat) : emit n n = [] := by
     apply List.eq_nil_iff_forall_not_mem.mpr
     intro e mem

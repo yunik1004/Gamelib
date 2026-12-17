@@ -1,7 +1,10 @@
-import Gamelib.Core.Probability
+import Gamelib.Core.Probability.Rates
+import Gamelib.Core.Probability.RatesIndexed
+import Gamelib.Core.Tickets.Count
 import Gamelib.Verification.TableAudit
-import Gamelib.Core.Tickets
 import Gamelib.Presentation.Localization
+
+/-! Format exact reward probabilities, check displayed labels and bound text length. -/
 
 namespace Gamelib.ProbabilityText
 
@@ -118,13 +121,59 @@ theorem mem_labels_iff (render : A → Rat → String) (a : A) (s : String) :
 
 variable [Hashable A]
 
-/-- Check recorded labels by outcome ID, allowing any display order. -/
+/-- Merge weights by outcome ID in a hash table before formatting. Labels follow
+first occurrence order, even when the first row for an outcome has zero weight. -/
+def labelsIndexed (render : A → Rat → String := fun _ => toString) : List (A × String) :=
+  d.ratesIndexed.map fun (a,p) => (a,render a p)
+
+@[simp] theorem labelsIndexed_eq (render : A → Rat → String) :
+    labelsIndexed d render = labels d render := by
+  rw [labelsIndexed, Distribution.ratesIndexed_eq, labels]
+
+private def labelsAuto (render : A → Rat → String) :=
+  let entries := Distribution.Internal.compactAdaptive d 8
+  let rates := Distribution.Internal.ratesOfEntries entries
+  rates.map fun (a,p) => (a,render a p)
+
+private theorem labelsAuto_eq (render : A → Rat → String) :
+    labelsAuto d render = labels d render := by
+  unfold labelsAuto
+  rw [Distribution.Internal.compactAdaptive_eq]
+  rfl
+
+/-- Check recorded labels by outcome ID in any display order. Compiled code starts with
+a list merge. If more rows follow the ninth distinct ID, it transfers the accumulated
+weights to a hash table. The first incorrect row takes precedence over missing labels.
+Use `auditOrdered` to choose the first missing label in outcome order. -/
 def audit (shown : List (A × String)) (render : A → Rat → String := fun _ => toString) :=
   TableAudit.diagnose (Std.HashMap.ofList (labels d render)) shown
+
+private def auditAuto (shown : List (A × String)) (render : A → Rat → String) :=
+  TableAudit.diagnose (Std.HashMap.ofList (labelsAuto d render)) shown
+
+@[csimp] private theorem audit_eq : @audit = @auditAuto := by
+  funext A dec d hash shown render
+  rw [auditAuto,labelsAuto_eq,audit]
 
 theorem audit_perm (shown : List (A × String)) (render : A → Rat → String) :
     audit d shown render = none ↔ shown.Perm (labels d render) :=
   TableAudit.diagnose_ofList_iff _ _ (labels_nodup d render)
+
+/-- Accept any display order. Report the first incorrect displayed row. If all
+displayed rows match, report the first missing outcome in `labels` order. -/
+def auditOrdered (shown : List (A × String)) (render : A → Rat → String := fun _ => toString) :=
+  TableAudit.diagnoseOrdered (labels d render) shown
+
+private def auditOrderedAuto (shown : List (A × String)) (render : A → Rat → String) :=
+  TableAudit.diagnoseOrdered (labelsAuto d render) shown
+
+@[csimp] private theorem auditOrdered_eq : @auditOrdered = @auditOrderedAuto := by
+  funext A dec d hash shown render
+  rw [auditOrderedAuto,labelsAuto_eq,auditOrdered]
+
+theorem auditOrdered_perm (shown : List (A × String)) (render : A → Rat → String) :
+    auditOrdered d shown render = none ↔ shown.Perm (labels d render) :=
+  TableAudit.diagnoseOrdered_iff _ _ (labels_nodup d render)
 
 /-- A passing display lists each positive-probability outcome once with the
 text produced by the supplied formatter. -/

@@ -38,6 +38,38 @@ private def options (i : Nat) :=
 #guard Gamelib.Cover.pack? options [] [] == some ⟨[],[]⟩
 #guard (Gamelib.Cover.pack? (fun _ : Nat => [[0],[1]]) [0,1] [0,0]).isSome
 
+-- A proposed layout keeps its item order. Validation computes free cells in board order.
+private def proposed (ps : List (List Nat)) (spare : Nat → Bool) :=
+  Gamelib.Cover.validate? options [3,1,2,0,4] [0,1] ps spare
+#guard proposed [[1,2],[0]] (fun _ => true) == some ⟨[[1,2],[0]],[3,4]⟩
+#guard proposed [[1,2],[0]] (· != 3) == none
+#guard proposed [[0],[1,2]] (fun _ => true) == none
+#guard proposed [[2,1],[0]] (fun _ => true) == none
+#guard proposed [[1,2]] (fun _ => true) == none
+#guard proposed [[1,2],[0],[4]] (fun _ => true) == none
+#guard Gamelib.Cover.validate? options [0,0] [] [] == none
+#guard Gamelib.Cover.validate? options [] [] [] == some ⟨[],[]⟩
+#guard Gamelib.Cover.validate? options [0] [0] [[]] == none
+#guard Gamelib.Cover.validate? options [0,1] [0] [[1,2]] == none
+#guard Gamelib.Cover.validate? options [0,1,2] [0,1] [[0,1],[0]] == none
+#guard Gamelib.Cover.validate? options [0,1,2] [0] [[1,1]] == none
+#guard decide (Gamelib.Cover.Fits options (fun _ => true) [3,1,2,0,4] [0,1] ⟨[[1,2],[0]],[4,3]⟩)
+#guard !decide (Gamelib.Cover.Fits options (fun _ => true) [3,1,2,0,4] [0,1] ⟨[[1,2],[0]],[3,3]⟩)
+
+-- Compare fixed proposals with an independent cell-by-cell count.
+private def checkProposal (mask : Nat) (a b : List Nat) : Bool :=
+  let cells := [2,0,1]
+  let unused := cells.filter fun c => (a ++ b).count c == 0
+  let shapes := fun i : Nat => if i == 0 then [[],[1],[0,1],[1,2],[1,1],[3]] else [[0],[2]]
+  let ok := (a == [1] || a == [0,1] || a == [1,2]) && (b == [0] || b == [2]) &&
+    cells.all (fun c => (a ++ b).count c ≤ 1) && unused.all (fun c => !mask.testBit c)
+  let expected := if ok then some (Gamelib.Cover.Packing.mk [a,b] unused) else none
+  Gamelib.Cover.validate? shapes cells [0,1] [a,b] (fun c => !mask.testBit c) == expected
+
+#guard (List.range 8).all fun mask =>
+  let rows := [[],[0],[1],[2],[3],[1,1],[0,1],[1,2],[2,1]]
+  rows.all fun a => rows.all (checkProposal mask a)
+
 -- Compare against all pairs of raw footprints, including invalid candidates.
 private def compare (m n required : Nat) :=
   let pick := fun mask : Nat =>
@@ -56,7 +88,9 @@ private def compare (m n required : Nat) :=
     | none => expected
     | some core => !expected && !feasible core && core.all req.contains &&
         core.all fun c => feasible (core.erase c)
-  valid && packed.isSome == expected &&
+  let checked := packed.all fun r =>
+    Gamelib.Cover.validate? choices cells [true,false] r.footprints spare == some r
+  checked && valid && packed.isSome == expected &&
     (!expected || ((Gamelib.Cover.capacityIssue choices cells [true,false] spare).isNone &&
       (Gamelib.Cover.reachableIssue choices cells [true,false] spare).isNone &&
       (Gamelib.Cover.overload? choices cells [true,false]).isNone))

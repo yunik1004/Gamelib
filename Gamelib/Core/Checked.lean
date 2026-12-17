@@ -1,4 +1,4 @@
-import Gamelib.Core.Foundation
+import Gamelib.Core.Foundation.Checks
 
 namespace Gamelib
 

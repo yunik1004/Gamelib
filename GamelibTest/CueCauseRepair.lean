@@ -112,4 +112,10 @@ def prices (_ : CuePlan.Offset) : CuePlan.SlackPrice :=
       (alerts.repairCausesAtMinimum? price 13 heard [offset lag]).any fun (n,_,r) =>
         n == peak && some r.total == (tied.map cost).min?
 
+#guard let offsets := List.replicate 100000 desired
+  let unit := fun _ : CuePlan.Offset => ({} : CuePlan.SlackPrice)
+  CuePlan.totalSlack heard offsets [0,1] == 200000 &&
+    CuePlan.slackCost heard offsets unit [0,1] == 200000 &&
+    (CuePlan.SlackRepair.ofOwners unit heard offsets [0,1]).total == 200000
+
 end GamelibTest.CueCauseRepair

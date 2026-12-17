@@ -1,131 +1,21 @@
-import Gamelib.Verification.Flow
-import Gamelib.Verification.Reachability
-import Gamelib.Verification.Observation
+import Gamelib.Core.Grouping.Distinct
+import Gamelib.Core.Foundation.Lists
+import Gamelib.Verification.FlowRoute.Audit
+import Gamelib.Verification.FlowRoute.Buttons
+import Gamelib.Verification.FlowRoute.Indexed
+import Gamelib.Verification.FlowRoute.Search
+import Gamelib.Verification.Observation.Coverage
+import Gamelib.Verification.Observation.Availability
+import Std.Data.HashSet
 
-/-!
-# Shortest inputs through a transition table
-
-Search the actions listed at each state in table order. The transition table resolves
-duplicate actions by the first matching row, just as it does during replay.
--/
+/-! Check displayed buttons against the actions available during replay. -/
 
 namespace Gamelib.Transitions
 
 variable {S A : Type} [DecidableEq S] [DecidableEq A] (edges : Transitions S A)
 
-/-- Run a transition table from a chosen state without emitting signals. -/
-def system (start : S) : System S A Unit :=
-  ⟨start, fun s a => (edges.step s a).map fun t => ⟨t,[]⟩⟩
-
-/-- Distinct actions in first occurrence order at this state. -/
-def actionsAt (s : S) : List A :=
-  ((edges.filter (·.source == s)).map Edge.action).eraseDups
-
-theorem mem_actionsAt (s : S) (a : A) :
-    a ∈ edges.actionsAt s ↔ ∃ t, edges.step s a = some t := by
-  simp only [actionsAt,List.mem_eraseDups,List.mem_map,List.mem_filter,beq_iff_eq,step]
-  cases h : edges.find? (fun e => e.source == s && e.action == a) with
-  | none =>
-    have no := List.find?_eq_none.mp h
-    simp only [Option.map_none,reduceCtorEq,exists_false,iff_false]
-    rintro ⟨e,⟨he,hs⟩,ha⟩
-    simpa [hs,ha] using no e he
-  | some e =>
-    have hit := List.find?_some h
-    simp at hit
-    exact iff_of_true ⟨e,⟨List.mem_of_find?_eq_some h,hit.1⟩,hit.2⟩ ⟨e.target,rfl⟩
-
-theorem endpoint_eq_follow (start s : S) (xs : List A) :
-    (edges.system start).endpoint s xs = edges.follow s xs := by
-  induction xs generalizing s with
-  | nil => rfl
-  | cons a rest ih =>
-    cases h : edges.step s a <;> simp [System.endpoint,system,follow,h] at ih ⊢
-    exact ih _
-
-private theorem permitted (start s t : S) (xs : List A) (h : edges.follow s xs = some t) :
-    (edges.system start).Permitted edges.actionsAt s xs := by
-  induction xs generalizing s with
-  | nil => trivial
-  | cons a rest ih =>
-    cases ha : edges.step s a with
-    | none => simp [follow,ha] at h
-    | some u =>
-      refine ⟨(edges.mem_actionsAt s a).mpr ⟨u,ha⟩,?_⟩
-      intro c hc
-      simp [system,ha] at hc
-      subst c
-      exact ih u (by simpa [follow,ha] using h)
-
-/-- Search for a shortest accepted trace satisfying the endpoint test within the inclusive limit. -/
-def findRoute [Hashable S] (start : S) (limit : Nat) (goal : S → Bool) : RouteResult A :=
-  (edges.system start).findRouteBy edges.actionsAt limit goal
-
-theorem findRoute_sound [Hashable S] {start : S} {limit : Nat} {goal : S → Bool}
-    {result : RouteResult A} (h : edges.findRoute start limit goal = result) :
-    RouteResult.Spec (fun xs => ∃ t, edges.follow start xs = some t ∧ goal t = true)
-      limit result := by
-  apply RouteResult.Spec.transfer ((edges.system start).findRouteBy_sound
-    (actions := edges.actionsAt) (goal := goal) (limit := limit) h)
-  intro xs
-  have link := edges.endpoint_eq_follow start start xs
-  rw [System.endpoint_eq] at link
-  constructor
-  · rintro ⟨_,out,run,yes⟩
-    refine ⟨out.state,?_,yes⟩
-    change (edges.system start).runFrom start xs = some out at run
-    rw [← link,run]
-    rfl
-  · rintro ⟨t,run,yes⟩
-    refine ⟨edges.permitted start start t xs run,?_⟩
-    rw [← link] at run
-    obtain ⟨out,ho,eq⟩ := Option.map_eq_some_iff.mp run
-    exact ⟨out,ho,eq.symm ▸ yes⟩
-
-/-- An accepted trace whose endpoint has no continuation to any goal. -/
-def Strands (start : S) (goals : List S) (xs : List A) : Prop :=
-  ∃ s, edges.follow start xs = some s ∧
-    ¬ ∃ ys t, t ∈ goals ∧ edges.follow s ys = some t
-
-theorem strands_iff (start : S) (goals : List S) (xs : List A) :
-    edges.Strands start goals xs ↔
-      ∃ s, edges.follow start xs = some s ∧ s ∈ (edges.audit [] start goals).stranded := by
-  simp only [Strands,mem_stranded,path_iff_follow]
-  grind
-
-/-- Find a shortest trace into any stranded state. The limit bounds only the trace to
-the trap. Escape analysis covers all finite continuations, including the empty one. -/
-def findStranded [Hashable S] (start : S) (goals : List S) (limit : Nat) : RouteResult A :=
-  let traps := (edges.audit [] start goals).stranded
-  if traps.isEmpty then .unreachable else edges.findRoute start limit traps.contains
-
-theorem findStranded_sound [Hashable S] {start : S} {goals : List S} {limit : Nat}
-    {result : RouteResult A} (h : edges.findStranded start goals limit = result) :
-    RouteResult.Spec (edges.Strands start goals) limit result := by
-  unfold findStranded at h
-  dsimp only at h
-  split at h
-  · rename_i safe
-    subst result
-    intro xs
-    simp [strands_iff,List.isEmpty_iff.mp safe]
-  · apply RouteResult.Spec.transfer (edges.findRoute_sound h)
-    intro xs
-    simp [strands_iff]
-
 section Availability
 variable (buttons : S → List A)
-
-/-- Changes to the enabled action list on one screen. -/
-structure ButtonChanges (A : Type) where
-  enable : List A
-  disable : List A
-  deriving Repr, DecidableEq
-
-/-- Remove all occurrences of disabled actions, retaining the order and
-multiplicity of the others. Append newly enabled actions in the given order. -/
-def ButtonChanges.apply (changes : ButtonChanges A) (current : List A) : List A :=
-  current.filter (fun a => !changes.disable.contains a) ++ changes.enable
 
 /-- Use the table as the source of truth. List missing actions in table order
 and stale actions in button order. Repeated actions appear only once. -/
@@ -217,12 +107,6 @@ theorem buttonChanges_eq_nil_iff (start : S) :
     obtain ⟨⟨path,run⟩,_,bad⟩ := (edges.mem_buttonChanges buttons start s changes).mp hit
     exact bad (ok path s run)
 
-/-- Apply the first edit for this screen. Leave unlisted screens unchanged. -/
-def applyButtonChanges (changes : List (S × ButtonChanges A)) (s : S) : List A :=
-  match changes.lookup s with
-  | some edit => edit.apply (buttons s)
-  | none => buttons s
-
 /-- Applying the complete report to the original buttons clears every reachable
 mismatch. No state transitions change. -/
 theorem apply_buttonChanges (start : S) :
@@ -244,24 +128,42 @@ theorem apply_buttonChanges (start : S) :
     have hit := (edges.mem_buttonChanges buttons start s _).mpr ⟨⟨path,run⟩,rfl,bad⟩
     simpa using List.lookup_eq_none_iff.mp found _ hit
 
+/-- On the layout that produced the report, conversion preserves the exact
+button list on every screen. -/
+theorem repeatableButtonChanges_eq_apply (start : S) :
+    applyButtonChanges buttons (repeatableButtonChanges (edges.buttonChanges buttons start)) =
+    applyButtonChanges buttons (edges.buttonChanges buttons start) := by
+  funext s
+  simp only [applyButtonChanges,lookup_repeatableButtonChanges]
+  cases found : (edges.buttonChanges buttons start).lookup s with
+  | none => rfl
+  | some edit =>
+    obtain ⟨before,after,eq,_⟩ := List.lookup_eq_some_iff.mp found
+    have hit : (s,edit) ∈ edges.buttonChanges buttons start := by simp [eq]
+    have disjoint (a : A) (ha : a ∈ buttons s) : a ∉ edit.enable := by
+      rw [((edges.mem_buttonChanges buttons start s edit).mp hit).2.1,edges.mem_enable]
+      exact fun h => h.2 ha
+    change edit.repeatable.apply (buttons s) = edit.apply (buttons s)
+    unfold ButtonChanges.apply
+    apply congrArg (· ++ edit.enable)
+    exact List.filter_congr fun a ha => by simp [ButtonChanges.repeatable,disjoint a ha]
+
 /-- Try enabled buttons first, then any remaining table actions at this state.
 Duplicates keep their first position. -/
 def availabilityAttempts (s : S) : List A :=
-  (buttons s ++ edges.actionsAt s).eraseDups
+  System.availabilityAttempts buttons edges.actionsAt s
 
 theorem mem_availabilityAttempts (s : S) (a : A) :
     a ∈ edges.availabilityAttempts buttons s ↔
       a ∈ buttons s ∨ (∃ t, edges.step s a = some t) := by
-  simp [availabilityAttempts,mem_actionsAt]
+  simp [availabilityAttempts,System.mem_availabilityAttempts,mem_actionsAt]
 
 variable [Hashable S] (start : S) (limit : Nat)
 
 /-- Find a shortest sequence ending in a button the table rejects or an accepted
 table action missing from the enabled buttons. Count the last attempt. -/
 def diagnoseAvailability :=
-  (edges.system start).diagnoseInputIssueBy
-    (System.availabilityIssue fun s a => (buttons s).contains a)
-    (edges.availabilityAttempts buttons) limit
+  (edges.system start).diagnoseAvailabilityBy buttons edges.actionsAt limit
 
 /-- The diagnostic preserves the shortest path and the search status. -/
 theorem diagnoseAvailability_route :
@@ -269,7 +171,7 @@ theorem diagnoseAvailability_route :
       (edges.system start).findInputIssueBy
         (System.availabilityIssue fun s a => (buttons s).contains a)
         (edges.availabilityAttempts buttons) limit :=
-  System.diagnoseInputIssueBy_route ..
+  (edges.system start).diagnoseAvailabilityBy_route buttons edges.actionsAt limit
 
 /-- Exhaustive agreement applies to every action after every successful table
 replay, without an enumeration of the action type or a separate coverage proof. -/
@@ -281,13 +183,74 @@ theorem availability_iff
     rw [← edges.endpoint_eq_follow start, System.endpoint_eq] at run
     obtain ⟨out,ok,rfl⟩ := Option.map_eq_some_iff.mp run
     exact (edges.system start).run_reachable .start ok
-  have excluded := (edges.diagnoseAvailability_route buttons start limit).symm
-  rw [clear] at excluded
-  have eq := (edges.system start).availabilityBy_eq _ excluded (by
-    intro t _ b h
-    simpa [mem_availabilityAttempts,system,Option.isSome_iff_exists] using h) seen a
-  simpa [system,Option.isSome_iff_exists] using Bool.eq_iff_iff.mp eq
+  have eq := (edges.system start).diagnoseAvailabilityBy_iff buttons edges.actionsAt limit clear
+    (by
+      intro t _ b c step _
+      rw [mem_actionsAt]
+      cases h : edges.step t b with
+      | none => simp [system,h] at step
+      | some u => exact ⟨u,rfl⟩) seen a
+  rw [← Option.isSome_iff_exists] at eq ⊢
+  simpa [system] using eq
 
 end Availability
+
+section Indexed
+variable (buttons : S → List A) [Hashable A]
+
+private theorem contains_keys (keys : List A) :
+    (Std.HashSet.ofList keys).contains = keys.contains := by
+  funext a
+  simp
+
+/-- Compare a screen with its indexed bindings. Missing actions follow table
+order and stale actions follow their first appearance on screen. -/
+def Index.buttonChangesAt (idx : Index S A) (buttons : S → List A) (s : S) : ButtonChanges A :=
+  let actual := idx.actionsAt s
+  let shown := distinctFirst (buttons s)
+  let enabled := Std.HashSet.ofList actual
+  let visible := Std.HashSet.ofList shown
+  ⟨actual.filter (!visible.contains ·),shown.filter (!enabled.contains ·)⟩
+
+variable [Hashable S]
+
+@[simp] theorem index_buttonChangesAt (s : S) :
+    edges.index.buttonChangesAt buttons s = edges.buttonChangesAt buttons s := by
+  simp only [Index.buttonChangesAt,buttonChangesAt,index_actionsAt,distinctFirst_eq,contains_keys]
+
+/-- Check every reachable screen, including screens behind a missing button.
+Use the same table index for reachability and button lookup. -/
+def buttonChangesIndexed (start : S) : List (S × ButtonChanges A) :=
+  let idx := edges.index
+  ((Internal.regionFrom edges idx start).map fun s => (s,idx.buttonChangesAt buttons s)).filter
+    fun row => !(row.2.enable.isEmpty && row.2.disable.isEmpty)
+
+@[simp] theorem buttonChangesIndexed_eq (start : S) :
+    edges.buttonChangesIndexed buttons start = edges.buttonChanges buttons start := by
+  have region : Internal.regionFrom edges edges.index start = edges.reachableStates start :=
+    edges.reachableStatesIndexed_eq start
+  simp only [buttonChangesIndexed,region,index_buttonChangesAt,buttonChanges]
+
+/-- Applying the indexed report clears every reachable mismatch. -/
+theorem apply_buttonChangesIndexed (start : S) :
+    edges.buttonChangesIndexed
+      (prepareButtonChanges buttons (edges.buttonChangesIndexed buttons start)).lookup start = [] := by
+  simpa only [buttonChangesIndexed_eq,prepareButtonChanges_eq] using
+    edges.apply_buttonChanges buttons start
+
+/-- Find a shortest mismatch, counting the final attempted input in the limit. -/
+def diagnoseAvailabilityIndexed (start : S) (limit : Nat) :=
+  let idx := edges.index
+  (idx.system start).diagnoseAvailabilityByIndexed buttons idx.actionsAt
+    (start :: edges.map Edge.target) limit
+
+@[simp] theorem diagnoseAvailabilityIndexed_eq (start : S) (limit : Nat) :
+    edges.diagnoseAvailabilityIndexed buttons start limit =
+      edges.diagnoseAvailability buttons start limit := by
+  simp only [diagnoseAvailabilityIndexed,System.diagnoseAvailabilityByIndexed_eq,index_system,
+    diagnoseAvailability,
+    show edges.index.actionsAt = edges.actionsAt from funext edges.index_actionsAt]
+
+end Indexed
 
 end Gamelib.Transitions

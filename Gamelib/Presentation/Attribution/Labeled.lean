@@ -1,111 +1,11 @@
-import Gamelib.Presentation.Attribution.Offsets
-import Gamelib.Verification.Matching
+import Gamelib.Core.Foundation.Types
+import Gamelib.Presentation.Attribution.Eligibility
+import Gamelib.Presentation.Attribution.Ownership
+import Gamelib.Verification.Matching.Pairs
 
 namespace Gamelib.CuePlan
 variable {E C I : Type} [DecidableEq E] [DecidableEq C] [DecidableEq I]
   (plan : CuePlan E C I)
-
-/-- Each recording position lists the indices of rules that can own it. -/
-def matching (trace : Timeline Nat (Cue E C I)) : Matching :=
-  ⟨trace.map fun c => plan.rules.zipIdx.filterMap fun (r,i) =>
-      if r.accepts c then some i else none,
-    plan.rules.map CueRule.count⟩
-
-theorem matching_valid (trace : Timeline Nat (Cue E C I)) : (plan.matching trace).valid := by
-  simp only [Matching.valid,matching,List.all_eq_true,List.mem_map,List.length_map,
-    decide_eq_true_eq]
-  rintro row ⟨c,_,rfl⟩ i hi
-  obtain ⟨⟨r,j⟩,entry,h⟩ := List.mem_filterMap.mp hi
-  simp at h
-  simpa [h.2] using (List.mem_zipIdx entry).2.1
-
-private def keepAssignment : CueIssue I → Bool
-  | .count i _ => plan.rules[i]?.any (fun r => r.count.last == 0)
-  | _ => true
-
-/-- Keep all recording diagnostics except positive-cap counts, which depend on
-attribution. A zero cap forbids a matching cue even if another rule accepts it. -/
-def assignmentIssues (through : Nat) (trace : Timeline Nat (Cue E C I)) :=
-  (plan.issues through trace).filter plan.keepAssignment
-
-/-- Local requirements before assigning outputs to individual rules. -/
-def Admissible (through : Nat) (c : Timed Nat (Cue E C I)) : Prop :=
-  c.atTime ≤ through ∧ plan.catalog.issue c.event.asset c.event.channel = none ∧
-    (∃ r ∈ plan.rules, r.accepts c) ∧
-    ∀ r ∈ plan.rules, r.count.last = 0 → ¬ r.accepts c
-
-private theorem assigned_rule (through : Nat) (trace : Timeline Nat (Cue E C I))
-    (r : CueRule E C I) (i : Nat) (pos : plan.rules[i]? = some r) :
-    (plan.ruleIssues through trace r i).filter plan.keepAssignment = [] ↔
-    (plan.ruleIssues through [] r i).filter plan.keepAssignment = [] ∧
-      (r.count.last = 0 → ∀ c ∈ trace, ¬ r.accepts c) := by
-  have bound := r.count.ordered
-  rw [← List.countP_eq_zero]
-  simp only [ruleIssues,checkRule,List.filter_append,List.append_eq_nil_iff,List.countP_nil]
-  split
-  · simp [keepAssignment]
-  · by_cases h : r.count.contains 0 <;> simp only [h,↓reduceIte] <;> split <;>
-      simp [keepAssignment,pos,Interval.contains,-List.countP_eq_zero] at * <;> grind
-
-private theorem assigned_event (through : Nat) (c : Timed Nat (Cue E C I)) (i : Nat) :
-    (plan.eventIssues through c i).filter plan.keepAssignment = [] ↔
-      c.atTime ≤ through ∧ plan.catalog.issue c.event.asset c.event.channel = none ∧
-      ∃ r ∈ plan.rules, r.accepts c := by
-  unfold eventIssues checkEvent
-  cases h : plan.catalog.issue c.event.asset c.event.channel <;>
-    split <;> split <;> simp_all [keepAssignment,List.any_eq_true] <;> grind
-
-theorem assignmentIssues_iff (through : Nat) (trace : Timeline Nat (Cue E C I)) :
-    plan.assignmentIssues through trace = [] ↔
-      plan.assignmentIssues through [] = [] ∧ ∀ c ∈ trace, plan.Admissible through c := by
-  simp only [assignmentIssues,issues,List.filter_append,List.filter_flatMap,
-    List.append_eq_nil_iff,List.flatMap_eq_nil_iff,Prod.forall,List.mem_zipIdx_iff_getElem?,
-    List.zipIdx_nil,List.not_mem_nil,false_implies,implies_true,and_true,plan.assigned_event]
-  simp only [Admissible,List.mem_iff_getElem?]
-  constructor
-  · rintro ⟨rules,events⟩
-    refine ⟨fun r i pos => ((plan.assigned_rule through trace r i pos).mp (rules r i pos)).1,?_⟩
-    rintro c ⟨j,pos⟩
-    obtain ⟨time,asset,r⟩ := events c j pos
-    refine ⟨time,asset,?_,?_⟩
-    · simpa only [List.mem_iff_getElem?] using r
-    · rintro x ⟨i,h⟩ zero
-      exact ((plan.assigned_rule through trace x i h).mp (rules x i h)).2 zero c
-        (List.mem_of_getElem? pos)
-  · rintro ⟨rules,events⟩
-    refine ⟨fun r i pos => (plan.assigned_rule through trace r i pos).mpr
-      ⟨rules r i pos,fun zero c mem => (events c (List.mem_iff_getElem?.mp mem)).2.2.2 r
-        ⟨i,pos⟩ zero⟩,?_⟩
-    intro c j pos
-    have h := events c ⟨j,pos⟩
-    exact ⟨h.1,h.2.1,h.2.2.1⟩
-
-/-- A clean recording check certifies the deadline and every declared variant,
-including variants that were never recorded. -/
-theorem assignmentIssues_ready (through : Nat) (trace : Timeline Nat (Cue E C I))
-    (ok : plan.assignmentIssues through trace = []) (r : CueRule E C I) (mem : r ∈ plan.rules) :
-    r.trigger.atTime + r.delay.last ≤ through ∧
-    ∀ v ∈ r.variants, plan.catalog.issue v r.channel = none := by
-  have clean := ((plan.assignmentIssues_iff through trace).mp ok).1
-  obtain ⟨i,pos⟩ := List.mem_iff_getElem?.mp mem
-  simp only [assignmentIssues,issues,List.zipIdx_nil,List.flatMap_nil,List.append_nil,
-    List.filter_flatMap,List.flatMap_eq_nil_iff] at clean
-  have check := clean (r,i) (List.mem_zipIdx_iff_getElem?.mpr pos)
-  simp only [ruleIssues,checkRule,variantIssues,List.filter_append,List.append_eq_nil_iff] at check
-  constructor
-  · by_cases late : r.trigger.atTime + r.delay.last > through
-    · simp [late,keepAssignment] at check
-    · omega
-  · intro v hv
-    cases hit : plan.catalog.issue v r.channel with
-    | none => rfl
-    | some err =>
-      have issue : CueIssue.variant i v err ∈
-          (r.variants.eraseDups.filterMap fun x =>
-            (plan.catalog.issue x r.channel).map (.variant i x ·)).filter plan.keepAssignment :=
-        List.mem_filter.mpr ⟨List.mem_filterMap.mpr ⟨v,List.mem_eraseDups.mpr hv,by simp [hit]⟩,rfl⟩
-      rw [check.1.1] at issue
-      contradiction
 
 /-- Assign each recorded occurrence to exactly one rule. The owner list follows
 recording order. Shortages and overloads refer to indices in the original plan. -/
@@ -154,14 +54,6 @@ theorem assign_impossible {through : Nat} {trace : Timeline Nat (Cue E C I)} {bi
     (plan.matching trace).accepts owners = false :=
   (plan.matching trace).solve_impossible
     (h.imp (fun e => (plan.checked e).2) (fun e => (plan.checked e).2)) owners
-
-/-- Check all pairs of occurrences owned by the two rules, in either trace order. -/
-def offsetCheck (trace : Timeline Nat (Cue E C I)) (offsets : List Offset) : Matching.PairCheck :=
-  let times := (trace.map Timed.atTime).toArray
-  fun (a,i) (b,j) =>
-    match times[i]?,times[j]? with
-    | some ta,some tb => offsets.all fun o => o.allows a b ta tb
-    | _,_ => false
 
 inductive SyncResult (I : Type) where
   | issues (errors : List (CueIssue I))

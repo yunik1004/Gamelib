@@ -10,6 +10,17 @@ private inductive Key where
   | right | enter | back | other
   deriving DecidableEq
 
+private def defaults := Transitions.selfLoops [(0,Key.right),(1,Key.right)]
+private def preferred : Transitions Nat Key := [⟨0,.right,1⟩]
+private def combined : Transitions Nat Key := preferred ++ defaults
+
+#guard combined.step 0 .right == some 1
+#guard combined.step 1 .right == some 1
+#guard combined.step 1 .enter == none
+#guard !combined.deterministic
+#guard defaults.deterministic
+#guard !(Transitions.selfLoops [(0,Key.right),(0,Key.right)]).deterministic
+
 private def menu : Panel Nat Bool Unit Bool where
   viewport := ⟨0,0,60,30⟩
   widgets := [

@@ -95,4 +95,19 @@ private def longChart : Bool := Id.run do
 
 #guard longChart
 
+-- A long run of equal timestamps still assigns each press in source order.
+#guard
+  let ids := List.range 100000
+  let seen := ids.map fun i => (⟨i,0,4⟩ : Press Nat)
+  let result := Prompt.judgePresses (List.replicate 100000 p) seen 8
+  result.unused.isEmpty && result.results == ids.map fun i => (.hit,some i)
+
+-- Keep rest judgments in chart order on both sides of a consumed press.
+#guard
+  let quiet := List.replicate 50000 (InputCue.rest 1 p.target)
+  let blocked := List.replicate 49999 (InputCue.rest 0 p.target)
+  let result := InputCue.judge (quiet ++ .press p :: blocked) [press 4] 8
+  result.unused.isEmpty && result.results ==
+    List.replicate 50000 (.hit,none) ++ (.hit,some 0) :: List.replicate 49999 (.missed,none)
+
 end GamelibTest.Consumption

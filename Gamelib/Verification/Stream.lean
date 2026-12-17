@@ -1,4 +1,4 @@
-import Gamelib.Verification.Model
+import Gamelib.Verification.Model.Lasso
 
 namespace Gamelib
 

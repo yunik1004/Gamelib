@@ -1,49 +1,21 @@
-import Gamelib.Interaction.SRGB
-import Gamelib.Verification.Repair
+import Gamelib.Core.Foundation.Sum
+import Gamelib.Interaction.Palette.Basic
+import Gamelib.Verification.Assignment.Basic
+import Gamelib.Verification.Assignment.Isolation
+import Gamelib.Verification.Assignment.Optimization.Minimum
+import Gamelib.Verification.Repair.Rows
+
+/-! Search for minimum-cost palettes and diagnose incompatible requirements. -/
 
 namespace Gamelib
-
-/-- Contrast requirements can share roles across widgets and interaction states. -/
-structure Palette (Role : Type) where
-  pairs : List (Role × Role × Rat)
-  original : Role → RGB
-  choices : Role → List RGB
-  iterations : Nat := 24
-
 namespace Palette
 
-variable {R : Type} (p : Palette R)
-
-/-- Keep the original order of failing, invalid and unresolved requirements. -/
-def issues (colors : R → RGB) :=
-  p.pairs.filterMap fun (a,b,r) =>
-    let v := SRGB.contrast (colors a) (colors b) r p.iterations
-    if v == .pass then none else some (a,b,r,v)
-
-variable [DecidableEq R]
-
-/-- Each role has one decision, in order of first use. -/
-def roles := (p.pairs.flatMap fun (a,b,_) => [a,b]).eraseDups
-
-/-- The selected roles occur once each and all declared comparisons pass. -/
-def Valid (xs : List (R × RGB)) :=
-  xs.map Prod.fst = p.roles ∧
-  (∀ x ∈ xs, x.2 ∈ p.choices x.1) ∧
-  ∀ x ∈ xs, ∀ y ∈ xs, ∀ r, (x.1,y.1,r) ∈ p.pairs →
-    SRGB.contrast x.2 y.2 r p.iterations = .pass
+variable {R : Type} (p : Palette R) [DecidableEq R]
 
 private def strict (v : SRGB.Verdict) := v == .pass
 
-def plausible (v : SRGB.Verdict) := v == .pass || v == .uncertain
-
 section
 variable (test : SRGB.Verdict → Bool)
-
-def Matches (xs : List (R × RGB)) :=
-  xs.map Prod.fst = p.roles ∧
-  (∀ x ∈ xs, x.2 ∈ p.choices x.1) ∧
-  ∀ x ∈ xs, ∀ y ∈ xs, ∀ r, (x.1,y.1,r) ∈ p.pairs →
-    test (SRGB.contrast x.2 y.2 r p.iterations) = true
 
 private def accepts (x y : R × RGB) :=
   p.pairs.all fun (a,b,r) =>
@@ -99,11 +71,25 @@ private theorem valid_iff (xs : List (R × RGB)) :
   rw [matches_iff]
   simp [Matches,Valid,strict]
 
+private def minimize (test : SRGB.Verdict → Bool) (price : R → RGB → Nat) :=
+  Assignment.minimizeWith (p.compatible test) (p.rows test) []
+    (.additive fun x => price x.1 x.2)
+
+private theorem minimize_spec (test : SRGB.Verdict → Bool) (price : R → RGB → Nat) :
+    match p.minimize test price with
+    | none => ∀ xs, ¬ p.Matches test xs
+    | some (xs,cost) => p.Matches test xs ∧ cost = totalPrice price xs ∧
+        ∀ ys, p.Matches test ys → cost ≤ totalPrice price ys := by
+  have spec := Assignment.minimizeWith_spec (p.compatible test) (p.rows test) []
+    (.additive fun x => price x.1 x.2) (fun _ => true)
+  unfold minimize
+  cases h : Assignment.minimizeWith _ _ _ _ _ <;>
+    rw [h] at spec <;> simpa [matches_iff,totalPrice,Assignment.Objective.additive] using spec
+
 /-- Minimize the sum of the supplied prices for the selected role-color pairs.
 Include a zero price for an unchanged color if it should be free. -/
 def choose (price : R → RGB → Nat) : Option (List (R × RGB) × Nat) :=
-  Assignment.minimizeWith (p.compatible strict) (p.rows strict) []
-    (.additive fun x => price x.1 x.2)
+  p.minimize strict price
 
 theorem choose_spec (price : R → RGB → Nat) :
     let total := fun xs : List (R × RGB) => (xs.map fun x => price x.1 x.2).sum
@@ -111,12 +97,114 @@ theorem choose_spec (price : R → RGB → Nat) :
     | none => ∀ xs, ¬ p.Valid xs
     | some (xs,cost) =>
       p.Valid xs ∧ cost = total xs ∧ ∀ ys, p.Valid ys → cost ≤ total ys := by
-  have spec := Assignment.minimizeWith_spec (p.compatible strict) (p.rows strict) []
-    (.additive fun x => price x.1 x.2) (fun _ => true)
+  have spec := p.minimize_spec strict price
   unfold choose
   dsimp only
-  cases h : Assignment.minimizeWith _ _ _ _ _ <;>
-    rw [h] at spec <;> simpa [valid_iff,Assignment.Objective.additive] using spec
+  cases h : p.minimize strict price <;>
+    rw [h] at spec <;> simpa [Matches,Valid,strict,totalPrice] using spec
+
+/-- Minimize the same prices as choose, allowing uncertain comparisons.
+The resulting cost is a lower bound. The colors may still fail at higher precision. -/
+def choosePlausible (price : R → RGB → Nat) : Option (List (R × RGB) × Nat) :=
+  p.minimize plausible price
+
+theorem choosePlausible_spec (price : R → RGB → Nat) :
+    match p.choosePlausible price with
+    | none => ∀ xs, ¬ p.Matches plausible xs
+    | some (xs,cost) => p.Matches plausible xs ∧ cost = totalPrice price xs ∧
+        ∀ ys, p.Matches plausible ys → cost ≤ totalPrice price ys :=
+  p.minimize_spec plausible price
+
+/-- Any definite optimum at higher precision lies between these two prices.
+The assignments themselves may change, even when the prices coincide. -/
+theorem choose_bounds (price : R → RGB → Nat) {lo hi best : List (R × RGB)}
+    {lower upper cost n : Nat} (le : p.iterations ≤ n)
+    (low : p.choosePlausible price = some (lo,lower)) (high : p.choose price = some (hi,upper))
+    (found : ({p with iterations := n}).choose price = some (best,cost)) :
+    lower ≤ cost ∧ cost ≤ upper := by
+  have a := p.choosePlausible_spec price
+  have b := p.choose_spec price
+  have c := ({p with iterations := n}).choose_spec price
+  rw [low] at a
+  rw [high] at b
+  rw [found] at c
+  exact ⟨c.2.1.symm ▸ a.2.2 best (p.plausible_of_refinement le
+    (({p with iterations := n}).valid_plausible c.1)),
+    b.2.1.symm ▸ c.2.2 hi (p.valid_refines le b.1)⟩
+
+/-- A definite selection, a candidate requiring more precision, or no affordable candidate. -/
+inductive BudgetResult (Role : Type) where
+  | within (colors : List (Role × RGB)) (cost : Nat)
+  | uncertain (colors : List (Role × RGB)) (cost : Nat)
+  | impossible
+  deriving DecidableEq, Repr
+
+/-- Prefer a definite pass within the inclusive budget. Only search unresolved
+choices if no definite selection fits. Invalid comparisons cannot qualify. -/
+def checkBudget (price : R → RGB → Nat) (budget : Nat) : BudgetResult R :=
+  match (p.choose price).filter (fun x => x.2 ≤ budget) with
+  | some (xs,cost) => .within xs cost
+  | none =>
+    match (p.choosePlausible price).filter (fun x => x.2 ≤ budget) with
+    | some (xs,cost) => .uncertain xs cost
+    | none => .impossible
+
+private theorem filter_spec (test : SRGB.Verdict → Bool) (price : R → RGB → Nat) (budget : Nat) :
+    match (p.minimize test price).filter (fun x => x.2 ≤ budget) with
+    | some (xs,cost) => p.Matches test xs ∧ cost = totalPrice price xs ∧ cost ≤ budget ∧
+        ∀ ys, p.Matches test ys → cost ≤ totalPrice price ys
+    | none => ∀ xs, p.Matches test xs → budget < totalPrice price xs := by
+  have spec := p.minimize_spec test price
+  cases h : p.minimize test price with
+  | none =>
+    rw [h] at spec
+    exact fun xs ok => False.elim (spec xs ok)
+  | some pair =>
+    obtain ⟨xs,cost⟩ := pair
+    rw [h] at spec
+    by_cases le : cost ≤ budget
+    · simp only [Option.filter,decide_eq_true_eq,le,ite_true]
+      exact ⟨spec.1,spec.2.1,trivial,spec.2.2⟩
+    · simp only [Option.filter,decide_eq_true_eq,le,ite_false]
+      exact fun ys ok => Nat.lt_of_lt_of_le (Nat.lt_of_not_le le) (spec.2.2 ys ok)
+
+/-- Each returned price is minimal for its class. An uncertain result rules out
+every definite assignment within budget at the current precision. -/
+theorem checkBudget_spec (price : R → RGB → Nat) (budget : Nat) :
+    match p.checkBudget price budget with
+    | .within xs cost => p.Valid xs ∧ cost = totalPrice price xs ∧ cost ≤ budget ∧
+        ∀ ys, p.Valid ys → cost ≤ totalPrice price ys
+    | .uncertain xs cost => p.Matches plausible xs ∧ cost = totalPrice price xs ∧ cost ≤ budget ∧
+        (∀ ys, p.Matches plausible ys → cost ≤ totalPrice price ys) ∧
+        ∀ ys, p.Valid ys → budget < totalPrice price ys
+    | .impossible => ∀ xs, p.Matches plausible xs → budget < totalPrice price xs := by
+  have sure := p.filter_spec strict price budget
+  have maybe := p.filter_spec plausible price budget
+  unfold checkBudget choose choosePlausible
+  cases found : (p.minimize strict price).filter (fun x => x.2 ≤ budget) with
+  | some pair =>
+    obtain ⟨xs,cost⟩ := pair
+    rw [found] at sure
+    simpa [Matches,strict,Valid] using sure
+  | none =>
+    rw [found] at sure
+    cases candidate : (p.minimize plausible price).filter (fun x => x.2 ≤ budget) with
+    | some pair =>
+      obtain ⟨xs,cost⟩ := pair
+      rw [candidate] at maybe
+      exact ⟨maybe.1,maybe.2.1,maybe.2.2.1,maybe.2.2.2,by simpa [Matches,strict,Valid] using sure⟩
+    | none =>
+      rw [candidate] at maybe
+      exact maybe
+
+/-- A negative budget result excludes a definite solution at every higher precision. -/
+theorem checkBudget_impossible {price : R → RGB → Nat} {budget n : Nat}
+    (h : p.checkBudget price budget = .impossible) (le : p.iterations ≤ n)
+    {xs : List (R × RGB)} (ok : ({p with iterations := n}).Valid xs) :
+    budget < totalPrice price xs := by
+  have spec := p.checkBudget_spec price budget
+  rw [h] at spec
+  exact spec xs (p.plausible_of_refinement le (({p with iterations := n}).valid_plausible ok))
 
 private def retain (pref : R × Nat) : Assignment.Restriction (R × RGB) :=
   ⟨pref.2,fun x => x.2 == p.original pref.1⟩
@@ -127,7 +215,7 @@ def changed (xs : List (R × RGB)) :=
 
 /-- Charge once for each changed role, regardless of the number of comparisons. -/
 def changeCost (cost : R → Nat) (xs : List (R × RGB)) :=
-  ((p.changed xs).map cost).sum
+  sumBy cost (p.changed xs)
 
 /-- Minimize the total cost of changing roles among definite contrast passes. -/
 def repairWith (cost : R → Nat) : Option (List (R × RGB)) :=
@@ -185,7 +273,7 @@ def repair : Option (List (R × RGB)) := p.repairWith (fun _ => 1)
 
 private theorem unit_cost (xs : List (R × RGB)) :
     p.changeCost (fun _ => 1) xs = (p.changed xs).length := by
-  unfold changeCost
+  unfold changeCost sumBy
   generalize p.changed xs = ys
   induction ys <;> simp_all [Nat.add_comm]
 
@@ -197,46 +285,9 @@ theorem repair_spec :
   unfold repair
   cases h : p.repairWith (fun _ => 1) <;> simpa only [h,unit_cost] using spec
 
-/-- Apply a selection, preserving the original colors of unreferenced roles. -/
-def resolve (xs : List (R × RGB)) (a : R) := (xs.lookup a).getD (p.original a)
-
-omit [DecidableEq R] in
-theorem issues_empty_iff (colors : R → RGB) :
-    p.issues colors = [] ↔ ∀ a b r, (a,b,r) ∈ p.pairs →
-      SRGB.contrast (colors a) (colors b) r p.iterations = .pass := by
-  simp [issues,List.filterMap_eq_nil_iff]
-
-private theorem selected {xs : List (R × RGB)} (order : xs.map Prod.fst = p.roles) (a : R) (h : a ∈ p.roles) :
-    (a,p.resolve xs a) ∈ xs := by
-  rw [← order,List.mem_map] at h
-  obtain ⟨x,m,eq⟩ := h
-  unfold resolve
-  cases look : xs.lookup a with
-  | none =>
-    have := List.lookup_eq_none_iff.mp look x m
-    simp [eq] at this
-  | some b =>
-    obtain ⟨as,bs,rfl,_⟩ := List.lookup_eq_some_iff.mp look
-    simp
-
-theorem resolved_matches {xs : List (R × RGB)} {test : SRGB.Verdict → Bool}
-    (ok : p.Matches test xs) (a b : R) (r : Rat) (h : (a,b,r) ∈ p.pairs) :
-    test (SRGB.contrast (p.resolve xs a) (p.resolve xs b) r p.iterations) := by
-  have left : a ∈ p.roles := List.mem_eraseDups.mpr
-    (List.mem_flatMap.mpr ⟨(a,b,r),h,by simp⟩)
-  have right : b ∈ p.roles := List.mem_eraseDups.mpr
-    (List.mem_flatMap.mpr ⟨(a,b,r),h,by simp⟩)
-  exact ok.2.2 _ (p.selected ok.1 a left) _ (p.selected ok.1 b right) r h
-
-theorem resolved_valid {xs : List (R × RGB)} (ok : p.Valid xs) :
-    p.issues (p.resolve xs) = [] := by
-  have strictMatch : p.Matches strict xs := by simpa [Valid,Matches,strict] using ok
-  rw [p.issues_empty_iff]
-  simpa [strict] using p.resolved_matches strictMatch
-
 theorem changed_eq {xs : List (R × RGB)} (ok : p.Valid xs) :
     p.changed xs = (xs.filter fun x => x.2 != p.original x.1).map Prod.fst := by
-  unfold changed Assignment.unmet
+  unfold changed Assignment.unmet Preference.missed
   rw [← ok.1,List.zipIdx_map,List.filter_map,List.map_map]
   conv =>
     rhs
@@ -269,27 +320,7 @@ theorem repair_contrast {xs : List (R × RGB)} (found : p.repair = some xs)
     minimum ≤ Contrast.ratio x y := by
   exact p.repairWith_contrast (cost := fun _ => 1) found rule hx hy
 
-/-- A color assignment drawn from the declared choices with no definite failures. -/
-def Possible : Prop :=
-  ∃ colors : R → RGB, (∀ a ∈ p.roles, colors a ∈ p.choices a) ∧
-    ∀ a b r, (a,b,r) ∈ p.pairs → plausible (SRGB.contrast (colors a) (colors b) r p.iterations)
-
 private def proposal := Assignment.solve (p.compatible plausible) (p.rows plausible)
-
-theorem possible_iff : p.Possible ↔ ∃ xs, p.Matches plausible xs := by
-  constructor
-  · rintro ⟨colors,allowed,ok⟩
-    refine ⟨p.roles.map (fun a => (a,colors a)),?_,?_,?_⟩
-    · simp [List.map_map,Function.comp_def]
-    · intro x h
-      obtain ⟨a,m,rfl⟩ := List.mem_map.mp h
-      exact allowed a m
-    · intro x hx y hy r h
-      obtain ⟨a,_,rfl⟩ := List.mem_map.mp hx
-      obtain ⟨b,_,rfl⟩ := List.mem_map.mp hy
-      exact ok a b r h
-  · rintro ⟨xs,ok⟩
-    exact ⟨p.resolve xs,fun a m => ok.2.1 _ (p.selected ok.1 a m),p.resolved_matches ok⟩
 
 private theorem proposal_iff : p.proposal.isSome ↔ p.Possible := by
   rw [possible_iff,proposal]

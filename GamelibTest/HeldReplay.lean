@@ -1,3 +1,4 @@
+import Gamelib.Interaction.TapPlan.Held
 import Gamelib.Interaction.HeldReplay
 
 namespace GamelibTest.HeldReplay

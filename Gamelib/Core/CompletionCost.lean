@@ -1,5 +1,7 @@
-import Gamelib.Core.FirstHit
-import Gamelib.Core.Threshold
+import Gamelib.Core.Probability.Bind
+import Gamelib.Core.Probability.Indexed
+import Gamelib.Core.FirstHit.Budget
+import Gamelib.Core.Threshold.Basic
 
 namespace Gamelib
 namespace Distribution
@@ -48,6 +50,14 @@ theorem minimumCost_spec (target : Rat) :
 /-- Combine independent costs. Failure in either stage prevents completion. -/
 def plusCost (other : Distribution (Option Nat)) : Distribution (Option Nat) :=
   (d.productWith other fun a b => do return (← a) + (← b)).compact
+
+private def plusCostIndexed (other : Distribution (Option Nat)) : Distribution (Option Nat) :=
+  let costs := d.productWith other fun a b => do return (← a) + (← b)
+  Internal.compactAuto costs
+
+@[csimp] private theorem plusCost_eq : plusCost = plusCostIndexed := by
+  funext first second
+  simp [plusCost, plusCostIndexed, Internal.compactAuto_eq]
 
 theorem chanceWithin_plusCost (other : Distribution (Option Nat)) (budget : Nat) :
     (d.plusCost other).chanceWithin budget = d.expectation fun cost =>
@@ -112,6 +122,18 @@ theorem hitCost_chanceWithin (steps : List (Attempt A)) (budget : Nat) :
 def completionCosts : List (List (Attempt A)) → Distribution (Option Nat)
   | [] => .certain (some 0)
   | stage :: rest => (hitCost hit stage).plusCost (completionCosts rest)
+
+-- Keep the same order of outcomes and the same compaction after each stage.
+private def completionCostsTR (stages : List (List (Attempt A))) : Distribution (Option Nat) :=
+  stages.reverse.foldl (fun rest stage => (hitCost hit stage).plusCost rest) (.certain (some 0))
+
+@[csimp] private theorem completionCosts_eq : @completionCosts = @completionCostsTR := by
+  funext A hit stages
+  unfold completionCostsTR
+  rw [List.foldl_reverse]
+  induction stages with
+  | nil => rfl
+  | cons stage rest ih => rw [completionCosts,List.foldr_cons,ih]
 
 theorem completionCosts_single (steps : List (Attempt A)) (budget : Nat) :
     (completionCosts hit [steps]).chanceWithin budget = probabilityWithin hit steps budget := by

@@ -1,3 +1,4 @@
+import Gamelib.Interaction.TapPlan.Spaced
 import Gamelib.Interaction.TapReplay
 
 namespace GamelibTest.TapReplay

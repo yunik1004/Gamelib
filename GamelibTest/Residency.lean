@@ -1,4 +1,5 @@
 import Gamelib.Time.Transition
+import Gamelib.Verification.Assignment.Optimization.Minimum
 import Gamelib.Verification.Residency
 
 namespace GamelibTest.Residency
@@ -123,6 +124,11 @@ private def outgoing : List (Booking Bool Nat) :=
 private def incoming : List (Booking Bool Nat) := [⟨true,4,⟨0,2,by decide⟩⟩]
 private def budget : LoadBudget Bool Nat := .start true 4
 
+example (lo hi : Nat) : budget.earliestTransition? outgoing incoming pool lo hi =
+    budget.earliestTransition outgoing incoming pool lo hi := rfl
+
+#guard budget.earliestTransition? outgoing incoming pool 5 5 == some 5
+#guard budget.earliestTransition? outgoing incoming pool 3 2 == none
 #guard budget.earliestTransition outgoing incoming pool 0 10 == some 0
 #guard budget.earliestTransition outgoing incoming pool 1 10 == some 4
 #guard budget.earliestTransition outgoing incoming pool 6 8 == none

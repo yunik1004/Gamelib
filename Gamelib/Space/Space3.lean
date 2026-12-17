@@ -1,4 +1,3 @@
-import Gamelib.Time.Spacetime
 namespace Gamelib
 
 /-- Signed fixed-point coordinates. The project chooses the unit. -/

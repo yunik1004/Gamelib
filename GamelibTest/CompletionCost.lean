@@ -51,4 +51,23 @@ private def many := FirstHit.completionCosts id (List.replicate 64 roundSteps)
 #guard many.minimumCost 1 == some 320
 #guard many.chanceWithin 128 == 1 / 2^64
 
+-- Stage order affects the first occurrence of each total in the compact distribution.
+private def later : List (FirstHit.Attempt Bool) := [⟨1,coin⟩,⟨6,.certain true⟩]
+#guard (FirstHit.completionCosts id [roundSteps,later]).entries ==
+  [(some 3,1),(some 9,1),(some 6,1),(some 12,1)]
+
+private def win : FirstHit.Attempt Bool := ⟨2,.certain true⟩
+private def longSchedule := List.replicate 100000 (FirstHit.Attempt.mk 1 (.certain false)) ++ [win]
+#guard FirstHit.costThrough longSchedule 0 == 0
+#guard FirstHit.costThrough longSchedule 100000 == 100000
+#guard FirstHit.costThrough longSchedule 100002 == 100002
+#guard FirstHit.minimumBudget id longSchedule 1 == some 100002
+#guard (FirstHit.hitCost id longSchedule).chanceWithin 100002 == 1
+
+-- Each of the first 100,000 hit times contributes a distinct cost with weight zero.
+#guard (FirstHit.completionCosts id [longSchedule,[win]]).entries == [(some 100004,1)]
+
+-- A long list of independent stages can have just one possible total.
+#guard (FirstHit.completionCosts id (List.replicate 100000 [win])).entries == [(some 200000,1)]
+
 end GamelibTest.CompletionCost

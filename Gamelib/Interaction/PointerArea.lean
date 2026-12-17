@@ -1,4 +1,6 @@
-import Gamelib.Interaction.Pointer
+import Gamelib.Interaction.Binding
+import Gamelib.Verification.Reachability.Issues
+import Gamelib.Interaction.Pointer.Sampling
 
 namespace Gamelib
 
@@ -161,7 +163,7 @@ private theorem available_remove (free : List Rect) (region : Rect) (pt : Point2
     exact ⟨piece,⟨r,m,cut⟩,inside⟩
 
 private def pick (free : List Rect) (region : Rect) :=
-  (free.find? (·.overlaps region)).map fun r => (max r.x region.x,max r.y region.y)
+  (free.find? (·.overlaps region)).map fun r => (r.intersection region).origin
 
 private def Witness (point : Option Point2) (valid : Point2 → Prop) : Prop :=
   match point with
@@ -177,8 +179,8 @@ private theorem pick_spec (free : List Rect) (region : Rect) :
     exact List.find?_eq_none.mp hit r m (Rect.shared inside yes)
   | some r =>
     have overlap := List.find?_some hit
-    simp [Rect.overlaps] at overlap
-    refine ⟨⟨r,List.mem_of_find?_eq_some hit,?_⟩,?_⟩ <;> simp [Rect.contains] <;> omega
+    obtain ⟨inside,covered⟩ := Rect.intersection_origin overlap
+    exact ⟨⟨r,List.mem_of_find?_eq_some hit,inside⟩,covered⟩
 
 private def scan (frame : Rect) (free : List Rect) : List Rect → List (Option Point2)
   | [] => [pick free frame]

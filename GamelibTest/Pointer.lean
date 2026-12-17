@@ -275,6 +275,8 @@ private def compareRegions (code : Nat) :=
 
 example : (List.range 3072).all compareRegions = true := by native_decide
 
+#guard split.panel.largestExposed false 0 (2,1) == some (3,⟨4,2,6,3⟩)
+#guard split.panel.largestExposed true 0 (2,1) == some (3,⟨4,2,6,3⟩)
 #guard split.largestActionArea false 0 false 0 (2,1) == some (3,⟨4,2,6,3⟩)
 #guard split.largestActionArea false 0 true 0 (2,1) == some (2,⟨7,2,4,2⟩)
 #guard split.largestActionArea true 0 true 0 (2,1) == some (1,⟨4,2,2,1⟩)

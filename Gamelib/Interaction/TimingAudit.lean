@@ -1,4 +1,6 @@
-import Gamelib.Interaction.TapPlan.Basic
+import Gamelib.Time.Order
+import Gamelib.Interaction.Rest
+import Gamelib.Interaction.Timing
 
 namespace Gamelib.InputCue.Timing
 
@@ -49,6 +51,14 @@ private theorem scan_iff (r : Timing) (state : State) (es : Timeline Nat (KeyCha
     cases state <;> cases h : e.event.down <;> simp [scan,ValidFrom,h,ih] <;>
       split <;> simp [ih] <;> grind
 
+/-- First violation for one indexed key. A complete trace starts and ends released. -/
+def firstIssue? (r : Timing) (idx : KeyChange.Index K) : Option Issue :=
+  r.scan (.up 0 0) idx.events
+
+theorem firstIssue_eq_none (r : Timing) (idx : KeyChange.Index K) :
+    r.firstIssue? idx = none ↔ r.ValidFrom (.up 0 0) idx.events :=
+  scan_iff ..
+
 variable [DecidableEq K]
 
 /-- A complete recording starts and ends with every key released. -/
@@ -59,9 +69,15 @@ def Valid (rules : K → Timing) (events : Timeline Nat (KeyChange K)) : Prop :=
 /-- Return the first timing violation for each key, in order of first appearance
 in the source recording. Equal ticks retain source order. -/
 def audit (rules : K → Timing) (events : Timeline Nat (KeyChange K)) : List (K × Issue) :=
-  let sorted := events.mergeSort Timed.noLater
+  let sorted := TimeOrder.sort Timed.atTime events
   (events.map (·.event.key)).eraseDups.filterMap fun k =>
     ((rules k).scan (.up 0 0) (sorted.filter (·.event.key == k))).map (k, ·)
+
+theorem audit_eq (rules : K → Timing) (events : Timeline Nat (KeyChange K)) :
+    audit rules events = (events.map (·.event.key)).eraseDups.filterMap fun k =>
+      ((rules k).firstIssue? (KeyChange.index k events)).map (k, ·) := by
+  simp only [firstIssue?,KeyChange.index_events]
+  rfl
 
 theorem audit_iff (rules : K → Timing) (events : Timeline Nat (KeyChange K)) :
     audit rules events = [] ↔ Valid rules events := by

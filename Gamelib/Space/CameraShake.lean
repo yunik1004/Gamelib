@@ -1,149 +1,59 @@
-import Gamelib.Space.Interpolation
-import Gamelib.Time.Settings
-import Gamelib.Physics.Motion
-import Gamelib.Time.Capacity
+import Gamelib.Space.CameraShake.Audit
+import Gamelib.Space.CameraShake.Settings
+
+/-! Find the first visibility failure and apply player settings to a shake schedule. -/
 
 namespace Gamelib.CameraShake
-open Motion
+open Motion CameraRig
 
-variable {I : Type} (camera : I)
-
-/-- Schedule successive signed screen offsets. Zero-length holds take no time. -/
-def play (start : Nat) : List (Nat × Point) → List (Booking I Point)
-  | [] => []
-  | (hold,p) :: rest =>
-    let tail := play (start + hold) rest
-    if h : 0 < hold then ⟨camera,p,⟨start,start + hold,by omega⟩⟩ :: tail else tail
-
-/-- Add displacements before measuring their length. -/
-def mix (xs : List Point) : Point := ((xs.map Prod.fst).sum,(xs.map Prod.snd).sum)
-
-def squared (p : Point) := p.1.natAbs ^ 2 + p.2.natAbs ^ 2
-
-variable [DecidableEq I] (plan : List (Booking I Point))
-
-def offset (t : Nat) := mix (Capacity.activeAt camera plan t)
-
-/-- Apply shake after projection. Pass false for layers fixed to the screen. -/
-def project (enabled moves : Bool) (t : Nat) (p : Point) : Point :=
-  if enabled && moves then
-    let d := offset camera plan t
-    (p.1 + d.1,p.2 + d.2)
-  else p
-
-theorem fixed (enabled moves : Bool) (t : Nat) (p : Point)
-    (off : enabled = false ∨ moves = false) :
-    project camera plan enabled moves t p = p := by
-  rcases off with h | h <;> simp [project,h]
-
-/-- The first tick attaining the largest squared displacement, including idle time. -/
-def peakTick := Capacity.peakTimeBy camera plan (fun xs => squared (mix xs))
-
-theorem peakTick_spec (t : Nat) :
-    squared (offset camera plan t) ≤ squared (offset camera plan (peakTick camera plan)) ∧
-    (squared (offset camera plan t) = squared (offset camera plan (peakTick camera plan)) →
-      peakTick camera plan ≤ t) :=
-  Capacity.peakBy_spec camera plan (fun xs => squared (mix xs)) t
-
-/-- Audit the authored motion with shake enabled. Equality at the radius is allowed. -/
-def firstExcess? (radius : Nat) :=
-  Capacity.firstFailure? camera plan (fun xs => decide (squared (mix xs) ≤ radius ^ 2))
-
-theorem firstExcess_spec (radius : Nat) :
-    match firstExcess? camera plan radius with
-    | none => ∀ t, squared (offset camera plan t) ≤ radius ^ 2
-    | some t => radius ^ 2 < squared (offset camera plan t) ∧
-        ∀ u < t, squared (offset camera plan u) ≤ radius ^ 2 := by
-  have h := Capacity.firstFailure_spec camera plan (fun xs => decide (squared (mix xs) ≤ radius ^ 2))
-  unfold firstExcess? offset
-  split <;> rename_i e <;> rw [e] at h <;> simpa using h
-
-open CameraRig
-
+variable {I : Type} (camera : I) [DecidableEq I] (plan : List (Booking I Point))
 variable {Id : Type} (shot : Shot) (targets : List (Target Id)) (panels : List Rect)
 
-/-- Apply a pixel offset after zoom, preserving fractional and negative edges. -/
-def shifted (d : Point) (world : Rect) : ScreenBox :=
-  let b := shot.projectBox world
-  ⟨b.left + d.1,b.top + d.2,b.right + d.1,b.bottom + d.2⟩
+/-- Earliest tick at which some setting schedule can hide a subject in a fixed shot.
+A blocked unshaken view fails at tick zero even if the first displacement clears it.
+Otherwise only the enabled plan can fail. -/
+def firstSettingIssue? : Option Nat :=
+  if isClear shot targets panels (0,0) then firstIssue? camera plan shot targets panels
+  else some 0
 
-def Inside (b : ScreenBox) (w : Rect) : Prop :=
-  w.x ≤ b.left ∧ b.left < b.right ∧ b.right ≤ (w.x : Rat) + w.width ∧
-  w.y ≤ b.top ∧ b.top < b.bottom ∧ b.bottom ≤ (w.y : Rat) + w.height
+/-- Every earlier tick is clear for both initial settings and all finite toggle
+schedules. A constant setting witnesses the earliest possible failure. -/
+theorem firstSettingIssue_first :
+    Capacity.FirstAt (fun t => ∃ (initial : Bool) (changes : Timeline Nat Bool),
+      ¬Clear shot targets panels (offset camera (withSettings plan initial changes) t))
+      (firstSettingIssue? camera plan shot targets panels) := by
+  unfold firstSettingIssue?
+  split
+  · rename_i base
+    rw [isClear_iff] at base
+    apply (firstIssue_first camera plan shot targets panels).congr
+    intro t
+    constructor
+    · intro bad
+      exact ⟨true, [], by simpa [offset_constant] using bad⟩
+    · rintro ⟨initial, changes, bad⟩
+      rw [offset_withSettings] at bad
+      split at bad
+      · exact bad
+      · exact False.elim (bad base)
+  · rename_i bad
+    rw [isClear_iff] at bad
+    exact ⟨⟨false, [], by simpa [offset_constant] using bad⟩,
+      fun _ lt => False.elim (Nat.not_lt_zero _ lt)⟩
 
-inductive Issue (Id : Type) where
-  | outside (target : Target Id)
-  | covered (target : Target Id) (panel : Rect)
-  deriving Repr, DecidableEq
-
-private instance (b : ScreenBox) (w : Rect) : Decidable (Inside b w) := by
-  unfold Inside
-  infer_instance
-
-private instance (a b : ScreenBox) : Decidable (a.Overlaps b) := by
-  unfold ScreenBox.Overlaps
-  infer_instance
-
-/-- Check each assigned window and every fixed panel at one displacement. -/
-def issues (d : Point) : List (Issue Id) :=
-  targets.flatMap fun target =>
-    let b := shifted shot d target.world
-    (if Inside b target.window then [] else [Issue.outside target]) ++
-      (panels.filter fun panel => decide (b.Overlaps (.ofRect panel))).map (.covered target)
-
-theorem mem_outside (d : Point) (target : Target Id) :
-    .outside target ∈ issues shot targets panels d ↔
-      target ∈ targets ∧ ¬Inside (shifted shot d target.world) target.window := by
-  simp [issues,List.mem_flatMap,List.mem_map]
-
-theorem mem_covered (d : Point) (target : Target Id) (panel : Rect) :
-    .covered target panel ∈ issues shot targets panels d ↔
-      target ∈ targets ∧ panel ∈ panels ∧
-      (shifted shot d target.world).Overlaps (.ofRect panel) := by
-  simp [issues,List.mem_flatMap,List.mem_map]
-
-def Clear (d : Point) : Prop :=
-  ∀ target ∈ targets, Inside (shifted shot d target.world) target.window ∧
-    ∀ panel ∈ panels, ¬(shifted shot d target.world).Overlaps (.ofRect panel)
-
-theorem issues_empty_iff (d : Point) :
-    issues shot targets panels d = [] ↔ Clear shot targets panels d := by
-  rw [List.eq_nil_iff_forall_not_mem]
+/-- No reported issue means the shot stays clear at every tick under every schedule. -/
+theorem firstSettingIssue_none_iff :
+    firstSettingIssue? camera plan shot targets panels = none ↔
+      ∀ (initial : Bool) (changes : Timeline Nat Bool) (t : Nat),
+        Clear shot targets panels (offset camera (withSettings plan initial changes) t) := by
+  have h := firstSettingIssue_first camera plan shot targets panels
   constructor
-  · intro h target ht
-    exact ⟨Classical.byContradiction fun bad => h _ ((mem_outside shot targets panels d target).mpr ⟨ht,bad⟩),
-      fun panel hp hit => h _ ((mem_covered shot targets panels d target panel).mpr ⟨ht,hp,hit⟩)⟩
-  · rintro clear (target | ⟨target,panel⟩) h
-    · obtain ⟨ht,bad⟩ := (mem_outside ..).mp h
-      exact bad (clear target ht).1
-    · obtain ⟨ht,hp,hit⟩ := (mem_covered ..).mp h
-      exact (clear target ht).2 panel hp hit
-
-/-- Audit an enabled shake over a fixed shot, including the unshaken view. -/
-def firstIssue? :=
-  Capacity.firstFailure? camera plan fun xs => (issues shot targets panels (mix xs)).isEmpty
-
-theorem firstIssue_spec :
-    match firstIssue? camera plan shot targets panels with
-    | none => ∀ t, Clear shot targets panels (offset camera plan t)
-    | some t => ¬Clear shot targets panels (offset camera plan t) ∧
-        ∀ u < t, Clear shot targets panels (offset camera plan u) := by
-  have h := Capacity.firstFailure_spec camera plan fun xs =>
-    (issues shot targets panels (mix xs)).isEmpty
-  unfold firstIssue? offset
-  split <;> rename_i e <;> rw [e] at h <;> simpa [issues_empty_iff] using h
-
-/-- Hide all shake while disabled. Enabling restores the current authored offset. -/
-def withSettings (initial : Bool) (changes : Timeline Nat Bool) :=
-  Booking.selectBy initial changes (fun enabled _ _ => enabled) plan
-
-theorem offset_withSettings (initial : Bool) (changes : Timeline Nat Bool) (t : Nat) :
-    offset camera (withSettings plan initial changes) t =
-      if Timed.valueAt initial changes t then offset camera plan t else (0,0) := by
-  unfold offset withSettings
-  rw [Booking.activeAt_selectBy]
-  cases Timed.valueAt initial changes t
-  · rw [List.filter_eq_nil_iff.mpr (by simp)]; rfl
-  · rw [List.filter_eq_self.mpr (by simp)]; rfl
+  · intro none initial changes t
+    rw [none] at h
+    exact Classical.byContradiction fun bad => h t ⟨initial, changes, bad⟩
+  · intro clear
+    apply h.unique
+    rintro t ⟨initial, changes, bad⟩
+    exact bad (clear initial changes t)
 
 end Gamelib.CameraShake

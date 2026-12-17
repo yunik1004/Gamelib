@@ -1,3 +1,4 @@
+import Gamelib.Time.Capacity.Limits
 import Gamelib.Time.Preparation
 import Gamelib.Time.Transition
 
@@ -9,6 +10,24 @@ private def longest (r : TransitionRule) (lo hi : Nat) :=
 
 private def cue := TransitionRule.during
   [⟨9,11,by decide⟩,⟨3,5,by decide⟩,⟨2,4,by decide⟩,⟨11,12,by decide⟩]
+
+private def pairs : EventGrid where
+  due i := 3 * (i / 2)
+  firstIndex t := 2 * ((t + 2) / 3)
+  firstIndex_le_iff t i := by omega
+
+#guard pairs.indices 3 6 == [2,3]
+#guard pairs.indices 6 3 == []
+#guard cue.earliestOnEvents? pairs 3 3 == some 3
+#guard cue.earliestOnEvents? pairs 4 8 == none
+#guard cue.earliestOnEvents? pairs 9 8 == none
+#guard cue.earliestOnEvents? pairs 4 9 == some 9
+
+example (r : TransitionRule) (c : Cycle) (lo hi : Nat) :
+    r.earliestOn? c lo hi =
+      if c.before lo < c.count hi then
+        ((r.onCycle c).earliest? (c.before lo) (c.count hi - 1)).map c.due
+      else none := rfl
 
 #guard cue.firstFailure? 2 == some 5
 #guard cue.firstFailure? 7 == some 7
@@ -87,6 +106,11 @@ private def compareCycles (a b : Cycle) :=
 example : cycles.all (fun a => cycles.all (compareCycles a)) = true := by native_decide
 
 -- Request windows use their own clock bounds. Only the cut must be on the beat.
+#guard decide (bell.Occurs 1)
+#guard !decide ((Cycle.mk 5 4 (by decide)).Occurs 1)
+#guard decide (cue.ValidPlan graphics ⟨5,5,by decide⟩ [bell,tap] 9 9 ⟨4,9⟩)
+#guard !decide (cue.ValidPlan graphics ⟨5,5,by decide⟩ [bell,tap] 9 9 ⟨3,9⟩)
+#guard !decide (cue.ValidPlan graphics ⟨5,5,by decide⟩ [⟨0,2,by decide⟩] 9 9 ⟨4,9⟩)
 #guard cue.plan? graphics ⟨5,5,by decide⟩ [bell,tap] 9 9 == some ⟨4,9⟩
 #guard cue.plan? graphics ⟨5,8,by decide⟩ [bell,tap] 9 9 == some ⟨2,9⟩
 #guard cue.plan? graphics ⟨1,4,by decide⟩ [bell,tap] 9 9 == none
@@ -116,6 +140,8 @@ private def variableTime : Interval Nat := ⟨2,4,by decide⟩
 
 -- The last request before the beat at 9 is at tick 4. Even the slowest
 -- preparation then finishes a tick early.
+#guard decide (cue.Buffered graphics variableTime [bell,tap] 9 9 3 ⟨4,9⟩)
+#guard !decide (cue.Buffered graphics variableTime [bell,tap] 9 9 2 ⟨4,9⟩)
 #guard cue.bufferedPlan? graphics variableTime [bell,tap] 1 10 2 == none
 #guard cue.bufferedPlan? graphics variableTime [bell,tap] 1 10 4 == some ⟨3,9⟩
 #guard cue.minimumHold? graphics variableTime [bell,tap] 1 10 == some (3,⟨4,9⟩)
@@ -193,6 +219,11 @@ private def phases : TransitionRule.Resources Nat :=
 private def phasePlan (use : TransitionRule.Resources Nat) (limit : Nat) :=
   use.plan? true resident ⟨limit,memory.cost⟩ cue graphics variableTime [bell,tap] 1 10 4
 
+#guard decide (phases.Fits true resident ⟨8,memory.cost⟩ cue graphics variableTime
+  [bell,tap] 1 10 4 ⟨4,9⟩)
+#guard !decide (phases.Fits true resident memory cue graphics variableTime [bell,tap] 1 10 4 ⟨4,9⟩)
+#guard !decide (phases.Fits true resident ⟨8,memory.cost⟩ cue graphics variableTime
+  [bell,tap] 10 1 4 ⟨4,9⟩)
 #guard phasePlan phases 8 == some ⟨4,9⟩
 #guard phasePlan phases 7 == none
 #guard phasePlan {phases with preparing := []} 7 == some ⟨4,9⟩
@@ -216,6 +247,38 @@ private def phasePlan (use : TransitionRule.Resources Nat) (limit : Nat) :=
   ⟨2,5,[4,2],8⟩
 #guard phases.peakReport true resident variableTime (fun _ => 0) ⟨4,9⟩ =
   ⟨2,0,[],0⟩
+
+-- An early excess can precede a larger peak. At tick 5 both endpoints fail,
+-- but only the longer preparation still holds the staging buffer.
+#guard phases.firstOverload? true resident variableTime ⟨2,memory.cost⟩ ⟨3,9⟩ ==
+  some ⟨2,3,[2]⟩
+#guard phases.firstOverload? true resident variableTime memory ⟨3,9⟩ ==
+  some ⟨2,5,[4,3]⟩
+private def overloadTick :=
+  (phases.firstOverload? true resident variableTime memory ⟨3,9⟩).map (·.tick)
+
+#guard !overloadTick.any (· < 5)
+#guard overloadTick.any (· ≤ 5)
+
+example (stop : Nat) :
+    overloadTick.any (· < stop) ↔ ∃ t < stop, ∃ d, variableTime.contains d ∧
+      memory.limit < memory.sharedLoad
+        (Capacity.activeAt true (resident ++ phases.bookings true ⟨3,9⟩ d) t) :=
+  (phases.firstOverload_first true resident variableTime memory ⟨3,9⟩ (by decide)).before stop
+
+#guard phases.firstOverload? true resident variableTime ⟨9,memory.cost⟩ ⟨3,9⟩ == none
+#guard phases.firstFailure? true resident variableTime (fun ks => !(ks.contains 4 && ks.contains 2))
+    ⟨3,9⟩ == some ⟨4,5,[4,2]⟩
+#guard phases.firstFailure? true resident variableTime (fun ks => !ks.isEmpty)
+    ⟨3,9⟩ == some ⟨2,0,[]⟩
+#guard phases.firstOverload? true resident ⟨0,0,by decide⟩ ⟨4,memory.cost⟩ ⟨9,9⟩ ==
+  some ⟨0,5,[4]⟩
+#guard phases.firstOverload? true [⟨true,4,⟨9,10,by decide⟩⟩] ⟨0,0,by decide⟩
+    ⟨4,memory.cost⟩ ⟨9,9⟩ == some ⟨0,9,[4,4]⟩
+#guard phases.firstOverload? true [⟨true,4,⟨9,10,by decide⟩⟩] ⟨0,0,by decide⟩
+    ⟨5,memory.cost⟩ ⟨9,9⟩ == none
+#guard phases.firstOverload? true [] ⟨1,10^30,by decide⟩ ⟨4,memory.cost⟩ ⟨0,10^30⟩ ==
+  some ⟨1,10^30,[4]⟩
 
 -- Both schedules peak at nine. The long preparation hits nine three ticks earlier.
 private def tied : TransitionRule.Resources Nat := { preparing := [4,4], waiting := [3] }
@@ -251,7 +314,17 @@ private def checkPhases (c : Cycle) (duration : Interval Nat) :=
     phases.requiredLimit true resident duration memory.cost p == peak &&
       report.load == peak && first == some report.tick && lengths.contains report.elapsed &&
       usage p.request p.cut report.elapsed report.tick == peak &&
-      (report.keys.map memory.cost).sum == peak) &&
+      (report.keys.map memory.cost).sum == peak &&
+      [0,3,4,5,7,8,9].all fun limit =>
+        let expected := (List.range 19).find? fun u =>
+          lengths.any fun d => limit < usage p.request p.cut d u
+        match phases.firstOverload? true resident duration ⟨limit,memory.cost⟩ p with
+        | none => expected.isNone
+        | some f =>
+          let d := if limit < usage p.request p.cut duration.first f.tick then duration.first
+                   else duration.last
+          expected == some f.tick && f.elapsed == d &&
+            memory.sharedLoad f.active == usage p.request p.cut d f.tick) &&
   [0,3,9].all fun hold =>
     let allowed := pairs.filter fun (p,_) => lengths.all fun d => p.cut ≤ p.request+d+hold
     let minimum := (allowed.map Prod.snd).min?

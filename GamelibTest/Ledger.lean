@@ -16,6 +16,10 @@ private def spend : Exchange Nat := ⟨[(1,1)],[]⟩
 #guard Exchange.discrepancy? [] [] [⟨[(1,1)],[(1,1)]⟩] == some (.unfunded 0)
 #guard Exchange.discrepancy? [1,1] [2] [⟨[(1,1),(1,1)],[(2,1)]⟩] == none
 
+-- A late shortfall takes precedence over a count mismatch and any later payout.
+#guard Exchange.discrepancy? [] [2]
+  ((List.replicate 50000 [gain,spend]).flatten ++ [spend,gain]) == some (.unfunded 100000)
+
 private def game : System Nat Bool Bool where
   initial := 0
   step s a := match s,a with
@@ -36,6 +40,23 @@ private def book : Ledger Nat Bool Nat where
 private def fixed : System Nat Bool Bool := {game with
   step := fun s a => if a && s == 1 then some ⟨2,[true]⟩ else game.step s a}
 #guard book.findIssue fixed [false,true] 3 == .unreachable
+
+-- Opening discrepancies precede rejected inputs and have an empty witness.
+#guard (book.auditIndexed [1,1]).inspect game [false] == .opening 0 (.count 1 2 0)
+#guard (book.auditIndexed [1,1]).findIssue game [false,true] 0 == .found []
+#guard (book.auditIndexed []).inspect game [false,true,true] == .rejected 0 0 false
+#guard (book.auditIndexed []).inspect game [true,false,true,true] ==
+  .failed 3 1 true 2 [] (.count 1 1 2)
+#guard (book.auditIndexed []).inspect fixed [true,false,true,true] == .passed 2
+
+#guard (book.auditIndexed []).findIssue game [false,true] 1 == .cutoff
+#guard (book.auditIndexed []).findIssue game [false,true] 2 == .found [true,true]
+#guard (book.auditIndexed []).findIssue fixed [false,true] 3 == .unreachable
+
+example (opening : List Nat) (actions : List Bool) (limit : Nat) :
+    (book.auditIndexed opening).findIssue game actions limit =
+      (book.audit opening).findIssue game actions limit := by
+  rw [Ledger.auditIndexed_eq]
 
 -- Compare ordered debits and credits with direct signed balances.
 private def compare : Bool := Id.run do

@@ -128,6 +128,34 @@ private def visible : Observation Nat Unit Bool Unit :=
   some ⟨2,1,.changed () 0⟩
 #guard (exactSave.firstLoss ticking allStates (List.replicate 10000 .reload)).isNone
 
+#guard lossy.inspectReloads game checkpoint [] == .passed 0
+#guard lossy.inspectReloads game checkpoint [.reload,.input 2,.reload] == .rejected 0 0 .reload
+#guard lossy.inspectReloads game checkpoint [.input 1,.input 3,.reload] == .rejected 1 1 (.input 3)
+#guard unreadable.inspectReloads game allStates [.reload] == .failed 0 0 .reload 0 [] (.unreadable 0)
+#guard lossy.inspectReloads game allStates [.input 2,.reload,.input 4] ==
+  .failed 1 2 .reload 2 [] (.changed 0 0)
+#guard exactSave.inspectReloads ticking allStates (List.replicate 10000 .reload) == .passed 0
+
+-- Replay every prefix independently. Stop when the reference rejects an input
+-- or when the codec produces a different result at a permitted reload.
+private def expected (codec : SaveCodec Nat Nat) (permit : Nat → Bool)
+    (xs : List (SaveCodec.Command Nat)) :
+    ReplayReport Nat (SaveCodec.Command Nat) Unit (SaveCodec.Issue Nat Nat) := Id.run do
+  let ref := SaveCodec.reference game permit
+  let actual := codec.withReload game permit
+  let mut state := game.initial
+  for i in [:xs.length] do
+    let prefixLog := xs.take (i+1)
+    let some next := ref.endpoint game.initial prefixLog
+      | return .rejected i state (xs[i]?.getD .reload)
+    let data := codec.encode state
+    match actual.endpoint game.initial prefixLog with
+    | none => return .failed i state .reload state [] (.unreadable data)
+    | some t =>
+      if t != next then return .failed i state .reload state [] (.changed data t)
+    state := next
+  return .passed state
+
 -- Compare the save report with the first difference in the complete state trace.
 private def logs : Nat → List (List (SaveCodec.Command Nat))
   | 0 => [[]]
@@ -137,12 +165,36 @@ private def matchesTrace (codec : SaveCodec Nat Nat) (permit : Nat → Bool) : B
   let view : Observation Nat Unit Nat Unit := ⟨id,fun e => [e]⟩
   (logs 7).all fun xs =>
     let d := view.diagnose view (SaveCodec.reference game permit) (codec.withReload game permit) xs
+    codec.inspectReloads game permit xs == expected codec permit xs &&
     d.map Observation.Difference.index ==
       (codec.firstLoss game permit xs).map SaveCodec.ReloadLoss.index
 
 example : ([exactSave,lossy,unreadable,creeping].all fun codec =>
     matchesTrace codec allStates && matchesTrace codec checkpoint) = true := by
   native_decide
+
+-- Repair the first unreadable reload and stop at the next one.
+private def longRepair : Bool :=
+  let commands := List.replicate 100000 (SaveCodec.Command.input ()) ++
+    [.reload, .input (), .reload, .input ()]
+  let counter : Gamelib.System Nat Unit Nat := ⟨0, fun s _ => some ⟨s + 1, [s]⟩⟩
+  let view : Observation Nat Nat Nat Nat := ⟨id, List.singleton⟩
+  let (_, rows) := unreadable.repairRecord counter allStates view (· == 100001) commands
+  rows.length == 100002 && rows.drop 100000 == [(100000, []), (100001, [100000])]
+
+#guard longRepair
+
+-- Each candidate replay reaches a visible difference before the long suffix.
+private def lateMismatch : Bool :=
+  let drifting : SaveCodec Nat Nat := ⟨Nat.succ, some⟩
+  let counter : Gamelib.System Nat Unit Unit := ⟨0, fun s _ => some ⟨s + 1, []⟩⟩
+  let view : Observation Nat Unit Bool Unit := ⟨(· == 64), List.singleton⟩
+  let reloads := List.replicate 64 SaveCodec.Command.reload
+  let repairs := drifting.singleRepairs counter allStates view
+  repairs reloads == List.range' 1 64 &&
+    (repairs (reloads ++ List.replicate 50000 (.input ()))).isEmpty
+
+#guard lateMismatch
 
 -- Either exact reload keeps the counter below two. A third reload requires two repairs.
 #guard creeping.singleRepairs ticking allStates visible [.reload,.reload] == [1,2]

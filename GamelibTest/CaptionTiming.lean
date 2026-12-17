@@ -41,6 +41,35 @@ private def panel : Caption.Panel String Char where
 -- Extending the end first can crowd a later row on a single-line panel.
 #guard !(panel.check (rows 2 3) 7)
 
+private def original : List (Caption String) :=
+  [⟨9,"a",⟨3,6,by decide⟩⟩,⟨9,"b",⟨7,9,by decide⟩⟩]
+private def edited : List (Caption String) :=
+  [⟨9,"a",⟨0,6,by decide⟩⟩,⟨9,"b",⟨6,13,by decide⟩⟩]
+
+#guard (Caption.Panel.auditTiming original edited).toOption == some (3,4)
+#guard (Caption.Panel.auditTiming (C := String) [] []).toOption == some (0,0)
+#guard decide (Caption.Panel.Retimed 3 4 original edited)
+#guard !decide (Caption.Panel.Retimed 2 4 original edited)
+#guard !decide (Caption.Panel.Retimed 3 3 original edited)
+#guard !decide (Caption.Panel.Retimed 3 4 original edited.reverse)
+#guard !decide (Caption.Panel.Retimed 3 4 original edited.tail)
+#guard decide (panel.Fits edited 1)
+#guard !decide (panel.Fits edited 0)
+#guard decide (panel.CanRetime 2 3 (rows 0 0) 7)
+#guard !decide (panel.CanRetime 1 3 (rows 0 0) 7)
+
+private def errorAt (ys : List (Caption String)) :=
+  match Caption.Panel.auditTiming original ys with
+  | .ok _ => none
+  | .error failure => some failure
+
+#guard errorAt (edited.take 1) == some (1,.missing)
+#guard errorAt (edited ++ edited) == some (2,.extra)
+#guard errorAt edited.reverse == some (0,.content)
+#guard errorAt [⟨0,"b",⟨4,5,by decide⟩⟩] == some (0,.booking)
+#guard errorAt [⟨9,"a",⟨4,5,by decide⟩⟩] == some (0,.startsLate)
+#guard errorAt [⟨9,"a",⟨2,6,by decide⟩⟩,⟨9,"b",⟨7,8,by decide⟩⟩] == some (1,.endsEarly)
+
 private def compare (start len lead linger reading : Nat) : Bool :=
   let w : Window := ⟨start,start+len+1,by omega⟩
   let chosen := Caption.readingWindow w lead linger reading
@@ -73,12 +102,46 @@ private def allTimes (r : Caption String) (lead linger : Nat) :=
     (List.range (linger+1)).map fun j =>
       {r with slot := ⟨r.slot.start-i,r.slot.stop+j,by have := r.slot.ordered; omega⟩}
 
+-- Either occurrence can set each maximum. Duplicate booking IDs do not merge.
+private def compareMargins :=
+  let a : Caption String := ⟨9,"a",⟨3,6,by decide⟩⟩
+  let b : Caption String := ⟨9,"b",⟨7,9,by decide⟩⟩
+  (allTimes a 3 3).all fun x => (allTimes b 3 3).all fun y =>
+    let want := (max (3-x.slot.start) (7-y.slot.start),max (x.slot.stop-6) (y.slot.stop-9))
+    (Caption.Panel.auditTiming original [x,y]).toOption == some want &&
+      (List.range 4).all fun lead => (List.range 4).all fun linger =>
+        decide (Caption.Panel.Retimed lead linger original [x,y]) ==
+          (want.1 ≤ lead && want.2 ≤ linger)
+
+#guard compareMargins
+
+-- Compare a nonmonotone per-row constraint with all permitted placements.
+private def constrained (lead linger gap mask : Nat) :=
+  let a : Caption String := ⟨0,"a",⟨2,3,by decide⟩⟩
+  let b : Caption String := ⟨1,"bb",⟨gap,gap+1,by omega⟩⟩
+  let allow := fun r : Caption String => mask.testBit ((r.slot.start+r.slot.stop+r.booking)%4)
+  let expected := (allTimes a lead linger).any fun x =>
+    (allTimes b lead linger).any fun y => allow x && allow y && panel.check [x,y] 2
+  let actual := Caption.Panel.retimeWhere lead linger [panel] 2 allow [a,b]
+  match actual with
+  | none => !expected
+  | some out => expected && out.all allow && panel.check out 2 &&
+      decide (Caption.Panel.Retimed lead linger [a,b] out)
+
+example : ((List.range 3).all fun lead => (List.range 3).all fun linger =>
+    (List.range 6).all fun gap => (List.range 16).all (constrained lead linger gap)) = true :=
+  by native_decide
+
 private def joint (gap lead linger width limit : Nat) : Bool :=
   let a : Caption String := ⟨0,"abc",⟨2,3,by decide⟩⟩
   let b : Caption String := ⟨1,"hi",⟨gap+2,gap+3,by omega⟩⟩
   let p := {panel with limit}
   let expected := (allTimes a lead linger).any fun x =>
     (allTimes b lead linger).any fun y => p.check [x,y] width
+  let best := p.minimumRetimed lead linger [a,b] width
+  let first := (List.range (width+1)).findSome? fun w =>
+    (p.retime lead linger w [a,b]).map fun out => (w,spans out)
+  if best.map (fun (w,out) => (w,spans out)) != first then false else
   match p.retime lead linger width [a,b] with
   | none => !expected
   | some out => expected && p.check out width && out.map (·.booking) == [0,1]
@@ -92,6 +155,11 @@ private def track (locale : String) : Except String (List (Caption String)) :=
   else if locale == "empty" then .ok []
   else .ok [⟨1,if locale == "long" then "abcdefg" else "abc",⟨3,6,by decide⟩⟩,
     ⟨4,"hi",⟨8,12,by decide⟩⟩]
+
+#guard decide (Caption.Panel.FitsAll (fun _ => panel) track ["short"] 7)
+#guard !decide (Caption.Panel.FitsAll (fun _ => panel) track ["long"] 7)
+#guard decide (Caption.Panel.CanShare 2 3 (fun _ => panel) track ["short","long"] 7)
+#guard !decide (Caption.Panel.CanShare 2 3 (fun _ => panel) track ["missing"] 7)
 
 private def shared := Caption.Panel.sharedRetime 2 3 (fun _ => panel) track
 
@@ -117,6 +185,11 @@ private def shared := Caption.Panel.sharedRetime 2 3 (fun _ => panel) track
 #guard panel.minimumRetimedWidth 2 3 (rows 0 0) 7 == some 7
 #guard panel.minimumRetimedWidth 2 3 (rows 0 0) 6 == none
 
+#guard (panel.minimumRetimed 0 0 [] 0).any fun (w,out) => w == 0 && out.isEmpty
+#guard (panel.minimumRetimed 2 3 (rows 0 0) 6).isNone
+#guard (panel.minimumRetimed 2 3 (rows 0 0) (10^30)).any fun (w,out) =>
+  w == 7 && spans out == [(1,"abcdefg",1,8),(4,"hi",8,12)]
+
 -- Compare the shared binary search to checking every width and locale.
 private def compareShared (lead linger screen : Nat) (twoLines : Bool) :=
   let locales := ["short","long"]
@@ -126,7 +199,8 @@ private def compareShared (lead linger screen : Nat) (twoLines : Bool) :=
     ((panels l).retime lead linger w ((track l).toOption.getD [])).isSome
   match Caption.Panel.sharedRetime lead linger panels track locales screen with
   | .sized w ts => expected == some w && ts.map Prod.fst == locales &&
-      ts.all fun (l,rs) => (panels l).check rs w
+      ts.all fun (l,rs) => (panels l).check rs w &&
+        ((panels l).retime lead linger w ((track l).toOption.getD [])).map spans == some (spans rs)
   | .blocked _ => expected.isNone
   | .empty => false
 
@@ -142,6 +216,10 @@ private def versions (lines : Nat) :=
   let p := {panel with limit := lines}
   [p.onContent (fun last : Bool => if last then "x" else "ab"),
    p.onContent (fun last : Bool => if last then "abc" else "x")]
+
+#guard !decide (Caption.Panel.CanSynchronize 1 1 (versions 1) cues 3)
+#guard decide (Caption.Panel.CanSynchronize 1 1 (versions 2) cues 3)
+#guard decide (Caption.Panel.CanRetimeWhere 1 1 (versions 2) (fun _ => true) cues 3)
 
 #guard (versions 1).all fun p => (p.retime 1 1 3 cues).isSome
 #guard (Caption.Panel.retimeTogether 1 1 (versions 1) 3 cues).isNone
@@ -223,6 +301,15 @@ private def starts (ps : List (Caption.Panel String Char)) (rs : List (Caption S
 -- limits the panel to one line, so its "a" must move earlier.
 private def longSecond := {widePanel with ticks := fun s => if s == "b" then 2000000001 else 1}
 private def secondAt (t : Nat) : Caption String := ⟨1,"b",⟨t,t+1,by omega⟩⟩
+
+-- The second caption needs the full allowed interval. Reject it before
+-- enumerating a billion possible start times for the first caption.
+#guard Caption.Panel.checkMandatory 1000000000 1000000000 [widePanel,longSecond] 1
+  [longRow,secondAt 2000000001]
+#guard !(Caption.Panel.checkMandatoryWhere 1000000000 1000000000 [widePanel,longSecond] 1
+  (fun r => r.booking == 0) [longRow,secondAt 2000000001])
+#guard (Caption.Panel.retimeWhere 1000000000 1000000000 [widePanel,longSecond] 1
+  (fun r => r.booking == 0) [longRow,secondAt 2000000001]).isNone
 
 #guard starts [billion,longSecond] [longRow,secondAt 2000000001] ==
   some [(0,0),(1,1000000001)]

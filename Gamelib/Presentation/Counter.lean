@@ -67,7 +67,7 @@ theorem detail_value (n : Nat) (clean : fmt.groupMark.toList.filter Char.isDigit
       rw [List.filter_reverse,clean]; rfl),Nat.repr_eq_ofList_toDigits,digits,
     List.reverse_reverse,Nat.ofDigitChars_ten_toDigits]
 
-/-- Scale by a power of ten, rounding ties up. -/
+/-- Divide by a positive unit and round ties up. Use `nearest?` if the unit might be zero. -/
 def nearest (n unit : Nat) := n / unit + if 2 * (n % unit) < unit then 0 else 1
 
 theorem nearest_spec (n unit : Nat) (pos : 0 < unit) :
@@ -78,6 +78,23 @@ theorem nearest_spec (n unit : Nat) (pos : 0 < unit) :
   unfold nearest
   split <;> simp [Nat.add_mul] <;> omega
 
+/-- Return the rounded quotient or none for a zero unit. -/
+def nearest? (n unit : Nat) : Option Nat :=
+  if 0 < unit then some (nearest n unit) else none
+
+@[simp] theorem nearest?_eq_none (n unit : Nat) :
+    nearest? n unit = none ↔ unit = 0 := by
+  simp [nearest?]
+
+theorem nearest?_eq_some_iff (n unit q : Nat) :
+    nearest? n unit = some q ↔ 0 < unit ∧ nearest n unit = q := by
+  by_cases h : 0 < unit <;> simp [nearest?,h]
+
+theorem nearest?_spec {n unit q : Nat} (ok : nearest? n unit = some q) :
+    2 * n < 2 * (q * unit) + unit ∧ 2 * (q * unit) ≤ 2 * n + unit := by
+  obtain ⟨pos,rfl⟩ := (nearest?_eq_some_iff n unit q).mp ok
+  exact nearest_spec n unit pos
+
 structure Scientific where
   coefficient : Nat
   exponent : Nat
@@ -86,6 +103,8 @@ structure Scientific where
 /-- Number of decimal positions discarded before rounding. -/
 def shift (n : Nat) := n.repr.length - (fmt.places + 1)
 
+/-- Compute the coefficient and exponent when `fmt.compact n` holds.
+Use `scientific?` to check this condition before interpreting the coefficient. -/
 def scientific (n : Nat) : Scientific :=
   let q := nearest n (10 ^ fmt.shift n)
   if q = 10 ^ (fmt.places + 1) then ⟨10 ^ fmt.places, n.repr.length⟩
@@ -93,6 +112,19 @@ def scientific (n : Nat) : Scientific :=
 
 /-- Use full digits when scientific notation would require extra precision. -/
 def compact (n : Nat) := max fmt.fullDigits fmt.places < n.repr.length && n != 0
+
+/-- Return the scientific form only when the formatter would display it.
+Zero and values shown in full return none. -/
+def scientific? (n : Nat) : Option Scientific :=
+  if fmt.compact n then some (fmt.scientific n) else none
+
+@[simp] theorem scientific?_eq_none (n : Nat) :
+    fmt.scientific? n = none ↔ fmt.compact n = false := by
+  cases h : fmt.compact n <;> simp [scientific?,h]
+
+theorem scientific?_eq_some_iff (n : Nat) (v : Scientific) :
+    fmt.scientific? n = some v ↔ fmt.compact n ∧ fmt.scientific n = v := by
+  cases h : fmt.compact n <;> simp [scientific?,h]
 
 def render (n : Nat) : String :=
   if fmt.compact n then
@@ -168,6 +200,13 @@ theorem scientific_spec (n : Nat) (small : fmt.compact n) :
   · rename_i no
     refine ⟨len _ bounds.1 (Nat.lt_of_le_of_ne bounds.2 no),.inl rfl,?_⟩
     rw [show n.repr.length-1-fmt.places = fmt.shift n by unfold shift; omega]
+
+theorem scientific?_spec {n : Nat} {v : Scientific} (ok : fmt.scientific? n = some v) :
+    v.coefficient.repr.length = fmt.places+1 ∧
+    (v.exponent = n.repr.length-1 ∨ v.exponent = n.repr.length) ∧
+    fmt.represented n = nearest n (10 ^ fmt.shift n) * 10 ^ fmt.shift n := by
+  obtain ⟨compact,rfl⟩ := (fmt.scientific?_eq_some_iff n v).mp ok
+  exact fmt.scientific_spec n compact
 
 theorem error_bound (n : Nat) :
     let unit := 10 ^ fmt.shift n

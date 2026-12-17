@@ -37,6 +37,19 @@ private def protect (task : Bool) : Scenario Bool Bool :=
 #guard (scene.prepareScore (rank false)) == some 1
 #guard (protect true).prepareScore (rank false) == none
 
+private def silent : Scenario Bool Bool := {scene with bookings := []}
+
+#guard choose (scene :: List.replicate 100000 silent ++ [scene]) == some (false,2)
+#guard choose (List.replicate 100000 silent ++ [protect true,protect false]) == none
+
+private def crowded : Scenario Bool Bool :=
+  {scene with
+    limit := 0, frequency := 3,
+    bookings := List.replicate 100000 ⟨true,false,⟨0,2,by decide⟩⟩}
+
+#guard crowded.prepareScore (rank false) == some 600000
+#guard crowded.cost (rank false) == 600000
+
 -- Both scenes have simultaneous starts. The higher priority task plays to
 -- completion and the other loses its entire booking, even if the winner ends early.
 private def check (a b m n : Nat) : Bool :=

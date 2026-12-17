@@ -1,6 +1,8 @@
+import Gamelib.Core.Foundation.Sum
+import Gamelib.Core.Probability.Conditional
+import Gamelib.Core.Deck.Probability
 import Gamelib.Core.Compensation
-import Gamelib.Logic.Bands
-import Gamelib.Core.Variation
+import Gamelib.Logic.Bands.Diff
 
 namespace Gamelib.Band
 
@@ -13,8 +15,7 @@ variable {O : Type}
 
 /-- Sum per-input effects over changed ranges. Unchanged inputs contribute zero. -/
 def weightedImpact (report : List (Impact O)) (score : Option O → Option O → Rat) :=
-  (report.map fun row => score row.range.output.1 row.range.output.2 * row.share).sum
-
+  sumBy (fun row => score row.range.output.1 row.range.output.2 * row.share) report
 /-- Fraction of all inputs that change and pass the supplied test. -/
 def affectedShare (report : List (Impact O)) (test : Option O → Option O → Bool := fun _ _ => true) :=
   weightedImpact report fun a b => if test a b then 1 else 0
@@ -118,7 +119,7 @@ theorem recipientShare_total (value : Option O → Nat) (limit : Nat) :
       ((compensation before after value population.entries).recipients limit : Rat) := by
   rw [recipientShare,affectedShare_eq,Distribution.probability_eq_tickets,
     Rat.div_mul_cancel (Rat.ne_of_gt (Rat.natCast_pos.mpr population.positive))]
-  unfold Distribution.matchingTickets Compensation.recipients
+  unfold Distribution.matchingTickets Distribution.countTickets Compensation.recipients
   congr 2
   apply List.map_congr_left
   intro p _

@@ -7,6 +7,13 @@ private def speech : Duck.Request Nat :=
   ⟨1,⟨10,16,by decide⟩,{depth := 6,attack := 3,release := 4}⟩
 private def warning : Duck.Request Nat := ⟨2,⟨14,18,by decide⟩,{depth := 4}⟩
 private def mix := [speech,warning]
+
+#guard speech.interval (-1) == some speech.span
+#guard speech.interval 0 == some speech.span
+#guard speech.interval 6 == some ⟨13,17,by decide⟩
+#guard speech.interval 7 == none
+#guard warning.span == warning.trigger
+
 #guard (List.range' 9 12).map (Duck.attenuation mix) ==
   [0,0,2,4,6,6,6,6,9/2,3,3/2,0]
 #guard Duck.firstGap mix ⟨12,19,by decide⟩ 4 == some 18
@@ -14,7 +21,14 @@ private def mix := [speech,warning]
 #guard Duck.firstGap mix ⟨10,13,by decide⟩ 1 == some 10
 #guard Duck.firstGap mix ⟨10,20,by decide⟩ 0 == none
 #guard Duck.firstGap mix ⟨13,14,by decide⟩ 7 == some 13
+#guard Duck.firstGap ([] : List (Duck.Request Nat)) ⟨4,9,by decide⟩ (-1) == none
 #guard Duck.firstGap ([] : List (Duck.Request Nat)) ⟨4,9,by decide⟩ 1 == some 4
+
+-- Only ticks strictly above the cap can go uncovered.
+#guard Duck.firstUncovered mix (-1) [] 9 20 == none
+#guard Duck.firstUncovered mix 3 [] 13 18 == none
+#guard Duck.firstUncovered mix 3 [] 13 19 == some 18
+#guard Duck.firstUncovered mix 3 [⟨18,19,by decide⟩] 13 19 == none
 
 private def pool : VoicePool Nat := ⟨1,id⟩
 private def plays : List (Booking Nat Nat) :=
@@ -59,7 +73,9 @@ private def compare (n : Nat) :=
   Duck.firstGap [a,b] w threshold ==
     (ticks.find? fun t => Duck.attenuation [a,b] t < threshold) &&
   Duck.firstExcess [b,a] w threshold ==
-    (ticks.find? fun t => threshold < Duck.attenuation [a,b] t)
+    (ticks.find? fun t => threshold < Duck.attenuation [a,b] t) &&
+  Duck.firstExcessWithValue [b,a] w threshold ==
+    (ticks.find? fun t => threshold < Duck.attenuation [a,b] t).map (fun t => (t, Duck.attenuation [a,b] t))
 
 #guard (List.range 22680).all compare
 
@@ -72,6 +88,7 @@ private def long : Duck.Request Nat := ⟨0,⟨0,10^12,by decide⟩,{depth := 6,
 #guard Duck.firstExcess mix ⟨19,22,by decide⟩ 0 == some 19
 #guard Duck.firstExcess mix ⟨20,22,by decide⟩ 0 == none
 #guard Duck.firstExcess ([] : List (Duck.Request Nat)) ⟨4,9,by decide⟩ (-1) == some 4
+#guard Duck.firstExcessWithValue ([] : List (Duck.Request Nat)) ⟨4,9,by decide⟩ (-1) == some (4,0)
 #guard Duck.firstExcess fixed ⟨3,6,by decide⟩ (8/9) == none
 #guard Duck.firstExcess [long] ⟨15*10^11,2*10^12,by decide⟩ 3 == none
 #guard Duck.firstExcess [long] ⟨15*10^11-1,2*10^12,by decide⟩ 3 == some (15*10^11-1)

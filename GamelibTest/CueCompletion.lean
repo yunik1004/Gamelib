@@ -37,8 +37,23 @@ private def wide := plan [rule [1,2] 0 far,rule [1] 0 far 0,rule [2] 0 (far-1) 0
 #guard wide.completion? (far+1) far [cue far 2] == some []
 #guard wide.completion? 0 (far-1) [] == none
 
+-- Each rule fits the budget on its own. Their outputs cannot overlap.
+private def separate := plan [rule [1] 0 0 far,rule [2] 0 0 far]
+#guard separate.completionLowerBound 0 [] == 2 * far
+#guard !separate.canCompleteWithin 0 0 far []
+#guard separate.completionWithin? 0 0 far [] == none
+#guard separate.latestCompletionWithin 0 0 far [] == .impossible
+
 -- A single response can satisfy two overlapping count windows.
 private def overlap := plan [a,rule [1] 1 2,cap]
+#guard overlap.completionBoundaries 2 == [2,0,3,1,4,0,3]
+#guard overlap.unmetCount [] == 2
+#guard overlap.completionWithin? 2 3 0 [] == none
+#guard overlap.completionWithin? 2 3 1 [] == some [cue 2 1]
+#guard overlap.completionWithin? 2 3 far [cue 0 1] == some [cue 3 1]
+#guard overlap.completionWithin? 2 3 far [cue 0 2] == none
+#guard overlap.completionWithin? 4 3 0 [cue 1 1] == some []
+#guard (plan [rule [1] 0 0 far]).completionWithin? 0 0 1 [] == none
 #guard overlap.synthesize? == some [cue 1 1]
 #guard overlap.completion? 2 3 [] == some [cue 2 1]
 #guard overlap.completion? 2 3 [cue 1 1] == some []
@@ -128,6 +143,13 @@ private def checkCurve (p : CuePlan Unit Unit Nat) : Bool :=
     let choices := valid.filter (·.length ≤ n)
     let answer := p.latestCompletionWithin 0 2 n []
     (p.canCompleteWithin 0 2 n [] == !choices.isEmpty) &&
+    (n < p.unmetCount [] ||
+      (p.canCompleteWithin 0 2 n [] == p.canComplete 0 2 [] &&
+       p.completionWithin? 0 2 n [] == p.completion? 0 2 [] &&
+       answer == p.latestCompletion 0 2 [])) &&
+    (match p.completionWithin? 0 2 n [] with
+     | none => choices.isEmpty
+     | some xs => p.accepts 2 xs && xs.length ≤ n && choices.all (xs.length ≤ ·.length)) &&
     (curve.contains (n,answer) == (n == 0 || answer != p.latestCompletionWithin 0 2 (n-1) [])) &&
     match answer with
     | .complete => p.accepts 2 []

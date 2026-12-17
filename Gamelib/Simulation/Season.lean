@@ -1,5 +1,7 @@
+import Gamelib.Time.Spacetime.Order
 import Gamelib.Simulation.ReceiptBook
-import Gamelib.Time.Schedule
+import Gamelib.Time.Schedule.Window
+import Gamelib.Time.Spacetime.Basic
 
 namespace Gamelib
 

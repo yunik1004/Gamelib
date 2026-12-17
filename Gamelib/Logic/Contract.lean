@@ -1,4 +1,8 @@
-import Gamelib.Logic.Specification
+import Gamelib.Core.Foundation.Checks
+import Gamelib.Simulation.Dynamics.Basic
+
+/-! Check transition rules during replay and report the first failing action. -/
+
 namespace Gamelib
 
 /-- Check an action against its initial state, final state and emitted events. -/
@@ -9,30 +13,40 @@ structure Contract (State Action Event : Type) where
 namespace Contract
 variable {S A E : Type}
 
+/-- Require the contract on every successful step, including steps from unreachable states. -/
 def requirement (c : Contract S A E) : Requirement (System S A E) :=
   ⟨c.label,fun m => ∀ s a out, m.step s a = some out → c.test s a out = true⟩
 
+/-- Apply the test only when the pre-step state and action satisfy `guard`. -/
 def whenAction (c : Contract S A E) (guard : S → A → Bool) : Contract S A E :=
   ⟨c.label,fun s a out => !guard s a || c.test s a out⟩
 
+/-- Pass the values before and after the step to `rel`, in that order. -/
 def compareBy {V : Type} (name : String) (read : S → V) (rel : V → V → Bool) :
     Contract S A E :=
   ⟨name,fun s _ out => rel (read s) (read out.state)⟩
 
+/-- Allow the value to stay unchanged or increase. -/
 def nondecreasing (name : String) (read : S → Nat) : Contract S A E :=
   compareBy name read (· ≤ ·)
 
+/-- Allow decreases and increases up to and including `bound`. -/
 def increasesByAtMost (name : String) (read : S → Nat) (bound : Nat) : Contract S A E :=
   compareBy name read (fun old new => new ≤ old + bound)
 
+/-- Require exactly `count` matching signals in this step, counting duplicates. -/
 def emits (name : String) (accept : E → Bool) (count : Nat) : Contract S A E :=
   ⟨name,fun _ _ out => (out.signals.filter accept).length == count⟩
 
+/-- Require equal values before and after the step. -/
 def preserves {V : Type} [DecidableEq V] (name : String) (read : S → V) : Contract S A E :=
   compareBy name read (fun x y => decide (x = y))
 
 end Contract
 
+/-- A rejected action has no outcome and no violations. For a successful step
+that fails a contract, keep the outcome and all failing labels in rule order,
+including duplicates. -/
 structure Failure (S A E : Type) where
   index : Nat
   before : S
@@ -44,6 +58,8 @@ structure Failure (S A E : Type) where
 namespace System
 variable {S A E : Type} (m : System S A E)
 
+/-- Replay from `s`, numbering the first action `index`. Stop at the first rejection
+or contract violation. On success, return the final state and signals in replay order. -/
 def monitorFrom (rules : List (Contract S A E)) (index : Nat) (s : S) :
     List A → Except (Failure S A E) (Change S E)
   | [] => .ok ⟨s,[]⟩
@@ -54,8 +70,8 @@ def monitorFrom (rules : List (Contract S A E)) (index : Nat) (s : S) :
     let tail ← monitorFrom rules (index+1) out.state rest
     return ⟨tail.state,out.signals ++ tail.signals⟩
 
-/-- Check each transition before accumulating its events. On failure, keep the
-summary of the successful prefix and report the failing input at index i or later. -/
+/-- Number the first action `i`. Fold signals from each passing step into `value`
+in emission order. Stop at the first failure and return the summary of the passing prefix. -/
 def monitorFoldFrom {V : Type} (rules : List (Contract S A E)) (update : V → E → V)
     (i : Nat) (s : S) (value : V) : List A → Except (Failure S A E × V) (S × V)
   | [] => .ok (s,value)
@@ -68,6 +84,7 @@ def monitorFoldFrom {V : Type} (rules : List (Contract S A E)) (update : V → E
         monitorFoldFrom rules update (i+1) out.state (out.signals.foldl update value) rest
       else .error (⟨i,s,a,some out,errors⟩,value)
 
+/-- Fold signals from the initial state with one-based action indices. -/
 def monitorFold {V : Type} (rules : List (Contract S A E)) (update : V → E → V)
     (value : V) := m.monitorFoldFrom rules update 1 m.initial value
 
@@ -150,6 +167,7 @@ private def collectChecked (rules : List (Contract S A E)) (i : Nat) (s : S) (pa
   rw [collectChecked,monitorFoldFrom_eq]
   cases game.monitorFrom rules i s path <;> simp [Except.map]
 
+/-- Check a replay from the initial state with one-based action indices. -/
 def monitor (rules : List (Contract S A E)) := m.monitorFrom rules 1 m.initial
 
 theorem monitored_run (rules : List (Contract S A E)) {i : Nat} {s : S}

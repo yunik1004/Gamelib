@@ -1,30 +1,45 @@
 import VersoManual
-import Gamelib
 import Gamelib.Core.ConditionalModifier
-import Gamelib.Core.Modifier
+import Gamelib.Core.Modifier.Endpoints
+import Gamelib.Core.Modifier.Tuning
 import Gamelib.Core.ModifierFrontier
 import Gamelib.Core.Probability
 import Gamelib.Core.SublistCost
+import Gamelib.Core.SublistCost.Length
 import Gamelib.Interaction.Access
 import Gamelib.Interaction.Consumption
 import Gamelib.Interaction.HeldReplay
+import Gamelib.Interaction.InputIndex
 import Gamelib.Interaction.Rhythm.Cues
 import Gamelib.Interaction.Rhythm.Playability
 import Gamelib.Interaction.Rhythm.Tempo
+import Gamelib.Interaction.TapPlan
 import Gamelib.Interaction.TapPlan.Held
 import Gamelib.Interaction.TapPlan.Instant
+import Gamelib.Interaction.TapPlan.Repair
 import Gamelib.Interaction.TapPlan.Spaced
+import Gamelib.Interaction.TapPlan.Spaced.Diagnosis
 import Gamelib.Interaction.TapReplay
 import Gamelib.Physics.Capsule
 import Gamelib.Physics.Contact
-import Gamelib.Physics.Drag
+import Gamelib.Physics.Drag.Auto
+import Gamelib.Presentation.RGB
+import Gamelib.Presentation.Representation.ColorConflict
+import Gamelib.Presentation.SlotBatch
+import Gamelib.Presentation.Template
 import Gamelib.Simulation.Policy
+import Gamelib.Simulation.ReadyCheck
+import Gamelib.Simulation.ReadyCheck.Delivery
 import Gamelib.Simulation.Session
 import Gamelib.Space.CameraRoute
 import Gamelib.Space.CameraShake
 import Gamelib.Space.Clearance
+import Gamelib.Space.Crossing
+import Gamelib.Space.Crossing.Gate
+import Gamelib.Space.Crossing.Path
 import Gamelib.Space.Framing
-import Gamelib.Space.Interpolation
+import Gamelib.Space.Interpolation.Camera
+import Gamelib.Space.Interpolation.Collisions
 import Gamelib.Space.Occlusion
 import Gamelib.Space.Passage
 import Gamelib.Space.PhasePlan
@@ -32,17 +47,30 @@ import Gamelib.Space.ShakeReview
 import Gamelib.Space.ShakeTransition
 import Gamelib.Space.Traffic
 import Gamelib.Space.Zoom
-import Gamelib.Tactic
+import Gamelib.Tactic.Core
+import Gamelib.Tactic.Space
+import Gamelib.Time.Admission
 import Gamelib.Time.BoundedRate
+import Gamelib.Time.BoundedRate.Basic
+import Gamelib.Time.Capacity.Peak
 import Gamelib.Time.Channels
 import Gamelib.Time.Clock
+import Gamelib.Time.Order.Index
 import Gamelib.Time.Routing
 import Gamelib.Time.Runs
 import Gamelib.Time.Settings
+import Gamelib.Time.Settings.Compact
+import Gamelib.Time.Settings.Cursor
+import Gamelib.Time.Settings.Sampling
+import Gamelib.Time.TickGrid
+import Gamelib.Time.TickGrid.Rate
+import Gamelib.Time.TimeTrial.Step
 import Gamelib.Time.TimedModifier
 import Gamelib.Verification.Assignment.Constraints
+import Gamelib.Verification.Assignment.Deletion
 import Gamelib.Verification.Assignment.Impact
 import Gamelib.Verification.Assignment.Optimization
+import Gamelib.Verification.Assignment.Prefix
 import Gamelib.Verification.Cover
 import Gamelib.Verification.Repair
 
@@ -67,7 +95,7 @@ tag := "modeling-give-content-a-checked-type"
 
 Use a channel type for the kinds of output your game supports. A slot accepts an identifier only when the catalog lists it once and includes the requested channel.
 
-Import `Gamelib`.
+Import `Gamelib.Presentation.Template`.
 
 ```lean
 namespace ModelingExamples.GiveContentACheckedType
@@ -98,6 +126,175 @@ Each `derive` applies its edit after the parent builds the value. Use `adapt` to
 
 For a known value, use `rule.certify` with evidence that the check passes. For values loaded at runtime, `rule.validate` returns an optional `Checked rule`. A `Ref scope` proves membership only. Use `SlotRef` when duplicate identifiers must fail. An `Inventory Item n` counts list entries, including duplicates.
 
+## Bind asset IDs from a loadout
+%%%
+tag := "modeling-bind-runtime-slots"
+%%%
+
+A saved loadout names the model and sound for an item. Bind each ID to the
+requested channel before building the item. The same ID can fill two slots
+if one catalog row declares both channels.
+
+Import `Gamelib.Presentation.SlotBatch`.
+
+```lean
+namespace ModelingExamples.LoadoutSlots
+open Gamelib
+
+def assets : Catalog String String :=
+  ⟨[("saber", ["model","icon"]), ("swing", ["sound"]),
+    ("old", ["icon"]), ("old", ["model"])]⟩
+
+def model (id : String) :
+    Except BindingIssue (SlotRef assets "model") :=
+  assets.bindSlot id "model"
+
+#guard ((model "saber").toOption.map (·.id)) == some "saber"
+#guard (model "old").toOption.isNone
+
+def loadout := [("saber","model"), ("swing","sound"),
+  ("saber","icon")]
+
+#guard (assets.bindSlots loadout).toOption.map
+  (List.map Catalog.BoundSlot.request) == some loadout
+
+def problem := match assets.bindSlots
+    [("saber","model"), ("saber","sound"),
+     ("retired","icon")] with
+  | .error e => some e
+  | .ok _ => none
+
+#guard problem == some ⟨1,"saber","sound",.wrongChannel⟩
+end ModelingExamples.LoadoutSlots
+```
+
+The second request fails before the missing `retired` icon. The zero-based
+index counts repeated requests separately. Two declarations for `old`
+make the ID ambiguous even though only one lists the model channel.
+
+Use {name Gamelib.Catalog.bindSlot}`Catalog.bindSlot` for one ID. For a nonempty batch,
+{name Gamelib.Catalog.bindSlots}`Catalog.bindSlots` builds one catalog index
+using the ID order. A successful result retains the request order and
+multiplicity, as {name Gamelib.Catalog.bindSlots_ok_iff}`bindSlots_ok_iff` proves.
+A failure returns no partial loadout. {name Gamelib.Catalog.bindSlots_error_at}`bindSlots_error_at`
+identifies the rejected request and proves that all earlier requests passed.
+
+## Audit every loadout binding
+%%%
+tag := "modeling-audit-loadout"
+%%%
+
+An editor can show the artist all invalid bindings from one import. Keep
+duplicate requests so each message points to its own row in the loadout.
+
+Import `Gamelib.Presentation.SlotBatch`.
+
+```lean
+namespace ModelingExamples.AuditLoadout
+open Gamelib
+
+def assets : Catalog String String :=
+  ⟨[("saber", ["model"]), ("bell", ["sound"]),
+    ("old", ["model"]), ("old", ["icon"])]⟩
+
+def rows := [("saber","model"), ("saber","sound"),
+  ("old","icon"), ("lost","model"), ("saber","sound")]
+
+#guard assets.slotErrors rows ==
+  [⟨1,"saber","sound",.wrongChannel⟩,
+   ⟨2,"old","icon",.ambiguous⟩,
+   ⟨3,"lost","model",.missing⟩,
+   ⟨4,"saber","sound",.wrongChannel⟩]
+
+def index := assets.prepare
+#guard index.slotErrors rows == assets.slotErrors rows
+#guard index.slotErrors [("bell","sound")] == []
+end ModelingExamples.AuditLoadout
+```
+
+{name Gamelib.Catalog.slotErrors}`Catalog.slotErrors` reports problems in request order.
+The first error agrees with {name Gamelib.Catalog.bindSlots}`bindSlots`, which
+returns typed references when the report is empty. For several loadouts
+using the same catalog, prepare the index once and reuse
+{name Gamelib.Catalog.Prepared.slotErrors}`Prepared.slotErrors`. Build a new index
+when catalog entries change.
+
+## Limit a blade tint to approved swatches
+%%%
+tag := "modeling-swatch-budget"
+%%%
+
+Both approved swatches differ from the blade tint by 3 green levels and 4 blue levels.
+Their squared RGB distance is `3² + 4² = 25`. This measures changes in byte values.
+It does not predict how different the colors will look.
+
+Import `Gamelib.Presentation.RGB`.
+
+```lean
+namespace ModelingExamples.BladeTint
+open Gamelib
+
+def blade : RGB := ⟨0,100,220⟩
+def dark : RGB := ⟨0,97,216⟩
+def light : RGB := ⟨0,103,224⟩
+
+example : blade.nearest? [dark,light] = some dark := by
+  apply (blade.nearest?_eq_some_iff [dark,light] dark).mpr
+  decide
+
+#guard blade.nearestWithin? [dark,light] 24 == none
+#guard blade.nearestWithin? [dark,light] 25 == some dark
+#guard blade.nearestWithin? [light,dark] 25 == some light
+#guard blade.nearestWithin? [dark,light] 0 == none
+#guard blade.nearestWithin? [dark,blade] 0 == some blade
+end ModelingExamples.BladeTint
+```
+
+{name Gamelib.RGB.nearest?_eq_some_iff}`RGB.nearest?_eq_some_iff` checks two conditions. No swatch is closer, and `dark` comes first among swatches at the winning distance. For a custom score, use {name Gamelib.minOn?_eq_some_iff}`minOn?_eq_some_iff` from `Gamelib.Core.Minimum`.
+
+{name Gamelib.RGB.nearestWithin?}`RGB.nearestWithin?` accepts the limit itself and breaks ties
+in list order. Set the limit to zero to require an exact match.
+
+## Find incompatible blade palettes
+%%%
+tag := "modeling-color-conflict"
+%%%
+
+The blade must match its faction, weapon class and rarity. Each pair of palettes shares a
+color, but no tint satisfies all three.
+
+Import `Gamelib.Presentation.Representation.ColorConflict`.
+
+```lean
+namespace ModelingExamples.BladePalettes
+open Gamelib
+
+abbrev Rule := VisualRule String String String RGB
+def blue : RGB := ⟨0,100,220⟩
+def ice : RGB := ⟨180,220,255⟩
+def amber : RGB := ⟨230,160,50⟩
+def blade : Asset String (Visual String String RGB) :=
+  ⟨"blade","Falcon",⟨"sword","steel",blue⟩⟩
+def faction : Rule := .palette [blue,ice]
+def weapon : Rule := .palette [ice,amber]
+def rarity : Rule := .palette [blue,amber]
+def rules : List Rule := [.material "steel",faction,weapon,rarity]
+
+#guard VisualRule.colorConflict? rules blade == some [1,2,3]
+#guard VisualRule.singleColorRepairs? rules blade == some [1,2,3]
+#guard VisualRule.repairColor? (rules.eraseIdx 3) blade == some ice
+
+def bronzeOnly := rules ++ [.material "bronze"]
+#guard VisualRule.colorConflict? bronzeOnly blade == some [1,2,3]
+#guard VisualRule.singleColorRepairs? bronzeOnly blade == some []
+end ModelingExamples.BladePalettes
+```
+
+{name Gamelib.VisualRule.colorConflict?}`VisualRule.colorConflict?` reports zero-based indices
+from the first failing prefix. Removing any one of those three rules resolves that conflict.
+{name Gamelib.VisualRule.singleColorRepairs?}`VisualRule.singleColorRepairs?` checks the full list.
+Once the bronze requirement appears, no single deletion suffices. Recoloring leaves the blade's steel material intact.
+
 ## Combine stat modifiers
 %%%
 tag := "modeling-combine-stat-modifiers"
@@ -105,7 +302,7 @@ tag := "modeling-combine-stat-modifiers"
 
 A runner starts at 8 cells per second. Equipment can add 4, terrain changes the result by a factor of 3/4 or 3/2, and a final speed cap limits movement to 16. The fastest combination reaches 18 before the cap. Its trace shows where the extra speed is lost.
 
-Import `Gamelib.Core.Modifier`.
+Import `Gamelib.Core.Modifier.Tuning`.
 
 ```lean
 namespace ModelingExamples.CombineStatModifiers
@@ -142,6 +339,46 @@ Each stage selects one alternative independently. Put mutually exclusive options
 
 `Tuning.validWith_iff` checks the base and every final result against the inclusive limits and requires a choice at every stage. Temporary values may exceed the limits, as the speed of 18 does here.
 
+## Pick a spawn tick around other events
+%%%
+tag := "modeling-spawn-tick"
+%%%
+
+A festival merchant can appear on ticks 10 through 16. The opening cutscene blocks ticks 10 and 11. Each of two stage lights costs one point of visual overlap while active. A fireworks burst costs four points and a parade costs three. Choose the earliest allowed tick with the lowest total cost.
+
+Import `Gamelib.Core.NatRange`, `Gamelib.Core.IndexedSearch`, `Gamelib.Time.Schedule.Window`.
+
+```lean
+namespace ModelingExamples.SpawnTick
+open Gamelib
+
+def schedule : List (Window × Option Nat) :=
+  [(⟨10,12,by decide⟩, none),
+   (⟨11,16,by decide⟩, some 1),
+   (⟨12,13,by decide⟩, some 4),
+   (⟨11,16,by decide⟩, some 1),
+   (⟨15,17,by decide⟩, some 3)]
+
+def cost (tick : Nat) : Option Nat := do
+  let active := schedule.filter fun row => row.1.active tick
+  let penalties ← active.mapM Prod.snd
+  return penalties.sum
+
+def spawn := NatRange.minCost? cost 10 7
+def overlaps := spawn.map fun tick => indicesWhere (fun row => row.1.active tick) schedule
+
+#guard (List.range' 10 7).map cost == [none, none, some 6, some 2, some 2, some 5, some 3]
+#guard spawn == some 13
+#guard overlaps == some [1,3]
+#guard NatRange.minCost? cost 10 2 == none
+
+end ModelingExamples.SpawnTick
+```
+
+The fireworks end at tick 13. Both lights remain active at ticks 13 and 14. By {name Gamelib.NatRange.minCost_spec}`NatRange.minCost_spec`, the earlier tick wins the tie. The last check restricts the search to the cutscene, so no tick qualifies.
+
+Use {name Gamelib.indicesWhere}`indicesWhere` on the original schedule to identify the two lights. Their windows and costs match, but each keeps its own zero-based row number.
+
 ## Schedule temporary stat changes
 %%%
 tag := "modeling-schedule-temporary-stat-changes"
@@ -149,7 +386,7 @@ tag := "modeling-schedule-temporary-stat-changes"
 
 A runner starts at speed 8. A bonus adds 2 for ten ticks. At tick 3, a shorter bonus replaces it and doubles the base speed. When the replacement ends at tick 5, speed returns to 8.
 
-Import `Gamelib.Time.TimedModifier`.
+Import `Gamelib.Time.TimedModifier.Admission`, `Gamelib.Time.TimedModifier.Stats`.
 
 ```lean
 namespace ModelingExamples.ScheduleTemporaryStatChanges
@@ -166,6 +403,19 @@ def pace := compile (fun _ => .replace) bonuses
 #guard value pace 8 5 == 8
 #guard firstFailure? pace 8 (· ≥ 10) == some 5
 #guard firstFailure? pace 8 (· ≤ 16) == none
+
+def baseSpeeds : Interval Rat := ⟨7, 9, by decide⟩
+#guard firstRangeFailure? pace baseSpeeds ⟨7, 16, by decide⟩ == some 3
+#guard value pace 9 3 == 18
+#guard valueInRange pace baseSpeeds ⟨7, 16, by decide⟩ 2
+#guard !valueInRange pace baseSpeeds ⟨7, 16, by decide⟩ 3
+#guard firstRangeFailure? pace baseSpeeds ⟨7, 18, by decide⟩ == none
+
+example (allowed : Interval Rat) (deadline : Nat) :
+    (firstRangeFailure? pace baseSpeeds allowed).any (· ≤ deadline) ↔
+      ∃ t ≤ deadline, ∃ x, baseSpeeds.contains x ∧ ¬ allowed.contains (value pace x t) :=
+  (firstRangeFailure_first pace baseSpeeds allowed).by_deadline deadline
+
 #guard total pace 8 2 4 == 50
 #guard uptime pace 8 (· ≥ 10) 8 == 5
 end ModelingExamples.ScheduleTemporaryStatChanges
@@ -192,6 +442,14 @@ Use one tick unit. Each window includes its start and excludes its stop. `compil
 
 Use `active` to inspect original requests. The booking's `slot` records its effective lifetime after replacements. `count_limit` proves the cap at every tick. `firstFailure_spec` proves that a returned tick is the earliest failure and that `none` covers all ticks, including tick zero and the time after all effects expire. The check evaluates the stat at zero and at window boundaries. Its cost depends on the number of bookings and distinct boundaries.
 
+For one tick, import `Gamelib.Time.TimedModifier.Value` and call `valueInRange plan bases allowed tick`. The check scans the plan once and evaluates the active effects at the endpoints. It skips the second evaluation when the first endpoint fails or both endpoints coincide. The theorem `valueInRange_iff` covers every rational base between them.
+
+For base speeds from 7 through 9, the replacement doubles the fastest runner’s speed to 18 at tick 3. A cap of 16 passes for the original runner but fails for the group. `firstRangeFailure_spec` proves that one endpoint fails at the reported tick and every starting value passes at all earlier ticks. A result of `none` covers every rational starting value in the closed interval at every tick.
+
+Use `firstRangeFailure_first` with `by_deadline` to check for a violation through an inclusive tick. In this example, tick 2 passes and tick 3 fails. For a single base, use `firstFailure_first`. Both deadlines use absolute ticks.
+
+`Modifier.run_range_iff` justifies testing both endpoints even when a negative multiplier reverses their order. The check concerns the final stat at each tick. Rounding can leave gaps between attainable results.
+
 The compiled implementation of `compile` groups consecutive expired bookings and unrestricted stacks. It keeps their output order and skips the group contents during later admission checks. Lean proves that this produces the same booking list as applying `admit` in order. When many limited or replaceable effects remain active together, compilation can still take quadratic time. This optimization applies to building the plan. A single `active` query scans the resulting bookings. The compiled versions of `total`, `uptime`, `firstFailure?` and `timeTo?` each reuse a {ref "transitions-query-one-calendar-at-many-ticks"}[booking index] across the boundaries they check.
 
 For a rate in units per tick, use `total plan base start duration`. In the example, ticks 2 through 5 contribute 10 + 16 + 16 + 8 = 50 distance units. If speeds use units per second and the clock runs at 60 ticks per second, divide the sum by 60 to get distance. The sum keeps signed fractions. Use `uptime plan base ok stop` to count ticks in `[0, stop)` where the stat meets a condition.
@@ -205,7 +463,7 @@ tag := "modeling-explain-a-blocked-or-replaced-effect"
 
 Use `TimedEffect.audit` when several requests share a key. Each entry pairs the original zero-based input index with the decision at admission. The log follows start time and keeps input order for ties. In this example, request 1 starts first. Request 0 arrives while it still occupies the only slot. Request 2 arrives at the exact tick when request 1 expires.
 
-Import `Gamelib.Time.TimedModifier`.
+Import `Gamelib.Time.TimedModifier.Audit`, `Gamelib.Time.TimedModifier.Stats`.
 
 ```lean
 namespace ModelingExamples.ExplainABlockedOrReplacedEffect
@@ -218,18 +476,30 @@ def boosts : List (TimedEffect String (List Modifier)) :=
 
 def limited := audit (fun _ => .limit 1) boosts
 #guard limited.entries == [(1,.accepted),(0,.blocked 1 [1]),(2,.accepted)]
+#guard limited.decision? 0 == some (.blocked 1 [1])
+#guard limited.decision? 3 == none
+#guard limited.firstBlocked? == some (0,.blocked 1 [1])
 #guard value (mapPlan Prod.snd limited.plan) 8 4 == 11
 
 def refreshed := audit (fun _ => .replace) boosts
+#guard refreshed.firstBlocked? == none
+#guard refreshed.decision? 0 == some (.replaced [1])
 #guard refreshed.entries == [(1,.accepted),(0,.replaced [1]),(2,.replaced [0])]
 #guard refreshed.plan.map (fun b => (b.task.payload.1,b.slot.stop)) ==
   [(1,2),(0,4),(2,8)]
+
+def windows := boosts.map (mapPayload fun _ => ())
+#guard (audit (fun _ => .limit 1) windows).entries == limited.entries
 end ModelingExamples.ExplainABlockedOrReplacedEffect
 ```
 
 `.blocked n ids` lists the requests occupying the n slots. A zero limit blocks every request with an empty list of occupants. `.replaced ids` means the incoming request took effect and ended the listed requests. If two replacements start together, the earlier one can disappear from the plan while retaining its log entry.
 
+`decision? 0` finds the first input even though it appears second in the log. For a report produced by `audit`, `audit_decision?_eq_none_iff` proves that a lookup fails exactly when the index is outside the input list. `firstBlocked?` returns the first blocked entry in admission order. It returns `none` when every request was accepted or replaced an earlier one. Both queries scan the log.
+
 `audit_sources` proves that each input index occurs once. `audit_entry` relates each decision to the plan immediately before that request. `blocked_iff` and `replaced_iff` identify the active requests involved. Use `mapPlan Prod.snd` to strip the indices from the plan. `audit_plan` proves that this gives the same bookings as `compile`.
+
+Use `mapPayload` to remove stat changes while keeping keys and windows. `audit_map` proves that every decision and source index stays the same. The active effects can still produce different stat values. For just the payload and index operations, import `Gamelib.Time.TimedModifier.Payload`. For large batches, import `Gamelib.Time.TimedModifier.Compilation` to enable the verified sweep for both `compile` and `audit`.
 
 ## Size a stack limit
 %%%
@@ -238,7 +508,7 @@ tag := "modeling-size-a-stack-limit"
 
 Count the original requests before any rejections. A plan compiled with two slots can show at most two active effects, even when three requests need a slot at once.
 
-Import `Gamelib.Time.TimedModifier`.
+Import `Gamelib.Time.TimedModifier.Limits`.
 
 ```lean
 namespace ModelingExamples.SizeAStackLimit
@@ -259,8 +529,14 @@ def rules (n : Nat) (key : String) : Rule :=
 #guard peakSources requests "light" == [0,1,3]
 #guard !(audit (rules 2) requests).noBlocks
 #guard (audit (rules 3) requests).noBlocks
+
+example (fits : requiredLimit requests "light" ≤ 3) (t : Nat) :
+    count (compile (rules 3) requests) "light" t = demand requests "light" t :=
+  (count_eq_demand_iff (rules 3) requests "light" 3 rfl).mpr fits t
 end ModelingExamples.SizeAStackLimit
 ```
+
+`count_le_demand` bounds the active count by the original demand for every policy. For a limited group, `count_eq_demand_iff` lets you check one peak to prove equality at every tick. Other groups can still reject requests. For a stacking group, use `count_stack` without a capacity check.
 
 Three lights overlap at ticks 3 and 4. `peakTick` returns the first of those ticks. `peakSources` lists the original indices in input order. Green ends when white starts, so white can reuse its slot. An unused key has a required limit of zero, a peak tick of zero and no sources.
 
@@ -273,7 +549,7 @@ tag := "modeling-fit-the-most-requests-into-a-fixed-number-of-slots"
 
 Use `TimedEffect.selectKey` when the full schedule is known and each completed request counts equally. A single long light effect occupies the only slot from tick 0 to tick 8. If you can omit it before playback, two shorter effects can share that slot.
 
-Import `Gamelib.Time.TimedModifier`.
+Import `Gamelib.Time.TimedModifier.Selection`, `Gamelib.Time.TimedModifier.Audit`.
 
 ```lean
 namespace ModelingExamples.FitTheMostRequestsIntoAFixedNumberOfSlots
@@ -284,28 +560,36 @@ def lights : List (TimedEffect String String) :=
    ⟨"light", { start := 4, stop := 7 }, "late"⟩,
    ⟨"light", { start := 1, stop := 4 }, "early"⟩]
 
-def selected := selectKey (numbered lights) "light" 1
+def selected := selectKey lights "light" 1
 
 #guard (compile (fun _ => .limit 1) lights).length == 1
-#guard selected.map (·.payload.1) == [1,2]
+#guard selectSources lights "light" 1 == [1,2]
+#guard selected.map (·.payload) == ["late","early"]
+#guard selectSources lights "light" 2 == [0,1,2]
 #guard (audit (fun _ => .limit 1) selected).noBlocks
 end ModelingExamples.FitTheMostRequestsIntoAFixedNumberOfSlots
 ```
 
-`compile` processes requests as they arrive and keeps the long effect. `selectKey` plans ahead for one key and returns the selected requests in original input order. Pass the result to `compile` to schedule them by start tick. Use `numbered` before selection to retain the original indices, including for duplicate requests.
+`compile` processes requests as they arrive and keeps the long effect. `selectKey` plans ahead for one key and returns the selected requests in original input order. Pass the result to `compile` to schedule them by start tick. With two slots all three lights fit. By `selectKey_eq_filter_iff`, the planner keeps every request for a key exactly when the limit covers its peak demand.
 
-For any item type, `Window.select slot limit items` accepts a function from an item to its window. The planner considers starts in chronological order, breaking ties by input order. On overflow it discards the request that ends last. Among equal finishes it discards the most recently considered request. It keeps each selected window intact.
+Use `selectSources` to distinguish duplicate requests. It counts from zero before filtering by key. `selectSources_lookup` proves that looking up those indices in the original list recovers the selected requests in order. Changing only the payloads leaves the indices unchanged (`selectSources_map`).
 
-`Window.select_optimal` proves that the result fits the limit and no feasible sublist contains more requests. `Window.select_finished` proves the same bound for completions by any deadline. For a single slot with different values per request, see {ref "audio-schedule-uninterrupted-clips-on-one-channel"}[weighted playback].
+For any item type, `Window.select slot limit items` accepts a function from an item to its window. The planner considers starts in chronological order, breaking ties by input order. On overflow it discards the request that ends last. Among equal finishes it discards the most recently considered request. It returns the selected requests in input order with their windows intact.
+
+With zero slots, compiled code immediately returns an empty list ({name Gamelib.Window.select_zero}`Window.select_zero`). With at least one slot per request, it returns the original list even if all windows overlap ({name Gamelib.Window.select_of_length_le}`Window.select_of_length_le`).
+
+When requests outnumber the available slots, the planner scans active requests directly for pools of up to 32 slots. For larger pools, it groups requests by stop tick in a tree. Each branch stores a count so the planner can skip whole groups when counting active requests. A request that stops when another starts frees its slot in time. Both paths use the same eviction rule and return the same input positions.
+
+`Window.select_optimal` proves that the result fits the limit and no feasible sublist contains more requests. `Window.select_finished` proves the same bound for completions by any deadline. For one key, use `selectKey_finished` with a sublist of that key's requests and a bound on its `requiredLimit`. A request counts as complete at its stop tick. For a single slot with different values per request, see {ref "audio-schedule-uninterrupted-clips-on-one-channel"}[weighted playback].
 
 ## Find the first time a total reaches a target
 %%%
 tag := "modeling-find-the-first-time-a-total-reaches-a-target"
 %%%
 
-A meter gains 2.5 units per tick from tick 3 through tick 4. It then loses 9 per tick for three ticks. The meter starts at zero and permits negative balances.
+A meter gains 5/2 units per tick from tick 3 through tick 4. It then loses 9 per tick for three ticks. The meter starts at zero and permits negative balances.
 
-Import `Gamelib.Time.TimedModifier`.
+Import `Gamelib.Time.TimedModifier.Admission`, `Gamelib.Time.TimedModifier.Stats`.
 
 ```lean
 namespace ModelingExamples.FindTheFirstTimeATotalReachesATarget
@@ -320,10 +604,16 @@ def meter := compile (fun _ => .stack) changes
 #guard timeTo? meter 0 3 5 == some 2
 #guard timeTo? meter 0 3 (51/10) == none
 #guard total meter 0 3 5 == -22
+#guard (timeTo? meter 0 3 5).any (· ≤ 5)
+
+example (bound : Nat) :
+    (timeTo? meter 0 3 5).any (· ≤ bound) ↔
+      ∃ d ≤ bound, 5 ≤ total meter 0 3 d :=
+  (timeTo_first meter 0 3 5).by_deadline bound
 end ModelingExamples.FindTheFirstTimeATotalReachesATarget
 ```
 
-`timeTo? plan base start goal` returns *elapsed ticks*. Starting at tick 3, the meter reaches 5 after two ticks, at tick 5. A check at tick 8 alone would miss this crossing. The base rate resumes after the last effect. For a nonzero starting balance, subtract it from the goal. A target of zero or less takes zero ticks.
+`timeTo? plan base start goal` returns *elapsed ticks*. Starting at tick 3, the meter reaches 5 after two ticks, at tick 5. At tick 8 the total is −22. Use `(timeTo_first meter 0 3 5).by_deadline` to check whether the total reached 5 at any point up to and including the deadline. Measure the deadline in ticks from the start. The base rate resumes after the last effect. For a nonzero starting balance, subtract it from the goal. A target of zero or less takes zero ticks.
 
 `timeTo_spec` proves that the returned duration reaches the target and every shorter duration falls below it. A result of `none` rules out every finite duration. The search checks rate changes in time order and rounds the required duration up within a positive-rate interval. For a rate computed from active bookings, use `Capacity.firstTotal? owner bookings rate start goal`.
 
@@ -332,9 +622,27 @@ end ModelingExamples.FindTheFirstTimeATotalReachesATarget
 tag := "modeling-keep-a-resource-within-its-limits"
 %%%
 
-Stamina starts at 8 and caps at 10. Five ticks of recovery at 3 per tick fill the meter. The next tick costs 4 and leaves 6. The meter discards recovery above 10.
+For a fixed rate, call `advance` to get the level after a delay or `waitFor` to find the first tick that meets a threshold. At 2/3 of a point per tick, stamina needs three ticks to rise from 8 to 10. The cap makes 11 unreachable.
 
-Import `Gamelib.Time.BoundedRate`.
+Import `Gamelib.Time.BoundedRate.Basic`.
+
+```lean
+namespace ModelingExamples.FixedRecovery
+open Gamelib
+
+def stamina : Tuning := ⟨"stamina","points",0,8,10⟩
+def initial := stamina.initialLevel (by decide)
+
+#guard initial.waitFor (2/3) (.atLeast 10) == some 3
+#guard initial.waitFor (2/3) (.atLeast 11) == none
+#guard initial.waitFor (-1) (.atMost 8) == some 0
+#guard (initial.advance (2/3) 4).val == 10
+end ModelingExamples.FixedRecovery
+```
+
+For a changing rate, apply each update to the level left by the previous one. Stamina starts at 8 and caps at 10. Five ticks of recovery at 3 per tick fill the meter. The next tick costs 4 and leaves 6. The meter discards recovery above 10.
+
+Import `Gamelib.Time.BoundedRate`, `Gamelib.Time.TimedModifier.Admission`.
 
 ```lean
 namespace ModelingExamples.KeepAResourceWithinItsLimits
@@ -381,7 +689,7 @@ tag := "modeling-restrict-modifier-combinations"
 
 Use `Modifier.Policy` when an earlier choice changes which later effects are available. A runner can choose light shoes for a speed bonus of 2 or skates for a bonus of 1. Only skates unlock the glide multiplier. The fastest allowed result is 18. Combining light shoes with glide would give 20, but the policy rejects that path.
 
-Import `Gamelib.Core.Modifier`.
+Import `Gamelib.Core.Modifier.Tuning`.
 
 ```lean
 namespace ModelingExamples.RestrictModifierCombinations
@@ -427,7 +735,7 @@ tag := "modeling-share-a-budget-across-stages"
 
 The two upgrades below cost two points each. With three points the player can buy either upgrade. Spending on the multiplier gives the highest value of 16.
 
-Import `Gamelib.Core.Modifier`.
+Import `Gamelib.Core.Modifier.Endpoints`.
 
 ```lean
 namespace ModelingExamples.ShareABudgetAcrossStages
@@ -605,7 +913,7 @@ Pass level outcomes to `difficultyViolations` to find clear rates outside each l
 tag := "modeling-choose-an-action-for-a-finite-horizon"
 %%%
 
-Import `Gamelib.Simulation.Policy`.
+Import `Gamelib.Simulation.Policy`, `Gamelib.Core.Probability.Expectation`.
 
 ```lean
 namespace ModelingExamples.ChooseAnActionForAFiniteHorizon
@@ -630,7 +938,7 @@ For each state, `optimize` returns the first action that maximizes expected imme
 tag := "modeling-simplify-a-proof"
 %%%
 
-Import `Gamelib.Tactic`.
+Import `Gamelib.Tactic.Core`, `Gamelib.Tactic.Space`.
 
 ```lean
 namespace ModelingExamples.SimplifyAProof
@@ -639,10 +947,14 @@ open Gamelib
 example (f : Motion.Frame) (p : Motion.Point) (rule : Check Motion.Point) :
     (rule.validate (f.localPoint (f.world p))).isSome = rule.test p := by
   simp only [game_simps]
+
+example (f : Motion.Frame) (p : Motion.Point) :
+    f.world (f.localPoint p) = p := by
+  simp only [game_simps]
 end ModelingExamples.SimplifyAProof
 ```
 
-Use `decide` for closed, decidable goals. The [simp set](https://github.com/yunik1004/gamelib/blob/main/Gamelib/Tactic.lean) also includes inventory capacity, template edits, rate composition, solvency, growth and reconnection.
+The first proof combines `Check.validate_iff` from the core rules with `Motion.Frame.roundTrip` from the spatial rules. The second uses `Motion.Frame.world_localPoint` for the reverse trip. Import `Gamelib.Tactic` to load all seven groups into the same `game_simps` set. Use `decide` for closed, decidable goals.
 
 ## Check what a composition guarantees
 %%%
@@ -728,7 +1040,7 @@ tag := "modeling-check-overlapping-camera-shake"
 
 A hit moves the world layer for 120 milliseconds. The HUD stays fixed. Each pair gives a hold time in milliseconds and a signed screen offset in pixels. The offset replaces the previous one at each boundary. Separate hits add together.
 
-Import `Gamelib.Space.CameraShake`.
+Import `Gamelib.Space.CameraShake.Offsets`.
 
 ```lean
 namespace ModelingExamples.CheckOverlappingCameraShake
@@ -747,12 +1059,21 @@ def enabledByDefault := false
 def pair := hit 0 ++ hit 60
 #guard firstExcess? "main" pair 2 == some 60
 #guard offset "main" pair 60 == (3,0)
+
+open Gamelib
+def withinBudget (offsets : List Motion.Point) := decide (squared (mix offsets) ≤ 4)
+#guard Capacity.firstFailureDuring? "main" pair withinBudget ⟨0,60,by decide⟩ == none
+#guard Capacity.firstFailureDuring? "main" pair withinBudget ⟨65,80,by decide⟩ == some 65
+#guard Capacity.firstFailureAfter? "main" pair withinBudget 90 == some 90
+#guard Capacity.firstFailureAfter? "main" pair withinBudget 120 == none
 end ModelingExamples.CheckOverlappingCameraShake
 ```
 
-At 60 milliseconds the first hit contributes one pixel and the second contributes two. `firstExcess?` checks the combined distance from the unshaken position with shake enabled. It leaves the offsets unchanged. `firstExcess_spec` proves that the reported tick is the earliest violation and that `none` covers all ticks. `peakTick` returns the earliest maximum, including tick zero for an idle camera.
+At 60 milliseconds the first hit contributes one pixel and the second contributes two. `offset_append` proves that combining two schedules adds their signed offsets at the same tick. Opposite offsets cancel before the radius check. `firstExcess?` checks the combined distance from the unshaken position with shake enabled. It leaves the offsets unchanged. `firstExcess_spec` proves that the reported tick is the earliest violation and that `none` covers all ticks. `peakTick` returns the earliest maximum, including tick zero for an idle camera.
 
-For other rules on active bookings, pass a predicate to `Capacity.firstFailure?`. It checks tick zero and each start and stop. A stop matters because one offset can cancel another until it expires.
+For other rules on active bookings, pass a predicate to `Capacity.firstFailure?`. It checks from tick zero. A stop matters because one offset can cancel another until it expires.
+
+Use `Capacity.firstFailureDuring?` to restrict the check to a half-open window. The window `[0,60)` excludes the first violation. The camera still exceeds its budget when `[65,80)` begins, so the answer is 65. Use `Capacity.firstFailureAfter?` to check from a cut onward, including the cut itself. At tick 90, the offsets add to `(-2,1)`, which exceeds the two-pixel radius. From tick 120 onward only the second hit remains within its budget. Both queries return absolute ticks. Import `Gamelib.Time.Capacity.Audit` to use them with other types of bookings.
 
 ## Keep subjects visible during shake
 %%%
@@ -774,12 +1095,29 @@ def shake := play 0 5 [(4,(-1,0)),(3,(1,0))]
 
 #guard firstExcess? 0 shake 1 == none
 #guard firstIssue? 0 shake view [actor] [panel] == some 9
+#guard !isClear view [actor] [panel] (offset 0 shake 9)
 #guard issues view [actor] [panel] (offset 0 shake 9) == [.covered actor panel]
 #guard firstIssue? 0 shake view [actor] [{panel with x := 4}] == none
+
+def opening := play 0 0 [(4,(-1,0))]
+def badge : Rect := ⟨2,0,1,2⟩
+
+#guard firstIssue? 0 opening view [actor] [badge] == some 4
+#guard firstSettingIssue? 0 opening view [actor] [badge] == some 0
+#guard firstSettingIssue? 0 opening view [actor] [panel] == none
+
+example (deadline : Nat) :
+    (firstIssue? 0 shake view [actor] [panel]).any (· ≤ deadline) ↔
+      ∃ t ≤ deadline, ¬Clear view [actor] [panel] (offset 0 shake t) :=
+  (firstIssue_first 0 shake view [actor] [panel]).by_deadline deadline
 end ModelingExamples.KeepSubjectsVisibleDuringShake
 ```
 
 Use `Shot.check` first to validate the base shot, map bounds and assigned windows. `firstIssue?` holds the shot and subjects still while the enabled shake moves their projected boxes. It keeps the windows and HUD panels fixed. Use the full screen as a subject's window to detect clipping at the screen edges.
+
+The opening shake moves the runner left, clear of the badge until tick 4. A player who disables shake sees the badge cover the runner at tick 0. Use {name}`Gamelib.CameraShake.firstSettingIssue?` to find the earliest tick when any sequence of on/off settings can cause a visibility failure. {name}`Gamelib.CameraShake.firstSettingIssue_first` proves that all earlier ticks are clear under every such schedule. Moving the panel to x = 3 gives `none`. By {name}`Gamelib.CameraShake.firstSettingIssue_none_iff`, the runner stays clear at every tick for both initial settings and every finite sequence of changes.
+
+For a single displacement, import `Gamelib.Space.CameraShake.Visibility`. `isClear` stops at the first violation. `isClear_eq` proves that the check succeeds exactly when `issues` returns an empty list.
 
 `firstIssue_spec` proves that every earlier tick is clear, or every tick if the result is `none`. At the reported displacement, `issues` lists each subject's window violation followed by every overlapping panel in input order. Empty subjects fail the window check. Touching a panel edge is safe. The check uses exact edges before pixel rounding.
 
@@ -858,6 +1196,37 @@ Give `frameClear` the required subjects, opaque screen rectangles and preferred 
 `blockedOrigins` computes the rectangle of camera positions where one subject overlaps one panel. If the ordinary framing result is blocked, the search tests combinations of its coordinates and positions just outside these rectangles. Candidate count depends on subject and overlay counts, independently of map area. Several placements can tie for the minimum.
 
 `frameClear_spec` proves the three outcomes. `Unobscured.project` proves that every point of each subject projects inside its assigned window and outside all overlays. The model treats each listed overlay as opaque. It does not test depth or transparency in the world.
+
+## Hide the fewest HUD panels
+%%%
+tag := "modeling-repair-camera-overlays"
+%%%
+
+The inventory and map cover opposite halves of a four-column screen. A notification overlaps the map. At the preferred origin, both the map and the notification cover the exit. Moving the camera two columns right puts the exit under the inventory alone.
+
+Import `Gamelib.Space.Occlusion`.
+
+```lean
+namespace ModelingExamples.RepairCameraOverlays
+open Gamelib
+
+def rig : CameraRig := ⟨⟨0,0,6,3⟩,(4,3)⟩
+def exit : CameraRig.Target String := ⟨"exit",⟨3,1,1,1⟩,rig.screen⟩
+def inventory : Rect := ⟨0,0,2,3⟩
+def mapPanel : Rect := ⟨2,0,2,3⟩
+def notice : Rect := ⟨2,1,2,1⟩
+def hud := [inventory,mapPanel,notice]
+
+#guard (rig.frameClear [exit] hud (0,0)).toOption == some none
+#guard CameraRig.blockedOverlays [exit] hud (0,0) == [1,2]
+#guard (rig.frameRepair [exit] hud (0,0)).toOption == some ((2,0),[0])
+#guard rig.checkClear [exit] [mapPanel,notice] (2,0)
+end ModelingExamples.RepairCameraOverlays
+```
+
+Use the returned zero-based indices to hide panels in the original HUD list. A panel counts once even if it covers several subjects. Repeated entries count separately. If the subjects cannot fit their windows even with the HUD hidden, `frameRepair` returns the framing conflict.
+
+`CameraRig.frameRepair_spec` proves that no feasible origin requires fewer hidden panels. Among origins with the same count, the camera moves the shortest Manhattan distance from the preferred origin.
 
 ## Choose a zoom level
 %%%
@@ -970,7 +1339,7 @@ tag := "modeling-find-hud-crossings-between-shots"
 
 Both endpoint shots keep the marker clear of the panel. As the camera pans right, the marker moves left across the panel. Zooming in during the pan extends the overlap.
 
-Import `Gamelib.Space.Interpolation`.
+Import `Gamelib.Space.Interpolation.Camera`.
 
 ```lean
 namespace ModelingExamples.FindHudCrossingsBetweenShots
@@ -997,11 +1366,81 @@ end ModelingExamples.FindHudCrossingsBetweenShots
 
 Use `Shot.check` to test a single authored shot. `checkTransition_iff` proves that `rig.checkTransition` requires two valid endpoints and HUD clearance throughout the open interval.
 
-For details, call `Shot.obstructions` with the same subjects and overlays. It reports every pair with positive overlap area in subject order, then overlay order. Each interval excludes its boundaries. Multiply the fractions by the transition duration to get elapsed times. Use `span.witness` to inspect a point inside the overlap.
+The compiled transition check stops at the first obstruction. For details, call `Shot.obstructions` with the same subjects and overlays. It reports every pair with positive overlap area in subject order, then overlay order. Each interval excludes its boundaries. Multiply the fractions by the transition duration to get elapsed times. Use `span.witness` to inspect a point inside the overlap.
 
 `Shot.obstructions_empty_iff` proves that an empty report rules out overlap at every rational time strictly between 0 and 1. The solver intersects linear inequalities for the projected rectangle edges before rounding to screen pixels. It assumes fixed world subjects, fixed panels and linear motion of each projected edge. Interpolating world origin and zoom independently can produce curved screen paths outside this model.
 
-For moving or resizing panels, give `Tween.overlap` two pairs of screen rectangles. `Tween.overlap_iff` connects the returned interval to the rectangles at any rational time. Edge contact and empty rectangles have zero overlap area.
+For moving or resizing panels, import `Gamelib.Space.Interpolation.Geometry` and give `Tween.overlap` two pairs of screen rectangles. `Tween.overlap_iff` connects the returned interval to the rectangles at any rational time. Use `Tween.overlap_none_iff` to prove that a result of `none` rules out positive overlap area throughout the open interval. Edge contact and empty rectangles have zero overlap area.
+
+## Align a flash and a chime with a video frame
+%%%
+tag := "modeling-tick-grid"
+%%%
+
+At `30000/1001` frames per second, frame 30 starts at `1001/1000` seconds when the first frame is frame 0. A chime at one second would play a millisecond early. Require an exact frame boundary for both cues.
+
+Import `Gamelib.Time.TickGrid`.
+
+```lean
+namespace ModelingExamples.VideoCues
+open Gamelib
+
+def video : TickGrid := { origin := 0, rate := 30000/1001 }
+def at30 : Rat := 1001/1000
+def cues : Timeline Rat String := [⟨0, "fade"⟩, ⟨at30, "flash"⟩, ⟨at30, "chime"⟩]
+
+#guard video.timeAt 30 == at30
+#guard video.tick? at30 == some 30
+#guard (video.tick? 1).isNone
+#guard (video.tick? (video.origin - 1001/30000)).isNone
+#guard video.frame? at30 cues == some (30, [⟨0, "fade"⟩, ⟨30, "flash"⟩, ⟨30, "chime"⟩])
+#guard video.ticks? cues.reverse == some [⟨30, "chime"⟩, ⟨30, "flash"⟩, ⟨0, "fade"⟩]
+#guard (video.frame? at30 cues.reverse).isNone
+#guard (video.frame? (video.timeAt 29) cues).isNone
+#guard (video.frame? 2 cues).isNone
+#guard (video.frame? at30 [⟨1, "chime"⟩]).isNone
+
+end ModelingExamples.VideoCues
+```
+
+Use `ticks?` to convert timestamps in input order, even for an unsorted list. Use `frame?` to check a playback interval. The stop time and every cue must fall on ticks. Cues must run in chronological order from the origin through the stop, including both endpoints. Ties keep their input order. See {name Gamelib.TickGrid.frame?_eq_some_iff}`frame?_eq_some_iff` for the exact conditions and how to recover the original times.
+
+## Choose a common clock for video and audio
+%%%
+tag := "modeling-common-clock"
+%%%
+
+Play video at `30000/1001` frames per second and audio at 48000 samples per second. Include the first frame boundary as the stop time and place a click one audio sample after the start. With the origin at zero, the smallest positive integer rate that represents both times is 240000 ticks per second. Each sample takes 5 ticks and each frame takes 8008.
+
+Import `Gamelib.Time.TickGrid.Rate`.
+
+```lean
+namespace ModelingExamples.CommonClock
+open Gamelib
+
+def stop : Rat := 1001/30000
+def cues : Timeline Rat String := [⟨0, "flash"⟩, ⟨1/48000, "click"⟩]
+def times := stop :: cues.map Timed.atTime
+def clock := TickGrid.fit? 0 times
+
+#guard TickGrid.minimumRate? 0 (cues.map Timed.atTime) == some 48000
+#guard ((TickGrid.fit? 0 (cues.map Timed.atTime)).bind (·.tick? stop)).isNone
+#guard TickGrid.minimumRate? 0 times == some 240000
+#guard (TickGrid.minimumRateWithin? 0 times 239999).isNone
+#guard TickGrid.minimumRateWithin? 0 times 240000 == some 240000
+#guard (clock.bind (·.frame? stop cues)) == some (8008, [⟨0, "flash"⟩, ⟨5, "click"⟩])
+#guard (clock.bind (·.frame? stop cues.reverse)).isNone
+#guard TickGrid.minimumRate? 0 [] == some 1
+#guard (TickGrid.minimumRate? 1 times).isNone
+
+end ModelingExamples.CommonClock
+```
+
+Include every time you need to represent. Choosing a rate from the cues alone would leave the frame boundary between ticks. A timestamp before the origin rules out every positive rate.
+
+Use `minimumRateWithin?` when the clock has a maximum rate. The limit is inclusive, so 240000 works and 239999 fails. The search stops as soon as the required rate exceeds the limit. By {name Gamelib.TickGrid.minimumRate?_dvd_iff}`minimumRate?_dvd_iff`, the compatible positive integer rates are exactly the multiples of the minimum.
+
+`fit?` accepts the stop time first because input order does not affect the rate. After fitting the stop and all cues, `frame?` succeeds exactly when the cues appear in chronological order and none falls after the stop. See {name Gamelib.TickGrid.frame?_of_fit?_iff}`frame?_of_fit?_iff`.
 
 ## Compare transitions on different clocks
 %%%
@@ -1010,7 +1449,7 @@ tag := "modeling-compare-transitions-on-different-clocks"
 
 A unit square moves from x = 0 to x = 4 over ticks 0 to 4. Another moves from x = 8 to x = 0 over ticks 1 to 3. At each integer tick the squares are clear. Between ticks 2 and 3 they cross.
 
-Import `Gamelib.Space.Interpolation`.
+Import `Gamelib.Space.Interpolation.Timed`.
 
 ```lean
 namespace ModelingExamples.CompareTransitionsOnDifferentClocks
@@ -1027,7 +1466,7 @@ end ModelingExamples.CompareTransitionsOnDifferentClocks
 
 `Tween.overlapAt` keeps each transition on its own clock. It returns absolute times in ticks. Both windows exclude their start and stop for this query. Check endpoint frames separately if they matter. `Tween.sampleAt` extrapolates outside its window.
 
-`Tween.overlapAt_iff` characterizes positive intersection area at each rational time inside both transitions. `Tween.overlapAt_none_iff` rules out every such crossing when the result is `none`. The interpolation module imports `Gamelib.Time.Schedule` for `Window`.
+`Tween.overlapAt_iff` characterizes positive intersection area at each rational time inside both transitions. `Tween.overlapAt_none_iff` rules out every such crossing when the result is `none`. `Gamelib.Space.Interpolation.Timed` imports `Gamelib.Time.Schedule.Window` for `Window`.
 
 ## Check a screen animation schedule
 %%%
@@ -1036,7 +1475,7 @@ tag := "modeling-check-a-screen-animation-schedule"
 
 Give each segment a `Booking` with an owner label, a `Tween` and a display window. The example switches from one panel to another at tick 2. A badge appears at that tick and overlaps only the incoming panel.
 
-Import `Gamelib.Space.Interpolation`.
+Import `Gamelib.Space.Interpolation.Collisions`.
 
 ```lean
 namespace ModelingExamples.CheckAScreenAnimationSchedule
@@ -1138,7 +1577,7 @@ tag := "modeling-review-a-camera-move-with-shake-on-and-off"
 
 Use `CameraShake.review` when players can disable shake. This pan carries a runner across a fixed panel. A one-pixel shift moves the runner below the panel for the entire pan. Turning shake off reveals the obstruction.
 
-Import `Gamelib.Space.ShakeReview`.
+Import `Gamelib.Space.ShakeReview.Basic`.
 
 ```lean
 namespace ModelingExamples.ReviewACameraMoveWithShakeOnAndOff
@@ -1153,6 +1592,8 @@ def shake := play 0 10 [(2,(0,1))]
 def inspectPanel (y : Nat) :=
   review 0 shake pan a b rig [runner] [⟨4,y,1,1⟩] {pan := some 8}
 
+#guard checkMove 0 shake pan a b rig [runner] [⟨4,3,1,1⟩] {pan := some 8}
+#guard !checkMove 0 shake pan a b rig [runner] [⟨4,2,1,1⟩] {pan := some 8}
 #guard !(inspectPanel 1).passed
 #guard (inspectPanel 1).baseObstructions.length == 1
 #guard (inspectPanel 1).crossings.isEmpty
@@ -1179,6 +1620,10 @@ end ModelingExamples.ReviewACameraMoveWithShakeOnAndOff
   * Panel overlaps and edge violations with shake on, in absolute ticks between endpoints
 :::
 
+Use `checkMove` for a yes or no answer. It checks the base move and both endpoints before scanning the interior holds. It stops at the first failure. `checkMove_eq` proves that the answer matches the full report’s `passed` field.
+
+Use `review` to locate every violation. The compiled search looks up the combined displacement once per hold and shares it between panel and edge checks. It checks the final tick separately because a new hold can start there.
+
 `review_iff` proves that `passed` is equivalent to `SafeMove`. It checks the base camera leg and the shifted projections throughout the move, including a new offset at the final tick. The two settings stay fixed for the duration of each check. Use `firstExcess?` separately for a limit on shake amplitude.
 
 ## Change settings during a camera move
@@ -1188,11 +1633,11 @@ tag := "modeling-change-settings-during-a-camera-move"
 
 At tick 5 the player turns shake off. The next hold begins at tick 6 while shake is hidden. Turning it back on at tick 8 reveals the second hold for its two remaining ticks.
 
-Import `Gamelib.Space.ShakeReview`.
+Import `Gamelib.Space.ShakeReview.Settings`.
 
 ```lean
 namespace ModelingExamples.ChangeSettingsDuringACameraMove
-open Gamelib Gamelib.CameraShake
+open Gamelib Gamelib.CameraRig Gamelib.CameraShake
 
 def plan := play 0 4 [(2,(0,2)),(4,(1,0))]
 def changes : Timeline Nat Bool := [⟨5,false⟩,⟨8,true⟩]
@@ -1203,23 +1648,119 @@ def visible := withSettings plan true changes
 #guard offset 0 visible 8 == (1,0)
 #guard offset 0 visible 10 == (0,0)
 #guard firstExcess? 0 visible 1 == some 4
+
+def rig : CameraRig := ⟨⟨0,0,20,15⟩,(10,5)⟩
+def runner : Target Nat := ⟨1,⟨8,5,1,1⟩,rig.screen⟩
+def safeAt (y : Nat) :=
+  checkAllSettings 0 plan ⟨4,10,by decide⟩ ⟨{value := 1},(3,4)⟩ ⟨{value := 1},(5,4)⟩
+    rig [runner] [⟨5,y,1,1⟩] {pan := some 2}
+
+#guard safeAt 4
+#guard !safeAt 3
 end ModelingExamples.ChangeSettingsDuringACameraMove
 ```
 
-Pass `visible` to `review` to check this schedule. To cover every finite sequence of changes, run `review` twice with the same camera move. Use an empty plan and the full plan. If both pass, `review_withSettings` proves that every binary setting schedule passes. This assumes an immediate switch with no fade, restart or pause.
+Pass `visible` to `review` to check this schedule. To cover all schedules, call {name}`Gamelib.CameraShake.checkAllSettings`. At tick 4, shake moves the runner down two pixels onto the panel at row 3. Moving the panel to row 4 keeps the runner clear.
+
+The checker tests two constant settings, off and on. By {name}`Gamelib.CameraShake.checkAllSettings_iff`, both checks pass exactly when `review` passes for either initial setting and every finite sequence of changes. Switching takes effect immediately, including at the final tick. Hiding shake leaves its clock running.
 
 `Timed.valueAt` uses the initial setting until the first assignment. Assignments apply on their tick, even at tick zero. The last input at a tied tick wins. `Booking.selectBy` accepts any setting type and a predicate on the setting, owner and task. It splits bookings at changes. `activeAt_selectBy` guarantees the same active tasks in the same order as filtering at each tick, including duplicate tasks. Use this for sustained effects. A system that treats each booking start as a trigger would retrigger on split boundaries.
 
-Compiled `selectBy` builds a shared index, seeks to each booking's start and scans changes up to its end. Equal-time assignments produce one cut. An assignment that repeats the current value still splits a hold.
+Compiled `Booking.selectBy` builds an index, seeks to each booking's start and scans changes up to its end. Equal-time assignments produce one cut. An assignment that repeats the current value still splits a hold.
+
+When several effects share the same setting, prepare the history once. Here a reduced-motion setting replaces a moving highlight with a stationary outline. The two effects use the same timing but opposite predicates.
+
+Import `Gamelib.Time.Settings.Bookings`.
+
+```lean
+namespace ModelingExamples.SharedMotionSetting
+open Gamelib
+
+def reduced := Timed.prepare false [⟨5,true⟩,⟨8,false⟩]
+def effect (name : String) : List (Booking Unit String) :=
+  [⟨(),name,Window.mk 4 10⟩]
+
+def moving := reduced.selectBy (fun on _ _ => !on) (effect "highlight")
+def still := reduced.selectBy (fun on _ _ => on) (effect "outline")
+
+#guard moving.map (fun b => (b.slot.start,b.slot.stop)) == [(4,5),(8,10)]
+#guard still.map (fun b => (b.slot.start,b.slot.stop)) == [(5,8)]
+end ModelingExamples.SharedMotionSetting
+```
+
+`Timed.SettingIndex.selectBy_prepare` proves that reusing the index returns the same fragments as `Booking.selectBy`. By `Timed.SettingIndex.selectBy_append`, you can process batches separately and concatenate their results in input order.
 
 ## Seek through setting changes
 %%%
 tag := "modeling-seek-through-setting-changes"
 %%%
 
+For one lookup, `Timed.latest?` returns the assignment in effect, including its tick. At tick 2 no write has taken effect. At tick 4 the player has set the volume to its initial value of 5. Both reads return 5 with `Timed.valueAt`, but only the second has a timestamp.
+
+Import `Gamelib.Time.Settings.Basic`.
+
+```lean
+namespace ModelingExamples.LatestSetting
+open Gamelib
+
+def changes : Timeline Nat Nat := [⟨9,4⟩,⟨3,2⟩,⟨3,5⟩]
+#guard Timed.latest? changes 2 == none
+#guard Timed.latest? changes 4 == some ⟨3,5⟩
+#guard Timed.valueAt 5 changes 2 == Timed.valueAt 5 changes 4
+
+example (t : Nat) : Timed.valueAt 5 changes t =
+    ((Timed.latest? changes t).map Timed.event).getD 5 :=
+  Timed.valueAt_eq_latest 5 changes t
+end ModelingExamples.LatestSetting
+```
+
+`Timed.latest_eq_some_iff` identifies the last input at the greatest timestamp through the query tick. Compiled code scans the input once for either lookup.
+
+To deliver the commands at tick zero, start with all writes pending. The volume starts at 5. Two commands at tick zero set it to 2 and then mute it. A lookup at zero would give the final value without delivering those commands.
+
+Import `Gamelib.Time.Settings.Cursor`.
+
+```lean
+namespace ModelingExamples.PlayFromZero
+open Gamelib
+
+def writes : Timeline Nat Nat := [⟨3,4⟩,⟨0,2⟩,⟨0,0⟩]
+def start := Timed.Cursor.start 5 writes
+def first := start.advance 0
+def nextBatch := first.2.advance 3
+
+#guard start.value == 5
+#guard first.1 == [⟨0,2⟩,⟨0,0⟩]
+#guard first.2.value == 0
+#guard first.2.advance 0 == ([],first.2)
+#guard nextBatch.2.advance 1 == ([],nextBatch.2)
+#guard start.advance 3 == (first.1 ++ nextBatch.1,nextBatch.2)
+end ModelingExamples.PlayFromZero
+```
+
+Pass the returned cursor to the next call. The theorem `Timed.Cursor.advance_append` proves that two calls deliver the same writes and final value as one call through the later tick. For records with their own timestamp function, use `TimeOrder.Cursor.start tick records` from `Gamelib.Time.Order.Delivery`. Both cursors sort once and need no search index.
+
+Use `cursor.through t` when you only need the resulting cursor. It skips the delivered batch and keeps the last value and pending writes. Like `advance`, it cannot rewind.
+
+For a list of preview frames, `Timed.sampleValues` returns one value per requested tick. The two writes at tick 3 leave the gain at zero. Both requests for that tick return zero.
+
+Import `Gamelib.Time.Settings.Sampling`.
+
+```lean
+namespace ModelingExamples.SampleValues
+open Gamelib
+
+def gain : Timeline Nat Nat := [⟨7,1⟩,⟨3,2⟩,⟨3,0⟩]
+#guard Timed.sampleValues 5 gain [2,3,3,7] == [5,0,0,1]
+#guard Timed.sampleValues 5 gain [7,2,3] == [1,5,0]
+end ModelingExamples.SampleValues
+```
+
+The compiled function walks the changes once in time order when the requested ticks never decrease. If a request goes backward, it builds one index for the batch and reads the ticks in the requested order.
+
 When a replay jumps backward or a preview starts halfway through a level, use `Timed.prepare` once. Each lookup returns the current value and the remaining assignments in chronological order.
 
-Import `Gamelib.Time.Settings`.
+Import `Gamelib.Time.Settings.Index`.
 
 ```lean
 namespace ModelingExamples.SeekThroughSettingChanges
@@ -1230,10 +1771,42 @@ def volume := Timed.prepare 5 [⟨9,4⟩,⟨3,2⟩,⟨3,0⟩,⟨7,1⟩]
 #guard (volume.lookup 3).value == 0
 #guard (volume.lookup 3).remaining == [⟨7,1⟩,⟨9,4⟩]
 #guard (volume.lookup 2).value == 5
+#guard (volume.lookup 2).advance 3 == ([⟨3,2⟩,⟨3,0⟩],volume.lookup 3)
+#guard (volume.lookup 3).advance 3 == ([],volume.lookup 3)
 end ModelingExamples.SeekThroughSettingChanges
 ```
 
-`Timed.prepare_eq` proves that the value agrees with `Timed.valueAt` and that all remaining assignments occur strictly after the query tick. The index stores one cursor per assignment. Cursors share the tails of the sorted list. Building the index takes O(n log n) time for n changes. Each lookup takes O(log n) time before processing the returned events.
+`Timed.prepare_eq` proves that the value agrees with `Timed.valueAt` and that all remaining assignments occur strictly after the query tick. When playback advances from tick 2 to tick 3, `advance` returns both writes at tick 3. The second write sets the volume to zero. Calling `advance` again at tick 3 returns an empty batch. An earlier tick also leaves the cursor in place. Use `lookup` to rewind.
+
+The index shares tails of the sorted list. Building it takes O(n log n) time for n changes. Each lookup takes O(log n) time before processing the returned events.
+
+For records with their own timestamps, pass the timestamp function to `TimeOrder.prepare`. Here the mixer receives two commands at tick 3. A lookup through that tick returns the last command. A range starting at tick 3 includes both commands in input order.
+
+Import `Gamelib.Time.Order.Index`.
+
+```lean
+namespace ModelingExamples.MixerCommands
+open Gamelib
+
+def commands := [(7,"resume"),(3,"fade"),(3,"mute"),(9,"stop")]
+def mixer := TimeOrder.prepare Prod.fst commands
+
+#guard mixer.start.advance Prod.fst 3 == (mixer.atTick 3,mixer.lookup 3)
+#guard (mixer.lookup 2).latest? == none
+#guard (mixer.lookup 3).latest? == some (3,"mute")
+#guard (mixer.lookup 3).remaining == [(7,"resume"),(9,"stop")]
+#guard mixer.atTick 3 == [(3,"fade"),(3,"mute")]
+#guard mixer.range 3 7 == mixer.atTick 3
+#guard (mixer.lookup 3).advance Prod.fst 7 == ([(7,"resume")],mixer.lookup 7)
+#guard mixer.range 3 10 == mixer.range 3 7 ++ mixer.range 7 10
+#guard mixer.fromTick 7 == [(7,"resume"),(9,"stop")]
+#guard mixer.range 9 3 == []
+end ModelingExamples.MixerCommands
+```
+
+Choose the endpoints to match the question. The range `[3,7)` includes both commands at tick 3 and excludes the resume command. Advancing a cursor from 3 to 7 delivers only the resume command because playback has already processed tick 3. Pass the same timestamp function to `advance` and `prepare`. The theorem `TimeOrder.prepare_advance` proves that the new cursor agrees with a fresh lookup for any forward step.
+
+`fromTick` shares the suffix starting at the first qualifying record. `range` returns the records in `[start,stop)` and takes O(log n + k) time for k returned records. The theorem `TimeOrder.prepare_range` proves that the result agrees with filtering the stable chronological order.
 
 ## Combine two setting timelines
 %%%
@@ -1242,7 +1815,7 @@ tag := "modeling-combine-two-setting-timelines"
 
 A dialogue slider and a mute switch both change at tick 3. Compute the effective volume once after both inputs settle. At tick 7 the slider moves while muted, so the resulting volume stays at zero.
 
-Import `Gamelib.Time.Settings`.
+Import `Gamelib.Time.Settings.Replay`.
 
 ```lean
 namespace ModelingExamples.CombineTwoSettingTimelines
@@ -1275,7 +1848,29 @@ In the example above, `Timed.compact 5 output` drops the repeated zero at tick 7
 
 For a fixed initial value, `compact_replay` proves that every tick keeps its value and `compact_minimal` proves that any equivalent timeline has at least as many assignments. Use `compact_eq_iff` to compare two replays by comparing their compact timelines. Compacting twice gives the same result by `compact_idem`.
 
-See the example in {ref "modeling-combine-two-setting-timelines"}[Combine two setting timelines].
+The player sets the volume twice at tick 3, ending at the initial value of 5. The write at tick 9 repeats the value from tick 7. Only the change at tick 7 survives.
+
+Import `Gamelib.Time.Order`, `Gamelib.Time.Settings.Compact`.
+
+```lean
+namespace ModelingExamples.CompactVolume
+open Gamelib
+
+def writes : Timeline Nat Nat := [⟨7,2⟩,⟨3,0⟩,⟨9,2⟩,⟨3,5⟩]
+def ordered := TimeOrder.sort Timed.atTime writes
+#guard !TimeOrder.check Timed.atTime writes
+#guard TimeOrder.firstViolation? Timed.atTime 0 writes == some ⟨1,7,3⟩
+#guard ordered == [⟨3,0⟩,⟨3,5⟩,⟨7,2⟩,⟨9,2⟩]
+#guard TimeOrder.checkFrom Timed.atTime 3 ordered
+#guard !TimeOrder.checkFrom Timed.atTime 4 ordered
+#guard Timed.compact 5 writes == [⟨7,2⟩]
+
+example : (Timed.compact 5 ordered).Sublist ordered :=
+  Timed.compact_sublist 5 ordered (TimeOrder.sort_ordered Timed.atTime writes)
+end ModelingExamples.CompactVolume
+```
+
+`TimeOrder.checkFrom` accepts equal timestamps and rejects an initial tick below the supplied bound. Check the source before sorting if you need to locate a backward step. Here row 1 writes at tick 3 after row 0 wrote at tick 7. `TimeOrder.sort` preserves the original order of simultaneous writes. Compiled `Timed.compact` checks the order once, sorts only if needed and scans the chronological assignments. `compact_sublist_sort` proves that each retained write comes from the sorted input in order.
 
 ## Find the first replay difference
 %%%
@@ -1284,7 +1879,7 @@ tag := "modeling-find-the-first-replay-difference"
 
 A saved audio replay restores gain 4 when the player unmutes at tick 9. The expected gain is 8. The replay catches up one tick later, so comparing only the final gains would miss the error.
 
-Import `Gamelib.Time.Settings`.
+Import `Gamelib.Time.Settings.Sampling`.
 
 ```lean
 namespace ModelingExamples.FindTheFirstReplayDifference
@@ -1311,7 +1906,7 @@ tag := "modeling-measure-how-long-settings-disagree"
 
 A muted channel leaks audio for two ticks, goes silent for one tick, then leaks for three more. The gain changes during the second leak. Count the five audible ticks and locate the first leak that lasts at least three consecutive ticks.
 
-Import `Gamelib.Time.Settings`.
+Import `Gamelib.Time.Settings.Windows`.
 
 ```lean
 namespace ModelingExamples.MeasureHowLongSettingsDisagree
@@ -1329,7 +1924,7 @@ def leaks := Timed.matchRuns 0 gain false muted
 end ModelingExamples.MeasureHowLongSettingsDisagree
 ```
 
-`Timed.matchRuns` splits the half-open query at assignment ticks from either input. It checks the two effective values at each part's start and merges adjacent matches. A write at the query start takes effect immediately. A write at the stop lies outside the query.
+`Timed.matchRuns` splits the half-open query at assignment ticks from either input. It checks the two effective values at each part's start and merges adjacent matches. A write at the query start takes effect immediately. A write at the stop lies outside the query. After partitioning, the compiled function advances one cursor per input. It consumes all writes at a boundary before it tests the predicate.
 
 `matchRuns_spec` proves that the intervals are ordered, separated by gaps and cover exactly the matching ticks inside the query. `matchTicks_eq` equates their total length with a tick-by-tick count. `matchContinuous_iff` characterizes uninterrupted coverage for a requested duration.
 
@@ -1342,7 +1937,7 @@ tag := "modeling-find-the-longest-display-interval-and-gap"
 
 A tutorial shows a hint on two UI layers. One layer hands off to the other at tick 4. The hint stays visible from tick 1 through tick 5. It returns at tick 8 for another five ticks.
 
-Import `Gamelib.Time.Runs`.
+Import `Gamelib.Time.Runs.Duration`, `Gamelib.Time.Runs.Gaps`.
 
 ```lean
 namespace ModelingExamples.FindTheLongestDisplayIntervalAndGap
@@ -1364,6 +1959,101 @@ Use `Window.longestRun?` to find the earliest of the longest uninterrupted inter
 
 Use `review.gaps visible` to restrict missing time to the half-open review window. With no visible intervals, the entire review window is missing. Full coverage yields an empty list. `gaps_spec` proves that the gaps have positive separation and contain exactly the uncovered ticks inside the review window. Both functions work on interval boundaries, so a long pause costs no extra steps.
 
+## Seek through a display schedule
+%%%
+tag := "modeling-seek-display-runs"
+%%%
+
+A replay editor shows the same hint on several layers. The layers hand off at tick 4, so the hint stays visible from tick 1 until tick 6. Prepare the schedule once when the editor will seek through many frames or review windows.
+
+Import `Gamelib.Time.Runs.Index`.
+
+```lean
+namespace ModelingExamples.SeekDisplayRuns
+open Gamelib
+
+def hint := Window.prepareRuns [Window.mk 8 12, Window.mk 1 4, Window.mk 4 6]
+def menu := Window.prepareRuns [Window.mk 5 9]
+def review := Window.mk 3 10
+
+#guard hint.runAt? 4 == some (Window.mk 1 6)
+#guard hint.runAt? 6 == none
+#guard hint.coveredUntil 4 == 6
+#guard hint.coveredUntil 7 == 7
+#guard hint.overlapping review == [Window.mk 1 6, Window.mk 8 12]
+#guard hint.clipRuns review == [Window.mk 3 6, Window.mk 8 10]
+#guard hint.gaps review == [Window.mk 6 8]
+#guard hint.subtractRuns menu review == [Window.mk 3 5, Window.mk 9 10]
+end ModelingExamples.SeekDisplayRuns
+```
+
+`overlapping` returns whole merged runs. Use `clipRuns` when both endpoints must stay within the review. At tick 7 the hint is already absent, so `coveredUntil` returns 7. The index stores merged coverage. Keep the original windows if you need to identify which layer displayed the hint.
+
+For one review, call `review.clipRuns windows` directly. For repeated reviews, `Window.prepareRuns` merges touching and overlapping intervals and indexes their exclusive stops. With R merged runs, a point query takes O(log(R + 1)) time. An interval query also visits the overlapping runs. A run ending at the review start or starting at the review stop does not overlap. Build a new index after editing the schedule.
+
+The theorems `Window.prepareRuns_clipRuns`, `Window.prepareRuns_gaps` and `Window.prepareRuns_subtractRuns` prove equality with the corresponding list operations, including the order and endpoints of the returned intervals.
+
+## Subtract blocked time from a display schedule
+%%%
+tag := "modeling-subtract-blocked-time"
+%%%
+
+A prompt can appear during two intervals. A menu hides it from tick 4 until tick 6 and again from tick 8 until tick 10. Review ticks 2 through 11.
+
+Import `Gamelib.Time.Runs.Difference`.
+
+```lean
+namespace ModelingExamples.SubtractBlockedTime
+open Gamelib
+
+def review := Window.mk 2 12
+def prompt := [Window.mk 9 14, Window.mk 0 7]
+def menu := [Window.mk 4 6, Window.mk 8 10]
+
+#guard review.intersect? (Window.mk 12 15) == none
+#guard review.clipRuns prompt == [Window.mk 2 7, Window.mk 9 12]
+#guard review.subtractRuns prompt menu ==
+  [Window.mk 2 4, Window.mk 6 7, Window.mk 10 12]
+#guard review.subtractRuns menu prompt == [Window.mk 8 9]
+end ModelingExamples.SubtractBlockedTime
+```
+
+`review.subtractRuns prompt menu` keeps the ticks when the prompt can appear and the menu is closed. Reversing the inputs finds menu time outside the prompt schedule. Both results exclude tick 12. Use `review.gaps menu` for all menu-free time, including ticks when the prompt cannot appear.
+
+`Window.subtractRuns_spec` proves that the result covers exactly the requested ticks and leaves a gap between consecutive runs. The compiled function scans the inputs and discards disjoint windows before sorting. The scan still visits the input records even when the review is short.
+
+## Find the first tick when two display schedules differ
+%%%
+tag := "modeling-compare-display-coverage"
+%%%
+
+A hint should stay visible from tick 1 until tick 8. At tick 4 the HUD hands it to a second layer. If the second layer starts at tick 5, the player misses one tick.
+
+Import `Gamelib.Time.Runs.Merge`.
+
+```lean
+namespace ModelingExamples.CompareDisplayCoverage
+open Gamelib
+
+def expected := [Window.mk 1 8]
+def handoff := [Window.mk 4 8, Window.mk 1 4]
+def late := [Window.mk 5 8, Window.mk 1 4]
+
+#guard Window.firstDifference? expected handoff == none
+#guard Window.firstDifference? expected late == some 4
+
+example : Window.runs handoff = Window.runs expected := by
+  rw [Window.runs_eq_iff]
+  intro t
+  simp [handoff,expected,Window.active]
+  omega
+end ModelingExamples.CompareDisplayCoverage
+```
+
+`Window.firstDifference?` merges each schedule, then compares the starts and exclusive stops of corresponding runs. It ignores duplicate windows and layer ownership. A difference in stop ticks counts at the earlier stop. The comparison visits run boundaries and skips the ticks between them.
+
+`Window.firstDifference?_spec` proves that exactly one schedule covers the reported tick and that both schedules agree at every earlier tick. By `Window.firstDifference?_eq_none`, a result of `none` means the schedules agree at every tick. Use `Window.runs_eq_iff` to prove the same property by comparing the merged lists.
+
 ## Count distinct items on screen
 %%%
 tag := "modeling-count-distinct-items-on-screen"
@@ -1371,7 +2061,7 @@ tag := "modeling-count-distinct-items-on-screen"
 
 Two UI layers draw the same prompt. Count the prompt once while either layer shows it. A second prompt appears at tick 3, so the screen exceeds its one-prompt limit until tick 5.
 
-Import `Gamelib.Time.Runs`.
+Import `Gamelib.Time.Runs.Bookings`, `Gamelib.Time.Capacity.Peak`, `Gamelib.Time.Capacity.Overload`.
 
 ```lean
 namespace ModelingExamples.CountDistinctItemsOnScreen
@@ -1394,7 +2084,7 @@ end ModelingExamples.CountDistinctItemsOnScreen
 
 Pass an owner, the input rows, a key function and a function that returns the windows for each row. Choose a key that identifies one item across layers. `Window.bookingsBy` merges touching and overlapping windows within each key. Use the same owner for capacity queries. The default cost counts each active key once. Supply a custom `Capacity.cost` to weight the items.
 
-`Window.activeAt_bookingsBy` gives the active keys in order of first appearance in the input, even if the first row for a key has no windows. `mem_activeAt_bookingsBy` characterizes membership at a tick and `activeAt_bookingsBy_nodup` guarantees unique keys. The runs module imports `Gamelib.Core.Grouping` for key lookup.
+`Window.activeAt_bookingsBy` gives the active keys in order of first appearance in the input, even if the first row for a key has no windows. `mem_activeAt_bookingsBy` characterizes membership at a tick and `activeAt_bookingsBy_nodup` guarantees unique keys. The runs module uses `Gamelib.Core.Grouping.Ordered` for key lookup.
 
 ## Identify the bookings at peak demand
 %%%
@@ -1403,7 +2093,7 @@ tag := "modeling-identify-the-bookings-at-peak-demand"
 
 Two players share one notification slot. Demand exceeds the limit at tick 1 and reaches its maximum of three at tick 6. The first and third notifications have the same content and timing. Their input indices distinguish them.
 
-Import `Gamelib.Time.Routing`.
+Import `Gamelib.Time.Routing.Pool`.
 
 ```lean
 namespace ModelingExamples.IdentifyTheBookingsAtPeakDemand
@@ -1444,7 +2134,7 @@ tag := "modeling-assign-shared-slots-by-name"
 
 A HUD has two notification slots, `left` and `right`. Two messages overlap at tick 3. A third can reuse the first message's slot at tick 5. Listing `left` twice still gives the HUD only one left slot.
 
-Import `Gamelib.Time.Routing`.
+Import `Gamelib.Time.Routing.Pool`.
 
 ```lean
 namespace ModelingExamples.AssignSharedSlotsByName
@@ -1479,7 +2169,7 @@ tag := "modeling-check-a-proposed-slot-assignment"
 
 Help must appear on the right. Map can use either side but should return to its original side. The proposed list puts Help on the left while Map still occupies it, then moves Map to the right.
 
-Import `Gamelib.Time.Routing`.
+Import `Gamelib.Time.Routing.Audit`.
 
 ```lean
 namespace ModelingExamples.CheckAProposedSlotAssignment
@@ -1495,6 +2185,9 @@ def proposed := review ["left","left","right"]
 #guard proposed.ineligible == [1]
 #guard proposed.overlaps == [(0,1)]
 #guard proposed.moved == [(0,2)]
+#guard Booking.checkRouting allowed prompts ["left","right","right"]
+#guard !Booking.checkStable allowed Booking.task prompts ["left","right","right"]
+#guard (review ["left","right","right"]).moved == [(0,2)]
 #guard (review ["left","right","left"]).ok
 
 def short := review ["left","right"]
@@ -1503,11 +2196,59 @@ def short := review ["left","right"]
 end ModelingExamples.CheckAProposedSlotAssignment
 ```
 
-Supply one slot ID per booking in input order. Use `Booking.auditRouting` for eligibility and overlap checks. It leaves `moved` empty. Use `Booking.auditStable` to check every pair of occurrences with the same key, including occurrences separated by a gap.
+Supply one slot ID per booking in input order. For a yes or no answer, use `Booking.checkRouting` or `Booking.checkStable`. Both reject mismatched lengths and stop on failure. The theorems `checkRouting_eq` and `checkStable_eq` prove that these answers match the corresponding report’s `ok` field.
 
-Indices start at zero. Both checks compare the paired prefix when the lengths differ. The unmatched suffix starts at the smaller of `expected` and `supplied`. Each pair list follows input order by first index, then second index. A booking can appear in several errors. The checks compare all pairs, so the work and report size can grow quadratically.
+Use `Booking.auditRouting` for eligibility and overlap checks. It leaves `moved` empty. Use `Booking.auditStable` to check every pair of occurrences with the same key, including occurrences separated by a gap.
+
+Indices start at zero. Both checks compare the paired prefix when the lengths differ. The unmatched suffix starts at the smaller of `expected` and `supplied`. Each pair list follows input order by first index, then second index. A booking can appear in several errors. When bookings arrive in start order, the compiled overlap scan visits only pairs with overlapping windows. For N paired entries and K overlapping pairs, it takes O(N + K) work with constant-time channel comparisons. Eligibility checks also scan the allowed lists. Unsorted input can require all pair comparisons. The report can contain quadratically many entries.
+
+The two Map bookings can use different slots under `auditRouting`. `auditStable` compares all pairs for moves, including pairs separated by a gap.
 
 `auditRouting_iff` and `auditStable_iff` equate a passing report with equal input lengths and the corresponding routing rules. Use `auditRouting_ineligible`, `auditRouting_overlaps` and `auditStable_moved` to reason about individual entries.
+
+## Audit channel changes on long schedules
+%%%
+tag := "modeling-audit-indexed-channels"
+%%%
+
+Use `Booking.auditStableIndexed` when the key supports hashing. Only the key needs a hash function. A channel change affects every earlier occurrence of the same key on a different channel. Here the last Map prompt conflicts with the first and third prompts.
+
+Import `Gamelib.Time.Routing.Indexed`.
+
+```lean
+namespace ModelingExamples.IndexedChannels
+open Gamelib
+
+def prompts : List (Booking Unit String) :=
+  [⟨(),"Map",Window.mk 0 1⟩,⟨(),"Help",Window.mk 1 2⟩,
+   ⟨(),"Map",Window.mk 2 3⟩,⟨(),"Map",Window.mk 3 4⟩]
+
+def allowed (_ : Booking Unit String) := ["left","right"]
+
+def review := Booking.auditStableIndexed allowed Booking.task prompts
+def passes := Booking.checkStableIndexed allowed Booking.task prompts
+
+#guard !passes ["left","left","left","right"]
+#guard passes ["left","right","left","left"]
+
+example (slots : List String) : passes slots = (review slots).ok :=
+  Booking.checkStableIndexed_eq allowed Booking.task prompts slots
+
+#guard (review ["left","left","left","right"]).moved == [(0,3),(2,3)]
+#guard (review ["left","right","left","left"]).ok
+
+example (slots : List String) :
+    review slots = Booking.auditStable allowed Booking.task prompts slots :=
+  Booking.auditStableIndexed_eq allowed Booking.task prompts slots
+
+end ModelingExamples.IndexedChannels
+```
+
+Use `checkStableIndexed` to avoid storing pairs of failures. After ordinary routing passes, the check keeps the first channel per key and stops at the first change. With expected constant-time hash operations and equality, this extra check takes expected linear time and stores one entry per distinct key. The overlap check can still take quadratic time.
+
+Use `auditStableIndexed` for the full report. The index groups consecutive equal channels within each key. For N paired entries and M reported moves, collecting moves takes O(N + M) expected work with constant-time equality and expected constant-time hash table operations. Hash collisions can slow the lookup. The report itself can contain quadratically many moves. Eligibility and overlap checks have the same cost as in {ref "modeling-check-a-proposed-slot-assignment"}[`auditRouting`].
+
+For other data, `consistentBy` checks whether each key maps to one value. Use `conflictingPairsBy` to list all disagreements. The output lists zero-based positions in order of the first index and then the second.
 
 ## Repair a slot assignment within budget
 %%%
@@ -1516,7 +2257,7 @@ tag := "modeling-repair-a-slot-assignment-within-budget"
 
 Map appears twice and must keep its side. Moving its first appearance costs five points. Moving any other prompt costs three. Without a fixed slot, moving the last Map prompt to the left costs three. Fixing the last Map prompt on the right forces the first Map prompt to move right and Help to move left, for a total of eight.
 
-Import `Gamelib.Time.Routing`.
+Import `Gamelib.Time.Routing.Search`.
 
 ```lean
 namespace ModelingExamples.RepairASlotAssignmentWithinBudget
@@ -1563,7 +2304,7 @@ tag := "modeling-diagnose-conflicting-fixed-slots"
 
 Map must stay on the same side each time it appears. The first request fixes Map on the left and the last fixes it on the right. The middle request fixes Chat on the right and can stay in place.
 
-Import `Gamelib.Time.Routing`.
+Import `Gamelib.Time.Routing.Search`.
 
 ```lean
 namespace ModelingExamples.DiagnoseConflictingFixedSlots
@@ -1607,7 +2348,7 @@ tag := "modeling-keep-returning-prompts-in-the-same-slot"
 
 The HUD shows Map and Help together, then Help and Chat, then Chat and Map. Two slots suffice if Map can move when it returns. Keeping each prompt in its original slot requires three slots because every pair appears together at some point.
 
-Import `Gamelib.Time.Routing`, `Gamelib.Time.Channels`.
+Import `Gamelib.Time.Routing.Minimum`, `Gamelib.Time.Channels`.
 
 ```lean
 namespace ModelingExamples.KeepReturningPromptsInTheSameSlot
@@ -1620,8 +2361,11 @@ def slots (_ : Booking Unit String) := ["left","right"]
 
 #guard (Booking.channels () prompts).length == 2
 #guard Booking.routingPeak prompts == 2
-#guard (Booking.routeStable slots Booking.task prompts).isNone
-#guard (Booking.stableConflict slots Booking.task prompts).map List.length == some 4
+def blockedPrompts :=
+  match Booking.routeStableOrConflict slots Booking.task prompts with
+  | .ok _ => []
+  | .error core => core.map Booking.task
+#guard blockedPrompts == ["Map","Help","Chat","Map"]
 #guard (Booking.minimumStable Booking.task prompts 2).isNone
 #guard (Booking.minimumStable Booking.task prompts 3).map Prod.fst == some 3
 #guard (Booking.minimumStable Booking.task prompts (10^30)).map Prod.fst == some 3
@@ -1630,9 +2374,9 @@ end ModelingExamples.KeepReturningPromptsInTheSameSlot
 
 Use `routeStable` for named slots. Supply the eligible slots for each occurrence and a key for the item that must keep its slot. All bookings share one pool. The result lists booking and slot pairs in input order. Each occurrence occupies its slot until the exclusive stop. Overlapping occurrences of the same key make the assignment impossible. If they describe one visible item, {ref "modeling-count-distinct-items-on-screen"}[merge the windows by key] first.
 
-`routeStable_valid` proves eligibility, non-overlap and consistent placement. `routeStable_none_iff` rules out all valid assignments on failure. Use `stableConflict` to isolate a failing sublist. By `stableConflict_minimal`, removing any occurrence from that sublist restores feasibility. Other failing sublists may be smaller.
+`routeStable_valid` proves eligibility, non-overlap and consistent placement. `routeStable_none_iff` rules out all valid assignments on failure. Use `routeStableOrConflict` to return the same assignment or the failing sublist from `stableConflict`. Both Map occurrences belong to the conflict even though they have the same eligible slots. By `stableConflict_minimal`, removing any occurrence from that sublist restores feasibility. Other failing sublists may be smaller.
 
-Use `minimumStable` for interchangeable slots numbered from zero. Pass an inclusive upper limit. `minimumStable_spec` guarantees a valid assignment at the smallest feasible size or rules out every size through the limit. An empty list needs zero slots. The routing module imports `Gamelib.Core.Threshold` for binary search.
+Use `minimumStable` for interchangeable slots numbered from zero. Pass an inclusive upper limit. `minimumStable_spec` guarantees a valid assignment at the smallest feasible size or rules out every size through the limit. An empty list needs zero slots. The routing module imports `Gamelib.Core.Threshold.Witness` for binary search.
 
 If two occurrences of one key overlap, no pool size works. Otherwise, one slot per distinct key suffices by `stableDistinct_iff`. For the four occurrences above, even a limit of `10^30` requires at most three candidate slots per occurrence.
 
@@ -1647,7 +2391,7 @@ tag := "modeling-combine-a-list-of-setting-timelines"
 
 Three audio channels change gain independently. Two channels change together at tick 2. The third keeps its initial gain. The output records one combined gain per distinct input tick.
 
-Import `Gamelib.Time.Settings`.
+Import `Gamelib.Time.Settings.Sampling`.
 
 ```lean
 namespace ModelingExamples.CombineAListOfSettingTimelines
@@ -1662,7 +2406,7 @@ def mix := Timed.combineMany channels List.sum
 end ModelingExamples.CombineAListOfSettingTimelines
 ```
 
-Use a common value type for all tracks. The combining function receives values in input order, including duplicate tracks. With no tracks it receives the empty list for the initial value and there are no updates. The implementation indexes each input once and looks up every track at each distinct timestamp.
+Use a common value type for all tracks. The combining function receives values in input order, including duplicate tracks. With no tracks it receives the empty list for the initial value and there are no updates. The compiled function advances one cursor per track. Each distinct timestamp still requires a visit to every track, even if only one changes.
 
 `combineMany_times` and `combineMany_ordered` establish the update schedule. `combineMany_replay` proves that replay from the combined initial values agrees with querying every track separately.
 
@@ -1688,17 +2432,27 @@ def finish := shot 8 2
 def via := rig.detours [marker] [panel] [start.zoom]
 def route := rig.cameraRoute [marker] [panel] {} start finish
 
+def safe := rig.checkPath [marker] [panel] {} start finish
+#guard !safe [finish]
+#guard safe [shot 3 0,shot 5 0,finish]
+
 #guard route [] 3 == .unreachable
 #guard route via 2 == .cutoff
 #guard route via 3 == .found [shot 3 0,shot 5 0,finish]
 end ModelingExamples.RouteACameraAroundAPanel
 ```
 
-The returned list contains each arrival, including the destination. Starting at a valid destination takes zero transitions. Invalid endpoints give `.unreachable` at any depth.
+For a path you already have, import `Gamelib.Space.CameraRoute.Check` and call
+{name Gamelib.CameraRig.checkPath}`checkPath`. The direct pan fails because the marker
+passes behind the panel. The two intermediate shots avoid it.
+{name Gamelib.CameraRig.checkPath_iff}`checkPath_iff` relates this check to
+{name Gamelib.CameraRig.SafePath}`SafePath`.
+
+The returned list from `cameraRoute` contains each arrival, including the destination. Starting at a valid destination takes zero transitions. Invalid endpoints give `.unreachable` at any depth.
 
 `CameraLimits.pan` caps the Manhattan distance in world units per transition. `zoomChange` caps the absolute change in pixels per world unit. Both limits are inclusive and default to unrestricted. `checkLeg` checks these limits and runs `checkTransition` for a single pair of shots.
 
-`detours` proposes valid shots just outside the corners of each blocked region at the supplied scales. Add your own shots to bridge long gaps or follow a particular route. A tight pan limit can require extra intermediate shots along a straight line.
+`detours` proposes valid shots just outside the corners of each blocked region at the supplied scales. Compiled code expands each distinct zoom level once and keeps the first occurrence of each shot. Repeating a zoom level leaves route priority unchanged. Add your own shots to bridge long gaps or follow a particular route. A tight pan limit can require extra intermediate shots along a straight line.
 
 `cameraRoute_spec` proves that a found path uses the fewest transitions among the supplied choices. Each leg respects the limits and keeps the subject clear of the HUD under linear screen interpolation. A cutoff excludes paths through the given depth. An unreachable result excludes all paths using these choices. Other camera positions may still work. An invalid certificate gives no conclusion.
 
@@ -1765,6 +2519,153 @@ Pass the footprint as `(width,height)` and positions as the top-left corner. Coo
 Use `follow` to test a proposed path. Use `route` to minimize the number of moves from the supplied list. For example, `.east 4` costs one move and checks the three intermediate positions too. The model keeps the footprint fixed and the walls stationary.
 
 `route_sound` proves shortest length for a found route. A `cutoff` excludes routes through the given move count. An `unreachable` result excludes routes of any length, including when either endpoint fails the fit check. Treat `invalidCertificate` as inconclusive. With the same anchors and moves, `unreachable_larger` extends an impossibility result for a positive footprint to any footprint at least as wide and tall.
+
+## Score race checkpoints before a collision
+%%%
+tag := "modeling-checkpoint-crossings"
+%%%
+
+A car moves from position 0 to 12 in one step. For each gate, subtract its position from the car's position at each endpoint. These signed distances must vary linearly during the step. Gate A at position 3 has distances −3 and 9, so the car reaches it a quarter of the way through the step.
+
+At gate B, record the checkpoint before awarding the bonus or playing the chime. Lower priority numbers run first. {name Gamelib.Crossing.ranked_ties}`ranked_ties` proves that hits with the same time and priority keep their input order, including duplicates.
+
+Import `Gamelib.Space.Crossing`.
+
+```lean
+namespace ModelingExamples.CheckpointCrossings
+open Gamelib
+
+def gates : List (Crossing.Trigger String) :=
+  [⟨"finish", -9, 3, 0⟩, ⟨"bonus", -6, 6, 1⟩, ⟨"gate A", -3, 9, 0⟩,
+   ⟨"gate B", -6, 6, 0⟩, ⟨"chime", -6, 6, 1⟩]
+
+#guard Crossing.reach.sweep gates ==
+  [⟨1/4, "gate A"⟩, ⟨1/2, "gate B"⟩, ⟨1/2, "bonus"⟩, ⟨1/2, "chime"⟩, ⟨3/4, "finish"⟩]
+#guard Crossing.reach.sweep gates (some (1/2)) == [⟨1/4, "gate A"⟩]
+
+#guard Crossing.reach.fraction? (-3) 0 == some 1
+#guard (Crossing.reach.fraction? 0 3).isNone
+#guard (Crossing.exceed.fraction? (-3) 0).isNone
+#guard Crossing.exceed.fraction? 0 3 == some 0
+#guard (Crossing.reach.fraction? 3 (-3)).isNone
+
+end ModelingExamples.CheckpointCrossings
+```
+
+Supply the collision time as a fraction of the step. A crash halfway through leaves only gate A. {name Gamelib.Crossing.sweep_cutoff}`sweep_cutoff` proves that applying the cutoff gives the same list as filtering the full sweep to events strictly before the collision.
+
+If one step ends on a gate and the next continues forward, `reach` counts the arrival and `exceed` counts the departure. Both ignore backward travel. For nondecreasing signed distances, {name Gamelib.Crossing.fraction?_split}`fraction?_split` proves that splitting a step preserves the number of crossings. A hit falls in exactly one of the two parts.
+
+## Limit a checkpoint to one lane
+%%%
+tag := "modeling-finite-gates"
+%%%
+
+Two lanes share the checkpoint line at `x = 3`. Track the car as a point moving in a straight line. At `y = 1` it crosses the lower gate and misses the upper one. At `y = 2` it hits their shared endpoint, so both gates count.
+
+Import `Gamelib.Space.Crossing.Gate`.
+
+```lean
+namespace ModelingExamples.FiniteGates
+open Gamelib
+
+def lower : Crossing.Gate String := ⟨"lower", (3, 2), (3, 0), 0⟩
+def upper : Crossing.Gate String := ⟨"upper", (3, 4), (3, 2), 0⟩
+
+#guard (upper.trigger? .reach (0, 1) (12, 1)).isNone
+#guard Crossing.reach.sweepGates (0, 1) (12, 1) [lower, upper] == [⟨1/4, "lower"⟩]
+#guard Crossing.reach.sweepGates (0, 2) (12, 2) [lower, upper] ==
+  [⟨1/4, "lower"⟩, ⟨1/4, "upper"⟩]
+#guard (Crossing.reach.sweepGates (12, 1) (0, 1) [lower, upper]).isEmpty
+
+end ModelingExamples.FiniteGates
+```
+
+Orient each gate from `a` to `b`. Forward travel crosses from its right side to its left. Both gates point down here, so increasing `x` counts. If only one lane may score at a shared endpoint, choose which event to keep before awarding points.
+
+## Time checkpoints between uneven samples
+%%%
+tag := "modeling-checkpoint-path"
+%%%
+
+Record the car at times 10, 12 and 17. Assume linear motion between consecutive samples. The car reaches gate A at the shared sample and gate B, the finish line, halfway through the five-second leg. Use absolute times for both the results and the collision cutoff. The car finishes at `12 + 5/2 = 29/2` seconds.
+
+Import `Gamelib.Space.Crossing.Path`, `Gamelib.Time.TickGrid`, `Gamelib.Time.TimeTrial.Step`.
+
+```lean
+namespace ModelingExamples.CheckpointPath
+open Gamelib
+
+def start : Crossing.Sample := ⟨10, (0, 1)⟩
+def rest : List Crossing.Sample := [⟨12, (3, 1)⟩, ⟨17, (9, 1)⟩]
+def gates : List (Crossing.Gate (TimeTrial.Mark String)) :=
+  [⟨.gate "A", (3, 2), (3, 0), 0⟩, ⟨.finish, (6, 2), (6, 0), 0⟩]
+def hits : Timeline Rat (TimeTrial.Mark String) := [⟨12, .gate "A"⟩, ⟨29/2, .finish⟩]
+
+#guard Crossing.reach.sweepPath start rest gates == some hits
+#guard Crossing.exceed.sweepPath start rest gates == some hits
+#guard Crossing.reach.sweepPath start rest gates (some (29/2)) == some [⟨12, .gate "A"⟩]
+#guard (Crossing.reach.sweepPath start (rest ++ [⟨16, (10, 1)⟩]) gates (some (29/2))).isNone
+
+end ModelingExamples.CheckpointPath
+```
+
+Both modes count gate A once. `reach` assigns it to the first leg and `exceed` to the second. A crash at gate B excludes that hit. Sample times must still increase throughout the path. Appending a sample at 16 after 17 invalidates the whole recording, even though both times follow the crash.
+
+Set the {ref "modeling-tick-grid"}[tick grid] origin to the start time. At two ticks per second, the seven-second recording spans 14 ticks. Gate A falls on tick 4 and the finish on tick 9. At one tick per second, the finish falls between ticks and `frame?` rejects the recording.
+
+Continue in the same file.
+
+```lean
+namespace ModelingExamples.CheckpointPath
+open Gamelib
+
+def race : TimeTrial String := { gates := ["A"] }
+def clock : TickGrid := { origin := start.atTime, rate := 2 }
+def result : Option (TimeTrial.State String) := do
+  let events ← Crossing.reach.sweepPath start rest gates
+  let (duration, marks) ← clock.frame? 17 events
+  race.start.advance duration marks
+
+#guard clock.frame? 17 hits == some (14, [⟨4, .gate "A"⟩, ⟨9, .finish⟩])
+#guard (({ origin := start.atTime, rate := 1 } : TickGrid).frame? 17 hits).isNone
+#guard result.map (·.lapTimes) == some [9]
+
+end ModelingExamples.CheckpointPath
+```
+
+## Stop the race clock at the finish line
+%%%
+tag := "modeling-time-trial-step"
+%%%
+
+Use the same positions as in {ref "modeling-checkpoint-crossings"}[the checkpoint example]. The frame lasts 12 ticks. This clock rounds each crossing down to a whole tick from the start of the frame. The car finishes at tick 9, so the last three ticks and the next empty frame add nothing to the lap.
+
+Import `Gamelib.Time.TimeTrial.Step`.
+
+```lean
+namespace ModelingExamples.TrialStep
+open Gamelib
+
+def race : TimeTrial String := { gates := ["A", "B"] }
+def marks : List (Crossing.Trigger (TimeTrial.Mark String)) :=
+  [⟨.finish, -9, 3, 0⟩, ⟨.gate "A", -3, 9, 0⟩, ⟨.gate "B", -6, 6, 0⟩]
+def toTick (fraction : Rat) := (12 * fraction).floor.toNat
+
+def finished := race.start.sweep 12 toTick .reach marks
+#guard finished.map (·.lapTimes) == some [9]
+#guard (finished.bind (·.advance 4 [])) == finished
+
+def interrupted := race.start.sweep 12 toTick .reach marks (some (1/2))
+#guard interrupted.map (·.next) == some (some (.gate "B"))
+#guard (interrupted.bind (·.advance 4 [])).map (·.elapsed) == some 16
+#guard (race.start.advance 12 [⟨6, .gate "B"⟩, ⟨3, .gate "A"⟩]).isNone
+#guard (race.start.advance 12 [⟨13, .gate "A"⟩]).isNone
+
+end ModelingExamples.TrialStep
+```
+
+The collision cutoff filters crossings. The clock still charges all 12 active ticks when the car misses gate B, then four more in the empty frame. Supply the active duration separately if a crash pauses the clock. `advance` rejects decreasing offsets and offsets past the frame duration. It processes ties in list order.
 
 ## Wait for a timed door
 %%%
@@ -1840,7 +2741,7 @@ Build a `SpatialIndex` with a positive cell width. A query returns each overlapp
 tag := "modeling-resolve-contact-and-bound-damping"
 %%%
 
-Import `Gamelib.Physics.Capsule`, `Gamelib.Physics.Contact`, `Gamelib.Physics.Drag`.
+Import `Gamelib.Physics.Capsule`, `Gamelib.Physics.Contact`, `Gamelib.Physics.Drag.Auto`.
 
 ```lean
 namespace ModelingExamples.ResolveContactAndBoundDamping
@@ -1857,6 +2758,8 @@ private def checkResult1 : Bool :=
     lo ≤ 3/10 && 3/10 ≤ hi && hi-lo ≤ 1/4096
 #guard checkResult1
 #guard (damp 10 1 1 (1/1000000) 10).isSome
+#guard dampAuto (-44) 1 1 (3/44) == some (1, -19)
+#guard (dampAuto 1 1 1 (1/10^12)).map Prod.fst == some 13
 end ModelingExamples.ResolveContactAndBoundDamping
 ```
 
@@ -1866,12 +2769,123 @@ Capsules use integer endpoints and radii in one fixed-point unit. Endpoints may 
 
 Use `enters` to exclude grazing. At existing contact it checks inward motion. The static `normal` points from the second centerline toward the first without normalization. Coincident closest points give no direction.
 
-For drag, use reciprocal time units for the rate and matching units for elapsed time. `dragBounds x n` bounds the multiplier for nonnegative exposure `x = rate × elapsed`. It splits the exposure into equal parts of at most one, sums the positive exponential series through order `n`, bounds the remaining terms by a geometric series and takes reciprocals. `damp` uses the midpoint and rejects negative parameters other than velocity or a bracket wider than twice the multiplier tolerance. Increase the order if necessary. Large exposures can produce large rational denominators.
+For drag, use reciprocal time units for the rate and matching units for elapsed time. `dragBounds x n` bounds the multiplier for nonnegative exposure `x = rate × elapsed`. It splits the exposure into equal parts of at most one, sums the positive exponential series through order `n`, bounds the remaining terms by a geometric series and raises each reciprocal to the number of pieces. `damp` uses the midpoint and rejects negative parameters other than velocity or a bracket wider than twice the multiplier tolerance. Large exposures can produce large rational denominators.
+
+Use {name Gamelib.Motion.dampAuto}`dampAuto` to find the first order that passes. It tries orders from zero and returns the order and velocity together. At unit exposure and tolerance `3/44`, order zero fails and order one maps velocity `-44` to `-19`. A positive tolerance suffices for every nonnegative rate and duration. With zero tolerance, automatic selection requires zero rate or zero duration. At positive exposure, {name Gamelib.Motion.damp_zero_tolerance}`damp_zero_tolerance` proves that every finite order fails this check.
+
+{name Gamelib.Motion.dragBounds_refines}`dragBounds_refines` proves that each higher order stays inside the previous interval. Once an order passes, {name Gamelib.Motion.damp_refines}`damp_refines` guarantees that all higher orders pass, though their midpoints may differ. For `k` equal pieces and order `n`, {name Gamelib.Motion.dragBounds_width}`dragBounds_width` bounds the interval width by `2k / (n + 1)`. The search stops at the first success, so the example with tolerance `1/10^12` checks only orders zero through thirteen.
+
+{name Gamelib.Motion.dragBounds_spec}`dragBounds_spec` proves that every returned pair satisfies `0 < lo ≤ hi ≤ 1`. By {name Gamelib.Motion.damp_contraction}`damp_contraction`, every accepted step multiplies the velocity by a positive factor at most one. This preserves direction and never increases speed.
+
+With nonzero rate and duration, `Motion.damp_iff` gives the exact acceptance test for a computed interval. {name Gamelib.Motion.damp_error_bound}`damp_error_bound` proves that for any multiplier in that interval the velocity error is at most the magnitude of the input velocity times the tolerance. The optional mathlib project in `proofs/` establishes interval membership for the real exponential. Import `GamelibProofs.Drag` there to use `Gamelib.Motion.dragBounds_real`, `Gamelib.Motion.damp_error_real` and `Gamelib.Motion.dampAuto_error_real`. For the example above, the absolute difference between `-19` and `-44 × exp(-1)` is at most `44 × (3/44) = 3`.
 
 # Sessions and interaction
 %%%
 tag := "modeling-sessions-and-interaction"
 %%%
+
+## Collect rematch votes
+%%%
+tag := "modeling-rematch"
+%%%
+
+Keep one vote per player while the results screen is open. A repeated vote from Blue cannot stand in for Red.
+In this example the roster stays fixed. A temporary disconnect blocks the next round but leaves the player's vote in place.
+
+Import `Gamelib.Simulation.ReadyCheck`.
+
+```lean
+namespace ModelingExamples.Rematch
+open Gamelib
+
+def lobby : ReadyCheck String := {players := ["Red", "Blue"], round := 3}
+def blue := lobby.submit "Blue" ⟨"Blue", 3, true⟩
+def both := blue.bind fun c => c.submit "Red" ⟨"Red", 3, true⟩
+def nextRound := both.bind fun c => c.advance (fun _ => true)
+
+#guard (blue.bind fun c => c.submit "Blue" ⟨"Blue", 3, true⟩) == blue
+#guard (blue.map fun c => c.missing (fun _ => true)) == some ["Red"]
+#guard (both.bind fun c => c.advance (· != "Red")) == none
+#guard nextRound == some {lobby with round := 4}
+#guard (nextRound.bind fun c => c.submit "Blue" ⟨"Blue", 3, true⟩) == none
+end ModelingExamples.Rematch
+```
+
+Pass the authenticated identity separately to {name Gamelib.ReadyCheck.submit}`submit`. Send `false` to withdraw a vote.
+{name Gamelib.ReadyCheck.advance}`advance` requires a nonempty roster with distinct players. It clears all votes on success.
+The caller controls when voting opens and closes. Within a round, the last accepted choice for each player wins.
+
+## Reject a late rematch vote after a withdrawal
+%%%
+tag := "modeling-rematch-serials"
+%%%
+
+Blue votes yes, then withdraws. A delayed copy of the first vote arrives after Red votes yes.
+Give each player a separate sequence of serial numbers so the old message cannot start a rematch.
+
+Import `Gamelib.Simulation.ReadyCheck.Delivery`.
+
+```lean
+namespace ModelingExamples.RematchSerials
+open Gamelib
+
+def start : ReadyCheck.Sequenced String :=
+  { lobby := { players := ["Red","Blue"], round := 3 } }
+
+def waiting := do
+  let yes ← start.submit "Blue" 0 ⟨"Blue",3,true⟩
+  let withdrawn ← yes.submit "Blue" 1 ⟨"Blue",3,false⟩
+  withdrawn.submit "Red" 0 ⟨"Red",3,true⟩
+
+#guard waiting.any fun s =>
+  (s.submit "Blue" 0 ⟨"Blue",3,true⟩).isNone &&
+  (s.submit "Blue" 1 ⟨"Blue",3,true⟩).isNone &&
+  s.lobby.missing (fun _ => true) == ["Blue"]
+
+def rematch := do
+  let s ← waiting
+  let both ← s.submit "Blue" 2 ⟨"Blue",3,true⟩
+  both.advance (fun _ => true)
+
+#guard rematch.any fun s =>
+  (s.submit "Blue" 3 ⟨"Blue",3,true⟩).isNone &&
+  (s.submit "Blue" 0 ⟨"Blue",4,true⟩).isSome
+end ModelingExamples.RematchSerials
+```
+
+{name Gamelib.ReadyCheck.Sequenced.submit}`submit` accepts a vote only if its serial exceeds that player's last accepted serial in this round.
+On rejection, keep the previous state.
+{name Gamelib.ReadyCheck.Sequenced.advance}`advance` clears the serials for round 4. Blue can start again at zero, and a round 3 vote still fails even with serial 3.
+
+Use {name Gamelib.ReadyCheck.Sequenced.deliver}`deliver` to process a batch in arrival order.
+Here Blue's old vote arrives before Red's first vote. The receiver ignores the stale packet and accepts Red's vote.
+
+Continue in the same file.
+
+```lean
+namespace ModelingExamples.RematchSerials
+open Gamelib
+
+def withdrawn := start.deliver [⟨"Blue",0,"Blue",3,true⟩, ⟨"Blue",1,"Blue",3,false⟩]
+def received := withdrawn.deliver
+  [⟨"Blue",0,"Blue",3,true⟩, ⟨"Red",0,"Red",3,true⟩,
+   ⟨"Blue",9,"Blue",2,true⟩, ⟨"Red",8,"Blue",3,true⟩]
+
+#guard received.latest "Blue" == some 1
+#guard received.lobby.ready == ["Red"]
+#guard (received.advance (fun _ => true)).isNone
+
+def tied := received.deliver [⟨"Blue",2,"Blue",3,true⟩, ⟨"Blue",2,"Blue",3,false⟩]
+#guard tied.latest "Blue" == some 2
+#guard (tied.advance (fun _ => true)).isSome
+end ModelingExamples.RematchSerials
+```
+
+By {name Gamelib.ReadyCheck.Sequenced.deliver_preserves}`deliver_preserves`, Blue's withdrawal stands if every packet from Blue in round 3 has serial 1 or lower.
+Both the authenticated identity and the claimed sender must be Blue. Serial 9 belongs to round 2, and Red sent serial 8.
+
+{name Gamelib.ReadyCheck.Sequenced.deliver_winner}`deliver_winner` proves that the first packet with the highest eligible serial determines the player's final vote.
+Here Blue votes yes and then no with serial 2. The first vote wins the tie, so `advance` can start the next round.
 
 ## Recover a session
 %%%
@@ -1930,6 +2944,8 @@ def live : Clocks Bus := fun _ => ⟨175,false⟩
 def stopped := (live.setPaused (· != .menu) true).advance 50
 def nextFrame := (stopped.setPaused (fun _ => true) false).advance 1
 def fade : Ramp := { start := 1, finish := 0, duration := 50 }
+#guard Ramp.fraction 50 25 == 1/2
+#guard (stopped .menu).sample fade 200 == 1/2
 #guard (stopped .menu).sample fade 175 == 0
 #guard ((stopped .soundtrack).phase 100).val == 75
 #guard (nextFrame .world).ticks == 176
@@ -2049,6 +3065,8 @@ def triplets : BeatGrid := { step := 1/3 }
 
 #guard bars.nextTick song 2000 == 2000
 #guard bars.nextTick song 2001 == 4500
+#guard bars.waitTicks song 2000 == 0
+#guard bars.waitTicks song 2001 == 2499
 #guard (triplets.events song 2000 3001).map (fun e => (e.atTime,e.event)) ==
   [(2000,12),(2334,13),(2667,14),(3000,15)]
 end ModelingExamples.ScheduleBarsAndSubdivisionsAcrossTempoChanges
@@ -2161,6 +3179,8 @@ end ModelingExamples.FindTheFirstUnplayableBeatRow
 `BeatCue.planHeld` validates the entire chart first. An `invalid` error carries {ref "modeling-diagnose-invalid-beat-rows"}[all row diagnostics], even when an earlier group of valid rows already conflicts. For valid charts, `blocked i` means the first `i` rows are playable and adding row `i` makes the prefix impossible. Indices start at zero and include rests. A later rest can rule out earlier taps, so several edits may resolve the same failure.
 
 The result gives key-down ticks in chart order. `BeatCue.planHeld_spec` proves that replaying the generated trace passes every judgment and timing check with no unused presses. The model starts with all keys up and uses {ref "modeling-plan-hold-and-release-times"}[per-key timing]. It does not model which fingers the player can use.
+
+`BeatCue.planHeld_toOption` proves that discarding diagnostics gives the same taps as compiling the chart and running the tick planner.
 
 For charts already in ticks, use `InputCue.planHeldChecked`. It calls `planHeld` once on success. On failure it uses binary search to find the first infeasible prefix. `HeldFits.sublist` proves that removing rows preserves feasibility, and `planHeldChecked_spec` characterizes every prefix on failure.
 
@@ -2288,6 +3308,79 @@ The last check requires exactly one upgrade. Adding a second upgrade breaks that
 
 All three searches prefer skipping the earliest differing entry. An accepted empty list always wins, even if some entries cost zero.
 
+## Prefer fewer upgrades at equal cost
+%%%
+tag := "modeling-cost-then-length"
+%%%
+
+A player needs two armor points. Each upgrade costs one coin per point. The heavy plate grants two points and the two light plates grant one each. Both choices cost two coins. To leave a slot free, prefer the heavy plate.
+
+Import `Gamelib.Core.SublistCost`, `Gamelib.Core.SublistCost.Length`.
+
+```lean
+namespace ModelingExamples.Armor
+open Gamelib.SublistCost
+
+def plates := [2, 1, 1]
+def protects (xs : List Nat) := decide (2 ≤ xs.sum)
+
+def equip (coins : Nat) :=
+  cheapest? (costThenLength id plates.length) plates protects
+    (lengthBudget plates.length coins)
+
+#guard cheapest? id plates protects 2 == some [1, 1]
+#guard equip 2 == some [2]
+#guard equip 1 == none
+end ModelingExamples.Armor
+```
+
+Use the same catalog length for both arguments. For a catalog of size `n`, multiply the cost by `n + 1` and add the number of selected entries. Saving one coin outweighs any difference in length. With `lengthBudget`, even a selection of all `n` entries fits at the exact coin limit. If cost and length both tie, the search skips the earliest differing entry.
+
+## Reuse a selection after a budget change
+%%%
+tag := "modeling-change-selection-budget"
+%%%
+
+A player must choose exactly two abilities. Each costs two points. All three pairs tie at four points, so the search skips Dash and selects Glide and Jump. Raising the budget leaves that choice intact.
+
+Import `Gamelib.Core.SublistCost`.
+
+```lean
+namespace ModelingExamples.ChangeBudget
+open Gamelib.SublistCost
+
+def choose (budget : Nat) :=
+  cheapest? (fun _ => 2) ["Dash","Glide","Jump"] (fun xs => xs.length == 2) budget
+
+theorem atFour : choose 4 = some ["Glide","Jump"] := by decide
+
+theorem atAnyBudget (budget : Nat) :
+    choose budget = if 4 ≤ budget then some ["Glide","Jump"] else none := by
+  unfold choose at *
+  simpa using cheapest_change_budget (fun _ => 2) atFour budget
+
+#guard choose 3 == none
+#guard choose 100 == some ["Glide","Jump"]
+
+example (catalog : List String) (price : String → Nat) (budget : Nat)
+    (allowed : List String → Bool) :
+    cheapest? price (catalog.filter fun x => decide (price x ≤ budget)) allowed budget =
+      cheapest? price catalog allowed budget := by
+  apply cheapest_filter
+  intro x _ removed affordable
+  simp [affordable] at removed
+
+end ModelingExamples.ChangeBudget
+```
+
+`cheapest_skip` proves the tie rule. If the tail can supply an accepted selection at the winning price, skipping the first entry gives the same result. With a successful search in hand, `cheapest_change_budget` proves the answer for any new budget. Compare the selected price with the new budget to reuse the answer. A failed search alone gives no answer for a larger budget.
+
+Before searching, you can discard abilities that cost more than the entire budget. {name Gamelib.SublistCost.cheapest_filter}`cheapest_filter` proves that filtering preserves the exact selection. To drop an affordable entry too, prove that removing it from any accepted list leaves an accepted list. A zero price alone gives no such guarantee.
+
+For {ref "modeling-budget-deletion"}[row deletions], `Assignment.repairByDeletion_change_budget` gives the same guarantee for the exact indices. Keep the input, solver, editable rows and costs fixed.
+
+The compiled searches keep the running cost and skip further price checks once a branch reaches zero. On long lists they store pending choices on the heap. For 100,000 individually unaffordable items, only the empty selection reaches the acceptance test. If every subset fits the budget and none passes your test, the search can still visit all subsets.
+
 ## Find a playable tap schedule
 %%%
 tag := "modeling-find-a-playable-tap-schedule"
@@ -2337,7 +3430,7 @@ tag := "modeling-prove-a-tap-replay-hits-every-row"
 
 `InputCue.replayEnd` takes the latest target end or rest end, including both endpoints. A prompt can keep observing late inputs after that tick. For a fitting schedule, each prompt has already consumed its tap by then.
 
-Import `Gamelib.Interaction.TapReplay`.
+Import `Gamelib.Interaction.TapReplay`, `Gamelib.Interaction.TapPlan.Instant`.
 
 ```lean
 namespace ModelingExamples.ProveATapReplayHitsEveryRow
@@ -2351,7 +3444,7 @@ example {K : Type} [DecidableEq K] {rows : List (InputCue K)}
 end ModelingExamples.ProveATapReplayHitsEveryRow
 ```
 
-For a spaced plan, use `planSpaced_fits ok` in the same proof. `Fits.replay` applies at any tick at or after `replayEnd`. It assumes every key starts up and each tap releases immediately. The theorem covers simultaneous taps and prompts listed out of time order. For `heldTrace`, use the {ref "modeling-prove-a-held-replay-hits-every-row"}[held replay proof].
+For a spaced plan, import `Gamelib.Interaction.TapPlan.Spaced` and use `planSpaced_fits ok` in the same proof. `Fits.replay` applies at any tick at or after `replayEnd`. It assumes every key starts up and each tap releases immediately. The theorem covers simultaneous taps and prompts listed out of time order. For `heldTrace`, use the {ref "modeling-prove-a-held-replay-hits-every-row"}[held replay proof].
 
 `Timed.sort_flatMap` proves that expanding each event into a batch at its own tick preserves stable sort order. In `tapTrace`, this keeps each down event next to its release. `rest_tapTrace_iff` characterizes a rest hit even before the rest of the chart ends.
 
@@ -2389,6 +3482,100 @@ For each key that needs a search, the planner tries a finite set of candidate ti
 Chart size bounds the number of candidates, even for intervals spanning trillions of ticks. The search can still backtrack over many combinations when several prompts compete for the same key.
 
 `greatestGap rows cap` searches for the largest uniform gap through the inclusive cap. It returns `none` when the chart fails even at zero. If every key appears only once in a feasible chart, it returns the cap. `greatestGap_spec` proves feasibility and maximality within that bound.
+
+## Find the first row that blocks a spaced tap plan
+%%%
+tag := "modeling-first-spaced-conflict"
+%%%
+
+The first tap must land at tick 1. A two-tick gap leaves ticks 3 and 4 for the second tap. The third row requires silence at both ticks, so the planner reports row 2 even though another press follows it.
+
+Import `Gamelib.Interaction.TapPlan.Spaced`.
+
+```lean
+namespace ModelingExamples.FirstSpacedConflict
+open Gamelib Gamelib.InputCue
+
+def first : InputCue Nat :=
+  .press { key := 0, start := 0, target := ⟨1,1,by decide⟩, stop := 1 }
+def second : InputCue Nat :=
+  .press { key := 0, start := 2, target := ⟨2,4,by decide⟩, stop := 4 }
+def gap (_ : Nat) := 2
+def rows := [first,second,.rest 0 ⟨3,4,by decide⟩,first]
+
+#guard (planSpacedChecked gap (rows.take 2)).toOption == some [⟨1,0⟩,⟨3,0⟩]
+def conflictIndex := match planSpacedChecked gap rows with
+  | .error i => some i
+  | .ok _ => none
+#guard conflictIndex == some 2
+end ModelingExamples.FirstSpacedConflict
+```
+
+`planSpacedChecked_spec` counts presses and rests from zero. After `.error i`, every prefix of length at most `i` admits a plan and every longer prefix fails. `planSpacedChecked_toOption` proves that discarding the index gives the same result as `planSpaced`. With zero hold and recovery, `planHeldChecked_gap` in `Gamelib.Interaction.TapPlan.Held` proves that both planners return the same taps or the same index.
+
+Both planners call `Threshold.checkPrefixes` from `Gamelib.Core.Threshold.Prefix`. To reuse it with another solver, make sure the solver accepts an empty list and that a solution for any list implies a solution for each shorter prefix. The search tries the full list once and uses binary search only on failure. If a later row can restore feasibility, the index guarantee does not apply.
+
+## Repair a spaced tap chart
+%%%
+tag := "modeling-spaced-repairs"
+%%%
+
+The tap at tick 1 forces the next tap to tick 3 or 4. A rest blocks both ticks. Removing any of these three rows fixes this conflict. A second rest at tick 1 leaves only one way to repair the full chart with a single deletion.
+
+Import `Gamelib.Interaction.TapPlan.Spaced.Diagnosis`.
+
+```lean
+namespace ModelingExamples.SpacedRepairs
+open Gamelib Gamelib.InputCue
+
+def gap (_ : Nat) := 2
+def rows : List (InputCue Nat) :=
+  [.press { key := 0, start := 0, target := ⟨1,1,by decide⟩, stop := 1 },
+   .press { key := 0, start := 2, target := ⟨2,4,by decide⟩, stop := 4 },
+   .rest 0 ⟨3,4,by decide⟩, .rest 0 ⟨1,1,by decide⟩]
+
+#guard spacedConflict? gap rows == some [0,1,2]
+#guard spacedRepairs? gap (rows.take 3) == some [0,1,2]
+#guard spacedRepairs? gap rows == some [0]
+#guard spacedRepairs? gap (rows.eraseIdx 0) == none
+#guard spacedRepairs? gap (rows ++ rows) == some []
+end ModelingExamples.SpacedRepairs
+```
+
+`spacedConflict_spec` proves that every proper sublist of the reported conflict admits a plan. Its last index is the first blocking row. `spacedRepairs_spec` covers the entire chart. It distinguishes a playable chart (`none`) from one that needs more than one deletion (`some []`).
+
+Import `Gamelib.Interaction.TapPlan` for `heldConflict_gap` and `heldRepairs_gap`. Both prove that zero hold and recovery give the same row indices as the spaced planner.
+
+## Repair a tick chart within budget
+%%%
+tag := "modeling-tick-repair"
+%%%
+
+Two keys each have two presses at tick 1. With a one-tick gap, one press per key must go. Deleting row 2 costs three points. Every other deletion costs one.
+
+Import `Gamelib.Interaction.TapPlan.Repair`.
+
+```lean
+namespace ModelingExamples.TickRepair
+open Gamelib Gamelib.InputCue
+
+def press (k : Nat) : InputCue Nat :=
+  .press { key := k, start := 0, target := ⟨1,1,by decide⟩, stop := 1 }
+def rows := [press 0,press 1,press 0,press 1]
+def cost (i : Nat) := if i == 2 then 3 else 1
+def gap (_ : Nat) := 1
+def timing (_ : Nat) : Timing := { hold := 1 }
+
+#guard repairSpaced gap (fun _ => true) cost 2 rows == some [0,3]
+#guard repairSpaced gap (· != 0) cost 2 rows == none
+#guard repairHeld timing (· != 0) cost 4 rows == some [2,3]
+#guard (planHeld timing (Assignment.removeRows rows [2,3])).isSome
+end ModelingExamples.TickRepair
+```
+
+On the second key, rows 1 and 3 cost the same. The planner keeps row 1. Locking row 0 forces deletion of row 2 and raises the minimum total cost from two to four. The budget includes its upper endpoint.
+
+Use `repairSpaced` for instantaneous taps and `repairHeld` for hold and recovery rules. `repairHeld_gap` proves that both return the same indices when hold and recovery are zero. For rows in beats, {ref "modeling-repair-a-beat-chart-within-budget"}[validate and compile the chart] before editing. `BeatCue.compile_removeRows` proves that deleting the same original indices before or after compilation produces the same tick rows for a valid chart.
 
 ## Plan hold and release times
 %%%
@@ -2434,7 +3621,7 @@ tag := "modeling-prove-a-held-replay-hits-every-row"
 
 `HeldFits.replay` proves that a successful hold plan hits every row and leaves no unused presses at or after `replayEnd`. Start with all keys up. The proof allows a final release after the observation tick. For example, a press at tick 5 with a three-tick hold can score at tick 5 even though the release occurs at tick 8.
 
-Import `Gamelib.Interaction.HeldReplay`.
+Import `Gamelib.Interaction.HeldReplay`, `Gamelib.Interaction.TapPlan.Held`.
 
 ```lean
 namespace ModelingExamples.ProveAHeldReplayHitsEveryRow
@@ -2460,7 +3647,7 @@ tag := "modeling-check-a-complete-input-recording"
 
 Use `InputCue.review` to check a chart and its timing rules together. The recording starts with all keys up and must include the final release of each pressed key. Here the press hits the target at tick 5. The player releases it at tick 6, two ticks before the earliest legal release.
 
-Import `Gamelib.Interaction.HeldReplay`.
+Import `Gamelib.Interaction.HeldReplay`, `Gamelib.Interaction.TapPlan.Held`.
 
 ```lean
 namespace ModelingExamples.CheckACompleteInputRecording
@@ -2503,6 +3690,68 @@ To check timing alone, import `Gamelib.Interaction.TimingAudit` and run `Timing.
 
 `Timing.audit_iff` proves that an empty issue list is equivalent to satisfying the limits on every key. `heldTrace_audit` proves that generated recordings satisfy them when the starts meet the spacing rule.
 
+To try several timing rules on the same recording, build a `KeyChange.RecordingIndex` once. Key 3 appears first in the source even though key 0 plays earlier. Changing the minimum hold from two ticks to one clears the early release on key 0. Key 3 still needs a release.
+
+Import `Gamelib.Interaction.InputIndex`.
+
+```lean
+namespace ModelingExamples.IndexInputRecording
+open Gamelib Gamelib.InputCue
+
+def changes : Timeline Nat (KeyChange Nat) :=
+  [⟨9,3,true⟩,⟨2,0,false⟩,⟨1,0,true⟩]
+def idx := KeyChange.prepare changes
+def rules (hold : Nat) (_ : Nat) : Timing := {hold, gap := 0, recovery := 0}
+
+#guard idx.keys == [3,0]
+#guard idx.audit (rules 2) == [(3,.missingRelease 9 11),(0,.earlyRelease 1 2 3)]
+#guard idx.audit (rules 1) == [(3,.missingRelease 9 10)]
+#guard (rules 1 0).firstIssue? (idx.lookup 0) == none
+#guard idx.quiet 0 ⟨3,8,by decide⟩
+#guard !idx.quiet 3 ⟨3,9,by decide⟩
+
+def chart : List (InputCue Nat) :=
+  [.press {key := 0, start := 1, target := ⟨1,1,by decide⟩, stop := 2},
+   .rest 3 ⟨3,8,by decide⟩]
+#guard (idx.judge chart 1).results == [(.hit,some 2),(.pending,none)]
+#guard (idx.judge chart 8).unused == []
+#guard (idx.review (rules 1) chart).judgments.unused == [⟨0,3,9⟩]
+#guard !(idx.review (rules 1) chart).passed
+
+example (r : Nat → Timing) : idx.review r chart = review r chart changes :=
+  KeyChange.prepare_review changes r chart
+
+example (r : Nat → Timing) : idx.audit r = Timing.audit r changes :=
+  KeyChange.prepare_audit changes r
+end ModelingExamples.IndexInputRecording
+```
+
+`KeyChange.prepare` needs decidable equality and hashing for keys. Each key keeps its own chronological list, including repeated state reports. `KeyChange.prepare_quiet` proves agreement with a direct rest check, including the initial held state. `KeyChange.prepare` assumes that all keys start released.
+
+At tick 1 the first prompt consumes input 2, its position in the unsorted source. The rest ends at tick 8. The press on key 3 at tick 9 appears only in the full report. `idx.judge chart now` includes presses through `now`. `idx.review rules chart` includes the last input even when it comes after the last chart row. Both reuse the same list of fresh presses after its first computation.
+
+For a recording that starts mid-gesture, pass the held keys to `KeyChange.prepareChart`. Here key 0 starts down. The first report repeats that state. The release and press at tick 2 let input 2 claim the prompt. Key 3 stays down without sending a report, so its rest fails.
+
+Import `Gamelib.Interaction.ChartIndex`.
+
+```lean
+namespace ModelingExamples.HeldChart
+open Gamelib
+
+def changes : Timeline Nat (KeyChange Nat) :=
+  [⟨1,0,true⟩,⟨2,0,false⟩,⟨2,0,true⟩]
+def idx := KeyChange.prepareChart changes [0,3]
+def chart : List (InputCue Nat) :=
+  [.press {key := 0, start := 1, target := ⟨2,2,by decide⟩, stop := 2},
+   .rest 3 ⟨1,2,by decide⟩]
+#guard (idx.judge chart 1).results == [(.pending,none),(.missed,none)]
+#guard (idx.judge chart 2).results == [(.hit,some 2),(.missed,none)]
+
+example (now : Nat) : idx.judge chart now = InputCue.judge chart changes now [0,3] :=
+  KeyChange.prepareChart_judge changes [0,3] chart now
+end ModelingExamples.HeldChart
+```
+
 ## Check many rests on one key
 %%%
 tag := "modeling-check-many-rests-on-one-key"
@@ -2532,7 +3781,7 @@ The index sorts the key’s changes once. Two binary searches locate the last ch
 tag := "modeling-find-an-exposed-input-area"
 %%%
 
-Import `Gamelib.Interaction.Access`.
+Import `Gamelib.Interaction.Access.Exposure`.
 
 ```lean
 namespace ModelingExamples.FindAnExposedInputArea
@@ -2550,18 +3799,73 @@ def overlay : Panel Nat Bool Unit Unit := ⟨⟨0,0,100,100⟩,[
 #guard overlay.pointerGaps true (0,40) == none
 #guard (overlay.exposed true 0 (40,40)).isNone
 #guard (overlay.exposed true 0 (24,100)).isSome
+
+def sizes := [(24,100),(25,1),(0,1)]
+#guard (overlay.prepareExposure true 0).map (fun find => sizes.map find) ==
+  some [some ⟨0,0,24,100⟩,none,none]
+
+example (size : Point2) :
+    (overlay.prepareExposure true 0).bind (· size) = overlay.exposed true 0 size :=
+  overlay.prepareExposure_eq true 0 size
 end ModelingExamples.FindAnExposedInputArea
 ```
 
 The disabled overlay leaves two strips 24 pixels wide. Button 0 passes the frame-size check but has no contiguous 40 by 40 target. Hiding the overlay restores the full button.
 
+For several sizes on one widget, call `prepareExposure` once. The outer option reports whether the panel is valid and the widget is visible and enabled. Each inner option answers a size query. A fully covered widget can still appear in focus order, so preparation succeeds even when every query fails.
+
 `Panel.pointerGaps` lists focus candidates that lack a pointer target of the requested size, in focus order. Use `(1,1)` to find completely covered controls. A valid panel needs unique IDs and positive frames inside the viewport, including hidden widgets. An invalid panel or a zero dimension gives `none`. A valid check with no gaps gives `some []`.
+
+For several widgets, call `prepareExposures` once per screen state. In this toolbar, a disabled cover leaves only one column of the back button exposed. The play button keeps its full frame.
+
+Import `Gamelib.Interaction.Access.LargestExposure`.
+
+```lean
+namespace ModelingExamples.CheckToolbar
+open Gamelib
+
+def bar : Panel String Unit Unit Unit := ⟨⟨0,0,8,4⟩,[
+  {id := "back", frame := ⟨0,0,4,4⟩, handle := fun _ _ => some ()},
+  {id := "play", frame := ⟨4,0,4,4⟩, handle := fun _ _ => some ()},
+  {id := "cover", frame := ⟨1,0,3,4⟩, enabled := fun _ => false, handle := fun _ _ => none}]⟩
+
+def screen := bar.prepareExposures ()
+#guard screen.bind (·.pointerGaps (1,4)) == some []
+#guard screen.bind (·.pointerGaps (2,2)) == some ["back"]
+#guard screen.map (·.exposed (2,2)) == some [("back",none),("play",some ⟨4,0,2,2⟩)]
+#guard screen.map (·.largestExposed (1,1)) ==
+  some [("back",some (1,⟨0,0,1,1⟩)),("play",some (4,⟨4,0,4,4⟩))]
+
+example (size : Point2) : screen.bind (·.pointerGaps size) = bar.pointerGaps () size :=
+  bar.prepareExposures_pointerGaps () size
+end ModelingExamples.CheckToolbar
+```
+
+The index keeps candidates in focus order and shares the visible layers in front of them. Each size still requires a free-space search per candidate. Build a new index when visibility, enablement or layout changes. For a fixed size across many states, use `pointerGapTest` to stop at the first failing candidate.
 
 `Panel.hit_mem_focusOrder` proves every successful hit names a focus candidate. A candidate can still be unreachable through the current navigation bindings. See {ref "controls-find-focus-traps-on-one-screen"}[focus paths] to check device navigation.
 
 `Panel.exposed_iff` and `Panel.pointerGaps_iff` characterize the search using `Panel.hit` at every point of a rectangle. A hit checks visibility, stacking and enablement. Use `Panel.diagnose` to test the handler at a point.
 
 `Rect.findSpace` tries the container origin first. It then considers right edges as candidate x positions and bottom edges as candidate y positions, with x as the outer loop. Both lists start with the container coordinate and follow blocker order. Compiled code skips repeated coordinates and impossible columns. It stops at the first fit without allocating the full grid of candidates. The first rectangle depends on blocker order, even when two orders leave the same space free.
+
+To scale a target without changing its proportions, pass the base dimensions to `largestSpace`. A divider at column 4 leaves two four-pixel squares. The search returns the left one because it tries the container origin first.
+
+Import `Gamelib.Space.Clearance.LargestSpace`.
+
+```lean
+namespace ModelingExamples.ScaleTarget
+open Gamelib
+
+def frame : Rect := ⟨0,0,9,4⟩
+def divider : Rect := ⟨4,0,1,4⟩
+#guard frame.largestSpace [divider] (2,2) == some (2,⟨0,0,4,4⟩)
+#guard frame.largestSpace [divider] (5,1) == none
+#guard frame.largestSpace [] (0,1) == none
+end ModelingExamples.ScaleTarget
+```
+
+`largestSpace_spec` proves that the rectangle avoids every blocker and no larger integer scale fits. The scale counts multiples of both supplied dimensions. A base of `(2,2)` allows even side lengths only.
 
 ## Find a region that triggers one action
 %%%
@@ -2570,7 +3874,7 @@ tag := "modeling-find-a-region-that-triggers-one-action"
 
 A widget can route taps to different actions by position. This control uses the first 20 columns for the previous page and the remaining 40 for the next page.
 
-Import `Gamelib.Interaction.Access`.
+Import `Gamelib.Interaction.Access.LargestExposure`.
 
 ```lean
 namespace ModelingExamples.FindARegionThatTriggersOneAction
@@ -2583,14 +3887,23 @@ def pager : Panel Nat Unit Unit String := ⟨⟨0,0,60,32⟩,[
 #guard (pager.exposed () 1 (32,32)).isSome
 #guard (pager.actionArea () 1 () "previous" (32,32)).isNone
 #guard pager.actionArea () 1 () "next" (32,32) == some ⟨20,0,32,32⟩
+#guard pager.largestExposed () 1 (2,1) == some (30,⟨0,0,60,30⟩)
+#guard pager.largestActionArea () 1 () "next" (2,1) == some (20,⟨20,0,40,20⟩)
+
+example (base : Point2) :
+    ((pager.largestActionArea () 1 () "next" base).map Prod.fst).getD 0 ≤
+      ((pager.largestExposed () 1 base).map Prod.fst).getD 0 :=
+  pager.largestActionArea_le_largestExposed () 1 () "next" base
 end ModelingExamples.FindARegionThatTriggersOneAction
 ```
+
+The entire control accepts hits, so a two-to-one rectangle can span all 60 columns. Only the last 40 columns send “next”. `largestExposed` checks the target ID without calling the handler. `largestActionArea` checks the action too. The inequality counts a failed search as scale zero.
 
 `Panel.actionArea` takes the state, widget ID, control, expected action and requested size. It checks every integer point in the returned rectangle. A different widget that sends the same action still blocks the named widget. Invalid panels, missing or inactive widgets and zero dimensions yield `none`.
 
 `Panel.actionArea_spec` proves that every point reaches the named widget and resolves to the expected action through the panel binding. On failure it rules out every rectangle meeting those conditions in the active widget frame. The check ends at input dispatch. Use {ref "controls-find-a-button-that-stops-working"}[`Panel.checkAction`] to check whether game rules accept the action and produce the expected change.
 
-For other point tests, use `Rect.findPatch`. It tries top edges in increasing y order and picks the leftmost passing run of columns. It checks each column at most once per top edge and can revisit points in overlapping bands. For rectangular blockers alone, `Rect.findSpace` avoids scanning individual coordinates.
+For other point tests, use `Rect.findPatch`. It tries top edges in increasing y order and picks the leftmost passing run of columns. Compiled code visits candidate rows and column pixels on demand. It stops a column at the first failing pixel and abandons a band when too few columns remain. A search can still revisit pixels in overlapping bands. For rectangular blockers alone, `Rect.findSpace` avoids scanning individual coordinates.
 
 ## Find the first failing pixel
 %%%
@@ -2599,7 +3912,7 @@ tag := "modeling-find-the-first-failing-pixel"
 
 A banner covers part of the playfield. Report the first covered pixel and its horizontal offset within the banner. The playfield clips the left edge of the banner.
 
-Import `Gamelib.Space.Clearance`.
+Import `Gamelib.Space.Clearance.Region`.
 
 ```lean
 namespace ModelingExamples.FindTheFirstFailingPixel
@@ -2641,7 +3954,7 @@ tag := "modeling-placement-and-constraints"
 tag := "modeling-cover-a-board-with-multi-cell-pieces"
 %%%
 
-Import `Gamelib.Verification.Cover`.
+Import `Gamelib.Verification.Cover.Placements`, `Gamelib.Verification.Cover.Search`.
 
 ```lean
 namespace ModelingExamples.CoverABoardWithMultiCellPieces
@@ -2658,6 +3971,37 @@ Supply the target cells, candidate pivots, allowed quarter turns and local shape
 
 `Cover.exactFit_iff` characterizes exact coverage by cell membership and absence of duplicates. `Cover.solve_iff` proves that a solution appears exactly when each item has an allowed nonempty footprint in input order and the footprints cover the board exactly. The example counts both orders of the two labeled pieces. Search prunes occupied cells but enumerates all solutions, so the cost can grow exponentially.
 
+## Check a saved inventory layout
+%%%
+tag := "modeling-check-a-saved-inventory-layout"
+%%%
+
+A saved layout assigns a two-cell item and a token to four slots. Slot 2 must stay occupied. The first proposal leaves slot 3 free. The second leaves slot 2 free, even though the two items fit.
+
+Import `Gamelib.Verification.Cover.Basic`.
+
+```lean
+namespace ModelingExamples.SavedInventory
+open Gamelib.Cover
+
+def options (token : Bool) : List (List Nat) :=
+  if token then [[0],[3]] else [[0,1],[1,2]]
+
+def check (ps : List (List Nat)) :=
+  validate? options [0,1,2,3] [false,true] ps (· != 2)
+
+#guard check [[1,2],[0]] == some ⟨[[1,2],[0]],[3]⟩
+#guard check [[0,1],[3]] == none
+#guard check [[0,1],[0]] == none
+#guard check [[0],[1,2]] == none
+#guard decide (Fits options (· != 2) [0,1,2,3] [false,true] ⟨[[1,2],[0]],[3]⟩)
+end ModelingExamples.SavedInventory
+```
+
+`validate?` checks one nonempty footprint per item in item order. Each footprint must match a declared list, including the order of its cells. A duplicate board cell, an overlap, an off-board cell or an empty required slot fails the check. The result keeps the proposed footprints and lists unused cells in board order.
+
+If the save also records unused cells, use `decide (Fits ...)` to verify that list. Its order can differ from board order. To search for a replacement, use {ref "modeling-pack-an-inventory-with-spare-cells"}[`pack?`]. `pack_iff_validate` proves that search succeeds exactly when some proposal passes validation.
+
 ## Pack an inventory with spare cells
 %%%
 tag := "modeling-pack-an-inventory-with-spare-cells"
@@ -2665,7 +4009,7 @@ tag := "modeling-pack-an-inventory-with-spare-cells"
 
 A bag has two rows of three cells. Two horizontal items fit with room to spare. A third needs a vertical placement. Give each item its own list of permitted rotations.
 
-Import `Gamelib.Verification.Cover`.
+Import `Gamelib.Verification.Cover.Placements`, `Gamelib.Verification.Cover.Search`.
 
 ```lean
 namespace ModelingExamples.PackAnInventoryWithSpareCells
@@ -2698,7 +4042,7 @@ tag := "modeling-explain-an-inventory-capacity-failure"
 
 Use `Cover.capacityIssue` to check each item against the remaining cells before trying combinations. A footprint must be nonempty and every occurrence of a cell must fit on the board.
 
-Import `Gamelib.Verification.Cover`.
+Import `Gamelib.Verification.Cover.Search`.
 
 ```lean
 namespace ModelingExamples.ExplainAnInventoryCapacityFailure
@@ -2721,7 +4065,7 @@ end ModelingExamples.ExplainAnInventoryCapacityFailure
 
 `Cover.reachableIssue` also counts which cells the items can use. Both checks below see two items and three cells. Each item can reach cell 0. Neither can reach cell 2. The first check counts cell 0 twice when estimating how many required cells the items can cover.
 
-Import `Gamelib.Verification.Cover`.
+Import `Gamelib.Verification.Cover.Capacity`.
 
 ```lean
 namespace ModelingExamples.ExplainAnInventoryCapacityFailure2
@@ -2748,7 +4092,7 @@ tag := "modeling-find-an-overloaded-region"
 
 Two small pieces can use only cells 0 and 1. A long piece must occupy one of those cells and one outside. The four cells on the board meet the overall demand, but the two shared cells would have to hold three occupied positions.
 
-Import `Gamelib.Verification.Cover`.
+Import `Gamelib.Verification.Cover.Search`.
 
 ```lean
 namespace ModelingExamples.FindAnOverloadedRegion
@@ -2771,7 +4115,7 @@ end ModelingExamples.FindAnOverloadedRegion
 
 If the individual regions pass, `overload?` can also find a conflict across overlapping regions. Here two pairs of dominoes share the middle two cells. Each pair fits its own four-cell region. Together they need eight cells out of six. The last piece can use only the three cells outside that region.
 
-Import `Gamelib.Verification.Cover`.
+Import `Gamelib.Verification.Cover.Search`.
 
 ```lean
 namespace ModelingExamples.FindAnOverloadedRegion2
@@ -2801,7 +4145,7 @@ tag := "modeling-isolate-competing-items"
 
 Three rings share two sockets. A charm uses its own slot. The inventory has four cells, so the capacity check passes.
 
-Import `Gamelib.Verification.Cover`.
+Import `Gamelib.Verification.Cover.Conflict`.
 
 ```lean
 namespace ModelingExamples.IsolateCompetingItems
@@ -2830,7 +4174,7 @@ end ModelingExamples.IsolateCompetingItems
 
 `candidateCells` lists cells in board order. It includes a cell if any single footprint fits there, even when the footprints cannot coexist. Two pieces can conflict on a square board if one must fill a row and the other must fill a column.
 
-Use `conflict?` for diagnostics on small inventories. It repeats the packing search as it removes items. Every cell must allow empty space for this check. Removing an item could otherwise leave a required cell uncovered. The Cover module imports `Gamelib.Verification.Assignment.Basic` for the sublist search.
+Use `conflict?` for diagnostics on small inventories. It repeats the packing search as it removes items. Every cell must allow empty space for this check. Removing an item could otherwise leave a required cell uncovered. The sublist search uses `Gamelib.Verification.Assignment.Isolation`.
 
 ## Find incompatible occupancy requirements
 %%%
@@ -2839,7 +4183,7 @@ tag := "modeling-find-incompatible-occupancy-requirements"
 
 A two-cell piece can slide along a three-cell strip. Either end can be occupied on its own. Requiring both ends makes placement impossible, even though the piece covers two cells.
 
-Import `Gamelib.Verification.Cover`.
+Import `Gamelib.Verification.Cover.Conflict`.
 
 ```lean
 namespace ModelingExamples.FindIncompatibleOccupancyRequirements
@@ -2872,7 +4216,7 @@ tag := "modeling-check-whether-a-design-choice-is-forced"
 
 Two clothing slots accept several asset IDs. In this example each ID's first digit identifies its color family. The slots must use different families. The helmet can use two files, but each valid outfit has the same color scheme.
 
-Import `Gamelib.Verification.Assignment.Constraints`, `Gamelib.Verification.Assignment.Optimization`.
+Import `Gamelib.Verification.Assignment.Constraints`, `Gamelib.Verification.Assignment.Optimization.Alternatives`.
 
 ```lean
 namespace ModelingExamples.CheckWhetherADesignChoiceIsForced
@@ -2940,6 +4284,68 @@ Counts, hard limits and the final predicate stay fixed. The solver computes the 
 
 For a custom optimizer that accepts a list of limits and an objective, use `Assignment.compareWithin`. It uses the same feasibility checks as `requestCost`. If the optimizer only returns a minimum for each request list, use `Assignment.compareCosts`. The theorem `compareWithin_eq` proves that both produce the same selections, prices and cores when the optimizer finds exact minima and the cost cap admits exactly the selections within its bound.
 
+## Find single deletions that restore feasibility
+%%%
+tag := "modeling-prefix-repairs"
+%%%
+
+A scene can display three badges. Each row requests a number of slots. Rows 0 and 2 together require four. With one more slot requested later, removing either row suffices. With two more slots, no single removal suffices.
+
+Import `Gamelib.Verification.Assignment.Prefix`.
+
+```lean
+namespace ModelingExamples.PrefixRepairs
+open Gamelib.Assignment
+
+def slots (rows : List Nat) : Option Nat :=
+  if rows.sum ≤ 3 then some (3 - rows.sum) else none
+
+#guard prefixConflict? slots [2,0,2,1] == some [0,2]
+#guard singleRepairs? slots [2,0,2,1] == some [0,2]
+#guard singleRepairs? slots [2,0,2,2] == some []
+#guard singleRepairs? slots [2,0,1] == none
+end ModelingExamples.PrefixRepairs
+```
+
+Supply a solver that accepts the empty list and preserves success when you remove any rows without reordering the rest. A rule that requires a prerequisite row can violate this condition. In that case the search may miss repairs.
+
+`prefixConflict?` finds the first failing prefix and drops dispensable rows. Another conflict may contain fewer rows. Each single deletion that repairs the full input must remove a row in this conflict. `singleRepairs?` tests those candidates against the full input and returns all successful indices in their original order.
+
+## Minimize the cost of removing rows
+%%%
+tag := "modeling-budget-deletion"
+%%%
+
+A panel has room for two entries. Pin the title at index 0. Removing the map costs three points, and removing either hint costs one. The solver accepts the entries that remain after deletion.
+
+Import `Gamelib.Verification.Assignment.Deletion`.
+
+```lean
+namespace ModelingExamples.BudgetDeletion
+open Gamelib.Assignment
+
+def panel (rows : List String) : Option Nat :=
+  if rows.length ≤ 2 then some (2 - rows.length) else none
+
+theorem smaller {xs ys : List String} (sub : ys.Sublist xs)
+    (ok : (panel xs).isSome) : (panel ys).isSome := by
+  simp [panel] at ok ⊢
+  exact Nat.le_trans sub.length_le ok
+
+def rows := ["Title","Map","Hint","Hint"]
+def cost (i : Nat) := if i == 1 then 3 else 1
+def repair (budget : Nat) := repairByDeletion? panel (· != 0) cost budget rows smaller
+
+#guard repair 1 == none
+#guard repair 2 == some [2,3]
+#guard removeRows rows [3,2,3,99] == ["Title","Map"]
+end ModelingExamples.BudgetDeletion
+```
+
+The proof `smaller` lets the search skip a branch when even deleting every remaining editable row cannot satisfy the rule. The solver may still run exponentially many times. A rule that requires a prerequisite row may fail this proof obligation.
+
+`repairByDeletion_spec` proves minimum cost over the allowed indices. `repairByDeletion_none_iff` characterizes failure under the budget. An input that already passes returns `some []`, even when some deletions cost zero. At equal cost the search keeps the earliest row where two choices differ. Apply indices together with `removeRows` to preserve original positions. Duplicate and out-of-range indices have no additional effect.
+
 ## Isolate conflicting design requests
 %%%
 tag := "modeling-isolate-conflicting-design-requests"
@@ -2957,6 +4363,9 @@ def markers := List.replicate 3 ["red","blue","green"]
 def avoidGreen (i : Nat) : Assignment.Restriction String :=
   ⟨i, fun color => color != "green"⟩
 
+#guard Assignment.restrictRows avoidGreen markers [3] == none
+#guard Assignment.supportWith (· != ·) id avoidGreen markers [0,2] 1 == ["green"]
+#guard Assignment.supportWith (· != ·) id avoidGreen markers [0,1,2] 1 == []
 #guard Assignment.solveWith (· != ·) avoidGreen markers [0,2] ==
   some ["red","green","blue"]
 #guard Assignment.diagnose (· != ·) avoidGreen markers [0,1,2] ==
@@ -2967,6 +4376,8 @@ end ModelingExamples.IsolateConflictingDesignRequests
 ```
 
 Supply requests in your own type and map each one to a zero-based row and a predicate. Use `Assignment.Restriction.pin key i k` to require a specific key. Multiple requests on one row must all hold.
+
+When markers 0 and 2 avoid green, marker 1 must use it. {name Gamelib.Assignment.supportWith}`Assignment.supportWith` lists the keys that can appear at one row in a complete solution. It keeps the first occurrence of each key after filtering. A missing row or an impossible request gives an empty list. Use {name Gamelib.Assignment.restrictRows}`Assignment.restrictRows` to distinguish a missing request row (`none`) from a row with no remaining candidates (`some` with an empty row).
 
 Use `solveWith` for a witness and `diagnose` to explain failures. The diagnostic checks row indices first. It returns `.assigned` with a complete solution, `.impossible` when the original design has no solution, or `.conflict` with a nonempty sublist of requests. The original rows remain in place throughout the check.
 
@@ -2979,7 +4390,7 @@ tag := "modeling-minimize-the-cost-of-unmet-preferences"
 
 Keep green off marker 0. Using green on marker 1 costs eight points and using it on marker 2 costs three. With three distinct colors, the cheapest assignment puts green on marker 2.
 
-Import `Gamelib.Verification.Repair`.
+Import `Gamelib.Verification.Repair.Rows`.
 
 ```lean
 namespace ModelingExamples.MinimizeTheCostOfUnmetPreferences

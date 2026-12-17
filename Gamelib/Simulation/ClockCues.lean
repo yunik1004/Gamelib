@@ -1,7 +1,8 @@
+import Gamelib.Simulation.Clock
 import Gamelib.Simulation.Recording
 import Gamelib.Time.Recharge
 import Gamelib.Time.ParallelRecharge
-import Gamelib.Time.BoundedRate
+import Gamelib.Time.BoundedRate.Basic
 
 /-!
 # Forecast clock signals between inputs
@@ -16,9 +17,6 @@ namespace Gamelib.System
 variable {S T A E F G : Type}
 
 namespace Clock
-
-def countdown : Clock Nat :=
-  ⟨Nat.sub,fun _ => rfl,fun _ _ _ => Nat.sub_sub ..⟩
 
 def recharge (pool : Recharge) : Clock pool.State :=
   ⟨Recharge.State.advance,fun _ => rfl,Recharge.State.advance_add⟩
@@ -44,11 +42,6 @@ theorem parallel_available (pool : Recharge) (s : Recharge.Parallel pool) (d : N
 def level (p : Tuning) (rate : Rat) : Clock p.Level :=
   ⟨fun s => s.advance rate,fun s => s.advance_zero rate,
     fun s a b => (s.advance_add rate a b).symm⟩
-
-def pair (left : Clock S) (right : Clock T) : Clock (S × T) where
-  advance s n := (left.advance s.1 n,right.advance s.2 n)
-  zero s := by simp [left.zero,right.zero]
-  add _ _ _ := by simp [left.add,right.add]
 
 /-- A clock observer and a proof that its forecast skips only silent ticks. -/
 structure Cues (clock : Clock S) (F : Type) where
@@ -228,6 +221,17 @@ def readCues (c : Clock.Cues clock F) := r.sparseReader c.observe c.forecast
 theorem readCues_eq (c : Clock.Cues clock F) (a b : Nat) :
     r.readCues c a b = r.signalReader c.observe a b :=
   r.sparseReader_eq c.observe c.forecast a b
+
+/-- Read forecast cues from the same index used for seeks and forks. -/
+def Reader.readCues {source : Recording game clock} (reader : Reader source)
+    (c : Clock.Cues clock F) :=
+  reader.sparseSignals c.observe c.forecast
+
+theorem Reader.readCues_eq {source : Recording game clock} (reader : Reader source)
+    (c : Clock.Cues clock F) (a b : Nat) :
+    reader.readCues c a b = reader.signals c.observe a b := by
+  rw [Reader.readCues,reader.sparseSignals_eq,reader.signals_eq]
+  exact source.readCues_eq c a b
 
 end Recording
 end Gamelib.System

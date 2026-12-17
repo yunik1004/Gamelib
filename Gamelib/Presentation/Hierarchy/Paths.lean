@@ -1,4 +1,4 @@
-import Gamelib.Core.Foundation
+import Gamelib.Core.Foundation.Lists
 
 namespace Gamelib.AssetPlan
 
@@ -216,5 +216,13 @@ theorem missingPath?_eq_none (paths : List (List S)) :
     · exact closed.1
     · rw [List.dropLast_eq_take]
       exact closed.2 _ m _ (by simp)
+
+/-- A layout includes the root, every parent and no repeated path. -/
+def validLayout (ps : List (List S)) : Bool :=
+  (missingPath? ps).isNone && ps.Nodup
+
+theorem validLayout_iff (ps : List (List S)) :
+    validLayout ps ↔ ClosedPaths ps ∧ ps.Nodup := by
+  simp [validLayout,missingPath?_eq_none]
 
 end Gamelib.AssetPlan

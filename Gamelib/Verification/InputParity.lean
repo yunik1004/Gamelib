@@ -1,45 +1,15 @@
-import Gamelib.Interaction.Pointer
-import Gamelib.Verification.Activation
+import Gamelib.Verification.InputParity.Basic
+import Gamelib.Interaction.Focus.Mixed
+import Gamelib.Verification.Reachability.Cover
+import Gamelib.Verification.Reachability.Issues
+import Gamelib.Interaction.Pointer.Cover
+import Gamelib.Interaction.Pointer.Outcome
+import Gamelib.Interaction.Focus.Outcome
 
 namespace Gamelib.Panel
 
-/-- The two probes run independently from one game state and focus position. -/
-structure InputMismatch (I K P A : Type) where
-  key : K
-  click : Input Unit P Point2
-  keyboard : KeyOutcome I A
-  pointer : ClickOutcome I A Unit
-  deriving Repr, DecidableEq
-
 variable {I K P A S E : Type} [DecidableEq I] [DecidableEq K]
   (p : Panel I S P A) (game : System S A E) (plan : FocusPlan I S K A)
-
-/-- Both devices must activate the focused widget with the same action.
-Focus may move after activation. Two rejected attempts fail this requirement. -/
-def InputParity (x : S × I) (key : K) (click : Input Unit P Point2) : Prop :=
-  ∃ a target, p.keyOutcome game plan x key = .activate a target ∧
-    p.clickOutcome game (fun _ => ()) x.1 click = .activate x.2 a ()
-
-/-- The two activations produce the same game state and ordered signals.
-The focus plan restores focus from that game state. -/
-theorem InputParity.sameChange {p : Panel I S P A} {game : System S A E}
-    {plan : FocusPlan I S K A} {x : S × I} {key : K} {click : Input Unit P Point2}
-    (ok : p.InputParity game plan x key click) :
-    ∃ a out, plan.activate x.1 x.2 key = some a ∧ p.hit x.1 click.value = some x.2 ∧
-      p.binding.resolve x.1 click = some a ∧ game.step x.1 a = some out ∧
-      (p.binding.controller game id).step x.1 click = some out ∧
-      p.focusStep game plan x key =
-        .ok ⟨(out.state,plan.restore x.1 x.2 a out.state),out.signals⟩ := by
-  obtain ⟨a,target,hk,hp⟩ := ok
-  have k := p.keyOutcome_sound game plan x key
-  have c := p.clickOutcome_sound game (fun _ => ()) x.1 click
-  rw [hk] at k
-  rw [hp] at c
-  obtain ⟨_,act,out,step,restore,run⟩ := k
-  obtain ⟨hit,resolve,other,step',clicked,_⟩ := c
-  have same := Option.some.inj (step'.symm.trans step)
-  subst other
-  exact ⟨a,out,act,hit,resolve,step,clicked,by rw [restore,run]⟩
 
 /-- A matching click restores the same focus as the key. The two inputs
 can replace each other even when later inputs depend on that focus. -/
@@ -49,14 +19,9 @@ theorem InputParity.mixedStep_eq {p : Panel I S P A} {game : System S A E}
     p.mixedStep game plan x (.key key) = p.mixedStep game plan x (.click click) := by
   obtain ⟨a,out,_,hit,resolve,step,_,run⟩ := ok.sameChange
   have live := (p.focusStep_sound game plan run).1
-  have scope : plan.inScope x.1 x.2 := by
-    unfold focusStep at run
-    dsimp only at run
-    split at run
-    · contradiction
-    · rename_i h
-      simp [mem_focusScope] at h
-      exact h.2
+  obtain ⟨action,target,hk,_⟩ := ok
+  have before := ((p.keyOutcome_activate_iff game plan x key action target).mp hk).1
+  have scope := ((p.mem_focusScope plan x.1 x.2).mp before).2
   rw [mixedStep,run]
   exact ((p.mixedStep_click_iff game plan x click _).mpr
     ⟨x.2,a,out,hit,scope,resolve,step,live,rfl⟩).symm
@@ -75,41 +40,6 @@ theorem InputParity.replaceKey {p : Panel I S P A} {game : System S A E}
     simp only [System.runFrom,ok.mixedStep_eq]
 
 variable [DecidableEq A] (pairs : S → I → List (K × Input Unit P Point2))
-
-private def compareInputs (x : S × I) (key : K) (click : Input Unit P Point2) :
-    Option (InputMismatch I K P A) :=
-  let keyboard := p.keyOutcome game plan x key
-  let pointer := p.clickOutcome game (fun _ => ()) x.1 click
-  let agree : Bool := match keyboard with
-    | .activate a _ => pointer == .activate x.2 a ()
-    | _ => false
-  if agree then none else some ⟨key,click,keyboard,pointer⟩
-
-private theorem compareInputs_none (x : S × I) (key : K) (click : Input Unit P Point2) :
-    p.compareInputs game plan x key click = none ↔ p.InputParity game plan x key click := by
-  cases h : p.keyOutcome game plan x key <;> simp [compareInputs,InputParity,h]
-
-/-- Check each key and click pair from the same position in declaration order. -/
-def firstInputMismatch (x : S × I) : Option (InputMismatch I K P A) :=
-  (pairs x.1 x.2).findSome? fun (k,i) => p.compareInputs game plan x k i
-
-theorem firstInputMismatch_eq_none (x : S × I) :
-    p.firstInputMismatch game plan pairs x = none ↔
-      ∀ k i, (k,i) ∈ pairs x.1 x.2 → p.InputParity game plan x k i := by
-  simp [firstInputMismatch,List.findSome?_eq_none_iff,Prod.forall,compareInputs_none]
-
-theorem firstInputMismatch_spec {x : S × I} {issue : InputMismatch I K P A}
-    (found : p.firstInputMismatch game plan pairs x = some issue) :
-    issue.keyboard = p.keyOutcome game plan x issue.key ∧
-    issue.pointer = p.clickOutcome game (fun _ => ()) x.1 issue.click ∧
-    ¬ p.InputParity game plan x issue.key issue.click ∧
-    ∃ prior rest, pairs x.1 x.2 = prior ++ (issue.key,issue.click) :: rest ∧
-      ∀ k i, (k,i) ∈ prior → p.InputParity game plan x k i := by
-  obtain ⟨prior,⟨k,i⟩,rest,eq,fail,passed⟩ := List.findSome?_eq_some_iff.mp found
-  have bad := mt (p.compareInputs_none game plan x k i).mpr (by simp [fail])
-  simp [compareInputs] at fail
-  obtain ⟨_,rfl⟩ := fail
-  exact ⟨rfl,rfl,bad,prior,rest,eq,by simpa [Prod.forall,compareInputs_none] using passed⟩
 
 variable [Hashable I] [BEq S] [Hashable S] (start : I) (keys : List K) (limit : Nat)
 
@@ -272,24 +202,6 @@ inductive HitIssue (I K P A : Type) where
 
 variable {I S K P A E : Type} (p : Panel I S P A) (game : System S A E)
 
-/-- Successful click outcomes depend only on the hit, binding and game step. -/
-theorem clickOutcome_activate_iff {R : Type} (observe : Change S E → R)
-    (s : S) (i : Input Unit P Point2) (w : I) (a : A) (r : R) :
-    p.clickOutcome game observe s i = .activate w a r ↔
-      p.hit s i.value = some w ∧ p.binding.resolve s i = some a ∧
-      ∃ out, game.step s a = some out ∧ observe out = r := by
-  cases top : p.top s i.value with
-  | none => simp [clickOutcome,hit,top]
-  | some widget =>
-    cases enabled : widget.enabled s with
-    | false => simp [clickOutcome,hit,top,enabled,guard,failure]
-    | true =>
-      cases action : widget.handle i.control i.value with
-      | none => simp [clickOutcome,hit,binding,top,enabled,guard,action]
-      | some b =>
-        cases step : game.step s b <;>
-          simp [clickOutcome,hit,binding,top,enabled,guard,action,step] <;> grind
-
 variable [DecidableEq I] [DecidableEq K] (plan : FocusPlan I S K A)
   (confirm : S → I → List K) (probes : List (Input Unit P Point2))
 
@@ -302,29 +214,81 @@ def HitParity (controls : List P) (x : S × I) : Prop :=
     ∀ i : Input Unit P Point2, i.control ∈ controls → p.viewport.contains i.value →
       p.hit x.1 i.value = some x.2 → p.InputParity game plan x k i
 
-private def hitsAt (x : S × I) :=
+/-- Keep probes that hit the focused widget, preserving order and duplicates. -/
+def focusedHits (x : S × I) :=
   probes.filter fun i => p.hit x.1 i.value == some x.2
 
 variable [DecidableEq A]
 
-/-- Check required keys in order, then the exposed clicks in probe order for
-each key. An empty requirement list skips this position. -/
+/-- Return the first mismatch in key order, breaking ties by probe order.
+After the first key matches every hit, each remaining key needs only the first hit.
+An empty requirement list skips the position. -/
 def firstHitIssue (x : S × I) : Option (HitIssue I K P A) :=
-  if (confirm x.1 x.2).isEmpty then none else
-  let hits := p.hitsAt probes x
-  if hits.isEmpty then (confirm x.1 x.2).head?.map HitIssue.noHit
-  else (confirm x.1 x.2).findSome? fun k =>
-    (hits.findSome? (p.compareInputs game plan x k)).map HitIssue.mismatch
+  match confirm x.1 x.2 with
+  | [] => none
+  | k :: ks =>
+    match p.focusedHits probes x with
+    | [] => some (.noHit k)
+    | i :: rest =>
+      match (i :: rest).findSome? (p.compareInputs game plan x k) with
+      | some d => some (.mismatch d)
+      | none => (ks.findSome? fun next => p.compareInputs game plan x next i).map HitIssue.mismatch
+
+private theorem same_hits (x : S × I) (k : K) (i : Input Unit P Point2)
+    (rest : List (Input Unit P Point2))
+    (ok : (i :: rest).findSome? (p.compareInputs game plan x k) = none) (next : K) :
+    (i :: rest).findSome? (p.compareInputs game plan x next) =
+      p.compareInputs game plan x next i := by
+  have all := List.findSome?_eq_none_iff.mp ok
+  cases first : p.compareInputs game plan x next i with
+  | some d => simp [List.findSome?,first]
+  | none =>
+    apply List.findSome?_eq_none_iff.mpr
+    intro j mem
+    rw [compareInputs_eq_none]
+    obtain ⟨a,t,key,click⟩ := (p.compareInputs_eq_none game plan x k i).mp (all i (by simp))
+    obtain ⟨b,u,key',click'⟩ := (p.compareInputs_eq_none game plan x k j).mp (all j mem)
+    obtain ⟨c,v,other,same⟩ := (p.compareInputs_eq_none game plan x next i).mp first
+    rw [key] at key'
+    rw [click] at same
+    cases key'
+    cases same
+    exact ⟨a,v,other,click'⟩
+
+/-- The optimized scan returns the same complete diagnostic as checking every
+key against every hit, including duplicates and missing targets. -/
+theorem firstHitIssue_eq (x : S × I) :
+    p.firstHitIssue game plan confirm probes x =
+    if (confirm x.1 x.2).isEmpty then none else
+      let hits := p.focusedHits probes x
+      if hits.isEmpty then (confirm x.1 x.2).head?.map HitIssue.noHit
+      else (confirm x.1 x.2).findSome? fun k =>
+        (hits.findSome? (p.compareInputs game plan x k)).map HitIssue.mismatch := by
+  unfold firstHitIssue
+  cases confirm x.1 x.2 with
+  | nil => rfl
+  | cons k ks =>
+    cases p.focusedHits probes x with
+    | nil => rfl
+    | cons i rest =>
+      simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte]
+      rw [List.findSome?_cons (a := k)]
+      cases h : (i :: rest).findSome? (p.compareInputs game plan x k) with
+      | some d => rfl
+      | none =>
+        rw [List.map_findSome?]
+        simp only [p.same_hits game plan x k i rest h, Function.comp_def]
+        <;> rfl
 
 variable {p probes} {controls : List P}
 
 omit [DecidableEq A] in
 private theorem HitCover.parity_iff (cover : p.HitCover controls probes) (x : S × I) :
     p.HitParity game plan confirm controls x ↔
-    ∀ k ∈ confirm x.1 x.2, p.hitsAt probes x ≠ [] ∧
-      ∀ i ∈ p.hitsAt probes x, p.InputParity game plan x k i := by
-  have hit : ∀ i, i ∈ p.hitsAt probes x ↔ i ∈ probes ∧ p.hit x.1 i.value = some x.2 :=
-    fun i => by simp [hitsAt]
+    ∀ k ∈ confirm x.1 x.2, p.focusedHits probes x ≠ [] ∧
+      ∀ i ∈ p.focusedHits probes x, p.InputParity game plan x k i := by
+  have hit : ∀ i, i ∈ p.focusedHits probes x ↔ i ∈ probes ∧ p.hit x.1 i.value = some x.2 :=
+    fun i => by simp [focusedHits]
   constructor
   · intro h k mem
     obtain ⟨⟨i,key,inside,active⟩,all⟩ := h k mem
@@ -349,10 +313,10 @@ theorem HitCover.firstHitIssue_eq_none (cover : p.HitCover controls probes) (x :
       p.HitParity game plan confirm controls x := by
   rw [cover.parity_iff game plan confirm x]
   by_cases skip : confirm x.1 x.2 = []
-  · simp [firstHitIssue,skip]
-  by_cases empty : p.hitsAt probes x = []
-  · simp [firstHitIssue,empty,skip,← List.eq_nil_iff_forall_not_mem]
-  · simp [firstHitIssue,empty,skip,List.findSome?_eq_none_iff,compareInputs_none]
+  · simp [firstHitIssue_eq,skip]
+  by_cases empty : p.focusedHits probes x = []
+  · simp [firstHitIssue_eq,empty,skip,← List.eq_nil_iff_forall_not_mem]
+  · simp [firstHitIssue_eq,empty,skip,List.findSome?_eq_none_iff,compareInputs_eq_none]
 
 /-- A reported mismatch names a real hit and the two responses. A missing
 target means that no allowed click can hit the focused widget. -/
@@ -368,7 +332,7 @@ theorem HitCover.firstHitIssue_sound (cover : p.HitCover controls probes)
         d.keyboard = p.keyOutcome game plan x d.key ∧
         d.pointer = p.clickOutcome game (fun _ => ()) x.1 d.click ∧
         ¬ p.InputParity game plan x d.key d.click := by
-  unfold firstHitIssue at found
+  rw [firstHitIssue_eq] at found
   split at found
   · contradiction
   dsimp only at found
@@ -378,17 +342,15 @@ theorem HitCover.firstHitIssue_sound (cover : p.HitCover controls probes)
     refine ⟨hk,?_⟩
     intro i key inside hit
     obtain ⟨j,mem,same⟩ := cover.2 i key inside
-    have hj : j ∈ p.hitsAt probes x := by simp [hitsAt,mem,(same x.1).1,hit]
+    have hj : j ∈ p.focusedHits probes x := by simp [focusedHits,mem,(same x.1).1,hit]
     simp at empty
     simp [empty] at hj
   · obtain ⟨prior,k,rest,keys,fail,_⟩ := List.findSome?_eq_some_iff.mp found
     obtain ⟨d,err,rfl⟩ := Option.map_eq_some_iff.mp fail
     obtain ⟨before,i,after,inputs,ne,_⟩ := List.findSome?_eq_some_iff.mp err
-    have hi : i ∈ p.hitsAt probes x := by rw [inputs]; simp
-    simp [hitsAt] at hi
-    have bad := mt (p.compareInputs_none game plan x k i).mpr (by simp [ne])
-    simp [compareInputs] at ne
-    obtain ⟨_,rfl⟩ := ne
+    have hi : i ∈ p.focusedHits probes x := by rw [inputs]; simp
+    simp [focusedHits] at hi
+    obtain ⟨bad,rfl⟩ := (p.compareInputs_eq_some_iff game plan x k i d).mp ne
     exact ⟨by simp [keys],(cover.1 i hi.1).1,(cover.1 i hi.1).2,hi.2,rfl,rfl,bad⟩
 
 variable [Hashable I] [BEq S] [LawfulBEq S] [Hashable S] [DecidableEq P]

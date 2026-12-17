@@ -1,4 +1,4 @@
-import Gamelib.Space.Navigation
+import Gamelib.Space.Network
 
 namespace Gamelib
 /-- A finite inductive invariant with a decreasing escape edge for each non-goal. -/

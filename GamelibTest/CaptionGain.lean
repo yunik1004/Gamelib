@@ -1,5 +1,5 @@
 import Gamelib.Presentation.CaptionGain
-import Gamelib.Time.VoiceStealing
+import Gamelib.Time.VoiceStealing.Playback
 
 namespace GamelibTest.CaptionGain
 open Gamelib
@@ -50,6 +50,26 @@ private def report (limit n : Nat) (cs : List (Caption Unit)) :=
   Caption.auditPlayback cs {pool with limit} true clips fade (fun _ => 1/2) line 0 0 (need n)
 private def size (n : Nat) (cs : List (Caption Unit)) :=
   Caption.minimumVoices cs true clips fade (fun _ => 1/2) line 0 0 (need n) id
+
+-- Measured durations include rejected voices. A missing zero-duration
+-- record would hide the unsatisfied playback minimum for booking 1.
+private def measured (limit : Nat) :=
+  Caption.auditPlaybackDurations short fade (fun _ => 1/2) line 0 0 (need 4)
+    (({pool with limit} : VoicePool Nat).durations true clips)
+
+#guard (measured 0).shortfalls == [⟨1,0,0,4,5⟩]
+#guard (measured 1).shortfalls == [⟨1,5,3,4,5⟩]
+#guard (measured 2).timing.gaps == [(1,6)]
+
+-- Preserve repeated measurements in input order. A voice meeting the minimum
+-- exactly produces no shortfall, even between two misses.
+private def logged : List (VoicePool.Voice Nat × Nat) :=
+  let v := VoicePool.Voice.mk 1 1 ⟨1,9,by decide⟩
+  [(v,5),(v,6),(v,0),(v,5)]
+
+#guard (Caption.auditPlaybackDurations ([] : List (Caption Unit)) fade (fun _ => 1/2)
+    (fun _ => false) 0 0 (need 4) logged).shortfalls ==
+  [⟨1,5,3,4,5⟩,⟨1,0,0,4,5⟩,⟨1,5,3,4,5⟩]
 
 #guard (report 0 1 []).timing.ok
 #guard (report 0 1 []).shortfalls == [⟨1,0,0,1,5⟩]

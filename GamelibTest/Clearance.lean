@@ -1,53 +1,14 @@
+import Gamelib.Space.Clearance
 import Gamelib.Core.Grouping
-import Gamelib.Interaction.Access
 
 namespace GamelibTest.Clearance
 open Gamelib
 
-private def panel : Panel Nat Bool Unit Unit := ⟨⟨0,0,100,100⟩,[
-  {id := 0, frame := ⟨0,0,100,100⟩, handle := fun _ _ => some ()},
-  {id := 1, frame := ⟨24,0,52,100⟩, enabled := fun _ => false,
-    visible := id, handle := fun _ _ => none}]⟩
-#guard panel.smallTargets true (40,40) == []
-#guard (panel.exposed true 0 (40,40)).isNone
-#guard (panel.exposed false 0 (40,40)).isSome
-#guard (panel.exposed true 0 (24,100)).isSome
-#guard (panel.exposed true 1 (1,1)).isNone
-#guard (panel.exposed false 0 (0,1)).isNone
-#guard (panel.exposed false 8 (1,1)).isNone
-#guard ({panel with widgets := panel.widgets ++ panel.widgets}).exposed false 0 (1,1) == none
-
-#guard panel.pointerGaps true (40,40) == some [0]
-#guard panel.pointerGaps true (24,100) == some []
-#guard panel.pointerGaps false (100,100) == some []
-#guard panel.pointerGaps false (0,1) == none
-#guard panel.pointerGaps false (1,0) == none
-#guard ({panel with widgets := panel.widgets ++ panel.widgets}).pointerGaps true (1,1) == none
-#guard ({panel with viewport := ⟨0,0,99,100⟩}).pointerGaps false (1,1) == none
-
--- Two front layers jointly hide the first two buttons. The last is unbound.
-private def layers : Panel Nat Unit Unit Unit := ⟨⟨2,3,6,2⟩,[
-  {id := 9, frame := ⟨2,3,4,2⟩, handle := fun _ _ => none},
-  {id := 5, frame := ⟨4,3,2,2⟩, handle := fun _ _ => none},
-  {id := 1, frame := ⟨2,3,2,2⟩, enabled := fun _ => false, handle := fun _ _ => none},
-  {id := 2, frame := ⟨4,3,4,2⟩, handle := fun _ _ => none}]⟩
-#guard layers.pointerGaps () (1,1) == some [9,5]
-#guard layers.pointerGaps () (5,1) == some [9,5,2]
-
-private def compareGaps (mask : Nat) :=
-  let board : Rect := ⟨1,2,3,3⟩
-  let base : Widget Nat Unit Unit Unit :=
-    {id := 0, frame := board, handle := fun _ _ => none}
-  let widgets := (List.range 9).map fun i =>
-    {base with
-      id := i+1, frame := ⟨1+i%3,2+i/3,1,1⟩,
-      visible := fun _ => mask.testBit i, enabled := fun _ => false}
-  let p : Panel Nat Unit Unit Unit := ⟨board,base::widgets⟩
-  [1,2,3].all fun w => [1,2,3].all fun h =>
-    let scan := board.findPatch (w,h) fun pt => p.hit () pt == some 0
-    p.pointerGaps () (w,h) == some (if scan.isSome then [] else [0])
-
-#guard (List.range 512).all compareGaps
+-- Neither the candidate rows nor a full column need to fit in memory.
+example : (Rect.mk 3 4 1 (10^40)).findPatch (1,1) (fun _ => true) =
+    some ⟨3,4,1,1⟩ := by native_decide
+example : (Rect.mk 3 4 (10^40) (10^40)).findPatch (10^40,10^40) (fun _ => false) =
+    none := by native_decide
 
 private def outer : Rect := ⟨10,10,1000000,1000000⟩
 #guard outer.findSpace [⟨10,10,400,1000000⟩,⟨10,10,1000000,30⟩] (50,50) ==
@@ -110,10 +71,20 @@ private def compareLargest (mask : Nat) :=
       let areas := cells.map fun pt => Rect.mk pt.1 pt.2 (n*w) (n*h)
       (areas.find? fun area =>
         board.fits area && cells.all fun pt => !area.contains pt || test pt).map (n,·)
-    board.largestPatch (w,h) test == expected &&
+    let blockers := (cells.filter fun pt => !test pt).map fun pt => Rect.mk pt.1 pt.2 1 1
+    let free := board.largestSpace blockers (w,h)
+    free.map Prod.fst == expected.map Prod.fst &&
+      (free.all fun (n,r) => board.findSpace blockers (w*n,h*n) == some r && board.clear blockers r) &&
+      board.largestPatch (w,h) test == expected &&
       board.largestRegionPatch regions (w,h) (fun pt => regions.any (·.contains pt)) == expected
 
 example : (List.range 512).all compareLargest = true := by native_decide
+
+#guard (Rect.mk 0 0 5 5).largestSpace [] (0,1) == none
+#guard (Rect.mk 0 0 5 5).largestSpace [⟨0,0,5,5⟩] (1,1) == none
+#guard (Rect.mk 0 0 9 4).largestSpace [⟨4,0,1,4⟩] (2,2) == some (2,⟨0,0,4,4⟩)
+example : (Rect.mk 3 5 (3*10^30) (10^30)).largestSpace [⟨3,5,10^30,10^30⟩] (2,1) =
+    some (10^30,⟨3+10^30,5,2*10^30,10^30⟩) := by native_decide
 
 #guard (Rect.mk 0 0 0 2).largestPatch (1,1) (fun _ => true) == none
 #guard (Rect.mk 2 3 11 6).largestPatch (4,2) (fun _ => true) == some (2,⟨2,3,8,4⟩)

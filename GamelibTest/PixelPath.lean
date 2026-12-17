@@ -45,6 +45,13 @@ private def check (n : Nat) :=
 
 #guard (List.range 729).all check
 
+-- Each leg adds one update. Check every tick and rendered position in order.
+#guard
+  let keys := (List.range 50000).map fun i => Timed.mk (i+1) (i+1,0)
+  match PixelPath.prepare ⟨0,(0,0)⟩ keys with
+  | .error _ => false
+  | .ok path => path.ticks == keys.map Timed.atTime && path.changes id == keys
+
 private def tracks : List (PixelPath × (Point2 → Nat)) :=
   [(route,Prod.fst),(sparse,Prod.snd),(route,fun p => 5+p.1)]
 private def scene := PixelPath.synchronize tracks id

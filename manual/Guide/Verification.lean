@@ -1,20 +1,24 @@
 import VersoManual
+import Gamelib.Core.CheckTable
+import Gamelib.Core.Foundation.Checks
 import Gamelib.Logic.BandImpact
 import Gamelib.Logic.Bands
 import Gamelib.Logic.Contract
 import Gamelib.Logic.Decision
 import Gamelib.Logic.Specification
 import Gamelib.Simulation.Checked
+import Gamelib.Simulation.Clock
 import Gamelib.Simulation.ClockCues
 import Gamelib.Simulation.Dynamics
 import Gamelib.Simulation.Recording
-import Gamelib.Tactic
+import Gamelib.Simulation.Recording.Basic
+import Gamelib.Tactic.Logic
 import Gamelib.Verification.Ambiguity
 import Gamelib.Verification.Branch
 import Gamelib.Verification.Disclosure
 import Gamelib.Verification.Inquiry
 import Gamelib.Verification.Observation
-import Gamelib.Verification.Progress
+import Gamelib.Verification.Model
 import Gamelib.Verification.ReplayAudit
 import Gamelib.Verification.Search
 import Gamelib.Verification.SignalRoute
@@ -67,7 +71,7 @@ tag := "verification-find-a-playable-route-to-a-choice"
 
 Use {name Gamelib.Decision.branch}`Decision.branch` to check a row from the initial state. Pass the allowed inputs, the maximum number of inputs and the zero-based row index. Labels may repeat.
 
-Import `Gamelib.Verification.Branch`.
+Import `Gamelib.Verification.Branch.Decision`.
 
 ```lean
 namespace VerificationExamples.FindAPlayableRouteToAChoice
@@ -106,9 +110,9 @@ For any `System`, use `findTransition` with a predicate on the prior state, inpu
 tag := "verification-check-every-natural-number"
 %%%
 
-For rules with constant outputs on half-open ranges, use [Band](https://github.com/yunik1004/gamelib/blob/main/Gamelib/Logic/Bands.lean). Membership can change at a start or an exclusive stop. `Band.representative` proves that every input has the same matching labels as one of those boundaries or zero.
+Use {name Gamelib.Band}`Band` for rules with constant outputs on half-open ranges. Membership can change at a start or an exclusive stop. `Band.representative` proves that every input has the same matching labels as one of those boundaries or zero.
 
-Import `Gamelib.Logic.Bands`.
+Import `Gamelib.Logic.Bands.Table`.
 
 ```lean
 namespace VerificationExamples.CheckEveryNaturalNumber
@@ -137,7 +141,7 @@ tag := "verification-compare-two-versions-of-a-range-table"
 
 A daily reward used to pay 10 coins through level 9, then 20 coins. A revision pays 15 coins at levels 5 through 11 and removes rewards from level 30 onward. The designer split the 15-coin rule at level 8. Players see no change at that split.
 
-Import `Gamelib.Logic.Bands`.
+Import `Gamelib.Logic.Bands.Diff`.
 
 ```lean
 namespace VerificationExamples.CompareTwoVersionsOfARangeTable
@@ -344,7 +348,55 @@ end VerificationExamples.FindTheFirstViolationInATrace
   * Names of the contracts it broke
 :::
 
-To prove a condition holds in every reachable state, use [System.invariant](https://github.com/yunik1004/gamelib/blob/main/Gamelib/Simulation/Dynamics.lean). Prove the condition holds in the initial state. Then prove that every successful transition from a state satisfying the condition preserves it.
+Use {name Gamelib.System.invariant}`System.invariant` to prove a condition holds in every reachable state. Show that it holds in the initial state and that each successful transition preserves it.
+
+## Prove that the pickup log matches every successful replay
+%%%
+tag := "verification-replay-projection"
+%%%
+
+The player starts with item 7 in the pickup log. Each pickup emits the item ID and a sound cue. Only item IDs belong in the log. The game rejects a second pickup of the same item.
+
+Import `Gamelib.Simulation.Dynamics.Reachability`.
+
+```lean
+namespace VerificationExamples.PickupLog
+open Gamelib
+
+inductive Event where
+  | pickup (item : Nat)
+  | chime
+
+def items : Event → List Nat
+  | .pickup item => [item]
+  | .chime => []
+
+def game : Gamelib.System (List Nat) Nat Event where
+  initial := [7]
+  step log item :=
+    if item ∈ log then none
+    else some ⟨log ++ [item], [.pickup item, .chime]⟩
+
+theorem logMatches {path : List Nat} {out : Change (List Nat) Event}
+    (ok : game.replay path = some out) :
+    out.state = [7] ++ out.signals.flatMap items := by
+  apply game.replay_projection id items _ ok
+  intro log _ item next step
+  simp only [game] at step
+  split at step
+  · contradiction
+  · cases step
+    rfl
+
+#guard (game.replay []).map Change.state == some [7]
+#guard (game.replay [4,2]).map Change.state == some [7,4,2]
+#guard (game.replay [4,4]).isNone
+end VerificationExamples.PickupLog
+```
+
+The proof checks how each accepted action extends the log. `System.replay_projection` then covers every successful path, without a depth limit. A rejected action leaves no successful replay result to which the theorem applies.
+
+Use `System.runFrom_induct` when the claim also depends on the actions themselves. Prove the empty case and the step from a reachable state, given the result for the remaining path. Use `System.runFrom_cons_iff` to split a successful nonempty run at its first action from any starting state.
 
 ## Find a shortest contract violation
 %%%
@@ -393,7 +445,7 @@ tag := "verification-search-several-checks-in-one-pass"
 
 Use `ReplayAudit` to check the opening state and accepted transitions. This example tracks inventory capacity and a missing pickup sound. The missing sound occurs first, so the combined search reports it even though capacity has priority on ties.
 
-Import `Gamelib.Verification.ReplayAudit`.
+Import `Gamelib.Verification.ReplayAudit.Basic`.
 
 ```lean
 namespace VerificationExamples.SearchSeveralChecksInOnePass
@@ -428,7 +480,7 @@ tag := "verification-button-availability"
 
 A player can collect one reward, then reset the round. The collect button stays enabled after collection. The game rejects the second press. A separate layout disables reset even when the game accepts it.
 
-Import `Gamelib.Verification.Observation`.
+Import `Gamelib.Verification.Observation.Coverage`, `Gamelib.Verification.Observation.Reports`.
 
 ```lean
 namespace VerificationExamples.RewardButtons
@@ -471,6 +523,15 @@ def attempts (claimed : Bool) : List Button :=
 #guard game.diagnoseInputIssueBy (System.availabilityIssue locked) attempts 2 ==
   .failed [.collect] true .reset false [] (.unexpectedAcceptance .reset)
 
+def label : System.AvailabilityIssue Button → String
+  | .unexpectedRejection _ => "enabled but rejected"
+  | .unexpectedAcceptance _ => "disabled but accepted"
+
+def report := game.diagnoseInputIssueBy (System.availabilityIssue locked) attempts 2
+#guard report.map label == .failed [.collect] true .reset false [] "disabled but accepted"
+#guard (report.map label).diagnostic == some "disabled but accepted"
+#guard (report.map label).route == .found [.collect,.reset]
+
 def acceptedOnly (claimed : Bool) := buttons.filter (enabled claimed)
 #guard game.findInputIssueBy (System.availabilityIssue stale) acceptedOnly 2 == .unreachable
 
@@ -483,6 +544,8 @@ example {s : Bool} (seen : game.Reachable s) (b : Button) :
 
 end VerificationExamples.RewardButtons
 ```
+
+Use {name Gamelib.InputReport.map}`InputReport.map` to display a message while keeping the setup, state, input and response. {name Gamelib.System.diagnoseInputIssueBy_map}`System.diagnoseInputIssueBy_map` proves that formatting the result of a local search gives the same report as formatting each diagnostic during the search. For a fixed input list, use {name Gamelib.System.diagnoseInputIssue_map}`System.diagnoseInputIssue_map`.
 
 {name Gamelib.System.availabilityIssue}`System.availabilityIssue` compares the enabled flag before the input with the game's response. The flag must come from the policy you want to check. Deriving it from the game step would make both sides agree by construction.
 
@@ -503,7 +566,7 @@ tag := "verification-inspect-the-first-stop-in-a-recording"
 
 Use `ReplayAudit.inspect` to see where a recording stopped. In this game a pickup adds one token. The second pickup exceeds capacity. After two tokens the game rejects further pickups.
 
-Import `Gamelib.Verification.ReplayAudit`.
+Import `Gamelib.Verification.ReplayAudit.Inspect`.
 
 ```lean
 namespace VerificationExamples.InspectTheFirstStopInARecording
@@ -517,13 +580,19 @@ def limit (maxTokens : Nat) : ReplayAudit Nat Unit String String where
   step _ _ out := if out.state > maxTokens then some "full" else none
 
 #guard (limit 1).inspect collect [()] == .passed 1
+#guard (limit 1).inspectFrom collect 1 8 [()] == .failed 8 1 () 2 ["token"] "full"
 #guard (limit 1).inspect collect [(),(),()] == .failed 1 1 () 2 ["token"] "full"
+#guard ((limit 1).map String.length).inspect collect [(),(),()] == .failed 1 1 () 2 ["token"] 4
 #guard (limit 2).inspect collect [(),(),()] == .rejected 2 2 ()
 #guard (limit 1).inspect {collect with initial := 2} [] == .opening 2 "opening stock"
 end VerificationExamples.InspectTheFirstStopInARecording
 ```
 
-Input indices start at zero. The report stops at the first failure or rejection.
+Use {name Gamelib.ReplayAudit.map}`ReplayAudit.map` to convert diagnostics before checking a recording or {name Gamelib.ReplayReport.map}`ReplayReport.map` to convert an existing report. Both retain the input index, states and events.
+
+`ReplayAudit.valid_iff_diagnose` relates validity on all reachable steps to the absence of a diagnostic on every finite recording. A rejected input ends the check, so the remaining suffix contributes no evidence.
+
+Input indices start at zero. The report stops at the first failure or rejection. To resume after a clean prefix, pass its final state and the next input index to {name Gamelib.ReplayAudit.inspectFrom}`ReplayAudit.inspectFrom`. It skips the opening check.
 
 :::table +header
 *
@@ -552,7 +621,7 @@ tag := "verification-find-a-specific-first-error-or-rejection"
 
 A direct jump skips a checkpoint. Walking first allows a jump, but the landing sound then goes missing. Use `findStop` to reproduce the sound error even though a different failure needs fewer inputs.
 
-Import `Gamelib.Verification.ReplayAudit`.
+Import `Gamelib.Verification.ReplayAudit.Basic`, `Gamelib.Verification.ReplayAudit.Stops`.
 
 ```lean
 namespace VerificationExamples.FindASpecificFirstErrorOrRejection
@@ -602,7 +671,7 @@ tag := "verification-report-failures-after-the-first-error"
 
 A pickup has no sound. The next pickup also exceeds capacity. Use `ReplayAudit.collect` to keep every check's diagnostic at each step and `timeline` to continue after a failure.
 
-Import `Gamelib.Verification.ReplayAudit`.
+Import `Gamelib.Verification.ReplayAudit.Timeline`.
 
 ```lean
 namespace VerificationExamples.ReportFailuresAfterTheFirstError
@@ -646,7 +715,7 @@ tag := "verification-snapshot-regressions"
 
 A loadout starts with two missing icons and a missing label. The next screen reorders the warnings. A refresh restores both icons. Switching tabs loses one icon again. Comparing only with the opening count would miss the regression.
 
-Import `Gamelib.Verification.ReplayAudit`.
+Import `Gamelib.Verification.ReplayAudit.Changes`.
 
 ```lean
 namespace VerificationExamples.SnapshotChanges
@@ -689,6 +758,8 @@ end VerificationExamples.SnapshotChanges
 
 {name Gamelib.ReplayAudit.changes}`ReplayAudit.changes` uses the opening list as a baseline. At each accepted input, {name Gamelib.IssueDelta.between}`IssueDelta.between` cancels matching occurrences from the front. The `added` list keeps destination order and `removed` keeps source order. A removal means the check no longer reports that occurrence. A rule change can also remove a warning.
 
+The list comparison resumes its scan for consecutive occurrences of the same key. Changing keys can restart the scan, so alternating keys can still take quadratic time. Use `IssueDelta.indexedBy` for large snapshots with many distinct keys.
+
 The timeline uses `.failed` for every change, including decreases. Input indices start at zero. {name Gamelib.ReplayAudit.regressions}`ReplayAudit.regressions` reports only increases relative to the preceding state. A rejected input ends the recording without a new snapshot. Use {ref "verification-report-failures-after-the-first-error"}[a full audit] to check the opening list itself.
 
 The search depth includes the input that increases a count. {name Gamelib.ReplayAudit.regressions_clear_after}`ReplayAudit.regressions_clear_after` rules out an increase on each accepted step within the certified bound. {name Gamelib.ReplayAudit.regressions_bound}`ReplayAudit.regressions_bound` bounds every reachable count by its opening value when the audit is valid for all reachable transitions.
@@ -697,6 +768,40 @@ Use {name Gamelib.ReplayAudit.regressionsBy}`ReplayAudit.regressionsBy` to compa
 
 For each key, {name Gamelib.IssueDelta.betweenBy}`IssueDelta.betweenBy` pairs occurrences in list order. If the old list has one icon warning and the new list has two, the report keeps the second new record. Reversing the destination list changes which location appears. Include the location in the key when it identifies a distinct problem. {name Gamelib.ReplayAudit.regressionsBy_findIssue}`ReplayAudit.regressionsBy_findIssue` proves the search chooses the same route as a search on the keys alone.
 
+## Locate failed checks in an asset catalog
+%%%
+tag := "verification-check-table"
+%%%
+
+Require a blue sword on both the character model and the equipment icon. The two checks share a message. Use the rule index to tell which view needs a correction, even when two catalog rows contain the same values.
+
+Import `Gamelib.Core.CheckTable`.
+
+```lean
+namespace VerificationExamples.CheckTable
+open Gamelib
+
+inductive Sword where | blue | red deriving DecidableEq
+
+structure Outfit where
+  model : Option Sword
+  icon : Option Sword
+
+def blue : Check (Option Sword) := ⟨"blue sword", fun sword => sword == some .blue⟩
+def checks := [blue.on Outfit.model, blue.on Outfit.icon]
+def catalog : List Outfit :=
+  [⟨some .blue,some .blue⟩, ⟨some .blue,none⟩, ⟨some .red,none⟩, ⟨some .blue,none⟩]
+
+#guard Check.firstTableFailure? checks catalog == some ⟨1,1,"blue sword"⟩
+#guard Check.tableFailures checks catalog ==
+  [⟨1,1,"blue sword"⟩, ⟨2,0,"blue sword"⟩, ⟨2,1,"blue sword"⟩, ⟨3,1,"blue sword"⟩]
+end VerificationExamples.CheckTable
+```
+
+Count rows and rules from zero. Row 1 lacks the icon sword. Row 2 also has a red sword on the model. {name Gamelib.Check.firstTableFailure?}`Check.firstTableFailure?` stops at the first failure. Use {name Gamelib.Check.tableFailures}`Check.tableFailures` to collect all failures in row order and then rule order.
+
+By {name Gamelib.Check.tableFailures_eq_nil_iff}`tableFailures_eq_nil_iff`, an empty report means every supplied row passes every supplied check. This example checks catalog fields. It does not inspect rendered pixels.
+
 ## Compare large asset warning lists
 %%%
 tag := "verification-index-snapshot-warnings"
@@ -704,7 +809,7 @@ tag := "verification-index-snapshot-warnings"
 
 A catalog refresh can reorder thousands of warnings. Match them by asset ID while retaining the location of each new warning.
 
-Import `Gamelib.Verification.ReplayAudit`.
+Import `Gamelib.Verification.ReplayAudit.Delta`.
 
 ```lean
 namespace VerificationExamples.IndexWarnings
@@ -717,6 +822,23 @@ def warnings (updated : Bool) : List (Nat × String) :=
 #guard IssueDelta.indexedBy Prod.fst (warnings false) (warnings true) ==
   ⟨[(2,"belt")],[]⟩
 
+#guard IssueDelta.addedBy Prod.fst (warnings false) (warnings true) == [(2,"belt")]
+#guard IssueDelta.indexedAddedBy Prod.fst (warnings true) (warnings false) == []
+end VerificationExamples.IndexWarnings
+```
+
+Use {name Gamelib.IssueDelta.addedBy}`IssueDelta.addedBy` for additions alone. Its indexed version, {name Gamelib.IssueDelta.indexedAddedBy}`IssueDelta.indexedAddedBy`, counts the old keys once. Both take the key function, old list and new list in that order.
+
+Import `Gamelib.Verification.ReplayAudit.Changes`.
+
+```lean
+namespace VerificationExamples.AuditWarnings
+open Gamelib
+
+def warnings (updated : Bool) : List (Nat × String) :=
+  if updated then [(2,"bag"),(1,"hand"),(2,"belt")]
+  else [(1,"hand"),(2,"bag")]
+
 def refresh : Gamelib.System Bool Unit Unit := ⟨false,fun _ _ => some ⟨true,[]⟩⟩
 def checkNew : ReplayAudit Bool Unit Unit (List (Nat × String)) :=
   ReplayAudit.indexedRegressionsBy Prod.fst warnings
@@ -724,7 +846,7 @@ def checkNew : ReplayAudit Bool Unit Unit (List (Nat × String)) :=
 #guard checkNew.inspect refresh [()] == .failed 0 false () true [] [(2,"belt")]
 example : checkNew = ReplayAudit.regressionsBy Prod.fst warnings :=
   ReplayAudit.indexedRegressionsBy_eq _ _
-end VerificationExamples.IndexWarnings
+end VerificationExamples.AuditWarnings
 ```
 
 {name Gamelib.IssueDelta.indexedBy}`IssueDelta.indexedBy` counts occurrences by key in a hash table. The scan consumes the first matching record for asset 2 and reports the second. Pass `id` to match complete records. Only the key needs `DecidableEq` and `Hashable`.
@@ -795,9 +917,40 @@ end VerificationExamples.ReproduceSelectedEventsOrCompleteSteps
 
 `mapSignals_replay` proves that projection preserves the order of the selected signals. `mapSignals_endpoint` and `mapSignals_reachable` preserve input rejection, final states and reachability. `mapSignals_route` proves minimality against the original game's replays.
 
+When a new build changes state, input and event types together, use `System.runFrom_translate`. Here a checkpoint stores the room number inside an optional state, wraps commands in `some` and records whether each event rings a bell. The proof covers every starting room and command list, including rejected commands.
+
+Import `Gamelib.Simulation.Dynamics.Signals`.
+
+```lean
+namespace VerificationExamples.TranslateCommands
+open Gamelib
+
+def bells (events : List String) := events.map (· == "bell")
+
+def checkpoint (game : Gamelib.System Nat String String) :
+    Gamelib.System (Option Nat) (Option String) Bool where
+  initial := some game.initial
+  step room command := do
+    let out ← game.step (← room) (← command)
+    return ⟨some out.state,bells out.signals⟩
+
+example (game : Gamelib.System Nat String String) (room : Nat) (commands : List String) :
+    (checkpoint game).runFrom (some room) (commands.map some) =
+      (game.runFrom room commands).map fun c => ⟨some c.state,bells c.signals⟩ := by
+  apply game.runFrom_translate (checkpoint game) some some bells rfl
+  · intro xs ys
+    simp [bells]
+  · intro s a
+    simp [checkpoint]
+    cases game.step s a <;> rfl
+end VerificationExamples.TranslateCommands
+```
+
+The event translation must preserve the empty list and concatenation. Dropping every second event in each batch can violate this rule because the result depends on where one batch ends and the next begins.
+
 Use `Observation.capture` when each event must occur on the same input as in a reference recording. It stores the initial observation and one entry per accepted input, including silent steps. `Observation.reproduce` finds inputs in a second game that match this recording. The games can use different input, state and event types.
 
-Import `Gamelib.Verification.Observation`.
+Import `Gamelib.Verification.Observation.Reconstruction`.
 
 ```lean
 namespace VerificationExamples.ReproduceSelectedEventsOrCompleteSteps2
@@ -836,7 +989,7 @@ tag := "verification-check-whether-a-recording-identifies-the-inputs"
 
 Two buttons can produce the same observation and reach the same hidden state. Use `Observation.classifyRecording` before inferring which button the player pressed.
 
-Import `Gamelib.Verification.Observation`.
+Import `Gamelib.Verification.Observation.Reconstruction`.
 
 ```lean
 namespace VerificationExamples.CheckWhetherARecordingIdentifiesTheInputs
@@ -910,7 +1063,7 @@ tag := "verification-detect-an-early-reveal"
 
 A calendar announces a meeting in advance. The player learns the guest's identity in week four. A guest-specific sound in week three would give away the answer even if the calendar still hides the name.
 
-Import `Gamelib.Verification.Disclosure`.
+Import `Gamelib.Verification.Disclosure.Output`.
 
 ```lean
 namespace VerificationExamples.DetectAnEarlyReveal
@@ -949,7 +1102,7 @@ tag := "verification-check-whether-clues-identify-a-guest"
 
 Four guests are possible. Ada and Bo meet in the garden. Ada and Cy meet in the morning. Either clue leaves two candidates. Together they identify Ada.
 
-Import `Gamelib.Verification.Disclosure`.
+Import `Gamelib.Verification.Disclosure.Alternatives`.
 
 ```lean
 namespace VerificationExamples.CheckWhetherCluesIdentifyAGuest
@@ -996,7 +1149,7 @@ def guest (route : Nat) := if route % 2 == 0 then "Ada" else "Bo"
 def clue (step route : Nat) : Bool := route + step ≤ 3
 
 def adaOdds (seen : List Nat) :=
-  (posterior clue guest routes seen 0).map fun d => d.probability (· == "Ada")
+  posteriorProbability? clue guest routes seen 0 (· == "Ada")
 
 #guard adaOdds [] == some (1/2)
 #guard adaOdds [1] == some (8/9)
@@ -1009,6 +1162,8 @@ end VerificationExamples.CheckWhetherOneGuessBecomesTooLikely
 ```
 
 Pass an actual scenario to specify the observations. Here route 0 gives the observations in the first two checks of `firstRisk?`. The last check supplies a hypothetical route 4 whose observation no route in the table can produce.
+
+Use `posteriorProbability?` to check one guess. Each scenario stops at the first conflicting clue. `posteriorProbability_eq` proves agreement with querying the full posterior when secrets support equality. The direct query also works for secrets without an equality test.
 
 `posterior` keeps scenarios that match the observed history and combines the weights for each secret. It returns `none` for a history of zero probability. `posterior_probability` proves the conditional probability formula for any event on secrets.
 
@@ -1025,7 +1180,7 @@ tag := "verification-find-the-fewest-questions-needed-to-solve-a-mystery"
 
 Four guests can answer three yes-or-no questions. Ada and Bo work in the garden. Only Bo sings. Only Di paints. No fixed pair of questions identifies every guest. A player can ask about the garden first, then ask gardeners about singing and everyone else about painting.
 
-Import `Gamelib.Verification.Inquiry`.
+Import `Gamelib.Verification.Inquiry.Search`.
 
 ```lean
 namespace VerificationExamples.FindTheFewestQuestionsNeededToSolveAMystery
@@ -1067,6 +1222,55 @@ For a nonempty scenario list, `ambiguity_none_iff` proves that a clear report gu
 
 `minimum_spec` proves optimality across all trees, including those that repeat questions. A useful question removes at least one scenario on every branch, so a solvable set of `n` scenarios needs at most `n-1` questions. A result of `none` from `minimum?` means the scenario list is empty or no tree can solve every case. The search can grow exponentially. Use small finite scenario sets and put promising questions early in the menu.
 
+## Find the first broken branch in a mystery
+%%%
+tag := "verification-audit-an-inquiry"
+%%%
+
+A player asks whether a guest works in the garden. If the answer is yes, a second question distinguishes Ada from Bo. The draft omits the branch for Bo's reply.
+
+Import `Gamelib.Verification.Inquiry.Audit`.
+
+```lean
+namespace VerificationExamples.AuditInquiry
+open Gamelib.Inquiry
+
+inductive Question where
+  | garden | sings
+  deriving DecidableEq, Repr
+open Question
+
+def reply : Question → String → Bool
+  | garden, guest => guest != "Cy"
+  | sings, guest => guest == "Bo"
+
+def cost : Question → Nat
+  | garden => 1
+  | sings => 2
+
+def menu := [garden,sings]
+def guests := ["Cy","Ada","Bo"]
+def draft : Tree Question Bool String :=
+  .ask garden [(false,.guess "Cy"),(true,.ask sings [(false,.guess "Ada")])]
+
+#guard firstIssue reply id menu guests 2 draft ==
+  some (.failed "Bo" "Bo" ⟨[(garden,true),(sings,true)],.missing sings true⟩)
+#guard firstIssueWith reply id menu cost guests 2 2 draft ==
+  some (.failed "Ada" "Ada" ⟨[(garden,true)],.unaffordable sings 2 1⟩)
+#guard (traceWith reply menu cost "Bo" 2 3 draft).spent cost == 3
+
+def fixed : Tree Question Bool String :=
+  .ask garden [(false,.guess "Cy"),
+    (true,.ask sings [(false,.guess "Ada"),(true,.guess "Bo")])]
+#guard firstIssueWith reply id menu cost guests 2 3 fixed == none
+#guard trace reply menu "Cy" 2 fixed == ⟨[(garden,false)],.guess "Cy"⟩
+end VerificationExamples.AuditInquiry
+```
+
+With two energy, Ada fails before the singing question. With three, Bo reaches the missing branch. The player pays for each answer, including the answer with no matching branch. A guess costs nothing. At each question, the checker tests the depth limit, menu membership and price in that order. If several branches match a reply, it takes the first.
+
+Use `trace` or `traceWith` for one scenario. The trace keeps a wrong guess so you can compare it with the expected secret. `firstIssueWith` checks scenarios in list order. It returns `some .empty` for an empty list. `firstIssueWith_eq_none` proves that a clear report means every supplied scenario reaches the correct guess within both limits and the list is nonempty. It says nothing about branches those scenarios never visit.
+
 ## Minimize the cost of clues
 %%%
 tag := "verification-minimize-the-cost-of-clues"
@@ -1074,7 +1278,7 @@ tag := "verification-minimize-the-cost-of-clues"
 
 A player has to identify a room on a two-by-two map. A scan reveals the exact room for seven energy. Asking for the floor or the side costs two energy each.
 
-Import `Gamelib.Verification.Inquiry`.
+Import `Gamelib.Verification.Inquiry.Search`.
 
 ```lean
 namespace VerificationExamples.MinimizeTheCostOfClues
@@ -1120,7 +1324,7 @@ tag := "verification-rule-out-a-short-question-budget"
 
 A player can ask whether a guest is a specific person. There are 32 guests and 31 names on the menu. Every guest has a distinct reply pattern. If all replies are negative, the player needs all 31 questions to identify the last guest.
 
-Import `Gamelib.Verification.Inquiry`.
+Import `Gamelib.Verification.Inquiry.Search`.
 
 ```lean
 namespace VerificationExamples.RuleOutAShortQuestionBudget
@@ -1205,7 +1409,7 @@ tag := "verification-seek-and-branch-a-gameplay-recording"
 
 A player starts with five tokens, spends three at tick 2 and spends the remaining two at tick 6. Fork at tick 2 to try a cheaper final purchase. Both purchases at tick 2 stay in the branch.
 
-Import `Gamelib.Simulation.Recording`.
+Import `Gamelib.Simulation.Recording.Basic`.
 
 ```lean
 namespace VerificationExamples.SeekAndBranchAGameplayRecording
@@ -1217,28 +1421,52 @@ def shop : Gamelib.System Nat Nat Nat :=
 
 def purchases := shop.recording.resume [⟨2,1⟩,⟨2,2⟩,⟨6,2⟩]
 
-#guard purchases.toOption.any fun r =>
-  r.latest.state == 0 &&
-  (r.index.snapshot? 4).any (fun f =>
-    f.state == 2 && f.count == 2 && f.signals == [⟨2,1⟩,⟨2,2⟩]) &&
-  (r.fork? 2).any fun branch =>
-    (branch.resume [⟨6,1⟩]).toOption.any fun changed =>
-      changed.latest.state == 1 && changed.latest.inputs == [⟨2,1⟩,⟨2,2⟩,⟨6,1⟩]
+private def checkBranch : Bool :=
+  purchases.toOption.any fun r =>
+    let reader := r.prepare
+    r.latest.state == 0 &&
+    (reader.frame? 4).any (fun f =>
+      f.state == 2 && f.count == 2 && f.signals == [⟨2,1⟩,⟨2,2⟩]) &&
+    (reader.forkIndexed? 2).any fun ⟨branch,atCut⟩ =>
+      branch.latest.count == 2 &&
+      (atCut.resume [⟨6,1⟩]).toOption.any fun ⟨changed,after⟩ =>
+        after.state? 6 == some 1 && reader.state? 6 == some 0 &&
+        changed.latest.inputs == [⟨2,1⟩,⟨2,2⟩,⟨6,1⟩]
+#guard checkBranch
 
 private def checkResult1 : Bool :=
   purchases.toOption.any fun r =>
-    match r.resume [⟨7,1⟩] with
-    | .error stop => stop.index == 3 && stop.reason == .rejected
+    let batch : Timeline Nat Nat := [⟨7,0⟩,⟨7,1⟩,⟨8,0⟩]
+    match r.resume batch with
+    | .error stop => stop.index == 4 && stop.reason == .rejected &&
+        batch[stop.index - r.latest.count]? == some stop.input
     | _ => false
 #guard checkResult1
+
+private def checkIndexed : Bool :=
+  (shop.recording.prepare.resume [⟨2,1⟩]).toOption.any fun ⟨_,reader⟩ =>
+    (reader.resume [⟨2,2⟩,⟨6,2⟩]).toOption.any fun ⟨updated,after⟩ =>
+      reader.state? 2 == some 4 && after.state? 2 == some 2 &&
+      after.state? 6 == some 0 && updated.latest.count == 3
+#guard checkIndexed
 end VerificationExamples.SeekAndBranchAGameplayRecording
 ```
 
-`game.recording` starts at tick zero. Timestamps label inputs and the signals they emit. The game advances only when it processes an action. Use a {ref "verification-advance-time-between-recorded-inputs"}[clocked recording] for state changes during idle gaps. Inputs at the same tick run in list order. `frame?` returns their final state and retains every input and signal, including duplicates. For repeated queries, bind `r.index` once and use `snapshot?`.
+`game.recording` starts at tick zero. Timestamps label inputs and the signals they emit. The game advances only when it processes an action. Use a {ref "verification-advance-time-between-recorded-inputs"}[clocked recording] for state changes during idle gaps. Inputs at the same tick run in list order. `frame?` returns their final state and retains every input and signal, including duplicates. Use `Frame.currentSignals` for the action events at the frame's own tick. `Frame.signals` includes the full signal history through that frame.
+
+For repeated queries, bind `let reader := r.prepare` once. The reader builds one index for `frame?`, `state?` and `fork?`. Each reader stays tied to one recording. `Reader.frame_eq`, `Reader.state_eq` and `Reader.fork_eq` prove that the indexed operations agree with the corresponding recording operations.
+
+Use `reader.resume xs` to add inputs to an indexed recording. On success, unpack `⟨updated,after⟩` to get the new recording and its reader. An input at the latest tick replaces the indexed frame and keeps the earlier signals. The example queries both readers at tick 2 to show the difference. For a single input already processed by `r.resume [x]`, pass the proof of success to `reader.advance` to update the index without applying the input again.
+
+For a long session, pass the new reader to the next batch. Keeping the old reader alive can force Lean to copy the index array on an update. `Reader.resume_eq` proves that each batch returns the same result as ordinary replay followed by index construction. `Reader.resume_append` covers consecutive batches.
 
 `resume` checks each timestamp before calling the game rule. A decreasing timestamp reports `rewind previous`. A refused action reports `rejected`. Both errors include the input and its zero-based position across chunks. An error returns no partial recording. The original recording remains available for another attempt.
 
-`fork?` retains the last frame at or before the cut. The branch accepts new inputs from that frame's tick. To replace all the actions at a positive tick, fork one tick earlier. Use a fresh recording to replace tick-zero actions.
+In the example, the player has already made three purchases. The game accepts a free item at tick 7 and rejects the next purchase. Its global index is 4. Subtract the prior count of 3 to find it at index 1 in `batch`. Use `Recording.resume_error_input` to prove this lookup for any failed batch. For an indexed batch, first apply `Reader.resume_error_iff` to obtain the same error for the source recording.
+
+Use `reader.fork? cut` for the branch alone or `reader.forkIndexed? cut` for a pair `⟨branch,atCut⟩`. The latter keeps an index for the branch. `Reader.forkIndexed_eq` proves that the result agrees with preparing the branch after a plain fork. In the example the two readers report different balances at tick 6 because only the branch uses the cheaper purchase.
+
+Both operations retain the last frame at or before the cut. The branch accepts new inputs from that frame's tick. To replace all the actions at a positive tick, fork one tick earlier. Use a fresh recording to replace tick-zero actions.
 
 `System.recording_replay` proves that chronological input agrees with ordinary replay on success or failure, the final state and the signal sequence. `Recording.resume_frame` proves that a seek returns the frame obtained by replaying the input prefix through the requested tick. `resume_append` covers chunk boundaries, including failures.
 
@@ -1262,8 +1490,8 @@ def clock := Gamelib.System.Clock.recharge pool
 def start := game.clockedRecording clock
 
 #guard (start.resume [⟨0,2⟩,⟨3,1⟩]).toOption.any fun r =>
-  let read := r.stateReader
-  [2,3,5,6,9].map (fun t => (read t).map Recharge.State.available) ==
+  let reader := r.prepare
+  [2,3,5,6,9].map (fun t => (reader.state? t).map Recharge.State.available) ==
     [some 0,some 0,some 0,some 1,some 2]
 
 private def checkResult1 : Bool :=
@@ -1274,7 +1502,22 @@ private def checkResult1 : Bool :=
 end VerificationExamples.AdvanceTimeBetweenRecordedInputs
 ```
 
-Use `state?` for a single query or bind `stateReader` once for repeated seeks. Each query starts at the last recorded frame through the requested tick and applies the remaining delay. `frame?` returns the stored frame itself. Queries leave the recording unchanged. A fork keeps the clock and continues evolving even when the branch receives no more inputs.
+Use `r.state?` for a single query. For repeated seeks, keep `r.prepare` as shown above. Binding the function `r.stateReader` alone can rebuild the index on each call. Each query starts at the last recorded frame through the requested tick and applies the remaining delay. `frame?` returns the stored frame itself. Queries leave the recording unchanged. A fork keeps the clock and continues evolving even when the branch receives no more inputs.
+
+To advance two timers without recording inputs, pair a countdown with a counter. The countdown stops at zero while the counter keeps advancing. Pausing the pair freezes both values.
+
+Import `Gamelib.Simulation.Clock`.
+
+```lean
+namespace VerificationExamples.PairedTimers
+open Gamelib.System
+
+def timers := (Clock.countdown.pair (Clock.byTick Nat.succ)).pausable
+
+#guard timers.advance (false,3,0) 5 == (false,0,5)
+#guard timers.advance (true,3,0) 5 == (true,3,0)
+end VerificationExamples.PairedTimers
+```
 
 `System.Clock.byTick` accepts a one-tick state update. For long gaps, supply an `advance` function that handles the whole delay. Prove that zero ticks preserve state and that advancing by two delays agrees with advancing by their sum. `Clock.advance_ticks` proves equivalence to repeated single ticks. `Recording.resume_state` relates each query to the input prefix followed by those silent ticks.
 
@@ -1301,7 +1544,8 @@ def restored (_ : Nat) (before after : pool.State) : List String :=
   if before.available < after.available then ["ready"] else []
 
 #guard ((game.clockedRecording clock).resume [⟨0,2⟩,⟨3,1⟩]).toOption.any fun r =>
-  let read := r.signalReader restored
+  let reader := r.prepare
+  let read := reader.signals restored
   read 0 4 == [⟨0,.inr 0⟩,⟨3,.inl "ready"⟩,⟨3,.inr 0⟩] &&
   read 4 10 == [⟨6,.inl "ready"⟩,⟨9,.inl "ready"⟩]
 end VerificationExamples.ReadClockAndInputSignalsTogether
@@ -1309,7 +1553,7 @@ end VerificationExamples.ReadClockAndInputSignalsTogether
 
 The observer receives the destination tick, the previous tick's final state and the state after one clock step. It runs before the new tick's actions. Tick zero has only action signals. The reader tags observer signals with `.inl` and action signals with `.inr`. Each group retains its order and duplicates. The observer runs at query time, so `Frame.signals` still contains just the signals emitted by actions.
 
-Use `signalsAt` for one tick. Bind `signalReader` once to reuse its frame index across half-open queries. It seeks to the starting state and visits each requested tick, even if the observer emits nothing. Use `state?` for a distant state when you do not need intervening signals.
+Use `signalsAt` for one tick. Use `reader.signals` to reuse the prepared index across half-open queries. It seeks to the starting state and visits each requested tick, even if the observer emits nothing. Use `state?` for a distant state when you do not need intervening signals.
 
 `signalReader_eq` proves agreement with individual tick queries. `signalReader_append` proves that adjacent queries concatenate without loss or duplication. `fork_signals` preserves both kinds of signals through the cut.
 
@@ -1331,7 +1575,8 @@ def timer : Gamelib.System Nat Nat String :=
 def start := timer.clockedRecording .countdown
 
 #guard (start.resume [⟨0,5⟩,⟨3,4⟩,⟨7,2⟩]).toOption.any fun r =>
-  let read := r.readCues (.remaining 0 "expired")
+  let reader := r.prepare
+  let read := reader.readCues (.remaining 0 "expired")
   read 1 (10^12) == [⟨3,.inr "start"⟩,⟨7,.inl "expired"⟩,
     ⟨7,.inr "start"⟩,⟨9,.inl "expired"⟩]
 end VerificationExamples.SkipSilentTicksInARecording
@@ -1339,7 +1584,7 @@ end VerificationExamples.SkipSilentTicksInARecording
 
 For a custom observer, pass a `Recording.Forecast` to `sparseReader`. `Forecast.next` takes a tick and the state after its inputs. Return an absolute tick at or before the next possible clock signal. Return `none` if the clock will stay silent until another input. The `quiet` proof covers every intervening transition assuming no new inputs. An early estimate costs an extra check. Every input tick interrupts the forecast, even if the previous state predicted permanent silence.
 
-`sparseReader_eq` proves equality with `signalReader` for every range, including empty and reversed ranges. Bind the reader once to share its index. The cost depends on the number of input ticks and predicted candidates, plus the cost of advancing the clock and computing each forecast. Use a direct clock advance for long jumps.
+`sparseReader_eq` proves equality with `signalReader` for every range, including empty and reversed ranges. Use `reader.sparseSignals` for a custom forecast or `reader.readCues` for built-in cues. Both reuse the same index as `reader.state?`. The cost depends on the number of input ticks and predicted candidates, plus the cost of advancing the clock and computing each forecast. Use a direct clock advance for long jumps.
 
 ## Combine timer and resource signals
 %%%
@@ -1518,7 +1763,7 @@ tag := "verification-summarize-a-long-replay"
 
 Each room grants two rewards. Sum the rewards as the player collects them and carry the room number and total into the next chunk.
 
-Import `Gamelib.Simulation.Dynamics`.
+Import `Gamelib.Simulation.Dynamics.Basic`.
 
 ```lean
 namespace VerificationExamples.SummarizeALongReplay
@@ -1541,7 +1786,12 @@ end VerificationExamples.SummarizeALongReplay
 
 Use `System.endpoint` for the final state, `foldSignals` for a running summary, and `replay` for the complete event list from the initial state. All three return `none` on a rejected input. An empty chunk leaves the state and accumulator unchanged.
 
-`foldSignals_eq` proves that the summary equals a left fold over the ordered events of `runFrom`. The update function can depend on event order. `foldSignals_append` proves that splitting a log at any input boundary gives the same result. Compiled replay uses a tail-recursive loop. The summary keeps only the current state, accumulator and current step's events in addition to the input list. An accumulator that stores every event still grows with the recording.
+`foldSignals_eq` proves that the summary equals a left fold over the ordered events of `runFrom`. The update function can depend on event order. `foldSignals_append` proves that splitting a log at any input boundary gives the same result.
+
+Compiled replay and prediction share a tail-recursive loop that preserves event order within
+each step and across steps. Prediction counts accepted inputs from zero and adds the starting
+tick only when reporting a rejection. The summary keeps only the current state, accumulator
+and current step's events in addition to the input list. An accumulator that stores every event still grows with the recording.
 
 ## Keep the total before a failed input
 %%%
@@ -1591,7 +1841,7 @@ tag := "verification-3-prove-that-a-goal-remains-reachable"
 
 Start a counter at 2. At each step, keep its value or subtract 1. To prove that a path leads to 0, use the counter itself as the [progress rank](https://github.com/yunik1004/gamelib/blob/main/Gamelib/Verification/Progress.lean). The steps from 2 to 1 and from 1 to 0 each decrease the rank.
 
-Import `Gamelib.Verification.Progress`.
+Import `Gamelib.Verification.Model`.
 
 ```lean
 namespace VerificationExamples.ProveThatAGoalRemainsReachable
@@ -1608,12 +1858,17 @@ def countdown : Progress Nat where
 theorem canFinish : countdown.SoftlockFree 2 :=
   countdown.safe (countdown.checked (by decide)) (by decide)
 
+theorem passes : countdown.model.playable 2 countdown.goal :=
+  countdown.playable (countdown.checked (by decide)) (by decide) (by decide)
+
 def stuck : Progress Nat := { countdown with next := fun n => [n] }
 #guard stuck.faults == [1, 2]
 end VerificationExamples.ProveThatAGoalRemainsReachable
 ```
 
 `Progress.faults_iff` proves that the fault list is empty if and only if `Progress.valid` holds. Use `checked` to derive validity from an empty list. Pass that proof to `safe` along with a proof that the starting state belongs to `states`.
+
+`Progress.playable` also needs a proof that the state list has no duplicates. The rank check allows repeated entries. The model checker rejects them. Import `Gamelib.Verification.Progress` alone if you only need the rank check.
 
 `canFinish` guarantees a finite path to 0 from every state reachable from 2. A player can still choose to stay at 2 forever.
 
@@ -1639,7 +1894,7 @@ If you model a successful chase as a single transition, state in the proof that 
 tag := "verification-compose-design-requirements"
 %%%
 
-Import `Gamelib.Tactic`.
+Import `Gamelib.Tactic.Logic`.
 
 ```lean
 namespace VerificationExamples.ComposeDesignRequirements
@@ -1658,6 +1913,33 @@ end VerificationExamples.ComposeDesignRequirements
 ```
 
 Use `Specification.on` to read a subsystem from shared state. `combine` keeps the requirements and review notes of both components. A validity proof covers formal requirements only. `Specification.ofChecks_iff` connects executable checks to the proof through `Check.failures`. The default diagnostic labels for `objective` and `invariant` are now `reachable objective` and `state invariant`.
+
+## Check an offer and report the first failure
+%%%
+tag := "verification-first-failure"
+%%%
+
+The shop requires stock and caps the price at ten coins. When both checks fail, the shop displays the stock message first. The review screen lists both messages.
+
+Import `Gamelib.Core.Foundation.Checks`.
+
+```lean
+namespace VerificationExamples.OfferChecks
+open Gamelib
+
+def rules : List (Check (Nat × Nat)) :=
+  [⟨"out of stock", fun offer => offer.1 > 0⟩,
+   ⟨"price above cap", fun offer => offer.2 ≤ 10⟩]
+
+#guard Check.passes rules (1,10)
+#guard Check.firstFailure? rules (1,10) == none
+#guard !Check.passes rules (0,11)
+#guard Check.firstFailure? rules (0,11) == some "out of stock"
+#guard Check.failures rules (0,11) == ["out of stock","price above cap"]
+end VerificationExamples.OfferChecks
+```
+
+`Check.passes` and `Check.firstFailure?` stop at the first failed rule. `Check.failures` evaluates every rule and preserves repeated messages. `Check.passes_eq_isEmpty` and `Check.firstFailure_eq_head` prove that the two shorter checks agree with the full list for every input.
 
 # Distinguish sampled histories from exhaustive checks
 %%%

@@ -14,6 +14,22 @@ private def zones : Zones Nat :=
 #guard !viewport.overlaps ⟨1,1,0,1⟩
 #guard !viewport.overlaps ⟨5,0,1,1⟩
 
+#guard viewport.intersection ⟨5,0,1,1⟩ == ⟨5,0,0,1⟩
+#guard viewport.intersection ⟨8,5,2,2⟩ == ⟨8,5,0,0⟩
+#guard viewport.intersection ⟨4,1,10^40,10^40⟩ == ⟨4,1,1,1⟩
+
+-- Compare clipping with enumeration on small frames, including empty axes.
+private def frames := (List.range (3^4)).map fun n =>
+  Rect.mk (n%3) (n/3%3) (n/9%3) (n/27%3)
+
+private def checkOverlap (a b : Rect) : Bool :=
+  let common := a.points.filter b.contains
+  let clipped := a.intersection b
+  clipped.points == common && a.overlaps b == !common.isEmpty &&
+    (common.isEmpty || common.head? == some clipped.origin)
+
+example : (frames.all fun a => frames.all (checkOverlap a)) = true := by native_decide
+
 private def cube : Box3 := ⟨⟨-1,-1,-1⟩, ⟨1,1,1⟩⟩
 private def other := cube.shift ⟨2,0,0⟩
 #guard cube.touches other && !cube.penetrates other

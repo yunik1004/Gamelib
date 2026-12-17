@@ -256,4 +256,7 @@ private def missing : Recharge.Trial :=
 #guard Recharge.Mode.parallel.first? pool (List.replicate 100000 ⟨0,1⟩) ==
   some ⟨3,0,some 5⟩
 
+#guard Recharge.requested (List.replicate 100000 ⟨1,2⟩) == 200000
+#guard Recharge.duration (List.replicate 100000 ⟨1,2⟩) == 100000
+
 end GamelibTest.Recharge

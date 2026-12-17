@@ -2,16 +2,26 @@ import VersoManual
 import Gamelib.AI.Planning
 import Gamelib.AI.Routine
 import Gamelib.Logic.Decision
+import Gamelib.Logic.Ranking
 import Gamelib.Simulation.Bulletin
 import Gamelib.Simulation.Claims
+import Gamelib.Space.Navigation
+import Gamelib.Space.Network
+import Gamelib.Space.Passage.Dash
+import Gamelib.Space.Reverse
+import Gamelib.Space.Route
 import Gamelib.Time.Agenda
 import Gamelib.Time.AgendaPlan
 import Gamelib.Verification.CostRoute
 import Gamelib.Verification.Flow
-import Gamelib.Verification.FlowRepair
+import Gamelib.Verification.FlowRepair.Indexed
 import Gamelib.Verification.FlowRoute
+import Gamelib.Verification.FlowRoute.Audit
+import Gamelib.Verification.FlowRoute.Buttons
+import Gamelib.Verification.FlowRoute.Indexed
 import Gamelib.Verification.LoopRoute
-import Gamelib.Verification.Orbit
+import Gamelib.Verification.Observation.Availability
+import Gamelib.Verification.Orbit.Basic
 import Gamelib.Verification.Reachability
 import Gamelib.Verification.Recovery
 import Gamelib.Verification.StateSet
@@ -26,12 +36,216 @@ set_option verso.code.warnLineLength 110
 tag := "planning"
 %%%
 
+# Choose a sound for a guard to investigate
+%%%
+tag := "planning-hear-signal"
+%%%
+
+A corridor carries sound from room 0 toward room 3. A guard in room 2 hears a bell two doors away and a knock one door away. A third sound comes from room 3, against the direction of the edges.
+
+Import `Gamelib.Space.Navigation`.
+
+```lean
+namespace PlanningExamples.Guard
+open Gamelib
+
+def corridor : Network Nat := ⟨fun n => if n < 3 then [n+1] else []⟩
+def sounds : List (Stimulus Nat) := [⟨"bell",0,2⟩, ⟨"knock",1,1⟩, ⟨"alarm",3,5⟩]
+
+#guard (perceive corridor 2 sounds).map Stimulus.id == some "knock"
+#guard (perceive corridor 2 [⟨"alarm",3,5⟩]).isNone
+
+-- Both sounds originate in room 0. Only the bell reaches room 2.
+def shared : List (Stimulus Nat) := [⟨"alarm",0,1⟩, ⟨"bell",0,2⟩]
+#guard (perceiveIndexed corridor 2 shared).map Stimulus.id == some "bell"
+
+example (xs : List (Stimulus Nat)) : perceiveIndexed corridor 2 xs = perceive corridor 2 xs :=
+  perceiveIndexed_eq corridor 2 xs
+
+def remembered : Memory String := ⟨"knock",10⟩
+def investigate : Gate String := ⟨["on duty"], ["locked"], [["bell"], ["knock"]]⟩
+def canLeave (now : Nat) (facts : List String) :=
+  investigate.opened (facts ++ (remembered.recall now).toList)
+
+#guard canLeave 9 ["on duty"]
+#guard !canLeave 9 ["on duty", "locked"]
+#guard !canLeave 10 ["on duty"]
+end PlanningExamples.Guard
+```
+
+{name Gamelib.perceive}`perceive` measures the shortest directed path from each origin to the listener. A signal at exactly its radius qualifies. The nearest wins, with ties broken by ascending ID and then input order. {name Gamelib.perceive_eq_none_iff}`perceive_eq_none_iff` characterizes silence. {name Gamelib.perceive_spec}`perceive_spec` proves that the chosen signal comes from the input, reaches the listener and ranks at least as high as every other signal that reaches the listener. Compiled code keeps one candidate while scanning the signals. It runs a distance search for each signal.
+
+When many signals share an origin, {name Gamelib.perceiveIndexed}`perceiveIndexed` searches once per origin up to the largest radius there. The alarm in room 0 still falls short. {name Gamelib.Network.distance_restrict}`Network.distance_restrict` shows that filtering the distance by a smaller radius gives the same result as a shorter search. {name Gamelib.perceiveIndexed_eq}`perceiveIndexed_eq` proves that both selectors return the same signal. Use `perceive` when origins are distinct to avoid building a hash table.
+
+{name Gamelib.Memory.recall}`Memory.recall` forgets the sound at tick 10. {name Gamelib.Gate.opened}`Gate.opened` checks every required fact, rejects any forbidden fact and accepts either sound. With no alternative paths the guard only checks the required and forbidden facts.
+
+# Choose a target by distance and health
+%%%
+tag := "planning-rank-target"
+%%%
+
+A sentry prefers the nearest enemy. Among enemies at the same distance, it chooses the one with the least health. If both values tie, the earlier entry wins.
+
+Import `Gamelib.Logic.Ranking`.
+
+```lean
+namespace PlanningExamples.Targets
+open Gamelib
+
+structure Target where
+  name : String
+  distance : Nat
+  health : Nat
+
+def prefer : Target → Target → Bool :=
+  preferBy [ascending Target.distance, ascending Target.health]
+
+def enemies : List Target :=
+  [⟨"scout",4,1⟩, ⟨"guard",2,8⟩, ⟨"archer",2,3⟩, ⟨"rider",2,3⟩]
+
+#guard (bestBy? prefer enemies).map Target.name == some "archer"
+#guard (bestBy? prefer []).isNone
+end PlanningExamples.Targets
+```
+
+{name Gamelib.preferBy}`preferBy` compares keys from left to right. {name Gamelib.ascending}`ascending` puts smaller values first. {name Gamelib.bestBy?}`bestBy?` compares each new candidate with the current winner. A strict comparison would replace the winner on a tie.
+
+For a total, transitive comparator, {name Gamelib.bestBy?_eq_head?_mergeSort}`bestBy?_eq_head?_mergeSort` proves that the scan returns the first entry of a stable sort. {name Gamelib.bestBy?_spec}`bestBy?_spec` proves that a result belongs to the input and wins or ties against every candidate.
+
+# Check which rooms are beyond a patrol radius
+%%%
+tag := "planning-patrol-radius"
+%%%
+
+A guard can cross two doors per turn. Room 2 is exactly in range. Room 3 takes another step, and no hallway leads to room 4. Both rooms appear in the result because the search stops at the patrol radius.
+
+Import `Gamelib.Space.Network`.
+
+```lean
+namespace PlanningExamples.Patrol
+open Gamelib
+
+def halls : Network Nat := ⟨fun n => if n < 3 then [n + 1, n + 1] else []⟩
+
+#guard halls.distanceIndexed 0 2 2 == some 2
+#guard (halls.distanceIndexed 0 3 2).isNone
+#guard halls.unreachableIndexed 0 [3, 1, 4, 3, 0] 2 == [3, 4, 3]
+
+example : halls.Walk 0 2 2 ∧ ∀ n, halls.Walk 0 2 n → 2 ≤ n := by
+  exact ((halls.distance_eq_some_iff 0 2 2 2).mp (by decide)).2
+
+example : ∀ n, halls.Walk 0 3 n → 2 < n := by
+  exact (halls.distance_eq_none_iff 0 3 2).mp (by decide)
+
+example (targets : List Nat) (limit : Nat) :
+    halls.unreachableIndexed 0 targets limit =
+      targets.filter (fun t => (halls.distance 0 t limit).isNone) := by
+  rw [Network.unreachableIndexed_eq, Network.unreachable_eq_filter]
+
+end PlanningExamples.Patrol
+```
+
+Count each directed door crossing as one edge. {name Gamelib.Network.Walk}`Network.Walk` records the exact number of edges. Use {name Gamelib.Network.distance_eq_some_iff}`distance_eq_some_iff` to prove that two crossings suffice for room 2 and that no shorter route exists. With {name Gamelib.Network.distance_eq_none_iff}`distance_eq_none_iff`, the failed search for room 3 rules out routes of at most two crossings. A longer route can still reach it.
+
+For long routes or large target lists, {name Gamelib.Network.distanceIndexed}`distanceIndexed` and {name Gamelib.Network.unreachableIndexed}`unreachableIndexed` use hash sets to track visits. The latter checks all targets in one search and keeps both entries for room 3 in input order. On small maps, {name Gamelib.Network.distance}`distance` and {name Gamelib.Network.unreachable}`unreachable` can be faster because they skip the cost of building the sets.
+
+# Find the nearest exit and replay the route
+%%%
+tag := "planning-nearest-exit"
+%%%
+
+The player starts in room 0. The first corridor leads to exit 7 in three moves. Exits 5 and 6 each take two moves. The map lists room 2 before room 1, so the player heads to exit 6.
+
+Import `Gamelib.Space.Route`.
+
+```lean
+namespace PlanningExamples.NearestExit
+open Gamelib
+
+def rooms : Network Nat := ⟨fun room => match room with
+  | 0 => [3, 2, 1]
+  | 3 => [4]
+  | 4 => [7]
+  | 2 => [6]
+  | 1 => [5]
+  | _ => []⟩
+
+def isExit (room : Nat) := [5, 6, 7].contains room
+
+#guard rooms.route 0 isExit 3 == some [2, 6]
+#guard rooms.route 0 isExit 2 == some [2, 6]
+#guard rooms.route 0 isExit 1 == none
+#guard rooms.route 6 isExit 0 == some []
+#guard (rooms.route 0 isExit 2).bind (rooms.follow 0) == some 6
+#guard rooms.follow 0 [2, 5] == none
+
+example (dst limit : Nat) :
+    (rooms.route 0 (· == dst) limit).map List.length = rooms.distance 0 dst limit :=
+  rooms.route_length_eq_distance 0 dst limit
+
+end PlanningExamples.NearestExit
+```
+
+{name Gamelib.Network.route}`Network.route` counts edges and includes the limit. It uses a hash set to track visited rooms. The steps omit the starting room, so an empty route succeeds when the player already stands at an exit. Pass the start and steps to {name Gamelib.Network.follow}`Network.follow` to check each door. Room 2 has no door to room 5, so that replay fails.
+
+{name Gamelib.Network.route_sound}`route_sound` guarantees that replay reaches a matching room. {name Gamelib.Network.route_le}`route_le` bounds the number of moves by the search limit. {name Gamelib.Network.route_minimal}`route_minimal` rules out a shorter route to any matching room. By {name Gamelib.Network.route_none_iff}`route_none_iff`, a failed search rules out exits within the limit. Use {name Gamelib.Network.follow_walk}`follow_walk` to turn a successful replay into a walk of the same length.
+
+# Reroute after a door closes
+%%%
+tag := "planning-blocked-route"
+%%%
+
+The player has reached room 3 when the door to exit 4 locks. Keep the two moves already spent and find an exit from room 3. The blocked move costs nothing in this example.
+
+Import `Gamelib.Space.Route`.
+
+```lean
+namespace PlanningExamples.LockedDoor
+open Gamelib
+
+def building (locked : Bool) : Network Nat := ⟨fun room => match room with
+  | 0 => [2]
+  | 2 => [3]
+  | 3 => if locked then [5] else [4, 5]
+  | 5 => [6]
+  | _ => []⟩
+
+def isExit (room : Nat) := room == 4 || room == 6
+def planned := [2, 3, 4]
+def current := building true
+
+#guard (building false).route 0 isExit 4 == some planned
+theorem blocked : current.followChecked 0 planned = .error ⟨2, 3, 4⟩ := rfl
+
+def reroute (budget : Nat) : Option (List Nat) :=
+  match current.followChecked 0 planned with
+  | .ok room => if isExit room && planned.length ≤ budget then some planned else none
+  | .error e => do
+    guard (e.index ≤ budget)
+    let detour ← current.route e.source isExit (budget - e.index)
+    return planned.take e.index ++ detour
+
+#guard reroute 3 == none
+#guard reroute 4 == some [2, 3, 5, 6]
+#guard (reroute 4).bind (current.follow 0) == some 6
+
+example (detour : List Nat) :
+    current.follow 0 ([2, 3] ++ detour) = current.follow 3 detour := by
+  exact current.follow_replace blocked detour
+
+end PlanningExamples.LockedDoor
+```
+
+{name Gamelib.Network.followChecked}`followChecked` reports the first blocked edge. The zero-based index in {name Gamelib.Network.BlockedEdge}`BlockedEdge` counts valid moves before that edge. By {name Gamelib.Network.followChecked_error_iff}`followChecked_error_iff`, replaying that prefix reaches the reported source. With four moves in total, the player can spend the remaining two on the detour.
+
+Use {name Gamelib.Network.follow_append}`follow_append` to split replay at the join. After a blocked move, {name Gamelib.Network.follow_replace}`follow_replace` lets you check any detour from room 3 and get the same result as replaying the revised route from room 0. {name Gamelib.Network.followChecked_ok_iff}`followChecked_ok_iff` relates a successful check to the room returned by {name Gamelib.Network.follow}`follow`.
+
 # Find a reachable goal
 %%%
 tag := "planning-find-a-reachable-goal"
 %%%
 
-Import `Gamelib.AI.Planning`.
+Import `Gamelib.Verification.Reachability.Search`.
 
 ```lean
 namespace PlanningExamples.FindAReachableGoal
@@ -46,10 +260,16 @@ def meter : Gamelib.System Nat Nat Unit :=
 #guard meter.findRoute [2] 3 (· == 5) == .unreachable
 #guard !(meter.explore [1,2] 2).complete
 #guard (meter.explore [1,2] 3).complete
+
+def depths := Std.HashMap.ofList [(0,0),(1,1),(2,1),(3,2),(4,2)]
+#guard meter.checkRoute [1,2] 3 (· ≥ 5) depths (.found [1,2,2])
+#guard !meter.checkRoute [1,2] 4 (· ≥ 5) depths (.found [1,1,1,2])
+#guard meter.checkRoute [1,2] 2 (· ≥ 5) depths .cutoff
+#guard !meter.checkRoute [1,2] 2 (· ≥ 5) depths .unreachable
 end PlanningExamples.FindAReachableGoal
 ```
 
-Use `plan` for an exact state or `routeTo` for a predicate. Breadth-first search minimizes action count and breaks ties in input order. Include all relevant history in the state. Equal states must hash equally. Use `counterexample` for checks that distinguish event histories. The order of `Reachability.violations` depends on hash table traversal.
+Use `routeTo` for a predicate. Import `Gamelib.AI.Planning` for `plan` with an exact state. Breadth-first search minimizes action count and breaks ties in input order. Include all relevant history in the state. Equal states must hash equally. Use `counterexample` for checks that distinguish event histories. The order of `Reachability.violations` depends on hash table traversal.
 
 A complete search has no unseen successors under the supplied actions. An incomplete search still includes all states within the depth limit. A missing plan then rules out only routes within that limit.
 
@@ -73,9 +293,13 @@ Use `findRoute` when you need a checked result. It records distances during the 
   * The checks failed. The search gives no verdict.
 :::
 
+Use `checkRoute` or `checkRouteBy` to verify a claim without repeating the search. Import `Gamelib.Verification.Reachability.Certificate` for these checks alone. The table above covers states through depth two. It rules out shorter paths to five and supports a cutoff at two. The four-input path reaches five but fails the shortest-path check. The table cannot establish unreachability because two more charges from state four lead outside the table.
+
+A failed check means the evidence was insufficient. The checker always rejects `.invalidCertificate`. A passing check gives the corresponding guarantee in the table above, as proved by `checkRoute_sound` and `checkRouteBy_sound`.
+
 In the meter example, using only increments of two makes 5 unreachable. Adding increments of one changes the answer. To exclude a state for the entire system, prove that the list covers every enabled action at every reachable state.
 
-Import `Gamelib.Verification.Reachability`.
+Import `Gamelib.Verification.Reachability.Search`.
 
 ```lean
 namespace PlanningExamples.FindAReachableGoal2
@@ -98,6 +322,36 @@ Here `native_decide` trusts Lean's compiled evaluation for the concrete search r
 
 Stateless `Behavior` trees restart at the root each tick. A sequence stops on failure or a running action. A selector stops on success or a running action. Utility scores skip disabled choices and favor the first maximum. Check `shadowed` and `invalidActions` over the states you want to cover.
 
+# Stop a dash before a wall
+%%%
+tag := "planning-grid-dash"
+%%%
+
+A two-cell-wide actor tries to dash nine cells east. The destination is clear, but a wall at column 6 blocks the path. Use `advance` when the move must cover the full distance. Use {name Gamelib.FloorPlan.dash}`FloorPlan.dash` to stop with the actor covering columns 4 and 5.
+
+Import `Gamelib.Space.Passage.Dash`.
+
+```lean
+namespace PlanningExamples.GridDash
+open Gamelib
+
+def hall : FloorPlan := ⟨⟨0,0,12,3⟩,[⟨6,1,1,2⟩]⟩
+def size : Point2 := (2,1)
+
+#guard hall.fits size (9,1)
+#guard hall.advance size (0,1) (.east 9) == none
+#guard hall.dash size (0,1) (.east 9) == some ((4,1),4)
+#guard hall.dash size (4,1) (.east 9) == some ((4,1),0)
+#guard hall.dash size (5,1) (.east 9) == none
+#guard hall.dash size (0,0) (.east 20) == some ((10,0),10)
+
+end PlanningExamples.GridDash
+```
+
+Read the result as the final top-left cell and the distance traveled. Starting against the wall gives a distance of zero. Starting across the wall gives `none` because the actor already overlaps it. In row 0 the actor reaches the map edge.
+
+{name Gamelib.FloorPlan.dash_spec}`dash_spec` proves that every distance up to the returned length works and every longer distance through the request fails. {name Gamelib.FloorPlan.dash_full_iff}`dash_full_iff` relates a full dash to `advance`. The existing {ref "modeling-test-a-doorway-with-different-footprints"}[route search] still requires each move to cover its full distance.
+
 # Choose actions at each state
 %%%
 tag := "planning-choose-actions-at-each-state"
@@ -105,7 +359,7 @@ tag := "planning-choose-actions-at-each-state"
 
 Use `findRouteBy` when the available actions depend on the current state. Here each action names the next room. Only the current room's exits need to be checked.
 
-Import `Gamelib.Verification.Reachability`.
+Import `Gamelib.Verification.Reachability.Issues`.
 
 ```lean
 namespace PlanningExamples.ChooseActionsAtEachState
@@ -120,6 +374,11 @@ def exits : Nat → List Nat
   | 2 => [3]
   | _ => []
 
+#guard rooms.endpointBy exits 0 [2,3] == some 3
+#guard rooms.endpointBy exits 0 [3] == none
+#guard rooms.endpointBy exits 2 [3] == some 3
+#guard rooms.routeToBy exits 2 (· == 3) == some [2,3]
+#guard (rooms.exploreBy exits 2).route 3 == some [2,3]
 #guard rooms.findRouteBy exits 2 (· == 3) == .found [2,3]
 #guard rooms.findRouteBy exits 1 (· == 3) == .cutoff
 #guard rooms.findRouteBy exits 3 (· == 4) == .unreachable
@@ -130,16 +389,137 @@ def trapped (room : Nat) : Option String :=
 #guard rooms.findStateIssueBy trapped exits 2 == .found [2,3] 3 "no exit"
 #guard rooms.findStateIssueBy trapped exits 1 == .cutoff
 #guard rooms.findStateIssue trapped [1,2,3] 1 == .found [3] 3 "no exit"
+def report := rooms.findStateIssueBy trapped exits 2
+#guard report.map String.length == .found [2,3] 3 7
+#guard report.diagnostic == some "no exit"
+#guard (rooms.findStateIssueBy trapped exits 1).diagnostic == none
+#guard rooms.endpoint 0 [4] == some 4
+
+def building : Gamelib.System Nat Nat Empty :=
+  ⟨0,fun s t => if t ∈ exits s then some ⟨t,[]⟩ else none⟩
+
+example (s : Nat) (seen : building.Reachable s) : s ≠ 4 := by
+  have h : building.findRouteBy exits 2 (· == 4) = .unreachable := by native_decide
+  have safe := building.findRouteBy_unreachable h (by
+    intro source _ destination change step
+    apply Classical.byContradiction
+    intro missing
+    simp [building,missing] at step) seen
+  simpa using safe
+
+def depths := (building.exploreDepthsBy exits 1).2
+#guard depths[2]? == some 1
+#guard building.excludesBy exits (· == 3) (some 2) depths
+#guard !building.excludesBy exits (· == 3) (some 3) depths
 end PlanningExamples.ChooseActionsAtEachState
 ```
 
+Use `endpointBy` to replay a path from any state without hashing states. It returns `none` if a choice is unavailable or a step fails. `System.endpointBy_append` lets you check a path in two parts, starting the second part at the first part's endpoint.
+
+Use `routeToBy` for one candidate path. A missing path can mean the search reached its limit. Use `exploreBy` to query several destinations and check whether the search was complete.
+
 `System.findRouteBy_sound` gives the same shortest path and exclusion guarantees as `findRoute`, relative to the choices available at each step. A transition must also succeed in `System.step`. `System.ReachesBy` records both conditions. An empty list closes that branch. The initial state can still satisfy the goal with an empty path.
 
+In `rooms`, the search reports room 4 as unreachable even though the system accepts `[4]`. In `building`, the transition itself checks the exits. The proof shows that every accepted move from a reachable room occurs in the list for that room. With this coverage, `findRouteBy_unreachable` rules out room 4 for every replay. `findRouteBy_sound_of_coverage` also transfers shortest paths and cutoffs to all successful replays.
+
+Use `exploreDepthsBy` to keep discovery depths. The bound in `excludesBy` is exclusive. The table through depth 1 rules out room 3 in fewer than two moves. It cannot rule out a two-move route. For each permitted replay within a passing bound, `excludesBy_depth` proves that the table records an endpoint depth no greater than the replay length.
+
 {name Gamelib.System.findStateIssueBy}`System.findStateIssueBy` returns the shortest path, the room it reaches and the diagnostic. Room three has no exit. Reaching it takes two moves through the doors. The fixed input list in {name Gamelib.System.findStateIssue}`System.findStateIssue` permits a direct jump because this example's step function accepts any destination.
+
+{name Gamelib.RouteReport.map}`RouteReport.map` changes only the diagnostic. {name Gamelib.RouteReport.diagnostic}`RouteReport.diagnostic` returns `none` for a cutoff, an unreachable target or a failed certificate. Check the route to distinguish those outcomes.
 
 {name Gamelib.RouteReport.route}`RouteReport.route` keeps the path and search status. {name Gamelib.System.findStateIssueBy_route}`System.findStateIssueBy_route` proves that this result agrees with the corresponding route search. {name Gamelib.System.findStateIssueBy_found}`System.findStateIssueBy_found` verifies the endpoint and the check's value there. A failed certificate gives no verdict.
 
 Use this search to reduce branching only when the choice function covers every transition you want to consider. For example, {ref "modeling-search-every-valid-camera-origin"}[camera routing] proves that every legal step lies inside its local search region.
+
+# Find a missing menu input
+%%%
+tag := "planning-find-a-missing-menu-input"
+%%%
+
+Check a menu against an independent list of candidate inputs. In this game, pressing `true` opens a panel. Pressing `false` closes it, but the panel has no close button.
+
+Import `Gamelib.Verification.Reachability.Menu`.
+
+```lean
+namespace PlanningExamples.MissingButton
+open Gamelib
+
+def panel : Gamelib.System Bool Bool Unit :=
+  ⟨false, fun opened button =>
+    if opened == button then none else some ⟨button,[]⟩⟩
+
+def menu (opened : Bool) := if opened then [] else [true]
+def repaired (opened : Bool) := [!opened]
+
+#guard panel.findMissingInput menu [false,true] 0 == .cutoff
+#guard panel.findMissingInput menu [false,true] 1 == .found [true] true false
+#guard panel.findMissingInput menu [true] 2 == .unreachable
+#guard panel.findMissingInput repaired [false,true] 2 == .unreachable
+
+example (clear : panel.findMissingInput repaired [false,true] 2 = .unreachable) :
+    ∀ s, panel.Reachable s → ∀ a c, panel.step s a = some c → a ∈ repaired s :=
+  panel.findMissingInput_covers repaired clear (by intro a; cases a <;> decide)
+end PlanningExamples.MissingButton
+```
+
+The report gives the shortest setup `[true]`, the open state `true` and the missing input `false`. The limit counts only setup inputs. A zero limit checks the initial state. If several candidates are missing, the first one in candidate order wins.
+
+With only `[true]` as candidates, the search cannot detect the missing close button. An `.unreachable` result excludes omissions among the candidates at all states reachable through the menu. A `.cutoff` excludes them only through the limit. An `.invalidCertificate` gives no guarantee.
+
+Use `findMissingInputBy` for state-dependent candidates. If the candidates include every omitted accepted input at each reachable state, `findMissingInputBy_sound_of_coverage` proves the same bounds for unrestricted play. A path that uses a hidden input must first reach a menu that omits it. Pass the coverage proof from `findMissingInputBy_covers` to {ref "finite-replay-a-progress-failure"}[the safety and playability checks].
+
+# Check both directions of button availability
+%%%
+tag := "planning-check-button-availability"
+%%%
+
+Use `diagnoseAvailability` when the interface may also show buttons that the game rejects. In this example, opening a panel emits signal 1. Closing it emits signals 2 and 3.
+
+Import `Gamelib.Verification.Observation.Availability`.
+
+```lean
+namespace PlanningExamples.ButtonAvailability
+open Gamelib
+
+def panel : Gamelib.System Bool Bool Nat :=
+  ⟨false,fun opened button =>
+    if opened == button then none
+    else some ⟨button,if opened then [2,3] else [1]⟩⟩
+
+def stale (_ : Bool) := [true]
+def hidden (opened : Bool) := if opened then [] else [true]
+def repaired (opened : Bool) := [!opened]
+
+#guard panel.diagnoseAvailability stale [] 2 ==
+  .rejected [true] true true (.unexpectedRejection true)
+#guard panel.diagnoseAvailability hidden [false] 1 == .cutoff
+#guard panel.diagnoseAvailability hidden [false] 2 ==
+  .failed [true] true false false [2,3] (.unexpectedAcceptance false)
+#guard panel.diagnoseAvailabilityBy repaired (fun s => [s]) 2 == .unreachable
+
+def candidates (opened : Bool) := [!opened]
+
+#guard panel.diagnoseAvailabilityByIndexed hidden candidates [false] 2 ==
+  .failed [true] true false false [2,3] (.unexpectedAcceptance false)
+
+example (hints : List Bool) (limit : Nat) :
+    panel.diagnoseAvailabilityByIndexed hidden candidates hints limit =
+      panel.diagnoseAvailabilityBy hidden candidates limit :=
+  panel.diagnoseAvailabilityByIndexed_eq hidden candidates hints limit
+
+end PlanningExamples.ButtonAvailability
+```
+
+The search tries displayed buttons first, even with an empty candidate list. It then tries extra candidates in order, skipping duplicates. The stale menu still shows the open button after the panel opens. The hidden menu omits the working close button. The second report includes only the signals from closing the panel.
+
+The limit counts the final attempt. Checking the close button takes two inputs. The {ref "planning-find-a-missing-menu-input"}[omission search] counts only the one input needed to open the panel. Both searches return `.cutoff` when the bound stops exploration and `.invalidCertificate` if the result fails verification.
+
+Use `diagnoseAvailabilityBy` for state-dependent candidates. If they include every hidden accepted input at reachable states, `diagnoseAvailabilityBy_sound_of_coverage` proves the shortest failure and exclusion bounds for unrestricted play. Under the same condition, `diagnoseAvailabilityBy_iff` turns `.unreachable` into exact agreement between the menu and the game.
+
+With {name Gamelib.System.diagnoseAvailabilityByIndexed}`diagnoseAvailabilityByIndexed`, list the states whose menus you want to cache on first use. For each cached menu, the search checks membership in the button list when the displayed buttons and extra candidates total at most four entries before deduplication. For longer lists it uses a hash set.
+
+Here `[false]` names only the closed panel, yet the search still reaches the open panel and reports the missing close button with signals 2 and 3. {name Gamelib.System.diagnoseAvailabilityByIndexed_eq}`diagnoseAvailabilityByIndexed_eq` proves that any hint list preserves the full report.
 
 # List reachable states
 %%%
@@ -192,12 +572,28 @@ def distances := Std.HashMap.ofList [(0,0),(1,1),(2,2)]
 #guard menu.checkDepths [false] none distances
 #guard !menu.checkDepths [false,true] none distances
 #guard menu.depthIssues [false,true] none distances == [.successor 0 0 true 2 (some 2)]
+
+def buttons : Nat → List Bool
+  | 0 => [false]
+  | 1 => [true]
+  | _ => []
+
+#guard (menu.checkedStatesBy buttons 1).map (fun xs => xs.mergeSort) == .throughLimit [0,1]
+#guard (menu.checkedDepthsBy buttons 2).map (fun rows => rows.mergeSort (fun a b => a.1 ≤ b.1)) ==
+  .exact [(0,0),(1,1),(2,2)]
+#guard menu.checkDepthsBy buttons none distances
+#guard menu.depthIssuesBy buttons none (Std.HashMap.ofList [(0,0),(1,1)]) ==
+  [.successor 1 1 true 2 none]
 end PlanningExamples.CountTheFewestInputsToEachState
 ```
 
 Use `checkDepths` to verify a supplied table. Pass `none` for an exhaustive table or `some n` for exactly the states reachable within `n` inputs. A missing successor, an unreachable state or a wrong depth fails the check. The table maps the initial state to zero.
 
-The shortcut takes state 0 at depth 0 to state 2 in one step. The table still lists depth 2 for that state. `depthIssues` reports the input and both states so you can reproduce the discrepancy.
+With both buttons available on every page, the shortcut takes state 0 at depth 0 to state 2 in one step. The table still lists depth 2 for that state. `depthIssues` reports the input and both states so you can reproduce the discrepancy.
+
+With `buttons`, only page 1 offers the shortcut. The same distance table now passes. Removing the row for page 2 leaves a missing successor on page 1. `checkedStatesBy` and `checkedDepthsBy` count only inputs available at their source page. An empty list ends that branch.
+
+Import `Gamelib.Verification.StateSet.Certificate` alone to check tables without importing the search. `checkDepthsBy_iff` proves that a table passes exactly when it covers all permitted paths in range and records a shortest distance for each listed state. `depthIssuesBy_nil_iff` relates an empty diagnostic list to the same check.
 
 :::table +header
 *
@@ -221,6 +617,48 @@ The initial issue comes first if present. Other issues follow hash map order, wi
 
 `depthIssues_nil_iff` and `checkDepths_iff` prove that the issue list is empty exactly when the table satisfies `System.DepthSpec`. For generated tables, `checkedDepths_sound` establishes the same specification. Each row has a path of the recorded length. `DepthSpec.minimal` proves that no shorter path over the listed actions reaches that state, even for a bounded report.
 
+# Check a recorded input loop
+%%%
+tag := "planning-check-recorded-loop"
+%%%
+
+A player opens a panel with a sound and switches tabs twice in silence. The recording can repeat from the open panel if the switches return to the same tab. One switch also stays silent, but leaves the player on the other tab.
+
+Import `Gamelib.Verification.LoopRoute.Basic`.
+
+```lean
+namespace PlanningExamples.RecordedLoop
+open Gamelib
+
+inductive Key where
+  | enter | switchTab
+  deriving DecidableEq
+
+def panel : System (Option Bool) Key Unit where
+  initial := none
+  step s a := match s,a with
+    | none,.enter => some ⟨some false,[()]⟩
+    | some tab,.switchTab => some ⟨some (!tab),[]⟩
+    | _,_ => none
+
+def silent (_ : Option Bool) (_ : Key) (c : Change (Option Bool) Unit) := c.signals.isEmpty
+def keys : List Key := [.enter,.switchTab]
+def switches : List Key := [.switchTab,.switchTab]
+
+#guard panel.checkRun silent keys [.enter] [.switchTab]
+#guard !panel.checkLoop silent keys [.enter] [.switchTab]
+#guard panel.checkLoop silent keys [.enter] switches
+
+example (n : Nat) : ∃ run, panel.HasRun silent keys [.enter] run ∧ run.length = n := by
+  have loop := (panel.checkLoop_iff silent keys [.enter] switches).mp (by decide)
+  exact loop.exactRun panel silent n
+end PlanningExamples.RecordedLoop
+```
+
+Both checks reject unlisted or unavailable inputs in either part. The step predicate applies only after setup. `checkRun` accepts an empty run after a valid setup. `checkLoop` requires at least one step and compares the final state with the state after setup. Neither check needs a state hash.
+
+`Loops.exactRun` allows a run to stop midway through a repetition. `Loops.exceedsRun` proves that any finite cap can fail after the setup and exactly `cap + 1` qualifying steps. These results concern the supplied recording. Use {ref "planning-find-a-repeatable-input-sequence"}[loop search] to minimize the total input count.
+
 # Find a repeatable input sequence
 %%%
 tag := "planning-find-a-repeatable-input-sequence"
@@ -228,7 +666,7 @@ tag := "planning-find-a-repeatable-input-sequence"
 
 A menu can open once and switch between two tabs indefinitely. The opening action may emit a sound. Only the repeated part must stay silent.
 
-Import `Gamelib.Verification.LoopRoute`.
+Import `Gamelib.Verification.LoopRoute.Search`, `Gamelib.Verification.LoopRoute.Longest`.
 
 ```lean
 namespace PlanningExamples.FindARepeatableInputSequence
@@ -281,7 +719,7 @@ tag := "planning-detect-a-loop-before-state-discovery-finishes"
 
 A counter can increase forever. At one, the player can reset it to zero. Discovery at depth one sees both zero and one. The return to zero proves that the player can repeat the two inputs, even though incrementing again would reach an unexplored state.
 
-Import `Gamelib.Verification.LoopRoute`.
+Import `Gamelib.Verification.LoopRoute.Longest`, `Gamelib.Verification.LoopRoute.Limit`.
 
 ```lean
 namespace PlanningExamples.DetectALoopBeforeStateDiscoveryFinishes
@@ -333,7 +771,7 @@ tag := "planning-find-the-cheapest-action-sequence"
 
 A shuttle can skip stops. A direct trip to stop 3 takes one action and costs 20. Visiting each stop costs 2 per leg. The system emits the fare on each accepted move.
 
-Import `Gamelib.Verification.CostRoute`.
+Import `Gamelib.Verification.CostRoute.Search`, `Gamelib.Verification.Reachability.Search`.
 
 ```lean
 namespace PlanningExamples.FindTheCheapestActionSequence
@@ -398,10 +836,16 @@ def trip (turns : Nat) :=
 #guard trip 1 == .found 9 [3]
 #guard trip 0 == .unreachable
 #guard train.pricedFromBy fare departures 0 0 [1,2,3] == none
+
+def fares := Std.HashMap.ofList [((0,0),0),((1,1),2)]
+#guard train.checkCostWithinBy fare (fun _ _ _ => 1) 2 departures (· == 3) fares (.found 4 [1,3])
+#guard !train.checkCostWithinBy fare (fun _ _ _ => 1) 1 departures (· == 3) fares (.found 4 [1,3])
 end PlanningExamples.PriceActionsAvailableAtEachState
 ```
 
 `cheapestBy` takes a function from the current state to a list of actions. `pricedFromBy` checks membership before applying each transition. `checkCostBy` checks both the replay and the lower bounds against the same choices.
+
+To price a saved trip in chunks, pass the previous stop and fare to `pricedFromBy`. `pricedFromBy_append` proves that this gives the same result as pricing the combined trip, including a rejection in either chunk. Import `Gamelib.Verification.CostRoute.Replay` for replay alone.
 
 `cheapestWithinBy` also takes a second cost function and an inclusive budget. The choice function receives the original state. To vary the choices with usage, call `cheapestBy` on `System.capped` and inspect the state and usage pair.
 
@@ -443,10 +887,21 @@ def route (deadline : Nat) :=
 #guard route 11 == .found 3 [.slow,.transfer]
 #guard route 10 == .found 7 [.express,.transfer]
 #guard route 6 == .unreachable
+
+def arrivals := Std.HashMap.ofList [((0,0),0),((1,4),5),((1,8),1)]
+def check (deadline : Nat) :=
+  network.checkCostWithin energy ticks deadline [.slow,.express,.transfer] (· == 2) arrivals
+
+#guard check 10 (.found 7 [.express,.transfer])
+#guard !check 10 (.found 3 [.slow,.transfer])
+#guard !check 11 (.found 7 [.express,.transfer])
+#guard check 11 (.found 3 [.slow,.transfer])
 end PlanningExamples.MinimizeEnergyUnderADeadline
 ```
 
 `System.cheapestWithin` minimizes the first measure and caps the second. Both accept natural numbers, including zero. The deadline is inclusive. The final argument limits how many pairs of world state and usage the search expands. At the hub, four ticks and eight ticks spent represent different states.
+
+Import `Gamelib.Verification.CostRoute.Budget` to verify a proposed result without running the search. For `checkCostWithin` and `checkCostWithinBy`, key each energy lower bound by the stop and elapsed ticks. The table records both arrivals at the hub. At ten ticks the slow route misses the deadline. At eleven ticks it meets the deadline, so the express route fails the minimum-cost check. A failed check can also mean that the table lacks evidence.
 
 To cap the number of inputs, pass `fun _ _ _ => 1` as the second measure. `System.priced_one_iff` identifies the charge for a successful path with its length. `System.within_steps_iff` reduces the budget condition to an inclusive length bound.
 
@@ -490,12 +945,23 @@ private def checkResult1 : Bool :=
       (Tradeoff.bestWithin plans 2).isNone
     | _ => false
 #guard checkResult1
+
+def bounds := Std.HashMap.ofList [(false,[(0,0)]),(true,[(2,9),(5,3)])]
+def candidates : List (Tradeoff Trip) := [⟨2,9,[.walk]⟩,⟨5,3,[.ride]⟩]
+def certify := network.certifyTradeoffs energy ticks [.wait,.walk,.ride] id
+#guard certify bounds candidates == .complete candidates
+#guard certify bounds candidates.tail == .invalidCertificate
+#guard certify (bounds.erase true) candidates == .invalidCertificate
 end PlanningExamples.CompareTimeAndEnergyAcrossDeadlines
 ```
 
-Waiting returns to the same state, spends time and saves no energy. The search drops it. At each state, a label records a price, a usage and a path. A new label survives only if no existing label costs at most as much on both measures. If waiting changes later options, include the clock in the state.
+Waiting returns to the same state, spends time and saves no energy. The search drops it. Each state stores pairs of price and resource usage. Queue entries also carry the path. A new label survives only if no existing label costs at most as much on both measures. If waiting changes later options, include the clock in the state.
 
 At a given state, equal price and usage keep the first arrival. The search orders surviving labels by usage. As usage increases, price must decrease. To check a new arrival, the search looks up the highest usage that still fits. If its price is low enough, that label covers the new arrival. Otherwise the search inserts the arrival and removes any labels it dominates.
+
+Import `Gamelib.Verification.Tradeoffs.Certificate` to check saved candidates without running the search. Give `certifyTradeoffs` a list of lower bounds for each state. Each pair lists price first and usage second. In the example the initial pair covers waiting. The destination needs both pairs because walking saves energy and riding saves time. Omitting the walk leaves a feasible route uncovered. Use `certifyTradeoffsBy` when the input list depends on the current state.
+
+The checker filters candidates before replay. For equal cost pairs it keeps the last candidate. Only the returned plans carry replay guarantees. Missing bounds or a failed replay can produce `.invalidCertificate`. A complete empty list rules out every goal path under the supplied inputs.
 
 The verifier builds separate budget indexes from the proposed labels and finished plans. It checks coverage of the initial state, transitions and goal paths. It also replays every returned plan. The number of paths to replay and the number of available actions per state still affect total runtime.
 
@@ -578,7 +1044,7 @@ tag := "planning-query-many-budgets"
 
 Build a `Tradeoff.index` once when a menu or a balance test asks about the same plans at many budgets. The index returns the cheapest affordable plan, including the original action list.
 
-Import `Gamelib.Verification.Tradeoffs`.
+Import `Gamelib.Verification.Tradeoffs.Plans`.
 
 ```lean
 namespace PlanningExamples.QueryManyBudgets
@@ -608,7 +1074,7 @@ tag := "planning-resume-or-interrupt-a-running-behavior"
 
 A station accepts work while open. An AI tick starts work, then an external action closes the station. A sequence that resumes the work skips the opening check on the next tick. Search for a state where the next AI action would be rejected.
 
-Import `Gamelib.AI.Routine`.
+Import `Gamelib.AI.Routine`, `Gamelib.Verification.Reachability.Search`.
 
 ```lean
 namespace PlanningExamples.ResumeOrInterruptARunningBehavior
@@ -698,7 +1164,7 @@ tag := "planning-query-a-distant-tick"
 
 A moving platform visits stops 0 and 1 once, then cycles through stops 2, 3 and 4. Cache the first five transitions to query any later tick.
 
-Import `Gamelib.Verification.Orbit`.
+Import `Gamelib.Verification.Orbit.Basic`.
 
 ```lean
 namespace PlanningExamples.QueryADistantTick
@@ -1029,7 +1495,7 @@ tag := "planning-find-the-maximum-reachable-value"
 
 A meter starts at zero and holds up to five charges. An input either adds two charges or empties the meter. Two inputs reach four. Three reach five, and further inputs cannot exceed it.
 
-Import `Gamelib.Verification.Reachability`.
+Import `Gamelib.Verification.Reachability.Peak`.
 
 ```lean
 namespace PlanningExamples.FindTheMaximumReachableValue
@@ -1042,6 +1508,10 @@ def meter : Gamelib.System Nat Bool Unit :=
 #guard meter.peak [false,true] 3 id == .exact 5 [true,true,true]
 #guard meter.peak [false] 3 id == .exact 0 []
 
+def buttons (s : Nat) := if s < 4 then [true,false] else [false]
+#guard meter.peakBy buttons 1 id == .throughLimit 2 [true]
+#guard meter.peakBy buttons 2 id == .exact 4 [true,true]
+
 example (s : Nat) (reachable : meter.Reachable s) : s ≤ 5 := by
   have result : meter.peak [false,true] 3 id = .exact 5 [true,true,true] := by native_decide
   exact meter.peak_le result (fun _ _ a _ _ => by cases a <;> simp) reachable
@@ -1049,6 +1519,8 @@ end PlanningExamples.FindTheMaximumReachableValue
 ```
 
 Supply actions, an inclusive input limit and a state measurement with a total order. The search includes the initial state. `System.peak_sound` proves that the returned path reaches the reported value with the fewest actions. If several shortest paths reach the maximum, any one can appear.
+
+Use `peakBy` when the available inputs depend on the state. Here the charge button disappears at four. The exact maximum drops to four even though the transition function still accepts another charge. `peakBy_sound` bounds replays that respect the buttons. To apply `peakBy_le` to the full system, prove that every reachable state offers each input its transition function accepts.
 
 An `.exact` result bounds all finite replays over the supplied actions. A `.throughLimit` result bounds replays up to the input limit. Treat `.invalidCertificate` as inconclusive. Use `System.peak_le` with an action coverage proof to extend an exact maximum to all reachable states. The example uses `native_decide` for the concrete computation.
 
@@ -1135,6 +1607,14 @@ def hidden (screen : String) :=
 #guard rows.diagnoseAvailability hidden "home" 2 ==
   .failed ["shop"] "store" "back" "home" [] (.unexpectedAcceptance "back")
 
+#guard rows.diagnoseAvailabilityIndexed stale "home" 2 ==
+  .rejected ["shop"] "store" "shop" (.unexpectedRejection "shop")
+
+example (buttons : String → List String) (limit : Nat) :
+    rows.diagnoseAvailabilityIndexed buttons "home" limit =
+      rows.diagnoseAvailability buttons "home" limit := by
+  rw [Transitions.diagnoseAvailabilityIndexed_eq]
+
 example {path : List String} {screen : String}
     (run : rows.follow "home" path = some screen) (action : String) :
     action ∈ panel screen ↔ ∃ target, rows.step screen action = some target :=
@@ -1146,6 +1626,8 @@ end PlanningExamples.ShopButtons
 {name Gamelib.Transitions.availabilityAttempts}`Transitions.availabilityAttempts` lists enabled buttons first, then the remaining table actions at that screen. Repeated actions keep their first position. The first matching table row determines the destination. Each action that either side allows appears in the search.
 
 {name Gamelib.Transitions.diagnoseAvailability}`Transitions.diagnoseAvailability` checks both directions. The hidden back action still gets tested because the table accepts it. An action absent on both sides needs no test. {name Gamelib.Transitions.availability_iff}`Transitions.availability_iff` turns an unreachable result into agreement after every successful replay from the chosen start, including the empty replay.
+
+For a large table, {name Gamelib.Transitions.diagnoseAvailabilityIndexed}`diagnoseAvailabilityIndexed` indexes the bindings before searching. {name Gamelib.Transitions.diagnoseAvailabilityIndexed_eq}`diagnoseAvailabilityIndexed_eq` preserves the entire report, including the input sequence and the action that exposed the mismatch.
 
 This check compares enabled actions. Use {ref "controls-pointer-availability"}[pointer availability] to check whether a player can click them. For a game with custom step logic, use {ref "verification-button-availability"}[state-dependent attempts].
 
@@ -1182,6 +1664,41 @@ def fixed := Transitions.applyButtonChanges panel edits
 #guard fixed "tools" == ["debug"]
 #guard rows.buttonChanges fixed "home" == []
 
+#guard Transitions.applyButtonChanges fixed edits "home" == ["shop","shop"]
+
+def saved := Transitions.repeatableButtonChanges edits
+def once := Transitions.applyButtonChanges panel saved
+def twice := Transitions.applyButtonChanges once saved
+
+#guard twice "home" == ["shop"]
+#guard twice "receipt" == ["back"]
+
+example : once = fixed := by
+  unfold once saved fixed edits
+  rw [Transitions.repeatableButtonChanges_eq_apply]
+
+example : twice = once := by
+  unfold twice once saved
+  rw [Transitions.apply_repeatableButtonChanges_idem]
+
+def idx := rows.index
+#guard (idx.buttonChangesAt panel "home").disable == ["sale"]
+#guard (idx.buttonChangesAt panel "receipt").enable == ["back"]
+
+def changes := rows.buttonChangesIndexed panel "home"
+def layout := Transitions.prepareButtonChanges panel changes
+#guard changes == edits
+#guard layout.lookup "home" == ["shop"]
+#guard layout.lookup "receipt" == ["back"]
+#guard layout.lookup "tools" == ["debug"]
+
+example : layout.lookup = fixed := by
+  simp only [layout, changes, fixed, edits, Transitions.prepareButtonChanges_eq,
+    Transitions.buttonChangesIndexed_eq]
+
+example : rows.buttonChangesIndexed layout.lookup "home" = [] :=
+  rows.apply_buttonChangesIndexed panel "home"
+
 example {path : List String} {screen : String}
     (run : rows.follow "home" path = some screen) (a : String) :
     a ∈ fixed screen ↔ ∃ t, rows.step screen a = some t :=
@@ -1194,7 +1711,48 @@ end PlanningExamples.RepairButtons
 
 {name Gamelib.Transitions.applyButtonChanges}`Transitions.applyButtonChanges` returns a new button function. It removes every occurrence of a disabled action, preserves the order and multiplicity of retained actions and appends new actions. Unlisted screens keep their original buttons. The transition table stays unchanged.
 
+If the game might retry a saved patch, convert it with {name Gamelib.Transitions.repeatableButtonChanges}`repeatableButtonChanges` before saving. Reapplying the original edits adds a second shop button. For each screen, {name Gamelib.Transitions.ButtonChanges.repeatable}`ButtonChanges.repeatable` removes existing copies of the actions to enable before appending the saved list. Buttons outside the edit keep their order and multiplicity.
+
+For edits generated from this table and applied to the original panel, {name Gamelib.Transitions.repeatableButtonChanges_eq_apply}`repeatableButtonChanges_eq_apply` proves that conversion preserves the first result. {name Gamelib.Transitions.apply_repeatableButtonChanges_idem}`apply_repeatableButtonChanges_idem` proves that a retry leaves the result unchanged. Use {name Gamelib.Transitions.ButtonChanges.apply_repeatable_idem}`ButtonChanges.apply_repeatable_idem` for a single screen.
+
+For individual screens, build {name Gamelib.Transitions.index}`Transitions.index` once and reuse it for both lookups. {name Gamelib.Transitions.index_buttonChangesAt}`index_buttonChangesAt` proves that each lookup gives the same edits as the table. For all reachable screens, use {name Gamelib.Transitions.buttonChangesIndexed}`buttonChangesIndexed`. Call {name Gamelib.Transitions.prepareButtonChanges}`prepareButtonChanges` once. Keep the resulting {name Gamelib.Transitions.ButtonLayout}`ButtonLayout` and use `layout.lookup` to share the edit index across screens.
+
+{name Gamelib.Transitions.buttonChangesIndexed_eq}`buttonChangesIndexed_eq` preserves the ordered edits. {name Gamelib.Transitions.prepareButtonChanges_eq}`prepareButtonChanges_eq` shows that the prepared layout gives the same buttons as `applyButtonChanges` on any screen. {name Gamelib.Transitions.apply_buttonChangesIndexed}`apply_buttonChangesIndexed` proves that checking the repaired layout from the same start returns no further edits.
+
 {name Gamelib.Transitions.buttonChangesAt_minimal}`Transitions.buttonChangesAt_minimal` proves that any edit using these operations to restore agreement on a screen must include each reported change. This guarantee concerns action membership. It leaves button placement, labels and duplicate retained controls to the UI design.
+
+Reuse one layout for retries of the same saved patch. For a sequence of different patches, pass the batches to {name Gamelib.Transitions.prepareButtonBatches}`prepareButtonBatches` in release order. You can rebuild the layout from the original panel and the saved edits without loading a transition table.
+
+Import `Gamelib.Verification.FlowRoute.Buttons`.
+
+```lean
+namespace PlanningExamples.ButtonBatches
+open Gamelib
+
+def panel : String → List String
+  | "home" => ["sale"]
+  | "receipt" => []
+  | _ => ["debug"]
+
+def batches : List (List (String × Transitions.ButtonChanges String)) :=
+  [[("home", ⟨["market"], ["sale"]⟩), ("home", ⟨["promo"], []⟩)],
+   [("home", ⟨["shop"], ["market"]⟩), ("receipt", ⟨["back"], []⟩)]]
+
+def upgraded := Transitions.prepareButtonBatches panel batches
+#guard upgraded.lookup "home" == ["shop"]
+#guard upgraded.lookup "receipt" == ["back"]
+#guard upgraded.lookup "tools" == ["debug"]
+#guard (Transitions.prepareButtonBatches panel batches.reverse).lookup "home" == ["shop", "market"]
+
+example : upgraded.lookup = batches.foldl Transitions.applyButtonChanges panel :=
+  Transitions.prepareButtonBatches_eq panel batches
+
+end PlanningExamples.ButtonBatches
+```
+
+Only the first edit for each screen in each batch applies. The first batch replaces `sale` with `market` and skips the second home edit, so `promo` never appears. The second batch replaces `market` with `shop`. Reversing the batches leaves both buttons on the home screen.
+
+Preparation computes the buttons for affected screens up front. Later lookups avoid a chain of patch functions. {name Gamelib.Transitions.prepareButtonBatches_eq}`prepareButtonBatches_eq` proves that the resulting layout matches applying each batch in turn.
 
 ## Reproduce a trap with the fewest inputs
 %%%
@@ -1203,7 +1761,7 @@ tag := "planning-shortest-trap"
 
 A one-way lift leaves the lobby. The player can also enter a gallery and walk back through a hall. The gallery takes two moves to escape, while the lift has no return route.
 
-Import `Gamelib.Verification.FlowRoute`.
+Import `Gamelib.Verification.FlowRoute.Search`.
 
 ```lean
 namespace PlanningExamples.Lift
@@ -1216,6 +1774,7 @@ def mapRows : Transitions String String :=
 
 #guard mapRows.findStranded "lobby" ["lobby"] 0 == .cutoff
 #guard mapRows.findStranded "lobby" ["lobby"] 1 == .found ["lift"]
+#guard mapRows.diagnoseStranded "lobby" ["lobby"] 1 == .found ["lift"] "pit" ["pit"]
 #guard mapRows.follow "lobby" ["lift"] == some "pit"
 #guard mapRows.findStranded "pit" ["lobby"] 0 == .found []
 #guard mapRows.findRoute "gallery" 2 (· == "lobby") == .found ["turn", "return"]
@@ -1229,6 +1788,103 @@ end PlanningExamples.Lift
 
 {name Gamelib.Transitions.findStranded_sound}`Transitions.findStranded_sound` proves that a returned trace is shortest and admits no continuation to a goal. A cutoff rules out traces through the inclusive limit. An unreachable result rules them out at every depth. An invalid certificate gives no guarantee. Use {name Gamelib.Transitions.findRoute}`Transitions.findRoute` with a state predicate to search for a specific destination. Both searches require a hashable state type.
 
+Use `diagnoseStranded` to see the endpoint and the states still reachable from it. The pit has no outgoing edge, so the list contains only the pit itself. `diagnoseStranded_route` proves that this report preserves the path and status of `findStranded`.
+
+## Reuse a transition table for replay and route searches
+%%%
+tag := "planning-index-transitions"
+%%%
+
+Two rows bind the lobby lift to different rooms. The first sends the player to the gallery, so the later vault binding never applies. Both the lift and the stairs lead to the roof in two moves.
+
+Import `Gamelib.Verification.FlowRoute.Indexed`.
+
+```lean
+namespace PlanningExamples.Lobby
+open Gamelib
+
+def edges : Transitions String String :=
+  [⟨"lobby", "lift", "gallery"⟩, ⟨"lobby", "stairs", "hall"⟩,
+   ⟨"lobby", "lift", "vault"⟩, ⟨"gallery", "climb", "roof"⟩,
+   ⟨"hall", "climb", "roof"⟩]
+
+def idx := edges.index
+
+#guard idx.step "lobby" "lift" == some "gallery"
+#guard idx.actionsAt "lobby" == ["lift", "stairs"]
+#guard idx.effective.neighbors "lobby" == ["gallery", "hall"]
+#guard idx.follow "lobby" ["lift", "climb"] == some "roof"
+#guard idx.follow "lobby" ["stairs", "climb"] == some "roof"
+#guard idx.follow "lobby" ["lift", "stairs"] == none
+#guard idx.findRoute "lobby" 2 (· == "roof") == .found ["lift", "climb"]
+#guard idx.findRoute "lobby" 1 (· == "roof") == .cutoff
+#guard idx.findRoute "lobby" 3 (· == "vault") == .unreachable
+
+example (start : String) : idx.system start = edges.system start :=
+  edges.index_system start
+
+end PlanningExamples.Lobby
+```
+
+Build {name Gamelib.Transitions.index}`Transitions.index` once when states and actions both support hashing. The lift wins the tie because it appears first in the table. Rebuild the index when the table changes.
+
+{name Gamelib.Transitions.index_step}`index_step` and {name Gamelib.Transitions.index_actionsAt}`index_actionsAt` preserve the first binding and the order of distinct actions. {name Gamelib.Transitions.index_effective}`index_effective` preserves the resulting network. Use {name Gamelib.Transitions.index_follow}`index_follow` and {name Gamelib.Transitions.index_findRoute}`index_findRoute` to transfer replay and search results between the index and the original table.
+
+## Separate reachable traps from rooms the player cannot enter
+%%%
+tag := "planning-indexed-audit"
+%%%
+
+The lobby lift drops the player into a pit with no return. The attic has no way back either, but the player cannot enter it from the lobby. A second lift binding names an undeclared vault.
+
+Import `Gamelib.Verification.FlowRoute.Audit`, `Gamelib.Space.Reverse`.
+
+```lean
+namespace PlanningExamples.ReturnToLobby
+open Gamelib
+
+def rooms := ["lobby", "hall", "pit", "attic"]
+def rows : Transitions String String :=
+  [⟨"lobby", "lift", "pit"⟩, ⟨"lobby", "lift", "vault"⟩,
+   ⟨"lobby", "walk", "hall"⟩, ⟨"hall", "back", "lobby"⟩]
+
+def report := rows.auditIndexed rooms "lobby" ["lobby"]
+
+#guard report.collisions == [("lobby", "lift")]
+#guard report.undeclared == ["vault"]
+#guard report.unreachable == ["attic"]
+#guard report.stranded == ["pit"]
+#guard rows.effective.cannotReach rooms ["lobby"] == ["pit", "attic"]
+
+example (states : List String) (start : String) (goals : List String) :
+    rows.auditIndexed states start goals = rows.audit states start goals := by
+  simp only [Transitions.auditIndexed_eq]
+
+def tunnels := rows ++
+  [⟨"cave", "crawl", "pit"⟩, ⟨"pit", "drop", "ledge"⟩, ⟨"ledge", "cross", "cave"⟩]
+
+#guard tunnels.findStrandedIndexed "lobby" ["lobby"] 0 == .cutoff
+#guard tunnels.findStrandedIndexed "lobby" ["lobby"] 1 == .found ["lift"]
+#guard tunnels.reachableStatesIndexed "pit" == ["pit", "cave", "ledge"]
+#guard tunnels.diagnoseStrandedIndexed "lobby" ["lobby"] 1 ==
+  .found ["lift"] "pit" ["pit", "cave", "ledge"]
+
+def repaired := tunnels ++ [Edge.mk "pit" "climb" "lobby"]
+#guard repaired.findStrandedIndexed "lobby" ["lobby"] 0 == .unreachable
+
+end PlanningExamples.ReturnToLobby
+```
+
+{name Gamelib.Transitions.auditIndexed}`auditIndexed` checks references in all rows, including the vault binding that loses to the first lift row. Only the winning binding controls movement. The report lists the attic under `unreachable` and the pit under `stranded`. {name Gamelib.Transitions.auditIndexed_eq}`auditIndexed_eq` preserves the full report from {name Gamelib.Transitions.audit}`audit`, including list order.
+
+To check escape routes regardless of where the player starts, use {name Gamelib.Network.cannotReach}`Network.cannotReach`. The room list here is closed under {name Gamelib.Transitions.effective}`effective` because every winning move stays inside it. Under that condition, {name Gamelib.Network.mem_cannotReach}`mem_cannotReach` characterizes the listed rooms with no path to any goal. The lobby itself has a zero-step path.
+
+The tunnels let the player move around below the lobby. {name Gamelib.Transitions.findStrandedIndexed}`findStrandedIndexed` limits the inputs to enter a trap. At limit zero, `.cutoff` rules out a trap at the start. One input reveals the lift. After the player can climb back, `.unreachable` rules out a reachable trap at any depth, even with the limit set to zero.
+
+{name Gamelib.Transitions.diagnoseStrandedIndexed}`diagnoseStrandedIndexed` includes the rooms still accessible from the pit. {name Gamelib.Transitions.reachableStatesIndexed}`reachableStatesIndexed` puts the starting room first, then lists reachable rooms in order of first mention in the table. The cave appears before the ledge even though the player must cross the ledge to reach it.
+
+The simplification lemmas {name Gamelib.Transitions.findStrandedIndexed_eq}`findStrandedIndexed_eq`, {name Gamelib.Transitions.diagnoseStrandedIndexed_eq}`diagnoseStrandedIndexed_eq` and {name Gamelib.Transitions.reachableStatesIndexed_eq}`reachableStatesIndexed_eq` let you reuse proofs about the corresponding table searches.
+
 ## Repair escape routes within a budget
 %%%
 tag := "planning-repair-escapes"
@@ -1236,7 +1892,7 @@ tag := "planning-repair-escapes"
 
 A lift drops the player into a pit. A direct return costs five units of level design work. Two smaller changes cost one each. A free shortcut from the lobby opens a second trap.
 
-Import `Gamelib.Verification.FlowRepair`.
+Import `Gamelib.Verification.FlowRepair.Indexed`.
 
 ```lean
 namespace PlanningExamples.EscapeRepair
@@ -1259,10 +1915,43 @@ def repair := current.repairEscapes? "lobby" ["lobby"] options cost
 #guard (repair 2).any fun rows =>
   (current ++ rows).follow "lobby" ["lift", "climb", "walk"] == some "lobby"
 #guard ((current ++ options).audit [] "lobby" ["lobby"]).stranded == ["cellar"]
+
+def waits : Transitions String String :=
+  (List.range 40).map fun i => ⟨"pit", s!"wait{i}", "pit"⟩
+
+#guard current.blockedEscapes "lobby" ["lobby"] waits cost 40 == ["pit"]
+#guard current.blockedEscapes "lobby" ["lobby"] options cost 1 == []
+#guard (current.repairEscapesIndexed? "lobby" ["lobby"] waits cost 40).isNone
+#guard (current.repairEscapesIndexed? "lobby" ["lobby"] options cost 1).isNone
+#guard (current.repairEscapesIndexed? "lobby" ["lobby"] options cost 2).map
+  (List.map Edge.action) == some ["climb", "walk"]
+
+example (proposals : Transitions String String) (budget : Nat) :
+    current.repairEscapesIndexed? "lobby" ["lobby"] proposals cost budget =
+      current.repairEscapes? "lobby" ["lobby"] proposals cost budget := by
+  rw [Transitions.repairEscapesIndexed_eq]
+
+example (proposals : Transitions String String) (budget : Nat)
+    (blocked : current.blockedEscapes "lobby" ["lobby"] proposals cost budget ≠ []) :
+    current.repairEscapes? "lobby" ["lobby"] proposals cost budget = none :=
+  current.blockedEscapes_sound "lobby" ["lobby"] proposals cost budget blocked
+
 end PlanningExamples.EscapeRepair
 ```
 
 Append the returned rows in order. {name Gamelib.Transitions.follow_append_rows}`Transitions.follow_append_rows` proves that every previously accepted trace keeps its endpoint. An existing row takes priority over a proposed row with the same source and action.
+
+Before searching, `repairEscapes?` checks whether the start or any existing or proposed destination belongs to the goal list. If none does, it returns `none` without enumerating subsequences. A matching destination alone cannot establish a route. An earlier row can hide the move.
+
+{name Gamelib.Transitions.repairEscapesIndexed?}`repairEscapesIndexed?` checks the original table first. If the player can reach a goal from every reachable room, it returns `some []` without examining proposals.
+
+Otherwise, it checks whether the proposals could give every originally reachable room a route to a goal. The lobby already counts as a goal, but the player can take the lift to the pit. All 40 proposed wait actions leave the player there, so the check rules out a repair without trying subsequences.
+
+Use {name Gamelib.Transitions.blockedEscapes}`blockedEscapes` to list the rooms that fail this check in the original reachability order. By {name Gamelib.Transitions.blockedEscapes_sound}`blockedEscapes_sound`, a single listed room rules out every affordable repair.
+
+An empty list leaves the question open. The preliminary search keeps the first existing binding for each room and action. For unbound pairs it considers all individually affordable proposals, even conflicting ones. With a budget of one, the search sees both `climb` and `walk`, but together they cost two.
+
+The search drops proposals that exceed the budget or repeat a binding from the original table. It keeps competing proposals for a new binding because skipping the first can make a later one usable. When the preliminary check passes, the search uses indexed audits to test subsequences of the remaining proposals. {name Gamelib.Transitions.repairEscapesIndexed_eq}`repairEscapesIndexed_eq` proves that both methods return the same result, including the choice between tied repairs.
 
 {name Gamelib.Transitions.repairEscapes_spec}`Transitions.repairEscapes_spec` guarantees minimum total cost among the supplied subsequences. Ties favor skipping the first row where two choices differ. The budget includes its endpoint. An empty list means the current table already works. A result of `none` rules out affordable repairs using these proposals. With no goals, even the empty trace has no continuation to a goal.
 
@@ -1275,7 +1964,7 @@ tag := "planning-check-for-an-escape-from-every-reachable-state"
 
 A menu opens settings with `true` and returns home with `false`. Disabling the return action traps the player after a single input. The initial state already satisfies the goal, so checking only whether the player can reach home at least once would miss the bug.
 
-Import `Gamelib.Verification.Recovery`.
+Import `Gamelib.Verification.Recovery.Analysis`.
 
 ```lean
 namespace PlanningExamples.CheckForAnEscapeFromEveryReachableState
@@ -1335,7 +2024,7 @@ tag := "planning-check-for-a-way-back-without-a-purchase"
 
 A shop opens with Confirm. Pressing Confirm again buys the item and closes the shop. A controller with only that key can reach home, but the player cannot cancel.
 
-Import `Gamelib.Verification.Recovery`.
+Import `Gamelib.Verification.Recovery.Worst`.
 
 ```lean
 namespace PlanningExamples.CheckForAWayBackWithoutAPurchase
@@ -1388,7 +2077,7 @@ obligation. Here every player who earned a parcel must have a way to
 collect it. Players who skipped the quest never earned it. Checking for
 a route to payment from every state would flag that branch too.
 
-Import `Gamelib.Simulation.Claims`, `Gamelib.Verification.Recovery`.
+Import `Gamelib.Simulation.Claims`, `Gamelib.Verification.Recovery.Worst`.
 
 ```lean
 namespace PlanningExamples.CheckRecoveryAfterATrigger
@@ -1462,13 +2151,14 @@ reward. A player with a full inventory needs two. The result
 `some (.longest setup rest)` gives the shortest setup for a worst case and a
 shortest continuation from there. Only `rest.length` counts toward the input
 budget. Replay `setup ++ rest` to reproduce both parts.
+{name Gamelib.System.worstRecoveryWhen_replay}`System.worstRecoveryWhen_replay` proves that the setup reaches a trigger and the return reaches the goal. The combined replay preserves both signal lists in order, including duplicates.
 
 `System.worstRecoveryWhen_longest` proves that every reachable trigger state
 admits a permitted continuation of at most `rest.length` actions and that
 the reported state requires that many. A shorter setup can only reach a
 trigger with a smaller minimum. Players who take detours can use more inputs.
 
-If every trigger already satisfies the goal, the continuation is empty.
+Use {name Gamelib.System.worstRecoveryWhen_sound}`System.worstRecoveryWhen_sound` to handle all search results. If every trigger already satisfies the goal, the continuation is empty.
 `none` means the trigger is unreachable. A trapped result retains the setup
 that leads to the trap. Cutoff and certificate failures provide no bound.
 
@@ -1483,7 +2173,7 @@ A player who opens a menu from the map must be able to return to the map
 in one action. The same rule applies to the journal. A shortcut always
 opens the map, so it helps only players who started there.
 
-Import `Gamelib.Verification.Recovery`.
+Import `Gamelib.Verification.Recovery.Budget`.
 
 ```lean
 namespace PlanningExamples.FindTheShortestSetupThatMissesAnInputBudget
@@ -1541,7 +2231,7 @@ tag := "planning-find-the-longest-return-to-a-goal"
 
 A quick menu jumps directly from home to any of three screens. The back button moves up only one level. A player can reach screen 3 in one press and needs three more to return.
 
-Import `Gamelib.Verification.Recovery`.
+Import `Gamelib.Verification.Recovery.Worst`.
 
 ```lean
 namespace PlanningExamples.FindTheLongestReturnToAGoal

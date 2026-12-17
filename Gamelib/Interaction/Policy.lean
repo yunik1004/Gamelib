@@ -1,6 +1,6 @@
+import Gamelib.Verification.Reachability.Search
 import Gamelib.Verification.Response
 import Gamelib.Interaction.Remap
-import Gamelib.Verification.Reachability
 
 namespace Gamelib.Binding
 variable {C I K A S E M F : Type} (source : Binding C I A) (target : Binding C K A)

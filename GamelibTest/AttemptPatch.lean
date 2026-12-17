@@ -30,6 +30,20 @@ private def patch : AttemptPolicy Nat :=
 #guard base.followTickets 4 3 0 [1,0,0] == some ⟨4,2,3⟩
 #guard base.followTickets 4 3 0 [1,0,0,0] == none
 
+-- Ticket 1 resets the counter. Reversing the log would leave it at zero.
+private def counter : AttemptPolicy Nat where
+  goal _ := false
+  choose s _ _ := some ⟨2,⟨[(s+1,1),(0,1)],by simp⟩⟩
+
+private def checkLongLog (n : Nat) : Bool :=
+  let draws := List.replicate n 0
+  let budget := 2 * (n+1)
+  let follow := counter.followTickets budget (n+1) 7
+  follow (1 :: draws) == some ⟨n,budget,n+1⟩ &&
+    follow (2 :: draws) == none && follow (draws ++ [2]) == none
+
+#guard checkLongLog 99999
+
 private def reordered : AttemptPolicy Nat :=
   {base with choose := fun s b n =>
     if s == 2 then some ⟨2,⟨[(4,1),(3,1)],by decide⟩⟩ else base.choose s b n}

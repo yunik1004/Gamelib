@@ -1,5 +1,5 @@
 import Gamelib.Space.Basic
-import Gamelib.Logic.Bands
+import Gamelib.Logic.Bands.Fitting
 
 namespace Gamelib
 

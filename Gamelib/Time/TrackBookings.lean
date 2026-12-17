@@ -1,36 +1,8 @@
-import Gamelib.Time.Tracks
+import Gamelib.Core.Foundation.Lists
+import Gamelib.Time.TrackBookings.Demand
 import Gamelib.Time.Channels
 
 namespace Gamelib
-
-namespace Cycle
-variable (c : Cycle)
-
-/-- Include earlier occurrences that are still playing when the window
-opens. A zero-duration clip consumes no time. -/
-def overlapping (duration : Nat) (w : Window) : List Nat :=
-  if h : duration = 0 then []
-  else c.indices ⟨w.start + 1 - duration,w.stop,by have := w.ordered; omega⟩
-
-theorem mem_overlapping (duration : Nat) (w : Window) (i : Nat) :
-    i ∈ c.overlapping duration w ↔
-      max w.start (c.due i) < min w.stop (c.due i + duration) := by
-  have := w.ordered
-  unfold overlapping
-  split
-  · simp; omega
-  · rw [mem_indices]
-    simp [Window.active]
-    omega
-
-theorem overlapping_unique (duration : Nat) (w : Window) :
-    (c.overlapping duration w).Nodup := by
-  unfold overlapping
-  split
-  · simp
-  · exact List.nodup_range'
-
-end Cycle
 
 namespace Cadence
 
@@ -83,12 +55,6 @@ theorem active_iff (k : K) (i t : Nat) :
     simp [Window.active]
     omega
 
-/-- Count active occurrences without constructing a playback history.
-The number of operations per track is independent of the clip length. -/
-def demand (t : Nat) : Nat :=
-  ((keys.eraseDups.filter fun k => bus k == owner).map fun k =>
-    let c := cycle k
-    c.before (t+1) - c.before (t+1-duration k)).sum
 
 private def playing (t : Nat) :=
   (keys.eraseDups.filter fun k => bus k == owner).flatMap fun k =>
@@ -101,7 +67,7 @@ private theorem playing_length (t : Nat) :
   congr 1
   apply List.map_congr_left
   intro k _
-  by_cases h : duration k = 0 <;> simp [Cycle.overlapping,h,Cycle.indices]
+  rw [List.length_map,Cycle.overlapping_length]
 
 private theorem playing_unique (t : Nat) :
     (playing cycle keys bus duration owner t).Nodup := by
@@ -181,10 +147,6 @@ theorem active_iff (k : K) (i t : Nat) :
       k ∈ keys ∧ bus k = owner ∧ w.active t ∧
         (timing.cycle k).due i ≤ t ∧ t < (timing.cycle k).due i + duration k :=
   Cadence.active_iff timing.cycle keys bus duration w owner k i t
-
-/-- Count active occurrences without constructing a playback history.
-The number of operations per track is independent of the clip length. -/
-def demand (t : Nat) := Cadence.demand timing.cycle keys bus duration owner t
 
 theorem active_length (t : Nat) :
     (Capacity.activeAt owner (timing.bookings keys bus duration w) t).length =

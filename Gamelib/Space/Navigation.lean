@@ -1,194 +1,202 @@
+import Std.Data.HashMap
+import Gamelib.Space.Network
 import Gamelib.Logic.Ranking
-import Gamelib.Core.Structure
+import Gamelib.Space.Transitions
+
+/-! Select signals by directed distance, remember them until expiry and check fact gates. -/
+
 namespace Gamelib
 
-/-- An adjacency function can close over the current world or UI state. -/
-structure Network (Node : Type) where
-  neighbors : Node → List Node
-
-namespace Network
-variable {N : Type} [DecidableEq N] (g : Network N)
-
-/-- Search one frontier per depth. Keep the original order and multiplicity of missed targets. -/
-private def search (targets seen frontier : List N) (depth : Nat) : Nat → Nat × List N
-  | 0 => (depth, targets.filter (!frontier.contains ·))
-  | fuel+1 =>
-    let pending := targets.filter (!frontier.contains ·)
-    if pending.isEmpty || frontier.isEmpty then (depth, pending)
-    else
-      let visited := frontier ++ seen
-      let next := ((frontier.flatMap g.neighbors).filter (!visited.contains ·)).eraseDups
-      search pending visited next (depth+1) fuel
-
-/-- Shortest path length in edges, including paths of exactly the supplied limit. -/
-def distance (src dst : N) (limit : Nat) : Option Nat :=
-  let (depth, pending) := g.search [dst] [] [src] 0 limit
-  if pending.isEmpty then some depth else none
-
-theorem zero (src dst : N) : g.distance src dst 0 = some 0 ↔ src = dst := by
-  by_cases h : src = dst
-  · subst dst; simp [distance, search]
-  · simp [distance, search, h, Ne.symm h]
-
-def unreachable (start : N) (targets : List N) (limit : Nat) :=
-  (g.search targets [] [start] 0 limit).2
-
-end Network
-
-/-- A path of any finite length. A terminal state needs no further moves. -/
-inductive PathTo {S : Type} (next : S → List S) : S → S → Prop where
-  | here (s : S) : PathTo next s s
-  | step {s t u : S} : t ∈ next s → PathTo next t u → PathTo next s u
-
-namespace PathTo
-variable {S : Type} {next : S → List S} {s t : S}
-
-theorem stays (p : PathTo next s t) (P : S → Prop) (start : P s)
-    (closed : ∀ x, P x → ∀ y ∈ next x, P y) : P t := by
-  induction p with
-  | here => exact start
-  | step h _ ih => exact ih (closed _ start _ h)
-
-end PathTo
-
-
-namespace PathTo
-variable {S : Type} {next : S → List S} {s t u : S}
-
-/-- Extend a finite path by one legal move. -/
-theorem snoc (p : PathTo next s t) (h : u ∈ next t) : PathTo next s u := by
-  induction p with
-  | here => exact .step h (.here _)
-  | step e _ ih => exact .step e (ih h)
-
-end PathTo
-
-namespace Network
-variable {N : Type} [DecidableEq N]
-
-/-- Each new vertex consumes at least one entry of the finite search space. -/
-theorem remaining_lt (nodes seen fresh : List N) {x : N}
-    (hx : x ∈ nodes) (hn : x ∉ seen) (hf : x ∈ fresh) :
-    (nodes.filter fun v => !(fresh ++ seen).contains v).length <
-    (nodes.filter fun v => !seen.contains v).length := by
-  let rest := nodes.filter fun v => !seen.contains v
-  have mem : x ∈ rest := by simp [rest, hx, hn]
-  have sub : (rest.filter fun v => !fresh.contains v).Sublist rest := List.filter_sublist
-  have ne : (rest.filter fun v => !fresh.contains v) ≠ rest := by
-    intro eq
-    have : x ∈ rest.filter fun v => !fresh.contains v := eq.symm ▸ mem
-    simp [hf] at this
-  have lt := Nat.lt_of_le_of_ne sub.length_le (fun e => ne (sub.eq_of_length e))
-  simpa [rest, List.filter_filter, Bool.and_comm] using lt
-
-variable (g : Network N) (nodes : List N)
-  (closed : ∀ a ∈ nodes, ∀ b ∈ g.neighbors a, b ∈ nodes)
-
-include closed in
-private theorem search_spec (start : N) (hs : start ∈ nodes)
-    (targets seen frontier : List N) (depth fuel : Nat)
-    (bound : (nodes.filter fun v => !seen.contains v).length ≤ fuel)
-    (fresh : ∀ x ∈ frontier, x ∉ seen)
-    (initial : start ∈ frontier ++ seen)
-    (sound : ∀ x ∈ frontier ++ seen, PathTo g.neighbors start x)
-    (expanded : ∀ x ∈ seen, ∀ y ∈ g.neighbors x, y ∈ frontier ++ seen)
-    (dst : N) (pending : dst ∈ targets → dst ∉ seen) :
-    dst ∈ (g.search targets seen frontier depth fuel).2 ↔
-      dst ∈ targets ∧ ¬ PathTo g.neighbors start dst := by
-  induction fuel generalizing targets seen frontier depth
-  all_goals
-    have finish (stop : frontier = [] ∨ (targets.filter (!frontier.contains ·)) = []) :
-        dst ∈ targets.filter (!frontier.contains ·) ↔
-          dst ∈ targets ∧ ¬ PathTo g.neighbors start dst := by
-      simp only [List.mem_filter, Bool.not_eq_true', ← Bool.not_eq_true, List.contains_iff_mem]
-      constructor
-      · rintro ⟨h, miss⟩
-        refine ⟨h, fun p => ?_⟩
-        rcases stop with e | e
-        · subst frontier
-          simp only [List.nil_append] at initial expanded
-          exact pending h (p.stays (· ∈ seen) initial expanded)
-        · have : dst ∈ targets.filter (!frontier.contains ·) := by simp [h, miss]
-          rw [e] at this; contradiction
-      · rintro ⟨h, no⟩
-        exact ⟨h, fun m => no (sound dst (List.mem_append_left _ m))⟩
-    have dec (h : frontier ≠ []) :
-        (nodes.filter fun v => !(frontier ++ seen).contains v).length <
-        (nodes.filter fun v => !seen.contains v).length := by
-      obtain ⟨x,hx⟩ := List.exists_mem_of_ne_nil _ h
-      exact remaining_lt nodes seen frontier
-        ((sound x (List.mem_append_left _ hx)).stays (· ∈ nodes) hs closed) (fresh x hx) hx
-    rw [search]
-  case zero =>
-    apply finish
-    left
-    by_cases h : frontier = []
-    · exact h
-    · have := dec h
-      omega
-  case succ n ih =>
-    split
-    · rename_i h
-      simp only [Bool.or_eq_true, List.isEmpty_iff] at h
-      exact finish h.symm
-    · rename_i h
-      have nz : frontier ≠ [] := by intro e; simp [e] at h
-      have lt := dec nz
-      let visited := frontier ++ seen
-      let next := ((frontier.flatMap g.neighbors).filter (!visited.contains ·)).eraseDups
-      have step (x : N) : x ∈ next ↔ (∃ a ∈ frontier, x ∈ g.neighbors a) ∧ x ∉ visited := by
-        simp [next]
-      have ok : ∀ x ∈ next ++ visited, PathTo g.neighbors start x := by
-        intro x hx
-        rcases List.mem_append.mp hx with hx | hx
-        · obtain ⟨a,ha,e⟩ := ((step x).mp hx).1
-          exact (sound a (List.mem_append_left _ ha)).snoc e
-        · exact sound x hx
-      have done : ∀ x ∈ visited, ∀ y ∈ g.neighbors x, y ∈ next ++ visited := by
-        intro x hx y hy
-        by_cases hyv : y ∈ visited
-        · exact List.mem_append_right _ hyv
-        rcases List.mem_append.mp hx with hx | hx
-        · exact List.mem_append_left _ ((step y).mpr ⟨⟨x,hx,hy⟩,hyv⟩)
-        · exact absurd (expanded x hx y hy) hyv
-      have hp : dst ∈ targets.filter (!frontier.contains ·) → dst ∉ visited := by
-        simp [visited]
-        exact fun h miss => ⟨miss,pending h⟩
-      rw [ih _ visited next _ (by unfold visited; omega) (fun x hx => ((step x).mp hx).2)
-        (List.mem_append_right _ initial) ok done hp]
-      simp only [List.mem_filter, Bool.not_eq_true', ← Bool.not_eq_true, List.contains_iff_mem]
-      exact ⟨fun h => ⟨h.1.1,h.2⟩, fun h =>
-        ⟨⟨h.1,fun m => h.2 (sound dst (List.mem_append_left _ m))⟩,h.2⟩⟩
-
-include closed in
-/-- On a closed finite network, one expansion per listed node suffices for every target. -/
-theorem mem_unreachable (start : N) (hs : start ∈ nodes) (targets : List N) (dst : N) :
-    dst ∈ g.unreachable start targets nodes.length ↔
-      dst ∈ targets ∧ ¬ PathTo g.neighbors start dst := by
-  exact g.search_spec nodes closed start hs targets [] [start] 0 nodes.length
-    (List.length_filter_le _ _) (by simp) (by simp)
-    (by simp; exact .here _) (by simp) dst (by simp)
-
-end Network
-
+/-- A signal reaches nodes at most `radius` edges from its origin. -/
 structure Stimulus (Node : Type) where
   id : String
   origin : Node
   radius : Nat
   deriving Repr
 
+/-- Select the nearest signal that reaches the observer. Break distance ties by
+ascending ID and keep input order when both keys match. -/
 def perceive {N : Type} [DecidableEq N] (g : Network N) (atNode : N)
     (signals : List (Stimulus N)) : Option (Stimulus N) :=
   let reached := signals.filterMap fun s =>
     (g.distance s.origin atNode s.radius).map fun d => (d,s)
   ((reached.mergeSort (preferBy [ascending Prod.fst,ascending (fun x => x.2.id)])).head?).map Prod.snd
 
+private def nearer {N : Type} : (Nat × Stimulus N) → (Nat × Stimulus N) → Bool :=
+  preferBy [ascending Prod.fst,ascending (fun x => x.2.id)]
+
+private theorem nearer_iff {N : Type} (a b : Nat × Stimulus N) :
+    nearer a b ↔ a.1 < b.1 ∨ (a.1 = b.1 ∧ a.2.id ≤ b.2.id) := by
+  cases h : compare a.1 b.1 with
+  | lt =>
+    have lt := Nat.compare_eq_lt.mp h
+    simp [nearer,preferBy,byKeys,ascending,h,lt]
+  | gt =>
+    have gt := Nat.compare_eq_gt.mp h
+    simp [nearer,preferBy,byKeys,ascending,h,Nat.le_of_lt gt,Nat.ne_of_gt gt]
+  | eq =>
+    have eq := Nat.compare_eq_eq.mp h
+    simp only [nearer,preferBy,byKeys,ascending,eq, Nat.lt_irrefl, true_and, false_or]
+    cases e : compare a.2.id b.2.id <;> simp [← Std.LawfulOrderOrd.isLE_compare,e]
+
+private theorem nearer_trans {N : Type} (a b c : Nat × Stimulus N)
+    (ab : nearer a b) (bc : nearer b c) : nearer a c := by
+  rw [nearer_iff] at *
+  rcases ab with h | ⟨h,ab⟩ <;> rcases bc with k | ⟨k,bc⟩
+  · exact .inl (by omega)
+  · exact .inl (by omega)
+  · exact .inl (by omega)
+  · exact .inr ⟨h.trans k,Std.le_trans ab bc⟩
+
+private theorem nearer_total {N : Type} (a b : Nat × Stimulus N) :
+    (nearer a b || nearer b a) = true := by
+  rw [Bool.or_eq_true,nearer_iff,nearer_iff]
+  rcases Nat.lt_trichotomy a.1 b.1 with h | h | h
+  · exact .inl (.inl h)
+  · simp only [h,Nat.lt_irrefl, true_and, false_or]; exact Std.le_total
+  · exact .inr (.inl h)
+
+/-- Choose the first reachable signal in distance and ID order. -/
+theorem perceive_eq_bestBy? {N : Type} [DecidableEq N] (g : Network N) (atNode : N)
+    (signals : List (Stimulus N)) :
+    perceive g atNode signals =
+      (bestBy? (preferBy [ascending Prod.fst, ascending (fun x => x.2.id)])
+        (signals.filterMap fun s =>
+          (g.distance s.origin atNode s.radius).map fun d => (d,s))).map Prod.snd := by
+  erw [bestBy?_eq_head?_mergeSort (nearer_trans (N := N)) nearer_total]
+  rfl
+
+/-- The chosen signal belongs to the input and reaches the listener. Every other
+audible signal is farther away or has an equal distance and no smaller ID. -/
+theorem perceive_spec {N : Type} [DecidableEq N] (g : Network N) (atNode : N)
+    {signals : List (Stimulus N)} {s : Stimulus N} (found : perceive g atNode signals = some s) :
+    s ∈ signals ∧ ∃ d, g.distance s.origin atNode s.radius = some d ∧
+      ∀ t ∈ signals, ∀ e, g.distance t.origin atNode t.radius = some e →
+        d < e ∨ (d = e ∧ s.id ≤ t.id) := by
+  rw [perceive_eq_bestBy?, Option.map_eq_some_iff] at found
+  obtain ⟨⟨d,winner⟩, best, rfl⟩ := found
+  obtain ⟨mem, first⟩ := bestBy?_spec (nearer_trans (N := N)) nearer_total best
+  obtain ⟨a, ha, eq⟩ := List.mem_filterMap.mp mem
+  obtain ⟨v, hv, eq⟩ := Option.map_eq_some_iff.mp eq
+  cases eq
+  refine ⟨ha, d, hv, ?_⟩
+  intro t ht e reached
+  exact (nearer_iff _ _).mp (first (e,t) (List.mem_filterMap.mpr
+    ⟨t, ht, by simp [reached]⟩))
+
+-- Fuse distance lookup with selection so only one candidate stays live.
+@[inline] private def consider {N : Type} (distance : Stimulus N → Option Nat)
+    (current : Option (Nat × Stimulus N)) (s : Stimulus N) :=
+  match distance s with
+  | none => current
+  | some d =>
+    let x := (d,s)
+    some (current.elim x (fun y => if nearer y x then y else x))
+
+private def perceiveScan {N : Type} [DecidableEq N] (g : Network N) (atNode : N)
+    (signals : List (Stimulus N)) : Option (Stimulus N) :=
+  let lookup := fun s : Stimulus N => g.distance s.origin atNode s.radius
+  (signals.foldl (fun best s => consider lookup best s) none).map Prod.snd
+
+@[csimp] private theorem perceive_fast : @perceive = @perceiveScan := by
+  funext N inst g atNode signals
+  rw [perceive_eq_bestBy?, bestBy?, List.foldl_filterMap]
+  unfold perceiveScan
+  congr 2
+  funext current s
+  simp only [consider]
+  cases g.distance s.origin atNode s.radius <;> rfl
+
+section Indexed
+variable {N : Type} [DecidableEq N] [Hashable N]
+
+private def extendRadius (radii : Std.HashMap N Nat) (s : Stimulus N) :=
+  radii.alter s.origin fun old => some (max (old.getD 0) s.radius)
+
+private theorem radius_bound (signals : List (Stimulus N)) {s : Stimulus N} (mem : s ∈ signals) :
+    ∃ r, (signals.foldl extendRadius (∅ : Std.HashMap N Nat))[s.origin]? = some r ∧ s.radius ≤ r := by
+  obtain ⟨before, after, rfl⟩ := List.mem_iff_append.mp mem
+  clear mem
+  rw [List.foldl_append, List.foldl_cons]
+  suffices ∀ m : Std.HashMap N Nat, (∃ r, m[s.origin]? = some r ∧ s.radius ≤ r) →
+      ∃ r, (after.foldl extendRadius m)[s.origin]? = some r ∧ s.radius ≤ r by
+    apply this
+    simp [extendRadius, Nat.le_max_right]
+  induction after with
+  | nil => exact fun _ h => h
+  | cons x xs ih =>
+    intro m h
+    rw [List.foldl_cons]
+    apply ih
+    simp only [extendRadius, Std.HashMap.getElem?_alter]
+    split
+    · obtain ⟨r, hr, bound⟩ := h
+      rename_i eq
+      simp [eq_of_beq eq, hr]
+      omega
+    · exact h
+
+/-- Search once per distinct origin, up to its largest radius. Each signal still
+uses its own inclusive radius. The final scan preserves input order on ties. -/
+def perceiveIndexed (g : Network N) (atNode : N) (signals : List (Stimulus N)) :
+    Option (Stimulus N) :=
+  let radii := signals.foldl extendRadius (∅ : Std.HashMap N Nat)
+  let distances := radii.map fun src r => g.distanceIndexed src atNode r
+  let lookup := fun s : Stimulus N =>
+    (distances.getD s.origin none).filter fun d => decide (d ≤ s.radius)
+  (signals.foldl (fun best s => consider lookup best s) none).map Prod.snd
+
+/-- Grouping distance searches by origin selects the same signal as separate searches. -/
+@[simp] theorem perceiveIndexed_eq (g : Network N) (atNode : N) (signals : List (Stimulus N)) :
+    perceiveIndexed g atNode signals = perceive g atNode signals := by
+  rw [perceive_fast]
+  have agree (f h : Stimulus N → Option Nat) (xs : List (Stimulus N)) (acc)
+      (same : ∀ x ∈ xs, f x = h x) :
+      xs.foldl (consider f) acc = xs.foldl (consider h) acc := by
+    induction xs generalizing acc with
+    | nil => rfl
+    | cons x xs ih =>
+      have eq : consider f acc x = consider h acc x := by
+        simp only [consider, same x List.mem_cons_self]
+      rw [List.foldl_cons, List.foldl_cons, eq]
+      exact ih _ fun y hy => same y (List.mem_cons_of_mem _ hy)
+  unfold perceiveIndexed perceiveScan
+  apply congrArg (Option.map Prod.snd)
+  apply agree
+  intro s mem
+  obtain ⟨r, hr, bound⟩ := radius_bound signals mem
+  simp only [Std.HashMap.getD_eq_getD_getElem?, Std.HashMap.getElem?_map, hr,
+    Option.map_some, Option.getD_some, Network.distanceIndexed_eq]
+  exact g.distance_restrict s.origin atNode bound
+
+end Indexed
+
+/-- No signal reaches the observer within its own radius. -/
+theorem perceive_eq_none_iff {N : Type} [DecidableEq N] (g : Network N) (atNode : N)
+    (signals : List (Stimulus N)) :
+    perceive g atNode signals = none ↔
+      ∀ s ∈ signals, g.distance s.origin atNode s.radius = none := by
+  have empty {T : Type} (xs : List T) (le : T → T → Bool) :
+      xs.mergeSort le = [] ↔ xs = [] := by
+    constructor
+    · intro h
+      exact (h ▸ (List.mergeSort_perm xs le).symm : xs.Perm []).eq_nil
+    · intro h; subst xs; simp
+  simp only [perceive, Option.map_eq_none_iff, List.head?_eq_none_iff, empty,
+    List.filterMap_eq_nil_iff]
+
+/-- A value with an exclusive expiration tick on the caller's clock. -/
 structure Memory (Value : Type) where
   value : Value
   expires : Nat
 
+/-- Return the value strictly before expiration. -/
 def Memory.recall {V : Type} (m : Memory V) (now : Nat) : Option V :=
   if now < m.expires then some m.value else none
+
+theorem Memory.recall_eq_none_iff {V : Type} (m : Memory V) (now : Nat) :
+    m.recall now = none ↔ m.expires ≤ now := by
+  simp [Memory.recall]
 
 /-- Conditions shared by narrative choices, unlocks and interface controls. -/
 structure Gate (Fact : Type) where
@@ -196,26 +204,23 @@ structure Gate (Fact : Type) where
   forbidden : List Fact := []
   alternatives : List (List Fact) := []
 
+/-- Require every required fact and reject any forbidden fact. With no alternatives
+there is no further condition. An empty path also passes the alternative check. -/
 def Gate.opened {F : Type} [DecidableEq F] (g : Gate F) (known : List F) : Bool :=
   g.required.all known.contains && !g.forbidden.any known.contains &&
   (g.alternatives.isEmpty || g.alternatives.any (fun path => path.all known.contains))
 
-structure Edge (State Action : Type) where
-  source : State
-  action : Action
-  target : State
+theorem Gate.opened_iff {F : Type} [DecidableEq F] (g : Gate F) (known : List F) :
+    g.opened known = true ↔
+      (∀ fact ∈ g.required, fact ∈ known) ∧ (∀ fact ∈ g.forbidden, fact ∉ known) ∧
+      (g.alternatives = [] ∨ ∃ path ∈ g.alternatives, ∀ fact ∈ path, fact ∈ known) := by
+  simp [opened, and_assoc]
 
-abbrev Transitions (S A : Type) := List (Edge S A)
 namespace Transitions
 variable {S A : Type} [DecidableEq S] (edges : Transitions S A)
 
 /-- All declared edges. Check determinism before using this graph to reason about step. -/
 def network : Network S := ⟨fun s => (edges.filter (·.source == s)).map Edge.target⟩
 
-def step [DecidableEq A] (s : S) (a : A) : Option S :=
-  (edges.find? fun e => e.source == s && e.action == a).map Edge.target
-
-def deterministic [DecidableEq A] : Bool :=
-  (edges.map (fun e => (e.source,e.action))).Nodup
 end Transitions
 end Gamelib

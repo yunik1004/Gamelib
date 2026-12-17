@@ -1,4 +1,4 @@
-import Gamelib.Time.Capacity
+import Gamelib.Time.Capacity.Admission
 
 namespace Gamelib.Capacity
 

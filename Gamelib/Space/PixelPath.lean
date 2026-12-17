@@ -1,4 +1,5 @@
 import Gamelib.Space.PixelSlide
+import Gamelib.Time.Settings.Sampling
 
 namespace Gamelib
 
@@ -182,39 +183,56 @@ theorem position_after {last : Timed Nat Point2} {t : Nat}
 def changes {A : Type} (render : Point2 → A) : Timeline Nat A :=
   p.ticks.map fun t => ⟨t,render (p.position t)⟩
 
--- Render each leg locally to avoid scanning the path again at every pixel change.
-private def emit {A : Type} (render : Point2 → A) (a : Timed Nat Point2) :
-    Timeline Nat Point2 → Timeline Nat A
-  | [] => []
+-- Render one leg at a time. Keep the output in reverse order until the
+-- last key so long paths use constant stack space.
+private def collectLegs {A : Type} (emit : PixelSlide → List A) (a : Timed Nat Point2)
+    (acc : List A) : Timeline Nat Point2 → List A
+  | [] => acc.reverse
   | b::bs =>
-    if h : a.atTime < b.atTime then (leg a b h).changes render ++ emit render b bs else []
+    if h : a.atTime < b.atTime then
+      collectLegs emit b ((emit (leg a b h)).reverseAux acc) bs
+    else acc.reverse
 
-private theorem emit_eq {A : Type} (render : Point2 → A) (a : Timed Nat Point2)
-    (ks : Timeline Nat Point2) :
-    (times a ks).map (fun t => Timed.mk t (render (sample t a ks))) = emit render a ks := by
-  induction ks generalizing a with
-  | nil => rfl
-  | cons b bs ih =>
-    rw [times,emit]
-    split
-    · rename_i h
-      rw [List.map_append,PixelSlide.changes,← ih b]
-      congr 1
-      · apply List.map_congr_left
-        intro t m
-        have le : t ≤ b.atTime := ((leg a b h).tick_bounds m).2
-        rw [sample,dite_eq_left h,ite_eq_left le]
-      · apply List.map_congr_left
-        intro t m
-        rw [sample_tail a b bs h (Nat.le_of_lt (after b bs m))]
-    · rfl
+private def collectTicks := collectLegs PixelSlide.ticks p.first [] p.rest
+
+@[csimp] private theorem ticks_fast : ticks = collectTicks := by
+  have go (a : Timed Nat Point2) (acc : List Nat) (ks : Timeline Nat Point2) :
+      collectLegs PixelSlide.ticks a acc ks = acc.reverse ++ times a ks := by
+    induction ks generalizing a acc with
+    | nil => simp [collectLegs,times]
+    | cons b bs ih =>
+      rw [collectLegs,times]
+      split <;> simp [ih,List.reverseAux_eq]
+  funext path
+  exact (go path.first [] path.rest).symm
 
 private def compile (path : PixelPath) {A : Type} (render : Point2 → A) :=
-  emit render path.first path.rest
+  collectLegs (fun s => s.changes render) path.first [] path.rest
 
 @[csimp] private theorem changes_fast : @changes = @compile := by
   funext path A render
-  exact emit_eq render path.first path.rest
+  have go (a : Timed Nat Point2) (acc : Timeline Nat A) (ks : Timeline Nat Point2) :
+      collectLegs (fun s => s.changes render) a acc ks =
+        acc.reverse ++ (times a ks).map (fun t => Timed.mk t (render (sample t a ks))) := by
+    induction ks generalizing a acc with
+    | nil => simp [collectLegs,times]
+    | cons b bs ih =>
+      rw [collectLegs,times]
+      split
+      · rename_i h
+        rw [ih,List.reverseAux_eq,List.reverse_append,List.reverse_reverse,
+          List.append_assoc,List.map_append,PixelSlide.changes]
+        apply congrArg (acc.reverse ++ ·)
+        congr 1
+        · apply List.map_congr_left
+          intro t m
+          have le : t ≤ b.atTime := ((leg a b h).tick_bounds m).2
+          rw [sample,dite_eq_left h,ite_eq_left le]
+        · apply List.map_congr_left
+          intro t m
+          rw [sample_tail a b bs h (Nat.le_of_lt (after b bs m))]
+      · simp
+  exact (go path.first [] path.rest).symm
 
 theorem replay {A : Type} (render : Point2 → A) (t : Nat) :
     Timed.valueAt (render p.first.event) (p.changes render) t = render (p.position t) := by

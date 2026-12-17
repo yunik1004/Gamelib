@@ -1,4 +1,5 @@
-import Gamelib.Simulation.Dynamics
+import Gamelib.Core.Foundation.Checks
+import Gamelib.Simulation.Dynamics.Reachability
 namespace Gamelib
 
 structure Specification (Design : Type) where

@@ -1,0 +1,204 @@
+import Gamelib.Core.Foundation.Checks
+import Gamelib.Verification.Focus.Basic
+import Gamelib.Interaction.Focus.Basic
+import Gamelib.Verification.Reachability.Issues
+
+namespace Gamelib.Panel
+
+variable {I S P K A E : Type} [DecidableEq I] [DecidableEq K] [DecidableEq A]
+  (p : Panel I S P A) (game : System S A E) (plan : FocusPlan I S K A)
+  (keys : List K) (s : S) (start : I) (a : A)
+
+/-- A movement binding consumes the key even if its destination is disabled. -/
+def activates (i : I) (k : K) : Bool :=
+  ((plan.moves s).step i k).isNone && plan.activate s i k == some a &&
+    (p.focusStep game plan (s,i) k).toOption.isSome
+
+/-- Navigation on one screen followed by a single successful activation. -/
+def Activates (path : List K) : Prop :=
+  ∃ moves k out, path = moves ++ [k] ∧ (∀ key ∈ path, key ∈ keys) ∧
+    (p.movement plan s start).replay moves = some out ∧ p.activates game plan s a out.state k
+
+theorem Activates.replay {p : Panel I S P A} {game : System S A E} {plan : FocusPlan I S K A}
+    {keys path : List K} {s : S} {start initial : I} {a : A} {ui : System (S × I) K E}
+    (hit : p.Activates game plan keys s start a path)
+    (built : p.controller game plan initial = .ok ui) :
+    ∃ out i, game.step s a = some out ∧
+      ui.runFrom (s,start) path = some ⟨(out.state,i),out.signals⟩ := by
+  obtain ⟨moves,k,c,rfl,_,run,act⟩ := hit
+  have nav := p.movement_replay plan s game built run
+  simp only [activates,Bool.and_eq_true,Option.isNone_iff_eq_none,beq_iff_eq] at act
+  obtain ⟨⟨still,bound⟩,ok⟩ := act
+  rw [System.run_append,nav]
+  simp only [Option.bind_eq_bind,Option.bind_some,System.runFrom,p.controller_step game plan built]
+  cases step : game.step s a with
+  | none => simp [focusStep,still,bound,step,Except.toOption] at ok <;> grind
+  | some out =>
+    refine ⟨out,plan.restore s c.state a out.state,rfl,?_⟩
+    simp [focusStep,still,bound,step,Except.toOption] at ok ⊢
+    grind
+
+variable [Hashable I]
+
+/-- Return a shortest key sequence including the final activation key.
+Build the controller first to validate the panel and opening focus. -/
+def activationPath : RouteResult K :=
+  let press := fun i => keys.find? (p.activates game plan s a i)
+  let nav := p.movement plan s start
+  match nav.findRoute keys (p.focusScope plan s).length (fun i => (press i).isSome) with
+  | .found moves =>
+    match nav.replay moves with
+    | some out =>
+      match press out.state with
+      | some k => .found (moves ++ [k])
+      | none => .invalidCertificate
+    | none => .invalidCertificate
+  | .unreachable => .unreachable
+  | .cutoff => .cutoff
+  | .invalidCertificate => .invalidCertificate
+
+theorem activationPath_spec :
+    RouteResult.Spec (p.Activates game plan keys s start a) ((p.focusScope plan s).length + 1)
+      (p.activationPath game plan keys s start a) := by
+  let goal := fun i => (keys.find? (p.activates game plan s a i)).isSome
+  let nav := p.movement plan s start
+  have reduce (xs) (ok : p.Activates game plan keys s start a xs) :
+      ∃ moves, nav.Reaches keys goal moves ∧ xs.length = moves.length + 1 := by
+    obtain ⟨moves,k,c,rfl,allowed,run,hit⟩ := ok
+    simp only [List.forall_mem_append,List.mem_singleton,forall_eq] at allowed
+    exact ⟨moves,⟨allowed.1,c,run,List.find?_isSome.mpr ⟨k,allowed.2,hit⟩⟩,by simp⟩
+  have cert := nav.findRoute_sound (actions := keys) (limit := (p.focusScope plan s).length)
+    (goal := goal) rfl
+  unfold activationPath
+  dsimp only
+  cases h : nav.findRoute keys (p.focusScope plan s).length goal <;>
+    rw [h] at cert
+  case unreachable =>
+    intro xs ok
+    obtain ⟨moves,hit,_⟩ := reduce xs ok
+    exact cert moves hit
+  case cutoff =>
+    intro xs ok
+    obtain ⟨moves,hit,len⟩ := reduce xs ok
+    rw [len]
+    exact Nat.add_lt_add_right (cert moves hit) 1
+  case invalidCertificate => trivial
+  case found moves =>
+    obtain ⟨⟨allowed,c,run,ready⟩,bound,best⟩ := cert
+    obtain ⟨k,press⟩ := Option.isSome_iff_exists.mp ready
+    simp only [nav] at run
+    simp only [run,press]
+    refine ⟨⟨moves,k,c,rfl,?_,run,List.find?_some press⟩,by simpa using bound,?_⟩
+    · exact List.forall_mem_append.mpr ⟨allowed,by simpa using List.mem_of_find?_eq_some press⟩
+    · intro xs ok
+      obtain ⟨other,hit,len⟩ := reduce xs ok
+      simpa [len] using best other hit
+
+variable (required : S → List A)
+
+/-- The first required action without a certified key sequence. A cutoff
+or failed certificate leaves access undecided. -/
+def activationGap? (x : S × I) : Option (A × RouteResult K) :=
+  (required x.1).findSome? fun action =>
+    match p.activationPath game plan keys x.1 x.2 action with
+    | .found _ => none
+    | result => some (action,result)
+
+theorem activationGap_none (x : S × I) :
+    p.activationGap? game plan keys required x = none ↔
+      ∀ action ∈ required x.1, ∃ path, p.activationPath game plan keys x.1 x.2 action = .found path := by
+  unfold activationGap?
+  rw [List.findSome?_eq_none_iff]
+  apply forall_congr'
+  intro action
+  apply forall_congr'
+  intro _
+  cases p.activationPath game plan keys x.1 x.2 action <;> simp
+
+theorem activationGap_unreachable {x : S × I}
+    (hit : p.activationGap? game plan keys required x = some (a,.unreachable)) :
+    a ∈ required x.1 ∧ ∀ path, ¬ p.Activates game plan keys x.1 x.2 a path := by
+  obtain ⟨before,b,after,rows,bad,_⟩ := List.findSome?_eq_some_iff.mp hit
+  have cert := p.activationPath_spec game plan keys x.1 x.2 b
+  cases h : p.activationPath game plan keys x.1 x.2 b <;> rw [h] at cert <;> simp [h] at bad
+  subst b
+  exact ⟨by simp [rows],cert⟩
+
+variable [BEq S] [Hashable S]
+
+/-- Search the controller, including intermediate focus positions.
+The outer depth counts key presses before the access check. -/
+def auditActions (ui : System (S × I) K E) (limit : Nat) : RouteResult K :=
+  ui.findRoute keys limit fun x => (p.activationGap? game plan keys required x).isSome
+
+variable [LawfulBEq S]
+
+theorem auditActions_spec (ui : System (S × I) K E) (limit : Nat) :
+    RouteResult.Spec (fun path => (∀ k ∈ path, k ∈ keys) ∧
+      ∃ out, ui.replay path = some out ∧ (p.activationGap? game plan keys required out.state).isSome)
+      limit (p.auditActions game plan keys required ui limit) :=
+  ui.findRoute_sound (actions := keys) (limit := limit)
+    (goal := fun x => (p.activationGap? game plan keys required x).isSome) rfl
+
+/-- From any reachable focus, the device can execute each required action
+with exactly the game state change and signals prescribed by the game. -/
+theorem auditActions_replay {initial : I} {ui : System (S × I) K E} {limit : Nat}
+    (built : p.controller game plan initial = .ok ui)
+    (clear : p.auditActions game plan keys required ui limit = .unreachable)
+    {path : List K} {out : Change (S × I) E} (allowed : ∀ k ∈ path, k ∈ keys)
+    (run : ui.replay path = some out) (want : a ∈ required out.state.1) :
+    ∃ presses change i, p.Activates game plan keys out.state.1 out.state.2 a presses ∧
+      game.step out.state.1 a = some change ∧
+      ui.runFrom out.state presses = some ⟨(change.state,i),change.signals⟩ := by
+  have cert := p.auditActions_spec game plan keys required ui limit
+  rw [clear] at cert
+  have noGap : p.activationGap? game plan keys required out.state = none := by
+    cases h : p.activationGap? game plan keys required out.state with
+    | none => rfl
+    | some issue => exact (cert path ⟨allowed,out,run,by simp [h]⟩).elim
+  obtain ⟨presses,found⟩ := (p.activationGap_none game plan keys required _).mp noGap a want
+  have shortest := p.activationPath_spec game plan keys out.state.1 out.state.2 a
+  rw [found] at shortest
+  have hit := shortest.1
+  obtain ⟨change,i,step,success⟩ := Activates.replay hit built
+  exact ⟨presses,change,i,hit,step,success⟩
+
+/-- When the requirement list covers every legal game action, a clear
+device audit lifts every game trace to a key trace with the same events. -/
+theorem auditActions_trace {initial : I} {ui : System (S × I) K E} {limit : Nat}
+    (built : p.controller game plan initial = .ok ui)
+    (clear : p.auditActions game plan keys required ui limit = .unreachable)
+    (covers : ∀ state action c, game.step state action = some c → action ∈ required state)
+    {actions : List A} {out : Change S E} (run : game.replay actions = some out) :
+    ∃ path i, (∀ k ∈ path, k ∈ keys) ∧ ui.replay path = some ⟨(out.state,i),out.signals⟩ := by
+  have lift {state : S} {before : List K} {i : I} {events : List E}
+      (allowed : ∀ k ∈ before, k ∈ keys)
+      (past : ui.replay before = some ⟨(state,i),events⟩)
+      (xs : List A) (last : Change S E) (steps : game.runFrom state xs = some last) :
+      ∃ path j, (∀ k ∈ path, k ∈ keys) ∧
+        ui.replay path = some ⟨(last.state,j),events ++ last.signals⟩ := by
+    induction xs generalizing state before i events last with
+    | nil =>
+      simp [System.runFrom] at steps
+      subst last
+      exact ⟨before,i,allowed,by simpa⟩
+    | cons a rest ih =>
+      obtain ⟨next,final,step,tail,rfl⟩ := game.runFrom_cons_iff.mp steps
+      obtain ⟨presses,change,j,hit,agrees,play⟩ :=
+        p.auditActions_replay game plan keys a required built clear allowed past
+          (covers state a next step)
+      change game.step state a = some change at agrees
+      rw [step] at agrees
+      cases agrees
+      obtain ⟨_,_,_,_,useKeys,_⟩ := hit
+      have more : ui.replay (before ++ presses) =
+          some ⟨(next.state,j),events ++ next.signals⟩ := by
+        unfold System.replay at past ⊢
+        simp [System.run_append,past,play]
+      simpa using ih (List.forall_mem_append.mpr ⟨allowed,useKeys⟩) more final tail
+  have start := p.controller_initial game plan built
+  have empty : ui.replay [] = some ⟨(game.initial,initial),[]⟩ := by
+    simp [System.replay,System.runFrom,start]
+  simpa using lift (by simp) empty actions out run
+
+end Gamelib.Panel

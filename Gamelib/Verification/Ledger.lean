@@ -1,105 +1,12 @@
-import Gamelib.Simulation.Exchange
-import Gamelib.Verification.Observation
-import Gamelib.Verification.ReplayAudit
-import Gamelib.Verification.Reachability
+import Gamelib.Core.Foundation.Lists
+import Gamelib.Simulation.Dynamics.Reachability
+import Gamelib.Verification.Reachability.Result
+import Gamelib.Simulation.Exchange.Basic
+import Gamelib.Verification.Observation.Coverage
+import Gamelib.Verification.ReplayAudit.Basic
+import Gamelib.Verification.Ledger.Indexed
 
 namespace Gamelib
-
-inductive LedgerIssue (K : Type) where
-  | unfunded (index : Nat)
-  | count (kind : K) (expected actual : Nat)
-  deriving Repr, DecidableEq
-
-namespace Exchange
-variable {K : Type} [DecidableEq K]
-
-def inventory (items : List K) : Stock K := fun k => items.count k
-
-private def settleAll (stock : Stock K) : List (Exchange K) → Option (Stock K)
-  | [] => some stock
-  | e :: es =>
-    match e.settleCached stock with
-    | none => none
-    | some next => settleAll next es
-
-private theorem settleAll_eq (stock : Stock K) (es : List (Exchange K)) :
-    settleAll stock es = run stock es := by
-  induction es generalizing stock with
-  | nil => rfl
-  | cons e es ih =>
-    rw [settleAll,settleCached_eq,run]
-    cases e.settle stock <;> simp [ih]
-
-/-- Compare the declared stock changes with all observed item counts.
-The first unpaid exchange has a zero-based index. -/
-def discrepancy? (before after : List K) (es : List (Exchange K)) : Option (LedgerIssue K) :=
-  match settleAll (inventory before) es with
-  | none => some (.unfunded (affordablePrefix (inventory before) es))
-  | some stock =>
-    ((before ++ after ++ kinds es).eraseDups.find? fun k => stock k != after.count k).map
-      fun k => .count k (stock k) (after.count k)
-
-theorem discrepancy_none (before after : List K) (es : List (Exchange K)) :
-    discrepancy? before after es = none ↔ run (inventory before) es = some (inventory after) := by
-  rw [discrepancy?,settleAll_eq]
-  cases h : run (inventory before) es with
-  | none => simp
-  | some stock =>
-    simp only [Option.map_eq_none_iff,List.find?_eq_none,List.mem_eraseDups,
-      bne_iff_ne,Decidable.not_not,Option.some.injEq]
-    constructor
-    · intro agree
-      funext k
-      by_cases present : k ∈ before ++ after ++ kinds es
-      · exact agree k present
-      simp at present
-      rw [unchanged h present.2.2]
-      simp [inventory,List.count_eq_zero_of_not_mem present.1,List.count_eq_zero_of_not_mem present.2.1]
-    · rintro rfl
-      exact fun _ _ => rfl
-
-theorem discrepancy_count {before after : List K} {es : List (Exchange K)} {k : K} {n m : Nat}
-    (hit : discrepancy? before after es = some (.count k n m)) :
-    ∃ stock, run (inventory before) es = some stock ∧ stock k = n ∧ after.count k = m ∧ n ≠ m := by
-  rw [discrepancy?,settleAll_eq] at hit
-  split at hit
-  · cases hit
-  · rename_i stock ok
-    obtain ⟨item,found,eq⟩ := Option.map_eq_some_iff.mp hit
-    cases eq
-    exact ⟨stock,ok,rfl,rfl,by simpa using List.find?_some found⟩
-
-theorem discrepancy_unfunded {before after : List K} {es : List (Exchange K)} {index : Nat}
-    (hit : discrepancy? before after es = some (.unfunded index)) :
-    index < es.length ∧ (run (inventory before) (es.take index)).isSome ∧
-      run (inventory before) (es.take (index+1)) = none := by
-  rw [discrepancy?,settleAll_eq] at hit
-  cases h : run (inventory before) es with
-  | some stock =>
-    simp only [h] at hit
-    obtain ⟨_,_,bad⟩ := Option.map_eq_some_iff.mp hit
-    cases bad
-  | none =>
-    simp [h] at hit
-    subst index
-    let s := inventory before
-    let n := affordablePrefix s es
-    have paid := (affordablePrefix_iff s es n).mp (Nat.le_refl _)
-    have ok := (run_iff s _).mpr paid.2
-    have lt : n < es.length := by
-      apply Nat.lt_of_not_ge
-      intro le
-      rw [List.take_of_length_le le,h] at ok
-      contradiction
-    refine ⟨lt,ok,?_⟩
-    cases next : run s (es.take (n+1)) with
-    | none => rfl
-    | some out =>
-      have impossible := (affordablePrefix_iff s es (n+1)).mpr
-        ⟨lt,(run_iff s _).mp (by simp [next])⟩
-      exact (Nat.not_succ_le_self n impossible).elim
-
-end Exchange
 
 /-- Each recorded event can debit or credit several item kinds in order. -/
 structure Ledger (S E K : Type) where
@@ -122,33 +29,30 @@ def audit (opening : List K) : ReplayAudit S A E (LedgerIssue K) where
   initial s := Exchange.discrepancy? opening (book.items s) []
   step s a out := book.issue s a (some out)
 
+/-- Check the declared opening and each accepted transition using hash maps
+for item counts and exchange balances. -/
+def auditIndexed [Hashable K] (opening : List K) : ReplayAudit S A E (LedgerIssue K) where
+  initial s := Exchange.discrepancyIndexed? opening (book.items s) []
+  step s _ out := Exchange.discrepancyIndexed? (book.items s) (book.items out.state)
+    (out.signals.flatMap book.entries)
+
+theorem auditIndexed_eq [Hashable K] (opening : List K) :
+    book.auditIndexed (A := A) opening = book.audit opening := by
+  simp [auditIndexed, audit, issue, Exchange.discrepancyIndexed_eq]
+
 private theorem settle_replay
     (valid : ∀ s, game.Reachable s → ∀ a c, game.step s a = some c → book.issue s a (some c) = none)
     {path : List A} {out : Change S E} (run : game.replay path = some out) :
     Exchange.run (book.stock game.initial) (out.signals.flatMap book.entries) =
       some (book.stock out.state) := by
-  have aux (s : S) (seen : game.Reachable s) (xs : List A) (c : Change S E)
-      (hit : game.runFrom s xs = some c) :
-      Exchange.run (book.stock s) (c.signals.flatMap book.entries) = some (book.stock c.state) := by
-    induction xs generalizing s c with
-    | nil =>
-      simp [System.runFrom] at hit
-      subst c
-      rfl
-    | cons a rest ih =>
-      cases step : game.step s a with
-      | none => simp [System.runFrom,step] at hit
-      | some next =>
-        cases tail : game.runFrom next.state rest with
-        | none => simp [System.runFrom,step,tail] at hit
-        | some last =>
-          simp [System.runFrom,step,tail] at hit
-          subst c
-          have paid := valid _ seen _ _ step
-          simp [issue,Exchange.discrepancy_none] at paid
-          simp only [List.flatMap_append,Exchange.run_append,stock,paid,Option.bind_some]
-          exact ih _ (.next seen step) _ tail
-  exact aux _ .start path out run
+  refine game.runFrom_induct (fun s _ c =>
+    Exchange.run (book.stock s) (c.signals.flatMap book.entries) = some (book.stock c.state))
+    (fun _ _ => rfl) ?_ .start run
+  intro s seen a next step rest last _ ih
+  have paid := valid _ seen _ _ step
+  simp [issue,Exchange.discrepancy_none] at paid
+  simp only [List.flatMap_append,Exchange.run_append,stock,paid,Option.bind_some]
+  exact ih
 
 /-- Settlement starts from the specified inventory, including on an empty replay. -/
 theorem balance_of_valid {opening : List K} (valid : (book.audit opening).Valid game)

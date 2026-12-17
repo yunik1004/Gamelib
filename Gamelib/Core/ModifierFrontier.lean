@@ -1,4 +1,4 @@
-import Gamelib.Core.Modifier
+import Gamelib.Core.Modifier.Endpoints
 import Gamelib.Core.Pareto
 import Gamelib.Core.Frontier
 
@@ -8,7 +8,7 @@ variable {S Id : Type}
 
 /-- Apply an additional stat's changes along the choices recorded by a result. -/
 def Result.stat (r : Result Id) (base : Rat) (changes : Choice Id → List Modifier) :=
-  (r.trace.map Prod.fst).foldl (fun x c => run x (changes c)) base
+  runGroups base (fun entry => changes entry.1) r.trace
 
 /-- Select the preferred direction for the primary stat. -/
 inductive Objective where
@@ -41,7 +41,8 @@ theorem finish_track (base : Rat) (changes : Choice Id → List Modifier) (r : R
   suffices ∀ (cs : List (Choice Id)) (s : S) (v : Rat),
       cs.foldlM (p.track base changes).next (s,v) =
         (cs.foldlM p.next s).map (fun t => (t,cs.foldl (fun x c => run x (changes c)) v)) from
-    this _ _ _
+    by simpa only [finish?,track,Result.stat,runGroups,List.foldl_map] using
+      this (r.trace.map Prod.fst) p.initial base
   intro cs
   induction cs with
   | nil => intros; rfl

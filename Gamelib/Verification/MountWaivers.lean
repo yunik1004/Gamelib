@@ -1,5 +1,8 @@
-import Gamelib.Presentation.ContentRepair
-import Gamelib.Verification.Mounts
+import Gamelib.Core.Foundation.Lists
+import Gamelib.Simulation.Dynamics.Reachability
+import Gamelib.Presentation.ContentRepair.Waivers
+import Gamelib.Verification.Mounts.Basic
+import Gamelib.Verification.Reachability.Search
 import Gamelib.Verification.StateSet
 
 namespace Gamelib
@@ -29,8 +32,7 @@ variable {S A E I K D R C : Type} [DecidableEq I] [DecidableEq K] [DecidableEq R
 Transition comparisons are unchanged. -/
 def withWaivers : MountPlan S A E I K D R C :=
   {p with rules := fun s =>
-    (p.parts s).filterRules (fun root path id rule =>
-      !waivers.contains ⟨id,⟨root,path⟩,rule⟩) (p.rules s)}
+    (p.parts s).filterRules (Assembly.requiresMountRule waivers) (p.rules s)}
 
 theorem audit_withWaivers (s : S) :
     (p.withWaivers waivers).audit s =

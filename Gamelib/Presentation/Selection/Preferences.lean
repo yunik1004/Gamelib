@@ -1,4 +1,6 @@
-import Gamelib.Verification.Assignment.Optimization
+import Gamelib.Verification.Assignment.Basic
+import Gamelib.Verification.Assignment.Isolation
+import Gamelib.Verification.Assignment.Optimization.Minimum
 import Gamelib.Verification.Assignment.Impact
 import Gamelib.Presentation.Selection.Basic
 import Gamelib.Presentation.Selection.Counts
@@ -64,10 +66,6 @@ end Counts
 
 variable (keep : S → Asset I D → Bool) (cost : S → Nat)
 
-/-- The slot names of unmet preferences, in selection order. -/
-def missed (bs : List (S × Asset I D)) :=
-  (bs.filter fun b => !keep b.1 b.2).map Prod.fst
-
 private def preference (slots : List S) (s : S) : Assignment.Restriction (S × Asset I D) :=
   ⟨slots.idxOf s,fun b => keep s b.2⟩
 
@@ -77,7 +75,7 @@ private theorem unmet_eq {slots : List S} (unique : slots.Nodup)
     Assignment.unmet (preference keep slots) slots bs = missed keep bs := by
   have keys := fit.1
   subst slots
-  unfold Assignment.unmet missed
+  unfold Assignment.unmet Preference.missed missed
   rw [List.filter_map]
   apply congrArg (List.map Prod.fst)
   apply List.filter_congr

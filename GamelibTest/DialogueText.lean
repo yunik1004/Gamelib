@@ -101,4 +101,39 @@ private def foldCase (_ : Bool) := String.toLower
 #guard shared.labelIssue? actions {labels with catalog := (withoutKey 0).catalog} foldCase (false,true) ==
   some (.text (.display true ⟨none,0⟩ .missing))
 
+-- The second and third replies clash before the fourth repeats the first.
+private def shortcuts : Script Bool Unit Nat Unit Nat Unit Unit where
+  start := false
+  initial := ()
+  page
+    | false => .menu () 0 [⟨0,0,true,[]⟩,⟨1,0,true,[]⟩,⟨2,0,true,[]⟩,⟨3,0,true,[]⟩]
+    | true => .ending () 3 ()
+
+private def shortcutLabels : TextPlan Bool Unit Nat Bool Nat Unit where
+  catalog := table.prepare
+  locales := [true,false]
+  value _ _ row _ := some (match row.action with
+    | none => "Pick"
+    | some 0 => "Ask"
+    | some 1 => "Go"
+    | some 2 => "GO"
+    | some _ => "ASK")
+  measure _ _ _ := String.length
+  limit _ _ _ := 4
+
+#guard shortcuts.labelIssue? [3,2,1,0] shortcutLabels exactLabel (false,()) == none
+#guard shortcuts.labelIssue? [3,2,1,0] shortcutLabels foldCase (false,()) ==
+  some (.conflict true ⟨1,0,"Go"⟩ ⟨2,0,"GO"⟩)
+
+-- A later collision in the first locale takes priority over an earlier
+-- collision in the second. A locale with distinct labels contributes no issue.
+private def localCase (first : Bool) (s : String) :=
+  if first && s.toLower != "ask" then s else s.toLower
+
+#guard shortcuts.labelIssue? [3,2,1,0] shortcutLabels localCase (false,()) ==
+  some (.conflict true ⟨0,0,"Ask"⟩ ⟨3,0,"ASK"⟩)
+#guard shortcuts.labelIssue? [3,2,1,0] shortcutLabels
+    (fun first s => if first then s else s.toLower) (false,()) ==
+  some (.conflict false ⟨1,0,"Go"⟩ ⟨2,0,"GO"⟩)
+
 end GamelibTest.DialogueText

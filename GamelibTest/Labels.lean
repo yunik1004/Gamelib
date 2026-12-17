@@ -55,6 +55,11 @@ private def plain : LabelPlan Unit String Unit Unit where
 #guard !{plain with normalize := fun _ s => s.toLower}.passes () ["A","a"]
 #guard {plain with locales := []}.audit () [] == [.noLocales]
 
+private def erased := {plain with normalize := fun _ _ => " \t "}
+#guard erased.audit () ["Play"] == [.blank () "Play"]
+#guard erased.firstIssue? () ["Play"] == some (.blank () "Play")
+#guard !erased.passes () ["Play"]
+
 private def broken : LabelPlan Unit Nat String (TextError Unit) :=
   let table := translations.prepare
   { locales := ["en"]
@@ -65,5 +70,46 @@ private def broken : LabelPlan Unit Nat String (TextError Unit) :=
 
 -- The search predicate can check a large screen without listing every equal pair.
 #guard plain.passes () ((List.range 10000).map toString)
+
+-- Choose the earliest first occurrence, even if another pair closes sooner.
+#guard plain.firstIssue? () ["A","B","B"," A "] == some (.collision () "A" " A " "A")
+#guard plain.firstIssue? () ["A","","A"] == some (.collision () "A" "A" "A")
+#guard {plain with locales := []}.firstIssue? () [] == some .noLocales
+#guard plain.firstIssue? () [] == none
+#guard broken.firstIssue? () [0,1] == some (.invalid "en" 0 (.unbound ()))
+#guard plan.firstIssue? true [0,1] == some (.collision "fr" 0 1 "Charger 1")
+
+private def mixed : LabelPlan Unit Nat Bool Nat where
+  locales := [false,true,false]
+  render _ l i :=
+    match i with
+    | 0 => .error 7
+    | 1 => .ok " "
+    | 2 => .ok "A"
+    | 3 => .ok " A"
+    | _ => .ok (if l then "A" else "B")
+
+-- Compare both compiled paths with the original suffix scan on short inputs.
+private def reference (l : Bool) : List Nat → List (LabelIssue Nat Bool Nat)
+  | [] => []
+  | i :: rest =>
+    let tail := reference l rest
+    match mixed.label () l i with
+    | .error e => .invalid l i e :: tail
+    | .ok name =>
+      if name.trimAscii.isEmpty then .blank l i :: tail
+      else (rest.filterMap fun j =>
+        if (mixed.label () l j).toOption == some name then some (.collision l i j name)
+        else none) ++ tail
+
+private def compare (n : Nat) : Bool :=
+  let ids := (List.range 5).map fun i => n / 5^i % 5
+  let issues := mixed.locales.flatMap fun l => reference l ids
+  mixed.audit () ids == issues && mixed.firstIssue? () ids == issues.head?
+
+#guard (List.range 3125).all compare
+#guard (plain.audit () ((List.range 20000).map toString)).isEmpty
+#guard plain.firstIssue? () (List.replicate 100000 "same") ==
+  some (.collision () "same" "same" "same")
 
 end GamelibTest.Labels

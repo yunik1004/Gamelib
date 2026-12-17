@@ -75,6 +75,23 @@ private def zoomRoute := rig.cameraRoute [focus] [] {zoomChange := some (1/2)} s
 #guard rig.gridShots [{focus with world.width := 0}] [] [start.zoom] == []
 #guard rig.gridShots [] (Id := Nat) [] [{value := 1/3}] == []
 
+-- Repeated zooms must leave the order of equally short alternatives unchanged.
+private def repeated := [middle.zoom,start.zoom,middle.zoom,closeUp.zoom,start.zoom]
+private def unique := [middle.zoom,start.zoom,closeUp.zoom]
+#guard rig.detours [focus] [panel,panel] repeated ==
+  unique.flatMap (fun z => rig.detours [focus] [panel] [z])
+#guard rig.gridShots [focus] [panel] repeated ==
+  unique.flatMap (fun z => rig.gridShots [focus] [panel] [z])
+#guard grid (List.replicate 100000 start.zoom) 3 == grid [start.zoom] 3
+#guard rig.detours [focus] [panel] (List.replicate 100000 start.zoom) == via
+
+-- None of these scales fits the viewport in the world.
+private def tiny (i : Nat) : Zoom :=
+  ⟨((↑(i + 3) : Rat))⁻¹, Rat.inv_pos.mpr (Rat.natCast_pos.mpr (by omega))⟩
+
+#guard rig.gridShots [focus] [] ((List.range 20000).map tiny) == []
+#guard rig.detours [focus] [panel] ((List.range 20000).map tiny) == []
+
 -- At unit pan distance only cardinal neighbors are reachable. On a 3×3 grid
 -- a one-cell subject covers exactly one HUD pixel at each possible origin.
 private def compare (mask : Nat) :=

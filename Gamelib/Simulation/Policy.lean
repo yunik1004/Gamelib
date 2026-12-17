@@ -1,6 +1,7 @@
+import Gamelib.Core.Distribution
 import Std.Data.HashMap
-import Gamelib.Core.Probability
-import Gamelib.Simulation.Dynamics
+import Gamelib.Simulation.Dynamics.Basic
+import Gamelib.Simulation.Policy.Value
 
 namespace Gamelib
 
@@ -9,11 +10,6 @@ structure Process (S A : Type) where
   actions : List A
   step : S → A → Option (Distribution (S × Rat))
   terminal : S → Rat := fun _ => 0
-
-structure PolicyValue (A : Type) where
-  choice : Option A
-  value : Rat
-  deriving Repr, DecidableEq
 
 namespace Process
 variable {S A : Type} [BEq S] [Hashable S] (p : Process S A)

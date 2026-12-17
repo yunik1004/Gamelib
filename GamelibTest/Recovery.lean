@@ -10,6 +10,26 @@ example (m : Gamelib.System Nat Nat Nat) :
   simp [System.WorstRecoverySpec]
 
 private def keys := [0,1,2]
+-- Opening the menu is allowed only on the setup leg. Both legs emit a repeated event.
+private def returnMenu : Gamelib.System Bool Bool Nat :=
+  ⟨false,fun s openIt => if s == openIt then none
+    else some ⟨openIt,if openIt then [1,2] else [2,3]⟩⟩
+private def back (_ : Bool) (a : Bool) (_ : Change Bool Nat) := !a
+
+#guard returnMenu.worstRecoveryWhen [true,false] 1 id (!·) back ==
+  some (.longest [true] [false])
+#guard returnMenu.worstRecoveryWhen [true,false] 1 id (!·) (fun _ _ _ => false) ==
+  some (.trapped [true])
+#guard (returnMenu.replay [true,false]).map Change.signals == some [1,2,2,3]
+#guard ((returnMenu.permitting back).replay [true,false]).isNone
+
+example : ∃ entry last, returnMenu.replay [true] = some entry ∧ id entry.state ∧
+    (returnMenu.permitting back).runFrom entry.state [false] = some last ∧ (!last.state) ∧
+    returnMenu.replay [true,false] = some ⟨last.state,entry.signals ++ last.signals⟩ := by
+  apply returnMenu.worstRecoveryWhen_replay (actions := [true,false]) (limit := 1)
+    (trigger := id) (goal := (!·)) (allow := back)
+  native_decide
+
 private def graph (mask : Nat) : Gamelib.System Nat Nat Unit :=
   ⟨0,fun s a => if mask.testBit (3*s+a) then some ⟨a,[]⟩ else none⟩
 

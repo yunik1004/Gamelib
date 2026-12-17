@@ -2,32 +2,7 @@ import Gamelib.Space.CameraShake
 
 open Gamelib Gamelib.CameraShake
 
-private def burst := play 0 10 [(0,(99,0)),(3,(3,-4)),(2,(-2,1))]
-#guard offset 0 burst 9 == (0,0)
-#guard offset 0 burst 10 == (3,-4)
-#guard offset 0 burst 13 == (-2,1)
-#guard offset 0 burst 15 == (0,0)
-#guard firstExcess? 0 burst 5 == none
-#guard firstExcess? 0 burst 4 == some 10
-#guard project 0 burst true true 10 (1,1) == (4,-3)
-#guard project 0 burst false true 10 (1,1) == (1,1)
-#guard project 0 burst true false 10 (1,1) == (1,1)
-#guard peakTick 1 burst == 0
-
 private def delayed := play 0 0 [(10^12,(-2,0))] ++ play 0 0 [(10^12+1,(3,0))]
-#guard firstExcess? 0 delayed 1 == some (10^12)
-#guard peakTick 0 delayed == 10^12
-#guard Capacity.firstFailure? 0 delayed (fun xs => !xs.isEmpty) == some (10^12+1)
-#guard Capacity.firstFailure? 0 burst (fun xs => !xs.isEmpty) == some 0
-
-private def small := (List.range 4).all fun start =>
-  (List.range 5).all fun hold =>
-    (List.range 6).all fun radius =>
-      let plan := play 1 0 [(8,(9,9))] ++ play 0 start [(hold,(2,-1))] ++
-        play 0 1 [(2,(-2,1)),(3,(1,-3))]
-      firstExcess? 0 plan radius ==
-        (List.range 9).find? fun t => radius^2 < squared (offset 0 plan t)
-#guard small
 
 open Gamelib.CameraRig
 
@@ -38,6 +13,11 @@ private def bottom : Rect := ⟨0,3,6,1⟩
 private def moves := play 0 5 [(4,(-1,0)),(3,(1,0)),(1,(-2,1))]
 #guard shifted view (0,0) actor.world == ⟨1,0,5/2,3⟩
 #guard firstExcess? 0 moves 3 == none
+example (deadline : Nat) :
+    (firstIssue? 0 moves view [actor] [bar,bottom]).any (· ≤ deadline) ↔
+      ∃ t ≤ deadline, ¬Clear view [actor] [bar,bottom] (offset 0 moves t) :=
+  (firstIssue_first 0 moves view [actor] [bar,bottom]).by_deadline deadline
+
 #guard firstIssue? 0 moves view [actor] [bar,bottom] == some 9
 #guard firstIssue? 0 moves view [actor] [] == some 12
 #guard firstIssue? 1 moves view [actor] [bar,bottom] == none
@@ -61,3 +41,36 @@ private def visibility := (List.range 6).all fun x =>
         l < 0 || r > 10 || d.2 != 0 ||
           (l < 2*(x+1 : Int) && 2*(x : Int) < r && d.2 < (y+1 : Int) && (y : Int) < d.2+3)
 #guard visibility
+
+-- At tick zero, disabling the leftward shift exposes a covered subject.
+private def masking := play 0 0 [(2,(-1,0))]
+private def obstruction : Rect := ⟨2,0,1,1⟩
+#guard firstIssue? 0 masking view [actor] [obstruction] == some 2
+#guard firstSettingIssue? 0 masking view [actor] [obstruction] == some 0
+#guard firstSettingIssue? 0 masking view [actor] [bar] == none
+#guard firstSettingIssue? 1 moves view [actor] [bar,bottom] == none
+#guard !(firstSettingIssue? 0 moves view [actor] [bar,bottom]).any (· ≤ 8)
+#guard (firstSettingIssue? 0 moves view [actor] [bar,bottom]).any (· ≤ 9)
+#guard firstSettingIssue? 0 delayed view [actor] [⟨4,0,1,1⟩] == some (10^12)
+
+example (deadline : Nat) :
+    (firstSettingIssue? 0 moves view [actor] [bar,bottom]).any (· ≤ deadline) ↔
+      ∃ t ≤ deadline, ∃ (initial : Bool) (changes : Timeline Nat Bool),
+        ¬Clear view [actor] [bar,bottom] (offset 0 (withSettings moves initial changes) t) :=
+  (firstSettingIssue_first 0 moves view [actor] [bar,bottom]).by_deadline deadline
+
+-- Enumerate every enable pattern while the three-tick track runs. After
+-- tick two the subject stays at its unshifted position. Double coordinates
+-- to compare panel edges against the subject's half-pixel right edge.
+#guard (List.range 6).all fun x => (List.range 5).all fun y =>
+  let track := play 0 0 [(1,(-1,0)),(1,(1,0)),(1,(2,0))]
+  let expected := (List.range 4).find? fun t =>
+    (List.range 8).any fun mask =>
+      let dx : Int := if mask.testBit t then [-1,1,2][t]?.getD 0 else 0
+      2 + 2*dx < 2*(x+1 : Int) && 2*(x : Int) < 5 + 2*dx && y < 3
+  firstSettingIssue? 0 track view [actor] [⟨x,y,1,1⟩] == expected
+
+example (initial : Bool) (changes : Timeline Nat Bool) (t : Nat) :
+    Clear view [actor] [bar] (offset 0 (withSettings masking initial changes) t) :=
+  (firstSettingIssue_none_iff 0 masking view [actor] [bar]).mp (by decide +kernel)
+    initial changes t

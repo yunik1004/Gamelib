@@ -1,3 +1,4 @@
+import Gamelib.Presentation.Hierarchy.EditCost
 import Gamelib.Presentation.Hierarchy.Optimization
 import Gamelib.Presentation.Selection.Preferences
 
@@ -8,31 +9,13 @@ variable {I S D : Type} [DecidableEq S] [DecidableEq I] (plan : AssetPlan I (Lis
 
 variable (old : Hierarchy I S D) (cost : List S → Nat)
 
-/-- Compare full source entries at requested paths. A new path counts as a
-change. Paths outside the target design incur no cost. -/
-def Hierarchy.changes (paths : List (List S)) (next : Hierarchy I S D) :=
-  paths.filter fun p => old.source p != next.source p
-
-private def retain (p : List S) (a : Asset I D) := old.source p == some a
-
-private theorem missed_tree (next : Hierarchy I S D) {paths : List (List S)}
-    {bs : List (List S × Asset I D)} (fit : plan.Fits paths bs)
-    (all : ∀ b ∈ bs, next.source b.1 = some b.2) :
-    missed (retain old) bs = old.changes paths next := by
-  unfold missed Hierarchy.changes
-  rw [← fit.1,List.filter_map]
-  apply congrArg (List.map Prod.fst)
-  apply List.filter_congr
-  intro b m
-  simp [retain,all b m,bne]
-
 /-- Rebuild the target paths with the least cost of replacing existing assets.
 The previous assembly must pass structural checks, but may violate the new plan. -/
 def rebuild (paths : List (List S)) :
     Option (Hierarchy I S D × List (List S) × Nat) :=
   if Assembly.issues old = [] ∧
       missingPath? paths = none then
-    (plan.prefer (retain old) cost paths).map fun (bs,changed,total) =>
+    (plan.prefer (old.prepareRetention paths).run cost paths).map fun (bs,changed,total) =>
       (Hierarchy.ofBindings paths bs,changed,total)
   else none
 
@@ -43,14 +26,14 @@ theorem rebuild_valid {paths : List (List S)} {next : Hierarchy I S D}
     changed = old.changes paths next ∧ total = (changed.map cost).sum ∧
     ∀ other, plan.auditTree paths other = [] →
       total ≤ ((old.changes paths other).map cost).sum := by
-  unfold rebuild at hit
+  rw [rebuild,Hierarchy.prepareRetention_eq] at hit
   split at hit
   case isFalse => contradiction
   rename_i checks
   obtain ⟨valid,indices⟩ := checks
   have closed := (missingPath?_eq_none paths).mp indices
-  have spec := plan.prefer_spec (retain old) cost paths
-  cases h : plan.prefer (retain old) cost paths with
+  have spec := plan.prefer_spec old.retains cost paths
+  cases h : plan.prefer old.retains cost paths with
   | none => simp [h] at hit
   | some result =>
     obtain ⟨bs,ms,n⟩ := result
@@ -59,11 +42,12 @@ theorem rebuild_valid {paths : List (List S)} {next : Hierarchy I S D}
     simp only [h,Option.map_some,Option.some.injEq,Prod.mk.injEq] at hit
     obtain ⟨rfl,rfl,rfl⟩ := hit
     obtain ⟨conforms,all⟩ := plan.bindings_conform closed ids unique fit
+    have resolved := ((Hierarchy.ofBindings paths bs).resolveSources_eq_iff paths bs).mpr ⟨fit.1,all⟩
     refine ⟨valid,(plan.auditTree_iff ..).mpr conforms,
-      miss.trans (plan.missed_tree _ _ fit all),score,?_⟩
+      miss.trans (old.missed_eq_changes resolved),score,?_⟩
     intro other ok
     obtain ⟨_,_,_,_,_,_,ys,good,resolved⟩ := (plan.auditTree_iff ..).mp ok
-    rw [← plan.missed_tree old other good resolved]
+    rw [← old.missed_eq_changes ((other.resolveSources_eq_iff _ _).mpr ⟨good.1,resolved⟩)]
     exact best ys good
 
 theorem rebuild_iff (paths : List (List S)) :
@@ -76,34 +60,15 @@ theorem rebuild_iff (paths : List (List S)) :
     exact ⟨ok.1,next,ok.2.1⟩
   · rintro ⟨valid,next,ok⟩
     obtain ⟨_,ids,unique,closed,_,_,bs,fit,_⟩ := (plan.auditTree_iff ..).mp ok
-    have spec := plan.prefer_spec (retain old) cost paths
-    cases h : plan.prefer (retain old) cost paths with
+    have spec := plan.prefer_spec old.retains cost paths
+    cases h : plan.prefer old.retains cost paths with
     | none =>
       rw [h] at spec
       exact (spec ⟨ids,unique,bs,fit⟩).elim
     | some result =>
       obtain ⟨ys,ms,n⟩ := result
-      rw [rebuild,ite_eq_left ⟨valid,(missingPath?_eq_none paths).mpr closed⟩,h]
+      rw [rebuild,Hierarchy.prepareRetention_eq,ite_eq_left ⟨valid,(missingPath?_eq_none paths).mpr closed⟩,h]
       rfl
-
-/-- Charge each new or replaced source entry at its path's price. -/
-def Hierarchy.changeCost : Assignment.Objective (List S × Asset I D) :=
-  .additive fun b => if retain old b.1 b.2 then 0 else cost b.1
-
-private theorem changeCost_missed (bs : List (List S × Asset I D)) :
-    (old.changeCost cost).score bs = ((missed (retain old) bs).map cost).sum := by
-  unfold Hierarchy.changeCost Assignment.Objective.additive missed
-  dsimp only
-  induction bs with
-  | nil => rfl
-  | cons b bs ih =>
-    cases h : retain old b.1 b.2 <;> simp [h,ih]
-
-theorem changeCost_eq {paths : List (List S)} {bs : List (List S × Asset I D)}
-    {next : Hierarchy I S D} (fit : plan.Fits paths bs)
-    (all : ∀ b ∈ bs, next.source b.1 = some b.2) :
-    (old.changeCost cost).score bs = ((old.changes paths next).map cost).sum := by
-  rw [changeCost_missed,plan.missed_tree old next fit all]
 
 /-- Minimize replacement costs under count rules and hard budgets.
 The final check sees the new assembly in target path order. -/
@@ -112,7 +77,7 @@ def rebuildWithin (paths : List (List S))
     (limits : List (Assignment.Limit (List S × Asset I D)) := [])
     (accept : Hierarchy I S D → Bool := fun _ => true) :=
   if Assembly.issues old = [] then
-    (plan.minimizeTree paths (old.changeCost cost) counts limits accept).map fun (next,total) =>
+    (plan.minimizeTree paths (old.prepareChangeCost cost paths) counts limits accept).map fun (next,total) =>
       (next,old.changes paths next,total)
   else none
 
@@ -131,7 +96,7 @@ theorem rebuildWithin_spec (paths : List (List S))
       total = (changed.map cost).sum ∧
       ∀ other, allowed other → total ≤ ((old.changes paths other).map cost).sum := by
   intro allowed
-  unfold rebuildWithin
+  rw [rebuildWithin,Hierarchy.prepareChangeCost_eq]
   by_cases validOld : Assembly.issues old = []
   case neg =>
     rw [ite_eq_right validOld]
@@ -154,30 +119,7 @@ theorem rebuildWithin_spec (paths : List (List S))
     rw [← plan.changeCost_eq old cost good all]
     exact best ys ⟨good,countsOk,limitsOk,accepted⟩
 
-/-- List old instance paths absent from the target, in old assembly order. -/
-def Hierarchy.removals (paths : List (List S)) :=
-  (old.map (·.asset.id)).filter fun p => !paths.contains p
-
-omit [DecidableEq I] [DecidableEq D] in
-theorem Hierarchy.mem_removals {paths : List (List S)} {p : List S} :
-    p ∈ old.removals paths ↔ (∃ part ∈ old, part.asset.id = p) ∧ p ∉ paths := by
-  simp [Hierarchy.removals]
-
 variable (remove : List S → Nat)
-
-/-- Pay for new or replaced entries and for every old path omitted from the layout. -/
-def Hierarchy.editCost : Assignment.Objective (List S × Asset I D) :=
-  (old.changeCost cost).add (.ofScore fun bs =>
-    ((old.removals (bs.map Prod.fst)).map remove).sum)
-
-theorem editCost_eq {paths : List (List S)} {bs : List (List S × Asset I D)}
-    {next : Hierarchy I S D} (fit : plan.Fits paths bs)
-    (all : ∀ b ∈ bs, next.source b.1 = some b.2) :
-    (old.editCost cost remove).score bs =
-      ((old.changes paths next).map cost).sum + ((old.removals paths).map remove).sum := by
-  unfold Hierarchy.editCost Assignment.Objective.add Assignment.Objective.ofScore
-  dsimp only
-  rw [fit.1,plan.changeCost_eq old cost fit all]
 
 structure RebuildResult (I S D : Type) where
   paths : List (List S)
@@ -194,7 +136,7 @@ def rebuildLayouts (layouts : List (List (List S)))
     (limits : List (Assignment.Limit (List S × Asset I D)) := [])
     (accept : Hierarchy I S D → Bool := fun _ => true) : Option (RebuildResult I S D) :=
   if Assembly.issues old = [] then
-    (plan.minimizeTrees layouts (old.editCost cost remove) counts limits accept).map
+    (plan.minimizeTrees layouts (old.prepareEditCost cost remove layouts) counts limits accept).map
       fun (ps,next,total) => ⟨ps,next,old.changes ps next,old.removals ps,total⟩
   else none
 
@@ -215,7 +157,7 @@ theorem rebuildLayouts_spec (layouts : List (List (List S)))
       ∀ ps other, allowed ps other → r.total ≤
         ((old.changes ps other).map cost).sum + ((old.removals ps).map remove).sum := by
   intro allowed
-  unfold rebuildLayouts
+  rw [rebuildLayouts,Hierarchy.prepareEditCost_eq]
   by_cases validOld : Assembly.issues old = []
   case neg =>
     rw [ite_eq_right validOld]

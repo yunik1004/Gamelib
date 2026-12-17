@@ -1,5 +1,6 @@
-import Gamelib.Verification.Observation
-import Gamelib.Verification.Reachability
+import Gamelib.Simulation.Dynamics.Reachability
+import Gamelib.Verification.Reachability.Search
+import Gamelib.Verification.Observation.Reconstruction
 
 namespace Gamelib.Observation
 

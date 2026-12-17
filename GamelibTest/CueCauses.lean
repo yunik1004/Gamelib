@@ -1,3 +1,4 @@
+import Gamelib.Presentation.Attribution.Completion
 import Gamelib.Presentation.Attribution.Diagnosis
 
 namespace GamelibTest.CueCauses
@@ -11,6 +12,15 @@ def alerts : CuePlan Nat Unit String :=
 
 def bell (tick : Nat) (cause : Option Nat := none) : Timed Nat (Cue (Option Nat) Unit String) :=
   ⟨tick,cause,(),"bell"⟩
+
+#guard decide (alerts.Admissible 11 ⟨11,7,(),"bell"⟩)
+#guard !decide (alerts.Admissible 10 ⟨11,7,(),"bell"⟩)
+#guard alerts.causeChoices 11 (bell 11) == [(7,0),(8,1)]
+#guard !decide (alerts.Explains 12 [bell 11,bell 12] [(7,0),(8,1)])
+#guard !decide (alerts.Explains 13 [bell 11,bell 12] [(7,0)])
+#guard !decide (alerts.Explains 13 [bell 11,bell 12] [(7,1),(8,0)])
+#guard !decide (alerts.Explains 13 [bell 11,bell 12] [(7,0),(7,0)])
+#guard !decide (alerts.Explains 13 [bell 11,bell 12] [(7,0),(8,2)])
 
 #guard match alerts.classifyCauses 13 [bell 11,bell 12] with
   | .multiple a b => a.map Prod.fst != b.map Prod.fst
@@ -42,6 +52,8 @@ private def samples := (List.range 6).flatMap fun t =>
     tick ≤ c.atTime && c.atTime ≤ tick+2
   let valid := (if fits a 7 10 && fits b 8 11 then [[(7,0),(8,1)]] else []) ++
     (if fits a 8 11 && fits b 7 10 then [[(8,1),(7,0)]] else [])
+  [[(7,0),(8,1)],[(8,1),(7,0)]].all (fun xs =>
+    decide (alerts.Explains 13 [a,b] xs) == valid.contains xs) &&
   (match alerts.explain? 13 [a,b] with
     | none => valid.isEmpty
     | some xs => valid.contains xs) &&
@@ -174,6 +186,11 @@ def waves := {alerts with rules :=
 
 private def offset (n : Int) : CuePlan.Offset := ⟨0,1,⟨n,n,by omega⟩⟩
 
+#guard decide (alerts.ExplainsWith 13 [bell 12,bell 11] [offset (-1)] [(7,0),(8,1)])
+#guard !decide (alerts.ExplainsWith 13 [bell 12,bell 11] [offset 0] [(7,0),(8,1)])
+#guard !decide (alerts.ExplainsWith 13 [bell 11,bell 11]
+  [{offset 0 with target := 2}] [(7,0),(8,1)])
+
 #guard alerts.explainWith? 13 [bell 12,bell 11] [offset (-1)] == some [(7,0),(8,1)]
 #guard alerts.explainWith? 13 [bell 12,bell 11] [offset 0] == none
 #guard alerts.causeSupportWith 13 [bell 11,bell 11] [offset 0] == some [[7,8],[7,8]]
@@ -190,6 +207,8 @@ private def offset (n : Int) : CuePlan.Offset := ⟨0,1,⟨n,n,by omega⟩⟩
   let trace := [bell a,bell b]
   let support := (List.range 2).map fun i =>
     [7,8].filter fun k => valid.any fun xs => xs[i]? == some k
+  (decide (alerts.ExplainsWith 13 trace [offset n] [(7,0),(8,1)]) == valid.contains [7,8]) &&
+  (decide (alerts.ExplainsWith 13 trace [offset n] [(8,1),(7,0)]) == valid.contains [8,7]) &&
   alerts.causeSupportWith 13 trace [offset n] == (if valid.isEmpty then none else some support) &&
     match alerts.classifyCausesWith 13 trace [offset n] with
     | .impossible => valid.isEmpty

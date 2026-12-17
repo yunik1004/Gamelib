@@ -3,6 +3,15 @@ import Gamelib.Presentation.TimerCue
 open Gamelib
 namespace TimerCueTest
 
+-- A late event blocks subsequent entries, even if their timestamps are earlier.
+#guard Timed.drain [⟨1,"a"⟩,⟨3,"b"⟩,⟨0,"c"⟩] 1 == ([⟨1,"a"⟩],[⟨3,"b"⟩,⟨0,"c"⟩])
+#guard Timed.drain ([] : Timeline Nat Nat) 0 == ([],[])
+#guard (List.range 256).all fun code =>
+  let queue : Timeline Nat Nat := (List.range 4).map fun i => ⟨code / 4^i % 4,i⟩
+  (List.range 5).all fun now =>
+    let split := queue.findIdx fun e => now < e.atTime
+    Timed.drain queue now == (queue.take split,queue.drop split)
+
 def fmt : TimerFormat := { ticksPerSecond := 2, places := 1 }
 def idx := (PausePlan.prepare [⟨1,6,by decide⟩,⟨5,8,by decide⟩]).index
 def cues : List (TimerFormat.Cue String) :=

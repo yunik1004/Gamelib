@@ -27,6 +27,13 @@ private def rows := [first,second]
 
 private def slow := {panel with ticks := fun n => n + 1}
 #guard (slow.tooBrief rows).map (·.booking) == [1]
+#guard (Caption.readingShortfalls slow.ticks [second,first,second]).map
+  (fun (r,n) => (r.booking,n)) == [(1,1),(1,1)]
+#guard (Caption.readingShortfalls slow.ticks [first]).isEmpty
+#guard (first.map Nat.succ).content == 5
+#guard (first.map Nat.succ).booking == 3
+#guard (first.map Nat.succ).slot.active 4
+#guard !(first.map Nat.succ).slot.active 5
 #guard slow.minimumWidth rows 100 == none
 #guard slow.check [first] 2
 
@@ -50,5 +57,8 @@ private def compareWidths :=
     ({panel with limit} : Caption.Panel Nat Unit).minimumWidth [x,y] 4 == expected
 
 #guard compareWidths
+
+#guard Caption.Panel.demand (List.replicate 100000 ⟨0,(),⟨0,2,by decide⟩⟩)
+  (fun _ => [[1],[2]]) 0 == 200000
 
 end GamelibTest.CaptionPanel

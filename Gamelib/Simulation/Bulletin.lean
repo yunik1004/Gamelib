@@ -1,5 +1,7 @@
+import Gamelib.Core.Foundation.Lists
 import Gamelib.Core.History
-import Gamelib.Simulation.Dynamics
+import Gamelib.Simulation.Dynamics.Audit
+import Gamelib.Simulation.Dynamics.Signals
 
 namespace Gamelib
 

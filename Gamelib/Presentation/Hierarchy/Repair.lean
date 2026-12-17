@@ -1,4 +1,4 @@
-import Gamelib.Presentation.Hierarchy.Diagnosis
+import Gamelib.Presentation.Hierarchy.Diagnosis.Search
 import Gamelib.Presentation.Hierarchy.Rebuild
 
 namespace Gamelib.AssetPlan
@@ -18,30 +18,28 @@ variable {I S D R L : Type} [DecidableEq I] [DecidableEq S]
     (objective : Assignment.Objective (List S × Asset I D))
     (accept : Hierarchy I S D → Bool)
 
-private def missedLabels := Preference.missed (fun l => (rules l).accepts test) prefs
-
 private def atPenalty (paths : List (List S)) (n : Nat) : Option (LayoutRepair I S D L) :=
   (plan.minimizeGroupedTree test (required.flatMap fun l => (rules l).groups) paths objective
     (required.flatMap fun l => (rules l).counts)
     (required.flatMap fun l => (rules l).limits)
-    (fun parts => accept parts && ((missedLabels test rules prefs parts).map cost).sum == n)).map
-      fun (parts,total) => ⟨paths,parts,missedLabels test rules prefs parts,n,total⟩
+    (fun parts => accept parts && ((TreeRules.missed test rules prefs parts).map cost).sum == n)).map
+      fun (parts,total) => ⟨paths,parts,TreeRules.missed test rules prefs parts,n,total⟩
 
 private theorem atPenalty_spec (paths : List (List S)) (n : Nat) :
     let meets := fun p => plan.MeetsTreeRules test paths rules required accept p ∧
-      ((missedLabels test rules prefs p).map cost).sum = n
+      ((TreeRules.missed test rules prefs p).map cost).sum = n
     match plan.atPenalty test rules cost required prefs objective accept paths n with
     | none => ClosedPaths paths → (plan.catalog.map Asset.id).Nodup → paths.Nodup →
         ∀ p, ¬ meets p
     | some r => r.paths = paths ∧ plan.Conforms paths r.parts ∧ meets r.parts ∧
-        r.unmet = missedLabels test rules prefs r.parts ∧ r.penalty = n ∧
+        r.unmet = TreeRules.missed test rules prefs r.parts ∧ r.penalty = n ∧
         r.score = objective.score r.parts.bindings ∧
         ∀ p, meets p → r.score ≤ objective.score p.bindings := by
   intro meets
   let groups := required.flatMap fun l => (rules l).groups
   let counts := required.flatMap fun l => (rules l).counts
   let limits := required.flatMap fun l => (rules l).limits
-  let check := fun p => accept p && ((missedLabels test rules prefs p).map cost).sum == n
+  let check := fun p => accept p && ((TreeRules.missed test rules prefs p).map cost).sum == n
   have fits (closed : ClosedPaths paths) (ids : (plan.catalog.map Asset.id).Nodup)
       (unique : paths.Nodup) (p) (hp : meets p) :
       ∃ bs, (plan.Fits paths bs ∧ (∀ r ∈ counts, r.accepts bs) ∧
@@ -182,8 +180,8 @@ replacements, additions and removals relative to a structurally valid assembly. 
 def repairRebuild (accept : Hierarchy I S D → Bool := fun _ => true) :
     Option (RebuildResult I S D × List L × Nat) :=
   if Assembly.issues old = [] then
-    (plan.repairLayouts test layouts rules cost required prefs (old.editCost change remove)
-      accept).map fun r =>
+    (plan.repairLayouts test layouts rules cost required prefs
+      (old.prepareEditCost change remove layouts) accept).map fun r =>
         (⟨r.paths,r.parts,old.changes r.paths r.parts,old.removals r.paths,r.score⟩,
           r.unmet,r.penalty)
   else none
@@ -204,7 +202,7 @@ theorem repairRebuild_spec :
         (total = penalty p → r.total ≤
           ((old.changes ps p).map change).sum + ((old.removals ps).map remove).sum) := by
   intro allowed missed penalty
-  unfold repairRebuild
+  rw [repairRebuild,Hierarchy.prepareEditCost_eq]
   by_cases clean : Assembly.issues old = []
   case neg =>
     rw [ite_eq_right clean]

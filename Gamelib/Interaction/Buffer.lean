@@ -1,4 +1,5 @@
-import Gamelib.Interaction.Basic
+import Gamelib.Simulation.Dynamics.Basic
+import Gamelib.Time.Spacetime.Basic
 
 namespace Gamelib.InputBuffer
 
@@ -57,6 +58,29 @@ def select (s : S) (t : Nat) :
       let rest := select s t xs
       (rest.1,x :: rest.2)
 
+-- A blocked prefix may span the entire queue. Keep it reversed until selection ends.
+private def selectLoop (s : S) (t : Nat) (blocked : Timeline Nat A) :
+    Timeline Nat A → Option (Timed Nat A × Change S E) × Timeline Nat A
+  | [] => (none,blocked.reverse)
+  | x :: xs =>
+    match game.step s ⟨t,x.event⟩ with
+    | some out => (some (x,out),blocked.reverseAux xs)
+    | none => selectLoop s t (x :: blocked) xs
+
+private def selectTR (s : S) (t : Nat) := selectLoop game s t []
+
+@[csimp] private theorem select_fast : @select = @selectTR := by
+  funext S A E game s t xs
+  have loop (blocked : Timeline Nat A) :
+      selectLoop game s t blocked xs =
+        ((select game s t xs).1,blocked.reverse ++ (select game s t xs).2) := by
+    induction xs generalizing blocked with
+    | nil => simp [selectLoop,select]
+    | cons x xs ih =>
+      rw [selectLoop,select]
+      cases game.step s ⟨t,x.event⟩ <;> simp [ih]
+  simpa [selectTR] using (loop []).symm
+
 theorem select_spec (s : S) (t : Nat) (xs : Timeline Nat A) :
     let result := select game s t xs
     match result.1 with
@@ -88,11 +112,23 @@ private def live (t : Nat) (x : Timed Nat A) := decide (t ≤ x.atTime + lifetim
 private def dropped (t : Nat) (why : Outcome E) (xs : Timeline Nat A) :=
   xs.map fun x => (⟨x,t,why⟩ : Report A E)
 
+-- Classify each request once, preserving the order of both lists.
+private def classify (t : Nat) (xs : Timeline Nat A) :=
+  (xs.filter (live lifetime t), xs.filter fun x => !live lifetime t x)
+
+private def classifyTR (t : Nat) (xs : Timeline Nat A) :=
+  xs.partition (live lifetime t)
+
+@[csimp] private theorem classify_eq : @classify = @classifyTR := by
+  funext A lifetime t xs
+  rw [classifyTR, List.partition_eq_filter_filter]
+  rfl
+
 /-- Expire old requests first. Execute at most one action, then keep the oldest
 remaining requests up to capacity. Zero capacity still allows immediate actions. -/
 def dispatch (s : S) (t : Nat) (xs : Timeline Nat A) : Change (State S A) (Report A E) :=
-  let expired := xs.filter fun x => !live lifetime t x
-  let (hit,rest) := select game s t (xs.filter (live lifetime t))
+  let (current,expired) := classify lifetime t xs
+  let (hit,rest) := select game s t current
   let (next,ran) : S × List (Report A E) := match hit with
     | some (x,out) => (out.state,[⟨x,t,.executed out.signals⟩])
     | none => (s,[])
@@ -128,7 +164,7 @@ theorem dispatch_accounts (s : S) (t : Nat) (xs : Timeline Nat A) :
   have reorder (rest : Timeline Nat A) :
       (rest.drop capacity ++ rest.take capacity).Perm rest :=
     List.perm_append_comm.trans (by rw [List.take_append_drop])
-  unfold dispatch
+  simp only [dispatch, classify]
   obtain ⟨hit,rest,eq⟩ : ∃ h r, select game s t fresh = (h,r) := ⟨_,_,rfl⟩
   rw [eq] at spec ⊢
   apply List.Perm.trans _ (partition (live lifetime t) xs)
@@ -157,7 +193,7 @@ private theorem dispatch_game (s : S) (t : Nat) (xs : Timeline Nat A) :
       some ⟨out.state.game,out.signals.flatMap Report.signals⟩ := by
   let fresh := xs.filter (live lifetime t)
   have spec := select_spec game s t fresh
-  unfold dispatch
+  simp only [dispatch, classify]
   obtain ⟨hit,rest,eq⟩ : ∃ h r, select game s t fresh = (h,r) := ⟨_,_,rfl⟩
   rw [eq] at spec ⊢
   have pre := dropped_actions (E := E) (xs.filter fun x => !live lifetime t x) t .expired (by simp)
@@ -257,7 +293,7 @@ theorem dispatch_timing (s : S) (t : Nat) (xs : Timeline Nat A) :
     rw [dropped,List.forall_mem_map]
     simp [ok,live]
   have spec := select_spec game s t fresh
-  unfold dispatch
+  simp only [dispatch, classify]
   obtain ⟨hit,rest,eq⟩ : ∃ h r, select game s t fresh = (h,r) := ⟨_,_,rfl⟩
   rw [eq] at spec ⊢
   have sub : rest ⊆ fresh := by
@@ -299,8 +335,7 @@ private theorem dispatch_size (s : S) (t : Nat) (xs : Timeline Nat A) :
     let out := dispatch game lifetime capacity s t xs
     out.state.pending.length ≤ capacity ∧
     (out.signals.any Report.overflowed → out.state.pending.length = capacity) := by
-  unfold dispatch
-  dsimp only
+  simp only [dispatch, classify]
   generalize select _ _ _ _ = pair
   obtain ⟨hit,rest⟩ := pair
   have no (h : rest.length ≤ capacity) : rest.drop capacity = [] := List.drop_eq_nil_of_le h
@@ -338,7 +373,7 @@ theorem dispatch_eq_iff (s : S) (t : Nat) (xs : Timeline Nat A) (other : A → N
       omega
     · simp [live,wait x kept,timing.2.1 x kept]
   have eq : dispatch game other cap s t xs = dispatch game lifetime cap s t xs := by
-    unfold dispatch
+    simp only [dispatch, classify]
     rw [List.filter_congr same,List.filter_congr
       (p := fun x => !live other t x) (q := fun x => !live lifetime t x)
       (l := xs) (fun x m => by rw [same x m])]
@@ -347,7 +382,7 @@ theorem dispatch_eq_iff (s : S) (t : Nat) (xs : Timeline Nat A) (other : A → N
   by_cases overflow : out.signals.any Report.overflowed
   · rw [← full overflow,old overflow]
   have empty : ((select game s t (xs.filter (live lifetime t))).2.drop capacity) = [] := by
-    unfold out dispatch at overflow
+    unfold out dispatch classify at overflow
     dsimp only at overflow
     generalize select _ _ _ _ = pair at *
     obtain ⟨hit,rest⟩ := pair
@@ -357,7 +392,7 @@ theorem dispatch_eq_iff (s : S) (t : Nat) (xs : Timeline Nat A) (other : A → N
     apply overflow
     rw [List.any_eq_true]
     exact ⟨⟨x,t,.overflow⟩,List.mem_append.mpr (.inr (List.mem_map_of_mem hx)),rfl⟩
-  unfold out dispatch at size ⊢
+  unfold out dispatch classify at size ⊢
   dsimp only at size ⊢
   generalize select _ _ _ _ = pair at *
   obtain ⟨hit,rest⟩ := pair

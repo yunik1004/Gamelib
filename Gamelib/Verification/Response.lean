@@ -1,4 +1,4 @@
-import Gamelib.Verification.Reachability
+import Gamelib.Verification.Reachability.Explore
 
 namespace Gamelib
 

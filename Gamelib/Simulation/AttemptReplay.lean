@@ -29,6 +29,42 @@ private def loop (seed : G) (r : Record S) : Nat → Replay G S
         {rest with trace := {rest.trace with rows :=
           ⟨next,row.ticket,row.used⟩ :: rest.trace.rows}}
 
+-- Keep accepted draws in reverse order until the policy or the source stops.
+private def collect (seed : G) (r : Record S) (rev : List (TicketSource.Row (Record S))) :
+    Nat → Replay G S
+  | 0 => ⟨r,policy.stopReason budget limit r,rev.reverse,seed,.complete⟩
+  | n+1 =>
+    match policy.offer budget limit r with
+    | .error stop => ⟨r,some stop,rev.reverse,seed,.complete⟩
+    | .ok step =>
+      match src.runWide fuel seed [step.table] with
+      | ⟨[],state,status⟩ => ⟨r,none,rev.reverse,state,status⟩
+      | ⟨row::_,state,_⟩ =>
+        let next : Record S := ⟨row.outcome,r.spent+step.cost,r.attempts+1⟩
+        collect state next (⟨next,row.ticket,row.used⟩ :: rev) n
+
+private theorem collect_eq (seed : G) (r : Record S) (rev : List (TicketSource.Row (Record S)))
+    (n : Nat) :
+    policy.collect src fuel budget limit seed r rev n =
+      let out := policy.loop src fuel budget limit seed r n
+      {out with trace := {out.trace with rows := rev.reverse ++ out.trace.rows}} := by
+  induction n generalizing seed r rev with
+  | zero => simp [collect, loop]
+  | succ n ih =>
+    rw [collect, loop]
+    split
+    · simp
+    · split
+      · simp
+      · simp only [ih, List.reverse_cons, List.append_assoc, List.singleton_append]
+
+private def loopTR (seed : G) (r : Record S) (n : Nat) :=
+  policy.collect src fuel budget limit seed r [] n
+
+@[csimp] private theorem loop_eq : @loop = @loopTR := by
+  funext S G size policy src fuel budget limit seed r n
+  simp [loopTR, collect_eq]
+
 /-- Re-evaluate the policy after every accepted draw. Fuel counts attempts
 to generate one ticket and resets for each offered table. -/
 def replay (seed : G) (start : S) : Replay G S :=
@@ -49,7 +85,7 @@ def resume (src : TicketSource G size) (extra budget limit : Nat) (saved : Repla
       | ⟨[],state,status⟩ => ⟨r,none,saved.trace.rows,state,status⟩
       | ⟨row::_,state,_⟩ =>
         let next : Record S := ⟨row.outcome,r.spent+step.cost,r.attempts+1⟩
-        let fuel := used / TicketSource.widthFor size (step.table.entries.map Prod.snd).sum
+        let fuel := used / TicketSource.widthFor size (Distribution.totalWeight step.table.entries)
         let rest := policy.loop src (fuel+extra) budget limit state next (limit-next.attempts)
         {rest with trace := {rest.trace with rows :=
           saved.trace.rows ++ ⟨next,row.ticket,row.used⟩ :: rest.trace.rows}}
@@ -87,7 +123,7 @@ private theorem resume_loop (extra : Nat) (seed : G) (r : Record S) (n : Nat)
           cases status with
           | complete | tooLarge => rfl
           | exhausted used =>
-            simp only [resume,choice,src.exhausted_attempts hit]
+            simp only [resume,choice,Distribution.totalWeight,src.exhausted_attempts hit]
             cases src.retryWide extra state used step.table with
             | mk rows state status =>
               cases rows with

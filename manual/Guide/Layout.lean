@@ -1,8 +1,11 @@
 import VersoManual
-import Gamelib.Interaction.Focus
+import Gamelib.Interaction.Access.Exposure
+import Gamelib.Interaction.Interface
+import Gamelib.Interaction.Focus.Basic
 import Gamelib.Interaction.FocusScroll
 import Gamelib.Interaction.Layout
 import Gamelib.Interaction.Pagination
+import Gamelib.Interaction.Pointer.Aim
 import Gamelib.Interaction.Scroll
 import Gamelib.Interaction.ScrollClear
 import Gamelib.Interaction.ScrollMotion
@@ -23,6 +26,8 @@ Use one coordinate system for each panel.
 *Widget layout*
 
 - {ref "layout-place-widgets-inside-a-safe-area"}[Place widgets inside a safe area]
+- {ref "layout-pointer-aim"}[Measure click tolerance at a fixed point]
+- {ref "layout-check-proposed-slots"}[Check proposed notice slots]
 - {ref "layout-place-timed-notices-without-overlap"}[Place timed notices without overlap]
 - {ref "layout-choose-paths-for-moving-notices"}[Choose paths for moving notices]
 - {ref "layout-stack-notices-or-menu-buttons"}[Stack notices or menu buttons]
@@ -48,7 +53,7 @@ tag := "layout-place-widgets-inside-a-safe-area"
 
 Reserve 24 pixels on the left for a cutout and 16 at the bottom for system gestures. Center a dialog in the remaining area. Place a full-width notice at the top of that same area.
 
-Import `Gamelib.Interaction.Layout`.
+Import `Gamelib.Interaction.Layout.Frame`.
 
 ```lean
 namespace LayoutExamples.PlaceWidgetsInsideASafeArea
@@ -79,6 +84,133 @@ Use `leading` for left or top and `trailing` for right or bottom. With an odd nu
 
 `Panel.outsideSafe` lists visible widgets in panel order, including disabled controls. If the margins consume the viewport, every visible widget fails. For a full-screen backdrop, filter the panel with `Panel.forGesture` to check only the controls that need safe margins.
 
+Use `Panel.clip` when a parent masks part of a child panel. Both viewports use screen coordinates. The button below spans columns 4 through 7. Only columns 6 and 7 receive clicks. The handler still sees the original screen coordinate.
+
+Import `Gamelib.Interaction.Interface`.
+
+```lean
+namespace LayoutExamples.ClipPanel
+open Gamelib
+
+def child : Panel String Unit Unit Point2 where
+  viewport := ⟨0,0,8,6⟩
+  widgets := [{id := "next", frame := ⟨4,2,4,2⟩, handle := fun _ pt => some pt}]
+def parent : Rect := ⟨6,0,10,6⟩
+def cropped := child.clip parent
+
+#guard child.viewport.intersection parent == ⟨6,0,2,6⟩
+#guard cropped.hit () (5,2) == none
+#guard cropped.binding.resolve () ⟨(),(),(6,2)⟩ == some (6,2)
+#guard cropped.hit () (8,2) == none
+#guard cropped.focusOrder () == ["next"]
+#guard child.valid && !cropped.valid
+
+example (pt : Point2) :
+    cropped.hit () pt = if parent.contains pt then child.hit () pt else none :=
+  child.clip_hit parent () pt
+end LayoutExamples.ClipPanel
+```
+
+Clipping changes the viewport alone. `Panel.valid` requires every frame to fit inside that viewport. Check the original panel for layout errors when you intend to crop a frame. `Panel.conflicts` still compares the full frames.
+
+To measure the part of a button inside the viewport, call `trimToViewport` after `clip`. Here the button spans 100 pixels. Its frame keeps 60 pixels after trimming. A disabled overlay covers the middle 52 pixels, leaving two strips, each four pixels wide.
+
+Import `Gamelib.Interaction.Scroll`, `Gamelib.Interaction.Access.Exposure`.
+
+```lean
+namespace LayoutExamples.TrimTargets
+open Gamelib
+
+def panel : Panel String Unit Unit Unit := ⟨⟨0,0,100,40⟩,[
+  {id := "play", frame := ⟨0,0,100,40⟩, handle := fun _ _ => some ()},
+  {id := "cover", frame := ⟨24,0,52,40⟩, enabled := fun _ => false, handle := fun _ _ => none}]⟩
+def masked := panel.clip ⟨20,0,60,40⟩
+def screen := masked.trimToViewport
+
+#guard !masked.valid && screen.valid
+#guard screen.smallTargets () (60,40) == []
+#guard screen.smallTargets () (61,40) == ["play"]
+#guard screen.pointerGaps () (4,40) == some []
+#guard screen.pointerGaps () (5,40) == some ["play"]
+
+example (pt : Point2) : screen.hit () pt = masked.hit () pt :=
+  masked.trimToViewport_hit () pt
+end LayoutExamples.TrimTargets
+```
+
+`smallTargets` checks frame dimensions. `pointerGaps` looks for a contiguous rectangle that receives clicks. Trimming drops empty frames, so use the original focus order to navigate to controls outside the viewport. Check IDs before trimming if an offscreen duplicate would be a layout error.
+
+# Measure click tolerance at a fixed point
+%%%
+tag := "layout-pointer-aim"
+%%%
+
+A tutorial aims at the center of the Play button. A disabled badge covers its right
+edge while an update downloads. Check how far the player can miss the indicated
+point in either direction and still start the game.
+
+Import `Gamelib.Interaction.Pointer.Aim`.
+
+```lean
+namespace LayoutExamples.PointerAim
+open Gamelib
+
+def menu : RegionPanel String Bool Unit String :=
+  ⟨⟨0,0,41,41⟩,[
+    {id := "play",frame := ⟨0,0,41,41⟩,fallback := fun _ => some "start"},
+    {id := "badge",frame := ⟨34,0,7,41⟩,visible := id,enabled := fun _ => false}]⟩
+
+def aim := (20,20)
+
+#guard menu.aimRadius? false "play" () "start" aim == some 20
+#guard menu.aimRadius? true "play" () "start" aim == some 13
+#guard menu.aimIssue true "play" () "start" aim 14 ==
+  some (.area (.pixel (34,6) (.blocked "badge")))
+#guard menu.aimRadius? true "play" () "start" (33,20) == some 0
+#guard menu.aimRadius? true "play" () "start" (34,20) == none
+end LayoutExamples.PointerAim
+```
+
+With the badge visible, each coordinate can vary by up to 13 pixels, including
+diagonal misses. At 14 pixels, the first blocked point in row order is `(34,6)`.
+At `(33,20)` the exact click works. At `(34,20)` even that click fails.
+
+{name Gamelib.RegionPanel.aimRadius?_spec}`RegionPanel.aimRadius?_spec` relates the maximum radius to all clicks in
+the square. The check ends at action dispatch. It does not run the game step.
+
+# Check proposed notice slots
+%%%
+tag := "layout-check-proposed-slots"
+%%%
+
+A notice can fit on screen even when the designer excluded its slot. Here slot 1 fits but is absent from the options. Slot 3 is listed but extends past the right edge.
+
+Import `Gamelib.Interaction.Layout.Timed.Validation`.
+
+```lean
+namespace LayoutExamples.ProposedSlots
+open Gamelib
+
+def notice : Booking Unit String := ⟨(),"Ready",Window.mk 1 4⟩
+
+def hud : TimedLayout Unit String Nat where
+  safe := ⟨0,0,300,40⟩
+  options _ := [2,3,0]
+  frame _ slot := ⟨100 * slot,0,100,40⟩
+
+#guard hud.fits (notice,1)
+#guard !hud.fits (notice,3)
+#guard (hud.choices notice).map Prod.snd == [2,0]
+#guard hud.issues [notice,notice] [1,3] == [.unavailable 0,.rejected 1]
+#guard hud.check [notice,notice] [2,0]
+
+end LayoutExamples.ProposedSlots
+```
+
+Use `fits` to check a single frame and `clear` to check whether two notices share any active pixel. For those checks alone, import `Gamelib.Interaction.Layout.Timed.Geometry` or `Gamelib.Interaction.Layout.Moving.Geometry`.
+
+Both layout types expose `choices` and `mem_choices`. The list keeps the designer's order and repeated options. Each entry must be listed and safe for the entire booking. To check a proposed set of paths, import `Gamelib.Interaction.Layout.Moving.Validation`. The validation modules include geometry and leave out assignment search.
+
 # Place timed notices without overlap
 %%%
 tag := "layout-place-timed-notices-without-overlap"
@@ -86,7 +218,7 @@ tag := "layout-place-timed-notices-without-overlap"
 
 A 300-pixel HUD has two top slots, each 160 pixels wide. They share 20 pixels. A second notice can move to a lower row while the first is visible. At tick 5 a third notice can reuse the first notice's rectangle.
 
-Import `Gamelib.Interaction.Layout`.
+Import `Gamelib.Interaction.Layout.Timed`.
 
 ```lean
 namespace LayoutExamples.PlaceTimedNoticesWithoutOverlap
@@ -109,11 +241,22 @@ def hud : TimedLayout Unit String Slot where
 
 #guard hud.collision? (notices[0],.left) (notices[1],.right) == some (3,140,0)
 #guard !hud.check notices [.left,.right,.left]
+#guard hud.firstIssue? notices [.left,.right,.left] == some (.incompatible 0 1)
+#guard hud.firstIssue? notices [.left,.lower,.left] == none
+#guard hud.issues [notices[0],notices[2],notices[1]] [.left,.left,.right] ==
+  [.incompatible 0 2,.incompatible 1 2]
+#guard hud.issues notices [.left,.right,.left] == [.incompatible 0 1,.incompatible 1 2]
+#guard hud.issues notices [.left,.left,.left] == [.unavailable 1]
+#guard (hud.place [notices[0],notices[2]]).map (·.map Prod.snd) == some [.left,.left]
 #guard (hud.place notices).map (·.map Prod.snd) == some [.left,.lower,.left]
 
 def topOnly := {hud with safe := ⟨0,0,300,40⟩}
-#guard (topOnly.place notices).isNone
-#guard (topOnly.conflict notices).map List.length == some 2
+def conflictingTasks :=
+  match topOnly.placeOrConflict notices with
+  | .ok _ => []
+  | .error core => core.map Booking.task
+
+#guard conflictingTasks.length == 2
 end LayoutExamples.PlaceTimedNoticesWithoutOverlap
 ```
 
@@ -121,9 +264,21 @@ Use `options` for each booking's permitted slots and `frame` for its actual dime
 
 `collision?` checks only the given windows and rectangles. It returns the first shared tick and the top-left shared pixel, as proved by `collision?_spec`. Use `check` to verify the slot count, eligibility, safe area and pairwise separation. `check_iff` relates the result to `TimedLayout.Valid`.
 
-`place` returns booking and slot pairs in input order. `place_valid` proves validity and `place_check` proves that the selected slots pass the checker. By `place_none_iff`, failure rules out all combinations of the supplied options. Use `conflict` to isolate a failing sublist. Any proper sublist of that result fits by `conflict_minimal`.
+Use `issues` to locate failures in a proposed plan. Positions start at zero and distinguish repeated bookings. A count mismatch gives the expected and actual counts. With matching counts, you get every unavailable or unsafe choice in input order. Once all choices pass, you get all colliding pairs in order of their first index, then their second. Here “Joined” overlaps both neighbors, while “Ready” ends just as “Go” starts.
 
-The layout module imports `Gamelib.Time.Schedule` and `Gamelib.Verification.Assignment.Basic`. Pair checks use rectangle and window boundaries. Searching for a complete placement can take exponential time in the number of notices.
+`issues_eq_nil_iff` proves that an empty list means the plan passes `check` and vice versa. Both layout types use `Assignment.choiceIssues`. See `Assignment.mem_choiceIssues` for the exact conditions for each error.
+
+Use `firstIssue?` to stop at the first failure. It returns the same result as taking the head of `issues`, as proved by `firstIssue?_eq`. Use `check` when you only need a yes or no.
+
+For both fixed and moving notices, compiled `check`, `issues` and `firstIssue?` check whether start ticks are in nondecreasing order. If so, each notice only needs comparisons with later notices that start before it ends. Windows that touch at one endpoint share no active tick. With N notices and K overlapping pairs, the scan takes O(N + K) work excluding the cost of the layout rules. The full list can contain K collisions.
+
+If a start tick goes backwards, the scan keeps the original indices and can visit all N(N − 1)/2 pairs. The same worst case applies when every window overlaps. The scan uses O(N) working space in addition to its output.
+
+`place` returns booking and slot pairs in input order. `place_valid` proves validity and `place_check` proves that the selected slots pass the checker. By `place_none_iff`, failure rules out all combinations of the supplied options. Use `placeOrConflict` when you need a plan on success and a diagnosis on failure. It runs the initial search once. If that fails, it searches sublists to isolate the conflict. `placeOrConflict_spec` proves that the plan matches `place` and the failing sublist matches `conflict` in their respective cases. Every proper sublist of the conflict fits by `conflict_minimal`. Other conflicts may contain fewer bookings.
+
+For fixed and moving notices, compiled `place`, `placeOrConflict` and `conflict` try each booking’s first safe option together. If those choices fit, `Assignment.solve_of_heads` proves that the ordinary solver would pick the same plan. “Ready” and “Go” can both take the left slot because their windows only touch. Adding “Joined” forces the search to try its lower slot.
+
+With start ticks in order, testing the initial plan takes O(N + K) work after preparing the choices, excluding the cost of each pair check. If the first choices collide, the solver backtracks over the prepared options. Searching for a complete placement can still take exponential time in the number of notices.
 
 # Choose paths for moving notices
 %%%
@@ -132,7 +287,7 @@ tag := "layout-choose-paths-for-moving-notices"
 
 Two markers trade places over four ticks. They start and finish apart but meet at pixel `(2,0)` on tick 2. Give the second marker a choice of rows so it can pass below the first.
 
-Import `Gamelib.Interaction.Layout`.
+Import `Gamelib.Interaction.Layout.Moving`.
 
 ```lean
 namespace LayoutExamples.ChoosePathsForMovingNotices
@@ -155,10 +310,13 @@ def hits := hud.collisionRuns (a,false) (b,false)
 #guard hud.collision? (a,false) (b,false) == some (2,2,0)
 #guard hits.map (fun w => (w.start,w.stop)) == [(2,3)]
 #guard !hud.check [a,b] [false,false]
-#guard (hud.place [a,b]).map (·.map Prod.snd) == some [false,true]
+#guard hud.firstIssue? [a,b] [false,false] == some (.incompatible 0 1)
+#guard hud.issues [a,b] [false,false] == [.incompatible 0 1]
+#guard (hud.placeOrConflict [a,b]).toOption.map (·.map Prod.snd) == some [false,true]
 
 def singleRow := {hud with safe := ⟨0,0,5,1⟩}
 #guard singleRow.firstUnsafe? (b,true) == some 0
+#guard singleRow.issues [a,b] [false,true] == [.rejected 1]
 #guard Window.totalTicks (singleRow.unsafeRuns (b,true)) == 5
 #guard (singleRow.place [a,b]).isNone
 end LayoutExamples.ChoosePathsForMovingNotices
@@ -170,7 +328,7 @@ Supply a {ref "text-turn-and-pause-along-a-pixel-path"}[pixel path] for each can
 
 `collision?` returns the earliest collision tick and the top-left pixel of the intersection at that tick. In this example, the two notices meet at pixel `(2,0)` on tick 2. `firstUnsafe?` returns the first active tick when a frame fails the safe-area check. Each query returns `none` if the problem never occurs. See `collision?_spec` and `firstUnsafe?_spec`.
 
-Use `check` for a proposed path list or `place` to find a complete assignment. See `check_iff`, `place_valid`, `place_check` and `place_none_iff` for the guarantees. If no assignment fits, `conflict` isolates a failing sublist whose proper sublists all fit.
+Use `check` for a proposed path list or `place` to find a complete assignment. Use `firstIssue?` for the first failure in booking order or `issues` for the full list at that stage. Pair order follows booking indices, so the first reported pair may collide later than another pair. Call `firstUnsafe?` for a rejected path or `collision?` for an incompatible pair. See `check_iff`, `place_valid`, `place_check` and `place_none_iff` for the guarantees. Use `placeOrConflict` to return the same plan or a failing sublist whose proper sublists all fit.
 
 The layout module imports `Gamelib.Space.PixelPath` and `Gamelib.Time.Settings`. Checks use integer ticks and pixel changes. They skip holds and cannot detect a crossing between ticks. For unrounded rectangles with linearly moving edges, use {ref "modeling-compare-transitions-on-different-clocks"}[`Tween.overlapAt`] to check between ticks. Cost grows with the number of position changes, and searching all path combinations can take exponential time.
 
@@ -181,7 +339,7 @@ tag := "layout-stack-notices-or-menu-buttons"
 
 Three notices need 32, 48 and 32 pixels of height. With 12 pixels between notices, the stack needs 136 pixels. The available strip has only 127. Keep the heights and reduce the gap to seven pixels.
 
-Import `Gamelib.Interaction.Layout`.
+Import `Gamelib.Interaction.Layout.Stack`.
 
 ```lean
 namespace LayoutExamples.StackNoticesOrMenuButtons
@@ -302,13 +460,14 @@ def screen : Rect := ⟨24,16,120,60⟩
 
 def visibleList := listPanel.scrolled screen (0,30)
 #guard visibleList.valid
+#guard visibleList.hit () (24,36) == some "last"
 #guard visibleList.widgets.map Widget.frame == [⟨24,16,120,10⟩,⟨24,36,120,40⟩]
 #guard visibleList.binding.resolve () ⟨(),(),(24,36)⟩ == some (0,50)
 #guard visibleList.binding.resolve () ⟨(),(),(24,26)⟩ == none
 end LayoutExamples.ScrollToAFocusedControl
 ```
 
-Use the original panel for keyboard navigation. The screen panel omits fully clipped widgets. Its handlers receive content coordinates. By `Panel.scrolled_binding`, a pointer over the document produces the same result as the corresponding content input, including when a disabled control blocks another. The blank space beyond a short document ignores input.
+Use the original panel for keyboard navigation. The screen panel omits fully clipped widgets. Its handlers receive content coordinates. `Panel.scrolled_hit` and `Panel.scrolled_binding` prove that the hit ID and action agree with the corresponding content input, including when a disabled control blocks another. The blank space beyond a short document ignores input.
 
 Offsets measure pixels from the content origin. `ScrollView.window` clamps them to the document. `ScrollView.reveal` moves each axis only as far as needed to show a rectangle in full. It returns `none` for empty targets, targets outside the content or targets larger than the screen. `Panel.revealFocus` also requires a matching visible, enabled widget. These checks cover geometry. Use `Panel.actionArea` to check whether another widget intercepts clicks.
 
@@ -352,7 +511,7 @@ tag := "layout-find-the-shortest-focus-replay-that-leaves-a-control-obscured"
 
 The last button ends at the bottom of the document. A fixed footer covers its last ten pixels. Scrolling farther would expose blank space beyond the document, so the controller can focus the button but the player cannot see all of it.
 
-Import `Gamelib.Interaction.Focus`, `Gamelib.Interaction.FocusScroll`.
+Import `Gamelib.Interaction.Focus.Basic`, `Gamelib.Interaction.FocusScroll`.
 
 ```lean
 namespace LayoutExamples.FindTheShortestFocusReplayThatLeavesAControlObscured
@@ -378,12 +537,13 @@ private def checkResult1 : Bool :=
     | .ok ui =>
       let path := ["down","down"]
       layout.findIssue menu ui ["down"] 2 == RouteResult.found path &&
+      layout.findIssueReport menu ui ["down"] 2 == RouteReport.found path ((),2) ScrollIssue.obscured &&
       layout.diagnose menu ui path == some (((),2),ScrollIssue.obscured)
 #guard checkResult1
 end LayoutExamples.FindTheShortestFocusReplayThatLeavesAControlObscured
 ```
 
-Use `resolve` with the current offset after each accepted input. Supply the screen for the new state, any companion frames in content coordinates and the active overlays in screen coordinates. The result distinguishes three failures.
+Use `findIssueReport` to get the shortest path, final state and cause in one search. Use `resolve` with the current offset after each accepted input. Supply the screen for the new state, any companion frames in content coordinates and the active overlays in screen coordinates. The result distinguishes three failures.
 
 :::table +header
 *

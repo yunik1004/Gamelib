@@ -1,4 +1,4 @@
-import Gamelib.Simulation.Recording
+import Gamelib.Simulation.Recording.Basic
 
 namespace Gamelib.System
 variable {S A E R M : Type}

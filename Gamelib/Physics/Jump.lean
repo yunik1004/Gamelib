@@ -1,5 +1,5 @@
-import Gamelib.Core.Foundation
-import Gamelib.Core.Threshold
+import Gamelib.Core.Foundation.Types
+import Gamelib.Core.Threshold.Basic
 
 namespace Gamelib.Motion
 

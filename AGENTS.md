@@ -1,36 +1,58 @@
 # Working on gamelib
 
+## Before editing
+
+- Run `git status --short` and preserve unrelated changes.
+- Use the Lean version in [lean-toolchain](lean-toolchain). Read the relevant [module guide](docs/Modules.md) sections and the code you plan to change.
+- Use parallel agents for independent tasks throughout development. Agree on shared signatures and assign each file to one writer. Give each available agent the next independent task while other work and checks continue.
+
 ## Package boundaries
 
-Use `gamelib` for the project and Lake package. Use `Gamelib` for the Lean library, imports and namespace. Keep `Gamelib` as the sole default Lake target. Put reusable definitions and proofs in `Gamelib/` and regression tests in `GamelibTest/`. Keep builds and tests self-contained.
-
-Add GitHub Actions workflows only at the user's request.
+- Use `gamelib` for the project and Lake package. Use `Gamelib` for the Lean library, imports and namespace. Keep `Gamelib` as the sole default Lake target.
+- Put reusable definitions and proofs in `Gamelib/` and regression tests in `GamelibTest/`. Keep builds and tests self-contained. Each test file must run independently.
+- Keep mathlib-dependent proofs and tests in the [optional proof project](docs/Modules.md#verify-real-bounds). Keep documentation dependencies in the [documentation projects](docs/Modules.md#build-the-documentation).
+- When changing Lean versions, update all project toolchains, the README version, the mathlib release tag and the pinned documentation dependencies. Keep Lake manifests consistent with their package configurations.
+- Add GitHub Actions workflows only at the user's request.
 
 ## Lean changes
 
-- Use the version in `lean-toolchain`. Read the [module guide](docs/Modules.md) and the affected code.
-- Prefer exact fractions for rates, probabilities and other rational values. Use short decimals when a display rule specifies a fixed precision.
 - Use ordinary Lean declarations. Let callers choose project-specific types, identifiers, units and parameters.
-- Extend an existing module when the definition fits its scope. Import dependencies directly, avoid cycles and expose public modules through `Gamelib.lean`.
-- Preserve public names and behavior. Document any changes to imports, units, endpoints, ordering or failure conditions.
+- Prefer exact fractions for rational values. Use short decimals when a display rule specifies fixed precision.
+- Extend an existing module when the definition fits its scope. Import dependencies directly, avoid cycles and expose public modules through [Gamelib.lean](Gamelib.lean).
+- Preserve public names and behavior. Document changes to imports, units, endpoints, ordering or failure conditions.
 - Use `#guard` for concrete cases and theorems for quantified claims. Test boundaries and include a failing input when changing a rule. Complete proofs without placeholders or new axioms.
 
 ## Documentation
 
-Write all documentation, code comments and docstrings in English. Update the relevant guide when you change an API or its guarantees.
+Write documentation, code comments and docstrings in English. Apply `stop-slop` to prose. Lead with the task or result. State the inputs, observed behavior and limits of each check. Distinguish a single trace, a finite sample and a proof about all reachable states. See the [verification guide](manual/Guide/Verification.lean).
 
-Start the [README](README.md) with a brief description. Use three sections, `Installation`, `Example` and `Documentation`. Keep one runnable snippet under `Example`. Keep walkthroughs in `manual/Guide/` and the module index and build instructions in `docs/Modules.md`. Keep repository policies here and test coverage in the [test guide](GamelibTest/README.md).
+Update the relevant guide whenever an API or its guarantees change.
 
-Apply `stop-slop` when editing prose. Lead with the task or result. Replace vague claims with the input, observed behavior and limits of the check. Cut repeated introductions and rhetorical questions. Keep technical qualifications. Distinguish a single trace from a finite sample or a proof about all reachable states. See the [verification guide](manual/Guide/Verification.lean).
+| Location | Content |
+|---|---|
+| [README.md](README.md) | Brief description followed by `Installation`, `Example` and `Documentation`. Include one runnable Lean snippet under `Example`. |
+| [docs/Modules.md](docs/Modules.md) | Module index, import guidance, API limits and build instructions |
+| `manual/Guide/` | Verso walkthroughs with checked Lean examples |
+| Lean source | API contracts in docstrings and module introductions in `/-! ... -/` comments |
+| [GamelibTest/README.md](GamelibTest/README.md) | Test index and coverage |
+| AGENTS.md | Repository policies and contributor checks |
 
-Use the repository URL in installation examples. Avoid assumptions about local checkout names. Run each Lean snippet in a separate file. Check relative links and test dependency instructions in a temporary consumer project.
+Use the repository URL in installation examples. Avoid assumptions about local checkout names.
 
-Keep API contracts in Lean docstrings and module introductions in `/-! ... -/` comments. Use Verso for walkthroughs with checked Lean examples. Link sections with `{ref ...}` and update the [task index](manual/Guide/Tasks.lean) when adding a task. Link the task description to its example and mark each API declaration with `{name}` so Verso checks that it resolves. Include declarations with `{docstring ...}` when the manual needs their signatures. Keep documentation dependencies in the [documentation projects](docs/Modules.md#build-the-documentation). Update their toolchains and pinned dependencies when changing the root Lean version. Exclude generated HTML from commits.
+### Verso examples
 
-Place an import list such as “Import `Gamelib.Time.Schedule`.” immediately above each Verso Lean block. Separate modules with a comma and a space. Use “Continue in the same file.” for a block that extends the preceding example. Keep `open` commands in the example.
+- Link sections with `{ref ...}`. Add each new task to the [task index](manual/Guide/Tasks.lean) and link its description to the example.
+- Mark API names with `{name}` so Verso checks that they resolve. Use `{docstring ...}` when readers need the signature.
+- Place an import list such as “Import `Gamelib.Time.Schedule`.” immediately above each Lean block. Separate modules with a comma and a space. For a continuation, write “Continue in the same file.” Keep `open` commands in the example.
 
-## Local checks
+## Checks
 
-Run `lake test` from the repository root. Keep each test file self-contained. After changing documentation examples, run `(cd manual && lake test && lake exe manual)` from the repository root.
+Run the full checks on the combined changes from the repository root.
 
-Check `git status --short` before editing and `git diff --check` before committing. Preserve unrelated changes. Keep the Lake manifest and toolchain consistent with the package configuration. Exclude build artifacts and temporary projects from commits.
+| When | Check |
+|---|---|
+| Every change | `lake test` |
+| Documentation changes | Check relative links and run each standalone Lean snippet in a separate file. After changing examples, run `(cd manual && lake test && lake exe manual)`. |
+| Installation instructions | Test the dependency in a temporary consumer project. |
+| Optional proofs or the calculations they verify | `(cd proofs && lake build && lake test)` |
+| Before committing | Run `git diff --check`. Exclude generated HTML, build artifacts and temporary projects. |

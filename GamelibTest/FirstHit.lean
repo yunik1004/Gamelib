@@ -10,6 +10,9 @@ private def certain : Distribution String := ⟨[("key",1),("coin",0)],by decide
 private def key (s : String) := s == "key"
 private def schedule := [quarter,half,certain]
 
+#guard (FirstHit.Streak.mk 2 3).next true == ⟨3,0⟩
+#guard (FirstHit.Streak.mk 2 3).next false == ⟨2,4⟩
+
 #guard (FirstHit.draw key []).entries == [(none,1)]
 #guard FirstHit.guarantee key [] == none
 #guard FirstHit.expectedAttempts key [] == 0
@@ -44,6 +47,19 @@ private def schedule := [quarter,half,certain]
 #guard FirstHit.firstAtLeast key (List.replicate 1000 half) (1 - 1/2^1000) == some 1000
 #guard FirstHit.firstAbove key (List.replicate 1000 half) (1 - 1/2^1000) == none
 
+-- Only the last table can hit. Its sole positive row follows a long zero-weight prefix.
+private def lateHit (n : Nat) : Bool :=
+  let sparse : Distribution Bool := ⟨List.replicate n (false,0) ++ [(true,1)],by simp⟩
+  let misses := List.replicate n (Distribution.certain false)
+  let ds := misses ++ [sparse]
+  let expected := (List.range' 1 n).map fun i => (some i,0)
+  (FirstHit.draw id ds).entries == expected ++ [(some (n+1),1),(none,0)] &&
+    FirstHit.guarantee id misses == none && FirstHit.guarantee id ds == some (n+1) &&
+    FirstHit.probabilityBy id ds n == 0 && FirstHit.probabilityBy id ds (n+1) == 1 &&
+    FirstHit.firstAtLeast id ds 1 == some (n+1) && FirstHit.expectedAttempts id ds == n+1
+
+#guard lateHit 100000
+
 -- Enumerate every ticket tuple, including tickets after a hit.
 private def enumerate : List (Distribution Bool) → List (Option Nat)
   | [] => [none]
@@ -76,6 +92,28 @@ private def verify (ds : List (Distribution Bool)) :=
 
 example : (tables.all fun a => tables.all fun b =>
     tables.all fun c => tables.all fun d => verify [a,b,c,d]) = true := by native_decide
+
+-- Compare a finite schedule with a streak that forces a hit on the next draw.
+private def compareStreak (ds : List (Distribution Bool)) : Bool := Id.run do
+  let step := FirstHit.Streak.step id ds
+  let goal := fun s : FirstHit.Streak => decide (0 < s.hits)
+  for carry in [0:ds.length+2] do
+    let remaining := ds.drop carry
+    for n in [0:remaining.length+3] do
+      let scheduled := (remaining ++ [Distribution.certain true]).take n
+      let outcomes := enumerate scheduled
+      let rate := (outcomes.countP Option.isSome : Rat) / outcomes.length
+      let mean := ((outcomes.map fun out => out.getD scheduled.length).sum : Rat) / outcomes.length
+      if FirstHit.reached step goal ⟨0,carry⟩ n != rate then return false
+      if FirstHit.expectedSteps step goal ⟨0,carry⟩ n != mean then return false
+      if FirstHit.Streak.chance id ds carry n 1 != rate then return false
+  return true
+
+#guard compareStreak []
+#guard compareStreak [.certain false,.certain false]
+#guard compareStreak [⟨[(true,0),(false,2),(true,1),(false,1)],by decide⟩]
+example : (tables.all fun a => tables.all fun b =>
+    tables.all fun c => compareStreak [a,b,c]) = true := by native_decide
 
 private def priced : List (FirstHit.Attempt String) :=
   [⟨2,quarter⟩,⟨0,half⟩,⟨5,certain⟩]
@@ -172,152 +210,17 @@ private def verifyCycle (a b carry n : Nat) : Bool := Id.run do
 example : ((List.range 3).all fun a => (List.range 3).all fun b =>
     (List.range 4).all fun c => (List.range 7).all (verifyCycle a b c)) = true := by native_decide
 
-private def gem (item : Nat) := item != 0
-private def gems : Guaranteed gem :=
-  ⟨⟨[(1,1),(2,2),(1,1),(0,0)],by decide⟩,by decide⟩
-private def pool : List (Distribution Nat) := [⟨[(0,1),(1,1)],by decide⟩]
-private def keep (bag : List Nat) (a : Nat) := a :: bag
+#guard chance key (List.replicate 1000 half) 0 1000 1 == 1 - 1 / 2^1000
+-- Symmetry splits all but the 184,756 sequences with exactly ten hits.
+#guard (outcomes key (List.replicate 20 half) 0 20).probability
+  (fun s => 10 ≤ s.hits) == (1 + 184756 / 2^20) / 2
 
-#guard (Guaranteed.check gem gems.table).isSome
-#guard (Guaranteed.check gem (Distribution.certain 0)).isNone
-#guard (Guaranteed.check gem ⟨[(1,3),(0,1)],by decide⟩).isNone
-#guard (rewards gem pool gems keep [7] 0 0).entries == [((⟨0,0⟩,[7]),1)]
-#guard (rewards gem pool gems keep [] 0 2).probability (fun x => x.2 == [2,0]) == 1/4
-#guard (rewards gem pool gems keep [] 0 2).probability (fun x => x.2 == [0,1]) == 1/4
-#guard (rewards gem pool gems keep [] 1 2).probability (fun x => x.2 == [2,0]) == 0
-#guard (rewards gem [] gems keep [] 99 2).probability (fun x => x.2 == [2,2]) == 1/4
-#guard (advanceRewards gem pool gems keep (⟨4,1⟩,[7]) 1).probability
-  (fun x => x == (⟨5,0⟩,[2,7])) == 1/2
-
-example (carry n : Nat) :
-    ∀ x ∈ (rewards gem pool gems keep [] carry n).entries.map Prod.fst,
-      x.2.length = n ∧ x.2.countP gem = x.1.hits := by
-  apply rewards_preserves gem pool gems keep [] carry n
-    (fun i s xs => xs.length = i ∧ xs.countP gem = s.hits)
-  · simp
-  · intro i s xs ih a
-    cases h : gem a <;> simp [keep,ih,h]
-
--- Compare all two-ticket ordinary tables on three item IDs with direct
--- enumeration. A forced draw uses either of the two nonzero IDs.
-private def verifyItems (a b carry n : Nat) : Bool := Id.run do
-  let tables : List (Distribution Nat) := [⟨[(a,1),(b,1)],by simp⟩]
-  let actual := rewards gem tables gems keep [] carry n
-  let runs := (List.range (2^n)).map fun bits =>
-    (List.range n).foldl (fun (x : FirstHit.Streak × List Nat) j =>
-      let item := if x.1.misses == 1 then 1 + (bits.testBit j).toNat
-        else if bits.testBit j then a else b
-      let next := if item == 0 then FirstHit.Streak.mk x.1.hits 1 else ⟨x.1.hits+1,0⟩
-      (next,item::x.2)) (⟨0,min carry 1⟩,[])
-  for x in runs.eraseDups do
-    if actual.probability (· == x) != (runs.count x : Rat) / runs.length then return false
-  return true
-
-example : ((List.range 3).all fun a => (List.range 3).all fun b =>
-    (List.range 3).all fun c => (List.range 6).all (verifyItems a b c)) = true := by native_decide
-
--- A player receives gem 1 once, then gem 2. After gem 1 the first
--- ordinary draw of each cycle always misses.
-private def collection (limit : Nat) : RewardPolicy gem (List Nat) where
-  limit := limit
-  ordinary bag i :=
-    if 1 ∈ bag then
-      if i.val == 0 then .certain 0 else ⟨[(0,1),(2,1)],by decide⟩
-    else ⟨[(0,1),(1,1)],by decide⟩
-  forced bag :=
-    if 1 ∈ bag then ⟨⟨[(0,0),(2,1)],by decide⟩,by decide⟩
-    else ⟨.certain 1,by decide⟩
-  record := keep
-
-#guard ((collection 0).outcomes [] 99 2).entries == [((⟨2,0⟩,[2,1]),1)]
-#guard ((collection 1).outcomes [] 0 2).probability (fun x => x.1.hits == 2) == 0
-#guard ((collection 2).outcomes [1] 1 1).probability (fun x => x.2 == [2,1]) == 1/2
-#guard ((collection 2).outcomes [1] 3 0).entries == [((⟨0,2⟩,[1]),1)]
-
-example (limit carry n : Nat) :
-    ∀ x ∈ ((collection limit).outcomes [] carry n).entries.map Prod.fst,
-      x.2.count 1 ≤ 1 := by
-  apply (collection limit).preserves [] carry n (fun _ _ bag => bag.count 1 ≤ 1)
-  · decide
-  · intro i s bag ih a w row pos
-    simp only [RewardPolicy.table,collection] at row
-    simp only [collection,keep,List.count_cons]
-    by_cases owned : 1 ∈ bag
-    · simp [owned,apply_ite] at row
-      split at row <;> simp_all [Distribution.certain] <;> grind
-    · simp [List.count_eq_zero_of_not_mem owned]
-      split <;> decide
-
-private def verifyCollection (limit carry n : Nat) (bag : List Nat) : Bool := Id.run do
-  let actual := (collection limit).outcomes bag carry n
-  let runs := (List.range (2^n)).map fun bits =>
-    (List.range n).foldl (fun (x : FirstHit.Streak × List Nat) j =>
-      let owned := x.2.contains 1
-      let success := x.1.misses == limit ||
-        (bits.testBit j && (!owned || x.1.misses > 0))
-      if success then (⟨x.1.hits+1,0⟩,(if owned then 2 else 1)::x.2)
-      else (⟨x.1.hits,x.1.misses+1⟩,0::x.2)) (⟨0,min carry limit⟩,bag)
-  for x in runs.eraseDups do
-    if actual.probability (· == x) != (runs.count x : Rat) / runs.length then return false
-  return true
-
-example : ((List.range 3).all fun limit => (List.range 4).all fun carry =>
-    (List.range 6).all fun n => [[],[1]].all (verifyCollection limit carry n)) = true := by
-  native_decide
-
-private def toggle (b : Bool) := Distribution.certain (!b)
-#guard (FirstHit.runUntil toggle id true 5).entries == [((0,true),1)]
-#guard (FirstHit.runUntil toggle id false 0).entries == [((0,false),1)]
-#guard (FirstHit.runUntil toggle id false 2).entries == [((1,true),1)]
-#guard FirstHit.minimumDeadline toggle id false 1 0 == none
-#guard FirstHit.minimumDeadline toggle id false 1 1 == some 1
-#guard FirstHit.minimumDeadline toggle id true 1 0 == some 0
-#guard FirstHit.minimumDeadline toggle id false 0 0 == some 0
-#guard FirstHit.minimumDeadline toggle id true (5/4) 5 == none
-
-private def retryGem (_ : Bool) : Distribution Bool := ⟨[(true,1),(false,3)],by decide⟩
-#guard (FirstHit.runUntil retryGem id false 2).probability (· == (2,true)) == 3/16
-#guard (FirstHit.runUntil retryGem id false 2).probability (· == (2,false)) == 9/16
-#guard (FirstHit.runUntil retryGem id false 2).expectation (fun x => x.1) == 7/4
-#guard FirstHit.minimumDeadline retryGem id false (7/16) 12 == some 2
-#guard FirstHit.minimumDeadline retryGem id false (1/2) 12 == some 3
-
--- Generate full paths even after success. Locate the first matching state
--- independently of the absorbing transition used by runUntil.
-private def checkStop (code mask : Nat) (start : Bool) (n : Nat) : Bool := Id.run do
-  let goal := fun (x : Bool) => mask.testBit x.toNat
-  let next := fun (x coin : Bool) => code.testBit (2*x.toNat + coin.toNat)
-  let step := fun x => (⟨[(next x false,1),(next x true,1)],by simp⟩ : Distribution Bool)
-  let paths := (List.range (2^n)).map fun bits =>
-    let states := (List.range n).scanl (fun x i => next x (bits.testBit i)) start
-    let i := min n (states.findIdx goal)
-    (i,states[i]!)
-  let byTime := fun k : Nat =>
-    ((paths.countP (fun x => x.1 ≤ k && goal x.2)) : Rat) / paths.length
-  if FirstHit.reached step goal start n != byTime n then return false
-  for rate in [(-1/4 : Rat),0,1/4,1/2,3/4,1,5/4] do
-    let expected := (List.range (n+1)).find? fun k => rate ≤ byTime k
-    if FirstHit.minimumDeadline step goal start rate n != expected then return false
-  let result := FirstHit.runUntil step goal start n
-  for x in paths.eraseDups do
-    if result.probability (· == x) != (paths.count x : Rat) / paths.length then return false
-  return true
-
-example : ((List.range 16).all fun code => (List.range 4).all fun mask =>
-    [false,true].all fun start => (List.range 5).all (checkStop code mask start)) = true := by
-  native_decide
-
--- Every win has a distinct state and time. A miss increments the counter.
-private def chase (s : Nat × Bool) : Distribution (Nat × Bool) :=
-  ⟨[((s.1,true),1),((s.1+1,false),99),((0,true),0)],by simp⟩
-
-example : FirstHit.reached chase Prod.snd (0,false) 1000 = 1 - (99/100 : Rat)^1000 := by
-  native_decide
-
-example : FirstHit.minimumDeadline chase Prod.snd (0,false)
-    (1 - (99/100 : Rat)^1000) 1000 = some 1000 := by native_decide
-
-example : FirstHit.minimumDeadline chase Prod.snd (0,false)
-    (1 - (99/100 : Rat)^1000) 999 = none := by native_decide
+-- Carry skips the certain hit and exposes the high-weight tables.
+private def heavyTail :=
+  let table : Distribution String := ⟨[("key",2^254),("coin",3*2^254)],by decide⟩
+  certain :: List.replicate 1000 table
+#guard FirstHit.probabilityBy key heavyTail 1001 == 1
+#guard chance key heavyTail 0 1001 1 == 1
+#guard chance key heavyTail 1 2 1 == 7/16
 
 end GamelibTest.FirstHit

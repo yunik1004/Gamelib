@@ -1,4 +1,4 @@
-import Gamelib.Interaction.Layout
+import Gamelib.Interaction.Layout.Stack
 
 namespace Gamelib
 

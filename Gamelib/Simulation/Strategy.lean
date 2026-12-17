@@ -1,4 +1,4 @@
-import Gamelib.Core.Probability
+import Gamelib.Core.Probability.Expectation
 
 namespace Gamelib
 

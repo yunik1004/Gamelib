@@ -1,5 +1,8 @@
+import Gamelib.Simulation.Dynamics.Audit
+import Gamelib.Simulation.Dynamics.Inspection
+import Gamelib.Simulation.Dynamics.Reachability
 import Gamelib.Simulation.Checkpoint
-import Gamelib.Verification.Branch
+import Gamelib.Verification.Branch.Issues
 
 /-!
 # Audit checkpoint restores

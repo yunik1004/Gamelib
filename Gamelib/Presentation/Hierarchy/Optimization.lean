@@ -1,5 +1,5 @@
 import Gamelib.Presentation.Hierarchy.Basic
-import Gamelib.Verification.Assignment.Optimization
+import Gamelib.Verification.Assignment.Optimization.Minimum
 
 namespace Gamelib.AssetPlan
 

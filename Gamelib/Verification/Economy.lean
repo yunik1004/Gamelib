@@ -1,6 +1,6 @@
-import Gamelib.Verification.Balance
-import Std.Data.HashMap
-import Std.Data.HashSet
+import Gamelib.Verification.Balance.Cash
+import Std.Data.HashMap.Lemmas
+import Std.Data.HashSet.Basic
 
 namespace Gamelib
 
@@ -15,6 +15,11 @@ inductive CashResult (A : Type) where
 namespace System
 variable {S A : Type} (m : System S A Int)
 
+private theorem closing_any (cash : Int) (xs : List Int) (test : Int → Bool) :
+    (Budget.closing? cash xs).any test = (Budget.required xs ≤ cash && test (cash + xs.sum)) := by
+  rw [Budget.closing_eq]
+  split <;> simp_all <;> grind
+
 /-- A funded setup followed by a repeatable, solvent loop with a positive net gain. -/
 def gainLoop [DecidableEq S] (cash : Int) (setup cycle : List A) : Bool :=
   (m.replay setup).any fun before =>
@@ -22,6 +27,18 @@ def gainLoop [DecidableEq S] (cash : Int) (setup cycle : List A) : Bool :=
     (m.runFrom before.state cycle).any fun after =>
       after.state == before.state && Budget.required after.signals ≤ cash + before.signals.sum &&
       0 < after.signals.sum
+
+private def gainLoopTR [DecidableEq S] (cash : Int) (setup cycle : List A) : Bool :=
+  (m.replay setup).any fun before =>
+    (Budget.closing? cash before.signals).any fun available =>
+    (m.runFrom before.state cycle).any fun after =>
+      after.state == before.state &&
+        (Budget.closing? available after.signals).any (fun balance => available < balance)
+
+@[csimp] private theorem gainLoop_eq : @gainLoop = @gainLoopTR := by
+  funext S A m _ cash setup cycle
+  have gain (x y : Int) : x < x + y ↔ 0 < y := by omega
+  simp [gainLoop,gainLoopTR,closing_any,gain,Bool.and_assoc]
 
 theorem gainLoop_sound [DecidableEq S] {cash : Int} {setup cycle : List A}
     (h : m.gainLoop cash setup cycle) :
@@ -84,6 +101,19 @@ def cashBound (choices : List A) (cash ceiling : Int) (upper : Std.HashMap S Int
       limit < Budget.required out.signals ||
         upper[out.state]?.any (limit + out.signals.sum ≤ ·)
 
+private def cashBoundTR (choices : List A) (cash ceiling : Int) (upper : Std.HashMap S Int) :=
+  upper[m.initial]?.any (cash ≤ ·) && upper.toList.all fun (s,limit) =>
+    limit ≤ ceiling && choices.all fun a => (m.step s a).all fun out =>
+      (Budget.closing? limit out.signals).all fun balance => upper[out.state]?.any (balance ≤ ·)
+
+@[csimp] private theorem cashBound_eq : @cashBound = @cashBoundTR := by
+  funext S A m _ _ choices cash ceiling upper
+  have all (cap : Int) (xs : List Int) (test : Int → Bool) :
+      (Budget.closing? cap xs).all test = (cap < Budget.required xs || test (cap + xs.sum)) := by
+    rw [Budget.closing_eq]
+    split <;> simp_all <;> grind
+  simp only [cashBound,cashBoundTR,all]
+
 private theorem cashBound_run {choices : List A} {cash ceiling : Int} {upper : Std.HashMap S Int}
     (checked : m.cashBound choices cash ceiling upper)
     {s : S} {initial cap : Int} (mem : upper[s]? = some cap) (le : initial ≤ cap)
@@ -101,24 +131,17 @@ private theorem cashBound_run {choices : List A} {cash ceiling : Int} {upper : S
     have row := List.all_eq_true.mp (Bool.and_eq_true_iff.mp checked).2 (s,cap)
       (Std.HashMap.mem_toList_iff_getElem?_eq_some.mpr mem)
     have edge := List.all_eq_true.mp (Bool.and_eq_true_iff.mp row).2 a (allowed a (by simp))
-    cases step : m.step s a with
-    | none => simp [runFrom,step] at run
-    | some c =>
-      cases tail : m.runFrom c.state xs with
-      | none => simp [runFrom,step,tail] at run
-      | some rest =>
-        simp [runFrom,step,tail] at run
-        subst out
-        obtain ⟨paid,next⟩ := (Budget.solvent_append ..).mp funded
-        have cost := (Budget.solvent_iff ..).mp paid
-        have feasible : ¬cap < Budget.required c.signals := by omega
-        cases entry : upper[c.state]? with
-        | none => simp [step,feasible,entry] at edge
-        | some bound =>
-          simp [step,feasible,entry] at edge
-          have h := ih entry (by show initial + c.signals.sum ≤ bound; omega)
-            (fun x hx => allowed x (by simp [hx])) tail next
-          simpa [Int.add_assoc] using h
+    obtain ⟨c,rest,step,tail,rfl⟩ := m.runFrom_cons_iff.mp run
+    obtain ⟨paid,next⟩ := (Budget.solvent_append ..).mp funded
+    have cost := (Budget.solvent_iff ..).mp paid
+    have feasible : ¬cap < Budget.required c.signals := by omega
+    cases entry : upper[c.state]? with
+    | none => simp [step,feasible,entry] at edge
+    | some bound =>
+      simp [step,feasible,entry] at edge
+      have h := ih entry (by show initial + c.signals.sum ≤ bound; omega)
+        (fun x hx => allowed x (by simp [hx])) tail next
+      simpa [Int.add_assoc] using h
 
 theorem cashBound_sound {choices : List A} {cash ceiling : Int} {upper : Std.HashMap S Int}
     (checked : m.cashBound choices cash ceiling upper)
@@ -152,8 +175,7 @@ private def searchCash (choices : List A) (cash : Int) (limit : Nat) :
     for (s,available,path) in layer do
       for a in choices do
         let some c := m.step s a | continue
-        if available < Budget.required c.signals then continue
-        let balance := available + c.signals.sum
+        let some balance := Budget.closing? available c.signals | continue
         let longer := (s,a)::path
         match best[c.state]? with
         | none =>
@@ -188,8 +210,7 @@ def auditCash [DecidableEq A] (choices : List A) (cash : Int) (stateLimit : Nat)
       then .gain setup loop else .invalidCertificate
     | .settled upper ceiling path =>
       if m.cashBound choices cash ceiling upper && path.all choices.contains &&
-          (m.replay path).any (fun out => Budget.required out.signals ≤ cash &&
-            cash + out.signals.sum == ceiling)
+          (m.replay path).any (fun out => (Budget.closing? cash out.signals).any (· == ceiling))
       then .bounded ceiling path else .invalidCertificate
 
 theorem auditCash_bounded [DecidableEq A] {choices path : List A} {cash ceiling : Int} {limit : Nat}
@@ -223,7 +244,7 @@ theorem auditCash_peak [DecidableEq A] {choices path : List A} {cash ceiling : I
   · split at h
     · rename_i checked
       cases h
-      simp [Option.any_eq_true] at checked
+      simp [closing_any,Option.any_eq_true] at checked
       simpa [Budget.solvent_iff] using And.intro checked.1.2 checked.2
     · contradiction
 

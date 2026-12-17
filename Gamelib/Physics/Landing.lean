@@ -1,3 +1,4 @@
+import Gamelib.Core.Foundation.Types
 import Gamelib.Physics.Jump
 
 namespace Gamelib.Motion.Jump
@@ -14,6 +15,27 @@ def steer (fallback : Int) : List (Nat × Int) → Nat → Int
   | (duration,speed)::rest, t =>
     if t ≤ duration then speed * t
     else speed * duration + steer fallback rest (t-duration)
+
+private def steerFrom (fallback pos : Int) : List (Nat × Int) → Nat → Int
+  | [], t => pos + fallback * t
+  | (duration,speed)::rest, t =>
+    if t ≤ duration then pos + speed * t
+    else steerFrom fallback (pos + speed * duration) rest (t-duration)
+
+private theorem steerFrom_eq (fallback pos : Int) (runs : List (Nat × Int)) (t : Nat) :
+    steerFrom fallback pos runs t = pos + steer fallback runs t := by
+  induction runs generalizing pos t with
+  | nil => rfl
+  | cons run rest ih =>
+    obtain ⟨duration,speed⟩ := run
+    rw [steerFrom,steer]
+    split <;> simp [ih,Int.add_assoc]
+
+private def steerFast (fallback : Int) := steerFrom fallback 0
+
+@[csimp] private theorem steer_eq : steer = steerFast := by
+  funext fallback runs t
+  simp [steerFast,steerFrom_eq]
 
 theorem steer_zero (fallback : Int) (runs : List (Nat × Int)) :
     steer fallback runs 0 = 0 := by

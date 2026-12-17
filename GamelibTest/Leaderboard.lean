@@ -6,6 +6,9 @@ namespace LeaderboardTest
 
 def submissions : List (String × Int) :=
   [("zoe",8),("sam",5),("zoe",10),("ada",10),("sam",-2),("kim",-8),("zoe",10)]
+#guard rankSorted [("sam",(10 : Nat)),("ada",10),("bob",12)] ==
+  [⟨"sam",10,1⟩,⟨"ada",10,1⟩,⟨"bob",12,3⟩]
+#guard rankSorted (ordered submissions) == rows submissions
 #guard rows submissions ==
   [⟨"ada",10,1⟩,⟨"zoe",10,1⟩,⟨"sam",5,3⟩,⟨"kim",-8,4⟩]
 #guard view submissions 1 "zoe" == ⟨[⟨"ada",10,1⟩],some ⟨"zoe",10,1⟩⟩
@@ -112,6 +115,12 @@ def series := ((higher.index large).update [(0,11),(10000,12)]).update [(10000,7
 
 #guard refreshed.ranks 2 2 == [⟨"ada",10,2⟩,⟨"pat",10,2⟩,⟨"sam",10,2⟩]
 #guard refreshed.ranks 3 4 == []
+#guard refreshed.rankCount 2 2 == 3
+#guard refreshed.rankCount 3 4 == 0
+#guard refreshed.rankCount 5 1 == 0
+#guard refreshed.rankCount 0 (10^12) == 5
+#guard (higher.index ([] : List (Nat × Nat))).rankCount 0 1 == 0
+#guard (higher.index large).rankCount 1 1 == 1000
 #guard refreshed.ranks 5 1 == []
 #guard refreshed.rankOffset 4 == 4
 #guard refreshed.rankOffset 5 == 4
@@ -126,7 +135,8 @@ def checkRanks (d : Direction) (xs : List (Nat × Int)) : Bool :=
   (List.range 5).all fun lo =>
     idx.rankOffset lo == (expected.filter fun r => r.rank < lo).length &&
     (List.range 5).all fun hi =>
-      idx.ranks lo hi == expected.filter (fun r => lo ≤ r.rank && r.rank ≤ hi)
+      let matchesRank := expected.filter (fun r => lo ≤ r.rank && r.rank ≤ hi)
+      idx.ranks lo hi == matchesRank && idx.rankCount lo hi == matchesRank.length
 
 #guard (logs 3).all fun xs => checkRanks higher xs && checkRanks lower xs
 

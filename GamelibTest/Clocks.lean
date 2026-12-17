@@ -1,4 +1,5 @@
 import Gamelib.Time.Clock
+import Gamelib.Time.CycleIndices
 import Gamelib.Time.PausePlan
 
 namespace GamelibTest.Clocks
@@ -12,6 +13,10 @@ private def active : Gamelib.Clocks Domain := fun _ => ⟨175,false⟩
 private def paused := (active.setPaused (· != .menu) true).advance 50
 private def resumed := (paused.setPaused (fun _ => true) false).advance 1
 private def fade : Ramp := { start := 1, finish := 0, duration := 50 }
+
+#guard (Cursor.mk 174 false).sample fade 175 == 1
+#guard (Cursor.mk 200 false).sample fade 175 == 1/2
+#guard (Cursor.mk 226 false).sample fade 175 == 0
 
 #guard (paused .play).ticks == 175
 #guard ((paused .music).phase 100).val == 75
@@ -50,6 +55,35 @@ private def play := stop.apply (slow.clock.change 2 (.mk 3 2))
 #guard play.position 8 == 5/2
 #guard (List.range 5).map play.due == [0,7,8,9,9]
 #guard (PausePlan.prepare [⟨0,10^12,by decide⟩]).due 1 == 10^12+1
+
+private def pulse : Cycle := ⟨0,2,by decide⟩
+private def switched := slow.clock.change 2 (.mk 4 1)
+private def markers := pulse.toEventGrid.through (stop.index.apply switched).toEventGrid
+
+#guard (List.range 5).map markers.due == [0,8,8,9,9]
+#guard markers.nextIndex? 0 0 == none
+#guard markers.nextIndex? 5 0 == some 0
+#guard markers.nextIndex? 5 6 == some 1
+#guard markers.nextIndex? 5 8 == some 1
+#guard markers.nextIndex? 5 9 == some 3
+#guard markers.nextIndex? 5 10 == none
+#guard markers.clipIndices 5 1 7 == []
+#guard markers.clipIndices 5 8 9 == [1,2]
+#guard markers.clipIndices 4 9 10 == [3]
+#guard markers.clipIndices 5 0 (10^30) == [0,1,2,3,4]
+#guard markers.clipIndices 5 (10^30) (10^30+1) == []
+#guard slow.toEventGrid.clipIndices 3 0 4 == [0,1]
+
+-- Compare every window, including empty and reversed bounds, with a direct scan.
+private def checkClip (size : Nat) : Bool :=
+  let due := (List.range size).map fun i => (stop.apply switched).due (pulse.due i)
+  (List.range 12).all fun start =>
+    markers.nextIndex? size start == (due.zipIdx.find? (·.1 ≥ start)).map Prod.snd &&
+    (List.range 12).all fun finish =>
+      markers.clipIndices size start finish ==
+        (due.zipIdx.filter fun e => start ≤ e.1 && e.1 < finish).map Prod.snd
+
+#guard (List.range 8).all checkClip
 
 private def longPlan := PausePlan.prepare ((List.range 50000).map fun i => window (2*i) 0)
 #guard longPlan.elapsed 100000 == 50000 && longPlan.due 50000 == 100000

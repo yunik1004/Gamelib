@@ -1,4 +1,4 @@
-import Gamelib.Presentation.CaptionSchedule
+import Gamelib.Presentation.CaptionSchedule.Solver
 import Gamelib.Interaction.TextFade
 import Gamelib.Presentation.CaptionPanel
 

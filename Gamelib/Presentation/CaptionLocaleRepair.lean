@@ -1,5 +1,5 @@
-import Gamelib.Core.Grouping
-import Gamelib.Presentation.CaptionLocale
+import Gamelib.Core.Grouping.Memo
+import Gamelib.Presentation.CaptionLocale.Translation
 import Gamelib.Presentation.CaptionRepair
 
 namespace Gamelib.Caption

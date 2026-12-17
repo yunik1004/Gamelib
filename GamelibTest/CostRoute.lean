@@ -111,6 +111,41 @@ private def travel (deadline : Nat) (limit : Nat := 6) :=
   | some c => c.state == (2,7) && c.signals == [5,4,2,3]
   | none => false
 
+-- The same hub needs separate rows for the two arrival times.
+private def arrivals := Std.HashMap.ofList [((0,0),0),((1,4),5),((1,8),1)]
+private def verifyTrip (deadline : Nat) :=
+  services.checkCostWithin fare time deadline [0,1,2,3] (· == 2) arrivals
+
+#guard verifyTrip 7 (.found 7 [1,3])
+#guard !verifyTrip 6 (.found 7 [1,3])
+#guard !verifyTrip 10 (.found 3 [0,3])
+#guard !verifyTrip 11 (.found 7 [1,3])
+#guard verifyTrip 11 (.found 3 [0,3])
+#guard verifyTrip 10 (.cutoff 7)
+#guard !verifyTrip 10 (.cutoff 8)
+#guard !verifyTrip 10 .unreachable
+#guard !verifyTrip 10 .invalidCertificate
+#guard services.checkCostWithin fare time 1 [0,1,2,3] (· == 2)
+  (Std.HashMap.ofList [((0,0),0)]) .unreachable
+#guard !services.checkCostWithin fare time 10 [0,1,2,3] (· == 2)
+  (arrivals.erase (1,8)) (.found 7 [1,3])
+
+private def serviceChoices : Nat → List Nat
+  | 0 => [0,1,2]
+  | 1 => [3]
+  | _ => []
+
+#guard services.checkCostWithinBy fare time 7 serviceChoices (· == 2) arrivals (.found 7 [1,3])
+#guard !services.checkCostWithinBy fare time 7 (fun s => if s == 1 then [] else serviceChoices s)
+  (· == 2) arrivals (.found 7 [1,3])
+#guard services.checkCostWithinBy fare time 0 (fun _ => []) (· == 0) arrivals (.found 0 [])
+
+example (s paid : Nat) (left right : List Nat) :
+    services.pricedFromBy fare serviceChoices s paid (left ++ right) =
+      (services.pricedFromBy fare serviceChoices s paid left).bind fun p =>
+        services.pricedFromBy fare serviceChoices p.1 p.2 right :=
+  services.pricedFromBy_append fare serviceChoices s paid left right
+
 -- Each edge costs zero, one or two. Faster edges cost more.
 private def elapsed (_ _ : Nat) (c : Change Nat Nat) := 2 - c.signals.sum
 
@@ -143,6 +178,26 @@ private def options := services.tradeoffs fare time [0,1,2,3] (· == 2)
     Tradeoff.bestWithin ps 7 == some ⟨7,7,[1,3]⟩ &&
     Tradeoff.bestWithin ps 11 == some ⟨3,11,[0,3]⟩
   | _ => false
+
+private def tripLabels := Std.HashMap.ofList
+  [(0,[(0,0)]),(1,[(1,8),(5,4)]),(2,[(12,2),(7,7),(3,11)])]
+private def trips : List (Tradeoff Nat) := [⟨12,2,[2]⟩,⟨7,7,[1,3]⟩,⟨3,11,[0,3]⟩]
+private def certify := services.certifyTradeoffs fare time [0,1,2,3] (· == 2)
+#guard certify tripLabels trips == .complete trips
+#guard certify (tripLabels.erase 1) trips == .invalidCertificate
+#guard certify (tripLabels.insert 1 [(1,8)]) trips == .invalidCertificate
+#guard certify tripLabels trips.tail == .invalidCertificate
+#guard certify tripLabels (⟨1,1,[2]⟩ :: trips) == .invalidCertificate
+#guard certify tripLabels (trips ++ [⟨12,2,[9]⟩]) == .invalidCertificate
+#guard certify tripLabels (⟨12,2,[9]⟩ :: trips) == .complete trips
+#guard services.certifyTradeoffsBy fare time serviceChoices (· == 2) tripLabels trips ==
+  .complete trips
+#guard services.certifyTradeoffsBy fare time (fun _ => []) (· == 2) tripLabels trips ==
+  .invalidCertificate
+#guard services.certifyTradeoffs fare time [] (· == 2) (Std.HashMap.ofList [(0,[(0,0)])]) [] ==
+  .complete []
+#guard services.certifyTradeoffs fare time [] (· == 0) (Std.HashMap.ofList [(0,[(0,0)])]) [] ==
+  .invalidCertificate
 
 -- Waiting for free consumes a tick. Repeated waits never improve either measure.
 private def waiting : Gamelib.System Bool Bool Unit :=
@@ -202,11 +257,14 @@ private def compareHub (code : Nat) :=
   let kept := rows.filter fun x => !rows.any fun y =>
     y.price ≤ x.price && y.usage ≤ x.usage &&
     (y.price < x.price || y.usage < x.usage || y.path < x.path)
-  let result := hub.tradeoffsBy
-    (fun s i _ => if s == 0 then digit i / 3 else 0)
-    (fun s i _ => if s == 0 then digit i % 3 else 0)
-    (fun s => if s == 0 then [0,1,2,3] else [0]) (· == 2) (kept.length+1)
-  result == .complete kept
+  let cost := fun (s i : Nat) (_ : Change Nat Empty) => if s == 0 then digit i / 3 else 0
+  let usage := fun (s i : Nat) (_ : Change Nat Empty) => if s == 0 then digit i % 3 else 0
+  let inputs := fun s : Nat => if s == 0 then [0,1,2,3] else [0]
+  let result := hub.tradeoffsBy cost usage inputs (· == 2) (kept.length+1)
+  let pairs := kept.map fun x => (x.price,x.usage)
+  let bounds := Std.HashMap.ofList [(0,[(0,0)]),(1,pairs),(2,pairs)]
+  let certified := hub.certifyTradeoffsBy cost usage inputs (· == 2) bounds kept
+  result == .complete kept && certified == .complete kept
 
 #guard (List.range 6561).all compareHub
 

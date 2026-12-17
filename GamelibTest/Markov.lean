@@ -13,6 +13,11 @@ private def trap : Chain Nat := ⟨[0,1,2],fun s =>
   if s == 0 then .percent [(0,50),(1,10),(2,40),(3,0)] else .certain s⟩
 #guard trap.hitting (· == 1) == some [(0,⟨1/5,none⟩),(1,⟨1,some 0⟩),(2,⟨0,none⟩)]
 #guard trap.stationary == none
+#guard trap.support.valid
+#guard trap.byStep 0 (· == 0) 0 == some #[1]
+#guard ({trap with states := [0,1,2,2]}).byStep 0 (· == 0) 0 == none
+#guard ({trap with states := [0,1]}).byStep 0 (· == 0) 0 == none
+#guard trap.byStep 3 (· == 3) 0 == none
 #guard ({trap with states := [0,1]}).hitting (· == 1) == none
 private def alternating : Chain Bool := ⟨[true,false],fun s => .certain (!s)⟩
 #guard alternating.stationary == some [(true,1/2),(false,1/2)]
@@ -25,6 +30,17 @@ private def alternating : Chain Bool := ⟨[true,false],fun s => .certain (!s)�
 #guard trap.passage (· == 1) ==
   some [(0,⟨1/5,2,some 2⟩),(1,⟨1,0,some 0⟩),(2,⟨0,0,none⟩)]
 
+-- A repeated destination keeps both weights. State 99 has no positive incoming edge.
+private def shuffled : Chain Nat := ⟨[8,2,5],fun s => match s with
+  | 5 => .percent [(8,10),(2,60),(99,0),(8,30)]
+  | 2 => .certain 5
+  | _ => .certain 2⟩
+#guard shuffled.byStep 5 (· == 8) 4 == some #[0,2/5,2/5,16/25,16/25]
+#guard ({shuffled with states := [5,8,2]}).byStep 5 (· == 8) 4 ==
+  shuffled.byStep 5 (· == 8) 4
+#guard ({shuffled with states := [2,5]}).byStep 5 (· == 8) 4 == none
+#guard shuffled.byStep 8 (· == 8) 2 == some #[1,1,1]
+
 -- Half the runs fail immediately. All successful runs take two steps.
 private def fork : Chain Nat := ⟨[0,1,2,3],fun s => match s with
   | 0 => .percent [(1,50),(3,50)]
@@ -33,6 +49,7 @@ private def fork : Chain Nat := ⟨[0,1,2,3],fun s => match s with
 #guard ((fork.passage (· == 2)).bind (·.lookup 0)) == some ⟨1/2,3/2,some 2⟩
 #guard ((fork.hitting (· == 2)).bind (·.lookup 0)) == some ⟨1/2,none⟩
 #guard fork.byStep 0 (· == 2) 3 == some #[0,0,1/2,1/2]
+#guard FirstHit.expectedSteps fork.step (· == 2) 0 3 == 5/2
 #guard ({fork with states := [0,1,2]}).passage (· == 2) == none
 #guard (retry.passage id).any fun xs => xs.lookup false == some ⟨1,4,some 4⟩
 
@@ -77,6 +94,10 @@ private def checks (mask : Nat) : Bool := Id.run do
     let xs := nodes.map fun t => (t,if bits.testBit t then 1 else 0)
     if h : 0 < (xs.map Prod.snd).sum then ⟨xs,h⟩ else .certain s⟩
   let some table := chain.firstOutcome finish | return false
+  for start in nodes do
+    let some out := chain.byStep start (· == 2) 3 | return false
+    let mean := (out.toList.dropLast.map (fun p => 1 - p)).sum
+    if mean != FirstHit.expectedSteps chain.step (· == 2) start 3 then return false
   let frozen := chain.absorb (fun s => (finish s).isSome)
   for a in [true,false] do
     let some hits := frozen.hitting (fun s => finish s == some a) | return false

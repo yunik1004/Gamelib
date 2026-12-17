@@ -1,4 +1,4 @@
-import Gamelib.Core.Threshold
+import Gamelib.Core.Threshold.Basic
 
 namespace Gamelib
 

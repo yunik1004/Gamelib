@@ -1,3 +1,4 @@
+import Gamelib.Core.IndexedSearch
 import Gamelib.Space.Framing
 
 namespace Gamelib.CameraRig
@@ -200,22 +201,33 @@ private theorem approach {base q p preferred : Point2}
   have v := closer _ _ _ preferred.2 y (by omega)
   omega
 
+private theorem edgePlacement {base preferred : Point2}
+    (valid : rig.Fits targets base)
+    (best : ∀ r, rig.Fits targets r → travel base preferred ≤ travel r preferred)
+    (q : Point2) (fits : rig.Fits targets q) :
+    let bs := blockers targets overlays
+    ∃ p : Point2, p.1 ∈ edges base.1 Rect.x Rect.width bs ∧
+      p.2 ∈ edges base.2 Rect.y Rect.height bs ∧ rig.Fits targets p ∧
+      travel p preferred ≤ travel q preferred ∧
+      ∀ r ∈ bs, r.contains p → r.contains q := by
+  obtain ⟨x,mx,hx,sx⟩ := edge_witness base.1 q.1 Rect.x Rect.width (blockers targets overlays)
+  obtain ⟨y,my,hy,sy⟩ := edge_witness base.2 q.2 Rect.y Rect.height (blockers targets overlays)
+  refine ⟨(x,y),mx,my,rig.between_fits targets valid fits hx hy,
+    rig.approach targets valid fits best hx hy,?_⟩
+  intro r m hit
+  simp only [Rect.contains,decide_eq_true_eq] at hit ⊢
+  exact ⟨(sx r m hit.1 hit.2.1).1,(sx r m hit.1 hit.2.1).2,sy r m hit.2.2.1 hit.2.2.2⟩
+
 private theorem cover {base preferred : Point2}
     (valid : rig.Fits targets base)
     (best : ∀ r, rig.Fits targets r → travel base preferred ≤ travel r preferred)
     (q : Point2) (clear : rig.Unobscured targets overlays q) :
     ∃ p ∈ rig.candidates targets (blockers targets overlays) base,
       travel p preferred ≤ travel q preferred := by
-  obtain ⟨x,mx,hx,sx⟩ := edge_witness base.1 q.1 Rect.x Rect.width (blockers targets overlays)
-  obtain ⟨y,my,hy,sy⟩ := edge_witness base.2 q.2 Rect.y Rect.height (blockers targets overlays)
-  refine ⟨(x,y),?_,rig.approach targets valid clear.1 best hx hy⟩
-  apply (rig.candidates_iff targets overlays base (x,y)).mpr
-  refine ⟨mx,my,rig.between_fits targets valid clear.1 hx hy,?_⟩
+  obtain ⟨p,mx,my,fits,le,sub⟩ := rig.edgePlacement targets overlays valid best q clear.1
+  refine ⟨p,(rig.candidates_iff targets overlays base p).mpr ⟨mx,my,fits,?_⟩,le⟩
   apply (avoids_iff targets overlays _).mp
-  intro r m hit
-  apply (avoids_iff targets overlays _).mpr clear.2 r m
-  simp only [Rect.contains,decide_eq_true_eq] at hit ⊢
-  exact ⟨(sx r m hit.1 hit.2.1).1,(sx r m hit.1 hit.2.1).2,sy r m hit.2.2.1 hit.2.2.2⟩
+  exact fun r m hit => (avoids_iff targets overlays _).mpr clear.2 r m (sub r m hit)
 
 /-- Find a nearest placement that avoids every overlay. A framing conflict
 precedes the overlay check. A successful search with no free origin returns none. -/
@@ -277,6 +289,104 @@ theorem Unobscured.project {origin : Point2}
   rw [← ((rig.project_iff origin world pt).mp hit).2]
   simp only [Rect.contains,decide_eq_true_eq] at hidden ⊢
   simp [atOrigin,viewport,Rect.offset]
+  omega
+
+private def blocks (p : Point2) (r : Rect) :=
+  targets.any fun t => t.world.overlaps (atOrigin p r)
+
+/-- Zero-based overlay positions covering at least one subject. A panel covering
+several subjects appears once. Repeated panels retain separate positions. -/
+def blockedOverlays (origin : Point2) : List Nat :=
+  indicesWhere (blocks targets origin) overlays
+
+theorem mem_blockedOverlays (origin : Point2) (i : Nat) :
+    i ∈ blockedOverlays targets overlays origin ↔
+      ∃ r, overlays[i]? = some r ∧ ∃ t ∈ targets, t.world.overlaps (atOrigin origin r) := by
+  simp [blockedOverlays,mem_indicesWhere,blocks]
+
+/-- Panel indices stay in input order and each position occurs at most once. -/
+theorem blockedOverlays_sublist (origin : Point2) :
+    (blockedOverlays targets overlays origin).Sublist (List.range overlays.length) :=
+  indicesWhere_sublist _ _
+
+private def repairChoices (base : Point2) :=
+  let bs := blockers targets overlays
+  let xs := edges base.1 Rect.x Rect.width bs
+  let ys := edges base.2 Rect.y Rect.height bs
+  base :: xs.flatMap fun x => (ys.map (x,·)).filter (rig.accepts targets)
+
+private def repairScore (preferred p : Point2) :=
+  [overlays.countP (blocks targets p),travel p preferred]
+
+/-- Find a camera origin that fits every subject while hiding the fewest
+overlays, then minimize Manhattan distance to the preferred origin. Return
+the origin and the original positions of the panels to hide. A framing
+conflict means that even removing all overlays cannot fit the subjects. -/
+def frameRepair (preferred : Point2) : Except (Conflict Id) (Point2 × List Nat) :=
+  (rig.frame targets preferred).map fun base =>
+    if overlays.any (blocks targets base) then
+      let options := rig.repairChoices targets overlays base
+      let p := options.minOn (repairScore targets overlays preferred) (by simp [options,repairChoices])
+      (p,blockedOverlays targets overlays p)
+    else (base,[])
+
+private theorem blocked_le {p q : Point2}
+    (sub : ∀ r ∈ blockers targets overlays, r.contains p → r.contains q) :
+    (blockedOverlays targets overlays p).length ≤ (blockedOverlays targets overlays q).length := by
+  apply (List.nodup_range.sublist (blockedOverlays_sublist targets overlays p)).length_le_of_subset
+  intro i hi
+  obtain ⟨r,hit,t,mt,over⟩ := (mem_blockedOverlays targets overlays p i).mp hi
+  refine (mem_blockedOverlays targets overlays q i).mpr ⟨r,hit,t,mt,?_⟩
+  apply (blockedOrigins_iff t.world r q).mp
+  exact sub _ (List.mem_flatMap.mpr ⟨t,mt,List.mem_map_of_mem (List.mem_of_getElem? hit)⟩)
+    ((blockedOrigins_iff t.world r p).mpr over)
+
+/-- Every feasible origin blocks at least as many overlays as the returned
+one. Among origins blocking the same number, none requires a shorter pan. -/
+theorem frameRepair_spec (preferred : Point2) :
+    match rig.frameRepair targets overlays preferred with
+    | .error issue => rig.frame targets preferred = .error issue ∧ ∀ p, ¬rig.Fits targets p
+    | .ok (p,ids) => rig.Fits targets p ∧ ids = blockedOverlays targets overlays p ∧
+        ∀ q, rig.Fits targets q →
+          ids.length ≤ (blockedOverlays targets overlays q).length ∧
+          (ids.length = (blockedOverlays targets overlays q).length →
+            travel p preferred ≤ travel q preferred) := by
+  have spec := rig.frame_spec targets preferred
+  unfold frameRepair
+  cases h : rig.frame targets preferred <;> rw [h] at spec
+  · exact ⟨rfl,spec.2.2.2⟩
+  rename_i base
+  have best (r) (ok : rig.Fits targets r) : travel base preferred ≤ travel r preferred := by
+    by_cases eq : r = base
+    · exact Nat.le_of_eq (by rw [eq])
+    exact Nat.le_of_lt (spec.2 r ok eq)
+  dsimp only [Except.map]
+  split
+  case isFalse clear =>
+    refine ⟨spec.1,?_,fun q valid => ⟨Nat.zero_le _,fun _ => best q valid⟩⟩
+    symm
+    apply List.eq_nil_iff_forall_not_mem.mpr
+    intro i m
+    obtain ⟨r,hit,blocked⟩ := (mem_indicesWhere _ _ _).mp m
+    exact clear (List.any_eq_true.mpr ⟨r,List.mem_of_getElem? hit,blocked⟩)
+  let options := rig.repairChoices targets overlays base
+  let score := repairScore targets overlays preferred
+  let p := options.minOn score (by simp [options,repairChoices])
+  have member : p ∈ options := List.minOn_mem
+  have fits : rig.Fits targets p := by
+    rcases List.mem_cons.mp member with eq | hit
+    · exact eq.symm ▸ spec.1
+    obtain ⟨_,_,mem⟩ := List.mem_flatMap.mp hit
+    exact (rig.accepts_iff targets p).mp (List.mem_filter.mp mem).2
+  refine ⟨fits,rfl,?_⟩
+  intro q valid
+  obtain ⟨r,mx,my,fr,le,sub⟩ := rig.edgePlacement targets overlays spec.1 best q valid
+  have mr : r ∈ options := List.mem_cons_of_mem _ (List.mem_flatMap.mpr ⟨r.1,mx,
+    List.mem_filter.mpr ⟨List.mem_map.mpr ⟨r.2,my,rfl⟩,(rig.accepts_iff targets r).mpr fr⟩⟩)
+  have good : score p ≤ score r := List.apply_minOn_le_of_mem mr
+  have bound := blocked_le targets overlays sub
+  simp only [p,options,score,repairScore,List.cons_le_cons_iff] at good
+  simp only [blockedOverlays,indicesWhere_length] at bound ⊢
   omega
 
 end Gamelib.CameraRig

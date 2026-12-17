@@ -1,4 +1,3 @@
-import Gamelib.Core.Foundation
 namespace Gamelib.Motion
 
 abbrev Point := Int × Int
@@ -6,6 +5,10 @@ structure Box where
   halfX : Nat
   halfY : Nat
   deriving Repr
+
+structure Body where
+  box : Box
+  center : Point
 
 def Box.hasArea (b : Box) : Bool := b.halfX > 0 && b.halfY > 0
 

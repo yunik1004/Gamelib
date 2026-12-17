@@ -38,6 +38,11 @@ private def check :=
   match menu.controller game plan 0 with
   | .error _ => false
   | .ok ui =>
+    layout.findIssueReport menu ui keys 1 == RouteReport.cutoff &&
+    layout.findIssueReport menu ui keys 2 == RouteReport.found path (true,2) ScrollIssue.obscured &&
+    layout.findIssueReport menu ui [.down,.back] 3 == RouteReport.unreachable &&
+    tiny.findIssueReport menu ui keys 0 == RouteReport.found [] (false,0) ScrollIssue.noRoom &&
+    far.findIssueReport menu ui keys 1 == RouteReport.found [Key.down] (false,1) ScrollIssue.noRoom &&
     layout.findIssue menu ui keys 1 == RouteResult.cutoff &&
     layout.findIssue menu ui keys 2 == RouteResult.found path &&
     layout.findIssue menu ui [.down,.back] 3 == RouteResult.unreachable &&

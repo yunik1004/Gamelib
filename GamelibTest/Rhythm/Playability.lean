@@ -100,6 +100,19 @@ private def many := press 0 1 :: rest 0 1 :: List.replicate 48 (rest 1 1)
 #guard (BeatCue.repairHeld song timing (fun _ => true) (fun _ => 0) 0
   (many.eraseIdx 1)).toOption == some (some [])
 
+-- Invalid charts retain their original diagnostics even if deleting every
+-- row is free. Duplicate deletion indices still refer to the original chart.
+#guard match BeatCue.repairHeld song timing (fun _ => true) (fun _ => 0) 0
+    [press 0 1,press 0 1,rest 0 (5/4),press 1 (1/8)] with
+  | .error issues => issues == [(2,[.noRestTick]),(3,[.noHitTick])]
+  | .ok _ => false
+
+example {cs : List (BeatCue Nat)} {rows : List (InputCue Nat)}
+    (valid : BeatCue.compile song cs = .ok rows) :
+    BeatCue.compile song (BeatCue.removeRows cs [2,9,0,2]) =
+      .ok (Assignment.removeRows rows [2,9,0,2]) :=
+  BeatCue.compile_removeRows song valid _
+
 -- Enumerate deletion masks independently. Row 1 is locked. Each key can
 -- have either no presses or exactly one press and no rests.
 private def checkCost (code : Nat) :=

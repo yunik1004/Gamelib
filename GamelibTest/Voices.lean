@@ -4,12 +4,26 @@ import Gamelib.Time.Capacity
 namespace GamelibTest.Voices
 open Gamelib
 
+section
+open scoped Classical
+attribute [local instance] VoicePool.instDecidableEqVoice
+
+private def sameVoice (a b : VoicePool.Voice Nat) : Bool := decide (a = b)
+private def first : VoicePool.Voice Nat := ⟨0,1,⟨0,1,by decide⟩⟩
+#guard sameVoice first first
+#guard !sameVoice first {first with index := 1}
+#guard !sameVoice first {first with task := 2}
+#guard !sameVoice first {first with slot := ⟨0,2,by decide⟩}
+end
+
 private def pool : VoicePool Nat := ⟨2,id⟩
 private def clips : List (Booking Bool Nat) := [
   ⟨true,2,⟨4,9,by decide⟩⟩,⟨false,99,⟨0,20,by decide⟩⟩,⟨true,1,⟨1,10,by decide⟩⟩,⟨true,2,⟨1,10,by decide⟩⟩,
   ⟨true,8,⟨4,5,by decide⟩⟩,⟨true,3,⟨7,11,by decide⟩⟩,⟨true,3,⟨7,11,by decide⟩⟩]
 
 private def trace := pool.frames true clips
+example : (VoicePool.prepareRequests (VoicePool.requests true clips)).frames pool = trace := rfl
+#guard ((VoicePool.prepareRequests []).frames pool).isEmpty
 #guard trace.map (·.tick) == [1,4,7]
 #guard trace.map (fun f => f.started.map (·.index)) == [[3,2],[4],[5,6]]
 #guard trace.map (fun f => f.interrupted.map (·.index)) == [[],[2],[3]]
@@ -21,6 +35,41 @@ private def trace := pool.frames true clips
 #guard (pool.playingAt false clips 7).map (·.index) == [1]
 #guard (({pool with limit := 0} : VoicePool Nat).frames true clips).map (fun f => f.rejected.length) == [2,2,2]
 #guard (pool.frames true []).isEmpty
+
+-- The engine can store survivors and losses in a different order.
+private def recorded := trace.map fun f =>
+  { f with playing := f.playing.reverse, lost := f.lost.reverse }
+#guard recorded != trace
+#guard VoicePool.allocationIssue trace recorded == none
+#guard VoicePool.traceIssue true clips recorded == none
+#guard VoicePool.allocationIssue trace (({pool with limit := 1} : VoicePool Nat).frames true clips) ==
+  some (.playingCount 1 2 1)
+#guard VoicePool.allocationIssue trace ((⟨2,fun _ => 0⟩ : VoicePool Nat).frames true clips) ==
+  some (.selection 4 [4,3] [2,3])
+
+private theorem same : VoicePool.SameAllocation trace recorded := by
+  unfold recorded
+  induction trace with
+  | nil => trivial
+  | cons f fs ih => exact ⟨rfl,List.reverse_perm .. |>.symm,List.reverse_perm .. |>.symm,ih⟩
+
+example : VoicePool.traceDurations true clips recorded = pool.durations true clips :=
+  (same.traceDurations_eq true clips).symm
+
+example (tick : Nat) : (pool.playingAt true clips tick).Perm (VoicePool.snapshot recorded tick) :=
+  same.snapshot_perm tick
+
+private def playback := pool.playbackIndex true clips
+#guard (VoicePool.indexTrace ([] : List (VoicePool.Frame Nat))).frameAt 0 |>.isNone
+#guard (playback.frameAt 0).isNone
+#guard (playback.snapshot 4).map (·.index) == [4,3]
+#guard (playback.snapshot 5).map (·.index) == [3]
+#guard (playback.snapshot 11).isEmpty
+#guard (playback.snapshot 2).map (·.index) == [3,2]
+
+-- The last eligible entry wins even for unsorted or repeated timestamps.
+#guard ((VoicePool.indexTrace trace.reverse).frameAt 7).map (·.tick) == some 1
+#guard ((VoicePool.indexTrace (trace ++ [⟨4,[],[]⟩])).snapshot 4).isEmpty
 
 #guard VoicePool.required true clips == 5
 #guard pool.capacity.peakTime true clips == 7
@@ -63,6 +112,12 @@ private def longSchedule := VoicePool.prepare () ((List.range 4096).reverse.map 
 #guard (longSchedule.firstLoss ⟨2,id⟩).isNone
 #guard ((longSchedule.frames ⟨1,fun _ => 0⟩).map fun f => f.playing.map (·.task)) ==
   (List.range 2048).map (fun i => [2*i+1])
+
+#guard
+  let idx := VoicePool.indexTrace (longSchedule.frames pool)
+  (List.range 4096).all fun t =>
+    let i := (4095 - t) % 2048
+    (idx.snapshot i).map (·.task) == [2*i+1,2*i]
 
 private def essential (v : VoicePool.Voice Nat) :=
   if v.task == 8 then v.slot.stop - v.slot.start else 0

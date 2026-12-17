@@ -1,3 +1,5 @@
+import Gamelib.Logic.Bands.Diff
+import Gamelib.Presentation.CuePool.Sizing
 import Gamelib.Presentation.CuePricing
 
 namespace GamelibTest.CuePricing

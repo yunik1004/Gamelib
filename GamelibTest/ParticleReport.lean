@@ -37,6 +37,32 @@ private def replay (cut limit : Nat) :=
 
 #guard (List.range 16).all fun cut => (List.range 10).all (replay cut)
 
+-- Restrict the observation window independently of the exclusive birth cutoff.
+private def replayWindow (cut start width : Nat) :=
+  let span : Window := ⟨start,start+width+1,by omega⟩
+  let es := stopAt (trigger effects (rhythm.loopEvents cues 0 span.stop)) cut
+  let ticks := List.range' start (width+1)
+  let loads := ticks.map (fun t => (t,loadAt es id t))
+  (List.range 10).all fun limit =>
+    let expected := loads.find? fun p => limit < p.2
+    let report := loopOverloadReportIn rhythm cues effects id span limit cut
+    report.map (fun r => (r.tick,r.load)) == expected
+
+#guard (List.range 8).all fun cut => (List.range 8).all fun start =>
+  (List.range 3).all (replayWindow cut start)
+
+#guard (loopContributionsUntil rhythm cues effects id 3 3).map
+  (fun r => (r.markerIndex,r.templateIndex,r.load)) == [(0,0,2),(1,0,1),(2,0,1)]
+#guard loopContributionsUntil rhythm cues effects id 6 3 == []
+#guard (loopOverloadReportIn rhythm cues effects id ⟨4,7,by decide⟩ 1 3).map
+  (fun r => (r.tick,r.load)) == some (4,2)
+#guard loopOverloadReportIn rhythm cues effects id ⟨4,7,by decide⟩ 2 3 == none
+#guard (loopOverloadReportIn rhythm cues effects id ⟨4,7,by decide⟩ 4).map Overload.tick == some 6
+#guard CopyLimit.ofLoads 5 0 4 == .infeasible
+#guard CopyLimit.ofLoads 5 0 5 == .unlimited
+#guard CopyLimit.ofLoads 5 1 5 == .maximum 0
+#guard CopyLimit.ofLoads 5 2 10 == .maximum 2
+
 private def far := 10^50
 private def ramp (_ : Unit) : List (Emitter Nat) :=
   [{ id := 1, start := 0, burst := 1, lifetime := far, positive := by decide }]
@@ -48,6 +74,9 @@ private def starts : Timeline Nat Unit := [⟨0,()⟩]
 #guard firstLoopOverload every starts ramp id (far/2) == some (far/2)
 #guard loopOverloadReportUntil every starts ramp id far (far-1) ==
   some ⟨far-1,[⟨0,⟨0,()⟩,0,1,far,1⟩]⟩
+
+#guard (loopOverloadReportIn every starts ramp id ⟨far,far+far,by unfold far; decide⟩
+  (far-2) far).map (fun r => (r.tick,r.load)) == some (far,far-1)
 
 private def fixed (i : Nat) := if i == 2 then 4 else 0
 private def extra (i : Nat) := if i == 1 then 1 else 0
@@ -188,5 +217,8 @@ private def replayRows (x : Launch) (t copies : Nat) :=
   (launchContributions rhythm cues effects id r.launch r.tick 2).map fun row =>
     (row.markerIndex,row.templateIndex,row.count,row.load)) ==
   some [(0,0,2,4),(1,0,2,2),(2,0,2,2)]
+
+#guard Overload.load (E := Unit) (I := Unit)
+  ⟨0,List.replicate 100000 ⟨0,⟨0,()⟩,0,(),2,3⟩⟩ == 600000
 
 end GamelibTest.ParticleReport

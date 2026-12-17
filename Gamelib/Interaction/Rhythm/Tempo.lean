@@ -1,5 +1,6 @@
-import Gamelib.Core.Foundation
-import Gamelib.Time.Spacetime
+import Gamelib.Time.EventGrid
+import Gamelib.Core.Foundation.Types
+import Gamelib.Time.Spacetime.Basic
 
 namespace Gamelib
 
@@ -464,19 +465,24 @@ theorem firstIndex_le_iff (t i : Nat) :
       ← Nat.not_le,m.due_le_iff,beat]
     grind
 
+def due (i : Nat) := m.due (g.beat i)
+
+/-- Preserve all indices, including beats that round to the same playback tick. -/
+def toEventGrid : EventGrid where
+  due := g.due m
+  firstIndex := g.firstIndex m
+  firstIndex_le_iff := g.firstIndex_le_iff m
+
+/-- A beat at the requested tick requires no wait. -/
+def waitTicks (t : Nat) := (g.toEventGrid m).waitTicks t
+
 /-- Earliest grid playback tick at or after the request. -/
 def nextTick (t : Nat) := m.due (g.beat (g.firstIndex m t))
 
 theorem nextTick_spec (t : Nat) :
     t ≤ g.nextTick m t ∧
-    ∀ i, t ≤ m.due (g.beat i) → g.nextTick m t ≤ m.due (g.beat i) := by
-  refine ⟨(g.firstIndex_le_iff m t _).mp (Nat.le_refl _),fun i h => ?_⟩
-  have le := Rat.natCast_le_natCast.mpr ((g.firstIndex_le_iff m t i).mpr h)
-  have bound := Rat.mul_le_mul_of_nonneg_right le (Rat.le_of_lt g.positive)
-  have due := (m.due_le_iff (g.beat i) _).mp (Nat.le_refl _)
-  rw [nextTick,m.due_le_iff]
-  unfold beat at *
-  grind
+    ∀ i, t ≤ m.due (g.beat i) → g.nextTick m t ≤ m.due (g.beat i) :=
+  (g.toEventGrid m).nextTick_spec t
 
 /-- Number of positions due in [start, stop), counting coincident ticks. -/
 def count (start stop : Nat) := g.firstIndex m stop - g.firstIndex m start
@@ -490,13 +496,7 @@ def indices (start stop : Nat) := List.range' (g.firstIndex m start) (g.count m 
 theorem mem_indices (start stop i : Nat) :
     i ∈ g.indices m start stop ↔
       start ≤ m.due (g.beat i) ∧ m.due (g.beat i) < stop := by
-  rw [indices,count,List.mem_range',← g.firstIndex_le_iff,← Nat.not_le,← g.firstIndex_le_iff]
-  simp only [Nat.one_mul]
-  constructor
-  · rintro ⟨j,h,rfl⟩
-    omega
-  · intro h
-    exact ⟨i - g.firstIndex m start,by omega,by omega⟩
+  exact (g.toEventGrid m).mem_indices start stop i
 
 /-- Emit one event per index, in index order, even when several beats
 round to the same playback tick. -/
@@ -510,25 +510,19 @@ theorem mem_events (start stop tick i : Nat) :
   grind
 
 theorem firstIndex_mono {a b : Nat} (h : a ≤ b) : g.firstIndex m a ≤ g.firstIndex m b :=
-  (g.firstIndex_le_iff m a _).mpr (Nat.le_trans h (g.nextTick_spec m b).1)
+  (g.toEventGrid m).firstIndex_mono h
 
 /-- Splitting an audio buffer preserves event order and multiplicity. -/
 theorem events_append {a b c : Nat} (ab : a ≤ b) (bc : b ≤ c) :
     g.events m a b ++ g.events m b c = g.events m a c := by
-  have x := g.firstIndex_mono m ab
-  have y := g.firstIndex_mono m bc
-  have len : g.count m a c = g.count m a b + g.count m b c := by unfold count; omega
-  have cut : g.firstIndex m a + g.count m a b = g.firstIndex m b := by unfold count; omega
-  rw [events,events,events,← List.map_append,indices,indices,indices,len,
-    ← List.range'_append_1,cut]
-
-def due (i : Nat) := m.due (g.beat i)
+  rw [events,events,events,← List.map_append]
+  exact congrArg (List.map fun i => (⟨m.due (g.beat i),i⟩ : Timed Nat Nat))
+    ((g.toEventGrid m).indices_append ab bc)
 
 def Occurs (t : Nat) := ∃ i, g.due m i = t
 
 theorem due_mono {i j : Nat} (h : i ≤ j) : g.due m i ≤ g.due m j :=
-  (g.firstIndex_le_iff m _ _).mp
-    (Nat.le_trans ((g.firstIndex_le_iff m _ _).mpr (Nat.le_refl _)) h)
+  (g.toEventGrid m).due_mono h
 
 end BeatGrid
 

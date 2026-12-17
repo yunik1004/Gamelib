@@ -1,4 +1,4 @@
-import Gamelib.Verification.Assignment.Optimization
+import Gamelib.Verification.Assignment.Optimization.Alternatives
 import Gamelib.Presentation.Selection.Basic
 import Gamelib.Verification.Assignment.Limits
 
@@ -102,7 +102,7 @@ def optimalIds (required : List (Assignment.CountRule (S × Asset I D)))
     let p := plan.forRoot root
     (Assignment.optimalSupport p.compatible (fun b => b.2.id) (slots.map p.choices)
       required limits objective (fun bs => accept (plan.joined root bs))).map
-        fun (n,ids) => (n,slots.zip ids)
+        fun (n,ids) => (n,slots.zipWith Prod.mk ids)
   else none
 
 theorem optimalIds_spec (required : List (Assignment.CountRule (S × Asset I D)))
@@ -142,7 +142,7 @@ theorem optimalIds_spec (required : List (Assignment.CountRule (S × Asset I D))
     obtain ⟨j,hj,rfl⟩ := List.mem_iff_getElem.mp mem
     have hi : j < ids.length := by simpa [len] using hj
     have hs : j < slots.length := by omega
-    rw [List.getElem_zip,keys j hi i]
+    rw [List.getElem_zipWith,keys j hi i]
     simp only [List.getElem?_map,Option.map_eq_some_iff]
     constructor
     · rintro ⟨bs,f,cost,⟨s,a⟩,hit,eq⟩

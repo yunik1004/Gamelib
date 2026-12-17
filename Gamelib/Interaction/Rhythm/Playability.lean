@@ -1,4 +1,5 @@
-import Gamelib.Core.SublistCost
+import Gamelib.Verification.Assignment.Deletion
+import Gamelib.Interaction.TapPlan.Repair
 import Gamelib.Interaction.Rhythm.Cues
 import Gamelib.Interaction.TapPlan.Held
 import Gamelib.Interaction.HeldReplay
@@ -18,6 +19,28 @@ def planHeld (cs : List (BeatCue K)) : Except PlanError (Timeline Nat K) :=
   match compile m cs with
   | .error _ => .error (.invalid (diagnostics m cs))
   | .ok rows => (InputCue.planHeldChecked timing rows).mapError PlanError.blocked
+
+/-- Dropping diagnostics gives the same taps as compiling first and running
+the tick planner on the resulting chart. -/
+theorem planHeld_toOption (cs : List (BeatCue K)) :
+    (planHeld m timing cs).toOption = (compile m cs).toOption.bind (InputCue.planHeld timing) := by
+  unfold planHeld
+  cases compile m cs with
+  | error => rfl
+  | ok rows =>
+    change ((InputCue.planHeldChecked timing rows).mapError PlanError.blocked).toOption =
+      InputCue.planHeld timing rows
+    rw [← InputCue.planHeldChecked_toOption]
+    cases InputCue.planHeldChecked timing rows <;> rfl
+
+private theorem playable_iff {cs : List (BeatCue K)} {rows : List (InputCue K)}
+    (ok : compile m cs = .ok rows) :
+    (∃ taps, planHeld m timing cs = .ok taps) ↔ (InputCue.planHeld timing rows).isSome := by
+  have same : (planHeld m timing cs).toOption = InputCue.planHeld timing rows := by
+    rw [planHeld_toOption,ok]
+    rfl
+  rw [← same]
+  cases planHeld m timing cs <;> simp [Except.toOption]
 
 theorem planHeld_spec (cs : List (BeatCue K)) :
     match planHeld m timing cs with
@@ -92,8 +115,7 @@ theorem heldRepairs_spec (cs : List (BeatCue K)) :
   have works (chart : List (BeatCue K)) (rows : List (InputCue K))
       (ok : compile m chart = .ok rows) :
       (∃ taps, planHeld m timing chart = .ok taps) ↔ ∃ taps, HeldFits timing rows taps := by
-    simp only [planHeld,ok,InputCue.planHeldChecked,← InputCue.planHeld_iff]
-    cases InputCue.planHeld timing rows <;> simp [Except.mapError]
+    rw [playable_iff m timing ok,InputCue.planHeld_iff]
   simp only [heldRepairs]
   cases e : compile m cs with
   | error bad =>
@@ -112,20 +134,6 @@ theorem heldRepairs_spec (cs : List (BeatCue K)) :
 
 private def withoutRows {A : Type} (cs : List A) (ids : List Nat) (start : Nat) :=
   (cs.zipIdx start).filterMap fun (c,i) => if ids.contains i then none else some c
-
-private theorem withoutRows_sublist {A : Type} (cs : List A) (start : Nat)
-    {ys zs : List Nat} (sub : ys.Sublist zs) :
-    (withoutRows cs zs start).Sublist (withoutRows cs ys start) := by
-  induction cs generalizing start with
-  | nil => simp [withoutRows]
-  | cons c cs ih =>
-    have tail := ih (start + 1)
-    simp only [withoutRows,List.zipIdx_cons,List.filterMap_cons] at tail ⊢
-    by_cases y : start ∈ ys
-    · simpa [y,sub.subset y] using tail
-    by_cases z : start ∈ zs
-    · simpa [y,z] using tail.cons c
-    · simpa [y,z] using tail.cons_cons c
 
 omit [DecidableEq K] in
 private theorem compile_withoutRows {cs : List (BeatCue K)} {rows : List (InputCue K)}
@@ -151,18 +159,15 @@ private theorem compile_withoutRows {cs : List (BeatCue K)} {rows : List (InputC
     · simp [deleted,compile,hx] at recOk ⊢
       split at recOk <;> simp_all
 
-/-- Remove original zero-based row indices in one pass. Ignore unknown indices. -/
-def removeRows (cs : List (BeatCue K)) (ids : List Nat) := withoutRows cs ids 0
+/-- Remove original zero-based row indices together. Ignore unknown indices. -/
+def removeRows (cs : List (BeatCue K)) (ids : List Nat) := Assignment.removeRows cs ids
 
-private def playableAfter (rows : List (InputCue K)) (ids : List Nat) :=
-  (InputCue.planHeld timing (withoutRows rows ids 0)).isSome
-
-private theorem playableAfter_up (rows : List (InputCue K)) (ys zs : List Nat)
-    (sub : ys.Sublist zs) (ok : playableAfter timing rows ys) :
-    playableAfter timing rows zs := by
-  obtain ⟨xs,fit⟩ := (InputCue.planHeld_iff timing _).mp ok
-  obtain ⟨_,_,valid⟩ := fit.sublist (withoutRows_sublist rows 0 sub)
-  exact (InputCue.planHeld_iff timing _).mpr ⟨_,valid⟩
+omit [DecidableEq K] in
+theorem compile_removeRows {cs : List (BeatCue K)} {rows : List (InputCue K)}
+    (ok : compile m cs = .ok rows) (ids : List Nat) :
+    compile m (removeRows cs ids) = .ok (Assignment.removeRows rows ids) := by
+  rw [removeRows,Assignment.removeRows_eq,Assignment.removeRows_eq]
+  exact compile_withoutRows m ok ids 0
 
 variable (editable : Nat → Bool) (cost : Nat → Nat) (budget : Nat)
 
@@ -171,9 +176,7 @@ original indices or no solution within the budget. -/
 def repairHeld (cs : List (BeatCue K)) : Except (List (Nat × List Issue)) (Option (List Nat)) :=
   match compile m cs with
   | .error _ => .error (diagnostics m cs)
-  | .ok rows =>
-    .ok (SublistCost.cheapestUpward? cost ((List.range cs.length).filter editable)
-      (playableAfter timing rows) budget (playableAfter_up timing rows))
+  | .ok rows => .ok (InputCue.repairHeld timing editable cost budget rows)
 
 theorem repairHeld_spec (cs : List (BeatCue K)) :
     let allowed := (List.range cs.length).filter editable
@@ -185,7 +188,6 @@ theorem repairHeld_spec (cs : List (BeatCue K)) :
     | .ok (some ids) => diagnostics m cs = [] ∧ ids.Sublist allowed ∧ works ids ∧
         (ids.map cost).sum ≤ budget ∧
         ∀ other, other.Sublist allowed → works other → (ids.map cost).sum ≤ (other.map cost).sum := by
-  let allowed := (List.range cs.length).filter editable
   simp only [repairHeld]
   cases e : compile m cs with
   | error =>
@@ -195,14 +197,13 @@ theorem repairHeld_spec (cs : List (BeatCue K)) :
   | ok rows =>
     have clean : diagnostics m cs = [] := by
       rw [diagnostics_empty_iff,e]; rfl
-    let test := playableAfter timing rows
-    have iff (ids) : test ids ↔ ∃ taps, planHeld m timing (removeRows cs ids) = .ok taps := by
-      simp only [test,playableAfter,planHeld,removeRows,compile_withoutRows m e,
-        InputCue.planHeldChecked]
-      cases InputCue.planHeld timing (withoutRows rows ids 0) <;> simp [Except.mapError]
-    have h := SublistCost.cheapest_spec cost allowed test budget
-    simp only [SublistCost.cheapestUpward_eq]
-    cases r : SublistCost.cheapest? cost allowed test budget <;> rw [r] at h
+    have iff (ids) : (∃ taps, HeldFits timing (Assignment.removeRows rows ids) taps) ↔
+        ∃ taps, planHeld m timing (removeRows cs ids) = .ok taps := by
+      rw [playable_iff m timing (compile_removeRows m e ids),InputCue.planHeld_iff]
+    have h := InputCue.repairHeld_spec timing editable cost budget rows
+    rw [compile_length m e] at h
+    dsimp only
+    cases r : InputCue.repairHeld timing editable cost budget rows <;> rw [r] at h
     · exact ⟨clean,fun ids sub ok => h ids sub ((iff ids).mpr ok)⟩
     · exact ⟨clean,h.1,(iff _).mp h.2.1,h.2.2.1,
         fun ids sub ok => h.2.2.2 ids sub ((iff ids).mpr ok)⟩

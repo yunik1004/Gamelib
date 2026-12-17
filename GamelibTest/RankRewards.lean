@@ -21,6 +21,8 @@ def prizes : List (Band Nat) :=
 #guard (higher.index ([] : List (Nat × Nat))).rewardBudget prizes id == 0
 #guard (board.update [("Kim",10)]).rewardBudget prizes id == 325
 
+#guard board.rewardBudget (List.replicate 100000 ⟨"bonus",2,some 3,5⟩) id == 1500000
+
 def rules : List (Band (Nat × Nat)) :=
   (List.range 6).flatMap fun lo =>
     (none :: (List.range 6).map some).map fun stop =>

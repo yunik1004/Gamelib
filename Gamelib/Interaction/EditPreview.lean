@@ -1,3 +1,4 @@
+import Gamelib.Simulation.Dynamics.Audit
 import Gamelib.Interaction.EditSession
 
 namespace Gamelib.EditSession
