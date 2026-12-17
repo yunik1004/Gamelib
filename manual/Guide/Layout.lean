@@ -6,6 +6,7 @@ import Gamelib.Interaction.FocusScroll
 import Gamelib.Interaction.Layout
 import Gamelib.Interaction.Pagination
 import Gamelib.Interaction.Pointer.Aim
+import Gamelib.Interaction.Responsive
 import Gamelib.Interaction.Scroll
 import Gamelib.Interaction.ScrollClear
 import Gamelib.Interaction.ScrollMotion
@@ -26,6 +27,7 @@ Use one coordinate system for each panel.
 *Widget layout*
 
 - {ref "layout-place-widgets-inside-a-safe-area"}[Place widgets inside a safe area]
+- {ref "layout-responsive"}[Move a toolbar at a viewport breakpoint]
 - {ref "layout-pointer-aim"}[Measure click tolerance at a fixed point]
 - {ref "layout-check-proposed-slots"}[Check proposed notice slots]
 - {ref "layout-place-timed-notices-without-overlap"}[Place timed notices without overlap]
@@ -139,6 +141,46 @@ end LayoutExamples.TrimTargets
 ```
 
 `smallTargets` checks frame dimensions. `pointerGaps` looks for a contiguous rectangle that receives clicks. Trimming drops empty frames, so use the original focus order to navigate to controls outside the viewport. Check IDs before trimming if an offscreen duplicate would be a layout error.
+
+# Move a toolbar at a viewport breakpoint
+%%%
+tag := "layout-responsive"
+%%%
+
+Move the toolbar from the top edge to the right when the usable viewport reaches 640 by 360 pixels. Fade it from half to full opacity over four ticks.
+
+Import `Gamelib.Interaction.Responsive`.
+
+```lean
+namespace LayoutExamples.Toolbar
+open Gamelib
+
+def rules : List (Breakpoint FrameSpec) :=
+  [{minWidth := 640, minHeight := 360, value := {horizontal := .trailing 240}},
+   {value := {vertical := .leading 80}}]
+
+def toolbar (width height : Nat) := Breakpoint.place rules ⟨0,0,width,height⟩
+#guard toolbar 639 360 == some ⟨0,0,639,80⟩
+#guard toolbar 640 359 == some ⟨0,0,640,80⟩
+#guard toolbar 640 360 == some ⟨400,0,240,360⟩
+#guard toolbar 640 79 == none
+
+def sample (elapsed : Nat) : Option VisualState := do
+  let before ← toolbar 639 360
+  let after ← toolbar 640 360
+  let start : VisualState := {frame := .ofRect before, opacity := 1/2}
+  let finish : VisualState := {frame := .ofRect after}
+  return start.transition finish 4 elapsed
+
+def snapshot (elapsed : Nat) := (sample elapsed).map fun v => (v.frame,v.opacity)
+#guard snapshot 2 == some (⟨200,0,1279/2,220⟩,3/4)
+#guard snapshot 5 == some (⟨400,0,640,360⟩,1)
+end LayoutExamples.Toolbar
+```
+
+{name Gamelib.Breakpoint.select?}`Breakpoint.select?` picks the first rule whose two minima fit. Put the fallback last. {name Gamelib.Breakpoint.place}`Breakpoint.place` returns `none` if the selected frame cannot fit. Pass the {ref "layout-place-widgets-inside-a-safe-area"}[inset rectangle] to account for protected edges.
+
+{name Gamelib.VisualState.transition}`VisualState.transition` keeps fractional edges so you can start another transition from any sample. A duration of zero displays the target immediately.
 
 # Measure click tolerance at a fixed point
 %%%

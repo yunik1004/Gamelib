@@ -30,6 +30,9 @@ import Gamelib.Simulation.Claims
 import Gamelib.Simulation.Combat
 import Gamelib.Simulation.Combat.Feedback
 import Gamelib.Simulation.Combat.Sequence
+import Gamelib.Simulation.LagCompensation
+import Gamelib.Simulation.Matchmaking
+import Gamelib.Simulation.MetaDynamics
 import Gamelib.Simulation.Milestone
 import Gamelib.Simulation.Outbox
 import Gamelib.Simulation.ReceiptBook
@@ -1612,6 +1615,108 @@ end SystemsExamples.ConvertedSave
 Restricting saves moves the earliest failure from room 2 to room 3. A two-input cutoff misses that failure.
 With the full campaign format, the search exhausts the four-room game. The only input is `()`, so this result covers all reachable save points under `afterEveryRoom`.
 It says nothing about records from outside the game or gameplay after conversion.
+
+# Multiplayer and balance
+%%%
+tag := "systems-multiplayer-balance"
+%%%
+
+## Choose an opponent as the queue widens
+%%%
+tag := "systems-choose-opponent"
+%%%
+
+Start with a rating gap of 10 points. Each player accepts 5 more points per tick up to a gap of 30. Both players must have a ping of at most 80 milliseconds. At tick 3, Bo has waited one tick and accepts a gap of 15. At tick 4, Bo accepts the full 20-point difference from Ari.
+
+Import `Gamelib.Simulation.Matchmaking`.
+
+```lean
+namespace SystemsExamples.ChooseOpponent
+open Gamelib Gamelib.Matchmaking
+
+def rules : Matchmaking := ⟨10,5,30,80⟩
+def ari : Ticket String := ⟨"Ari",100,0,80⟩
+def bo : Ticket String := ⟨"Bo",120,2,74⟩
+def cy : Ticket String := ⟨"Cy",80,2,76⟩
+
+#guard !rules.eligible 3 ari bo
+#guard rules.eligible 4 ari bo
+#guard rules.choose 4 ari [ari,bo,cy] == some bo
+#guard rules.choose 4 ari [cy,bo] == some cy
+#guard rules.choose 4 ari [{cy with ping := 81},bo] == some bo
+
+end SystemsExamples.ChooseOpponent
+```
+
+Use {name}`Gamelib.Matchmaking.choose` for one player in one queue. By {name}`Gamelib.Matchmaking.choose_first`, the earlier queue entry wins a tie at the closest eligible rating. Remove both players before choosing another pair. For a party with role quotas, see {ref "systems-check-match-result"}[role assignments].
+
+## Check a delayed shot against the server history
+%%%
+tag := "systems-rewind-shot"
+%%%
+
+The server receives a shot at tick 10. The player aimed at position 14 when the target was there at tick 7. Allow a rewind of up to three ticks. Use the exact position at the shot tick, even if the target has moved since.
+
+Import `Gamelib.Simulation.LagCompensation`.
+
+```lean
+namespace SystemsExamples.RewindShot
+open Gamelib
+
+def policy : LagCompensation := ⟨3,.ordered⟩
+def history (tick : Nat) := if tick == 8 then none else some (2 * tick)
+def shoot (position aim : Nat) := some (position == aim)
+def receive := policy.receive history shoot 10 3
+
+#guard receive ⟨3,7,14⟩ matches .ok (4,true)
+#guard receive ⟨3,10,14⟩ matches .ok (4,false)
+#guard receive ⟨3,6,14⟩ matches .error .expired
+#guard receive ⟨3,8,14⟩ matches .error .missing
+#guard receive ⟨4,7,14⟩ matches .error .gap
+#guard policy.receive history shoot 10 4 ⟨3,7,14⟩ matches .error .stale
+
+end SystemsExamples.RewindShot
+```
+
+Keep one expected serial per authenticated stream. Pass the shot time in server ticks. After either a hit or a miss, save the next serial from {name}`Gamelib.LagCompensation.receive`. Keep the old serial on error. Apply the verdict to the live game yourself.
+
+Use `.ordered` for commands that require the missing packet first. Use `.latest` for updates that can replace earlier ones. By {name}`Gamelib.LagCompensation.receive_stale`, neither policy accepts the same packet again after you advance the serial.
+
+## Measure strategy shifts after a balance patch
+%%%
+tag := "systems-meta-patches"
+%%%
+
+Two in five players rush. A rush scores one point against defense and loses one against another rush. Defense scores zero. Each player samples one peer and copies a strategy with higher expected payoff. Use {name}`Gamelib.MetaDynamics.copyBetter` with a certain adoption decision to model this rule.
+
+Import `Gamelib.Simulation.MetaDynamics`.
+
+```lean
+namespace SystemsExamples.MetaPatches
+open Gamelib Gamelib.MetaDynamics
+
+def payoff (rush opponentRush : Bool) : Rat :=
+  if rush then (if opponentRush then -1 else 1) else 0
+
+def players : Distribution Bool := ⟨[(true,2),(false,3)],by decide⟩
+def rules := copyBetter payoff (.certain true)
+def updated := rules.step players
+
+#guard updated.probability id == 16/25
+#guard (rules.advance players 2).probability id == 256/625
+#guard players.expectation (score payoff players) == 2/25
+#guard updated.expectation (score payoff players) == 16/125
+#guard updated.expectation (score payoff updated) == -112/625
+
+def slower := copyBetter payoff (⟨[(true,1),(false,1)],by decide⟩)
+#guard (schedule players [(rules,1),(slower,1)]).probability id == 328/625
+
+end SystemsExamples.MetaPatches
+```
+
+By {name}`Gamelib.MetaDynamics.copyBetter_improves`, players earn at least as much on average against the previous population. Against the updated population, the average falls below zero because rushes now face more rushes.
+
+Use {name}`Gamelib.MetaDynamics.schedule` to change the rules between rounds. In the second round here, only half the players who see a better strategy adopt it. The fractions describe the model's population shares. Exact denominators can grow rapidly across rounds.
 
 # Prerequisites and progress
 %%%

@@ -1,4 +1,8 @@
 import VersoManual
+import Gamelib.AI.Perception
+import Gamelib.AI.Flock
+import Gamelib.Simulation.Policy
+import Gamelib.Core.Probability.Expectation
 import Gamelib.AI.Planning
 import Gamelib.AI.Routine
 import Gamelib.Logic.Decision
@@ -2261,3 +2265,62 @@ end PlanningExamples.FindTheLongestReturnToAGoal
 The search preserves `.trapped`, `.cutoff` and `.invalidCertificate` from `recovery`. It checks the maximum with a second forward search after validating the distance table. For repeated queries from specific states, keep the table from `.safe` and pass it to `recoveryPath` with the same actions. It follows the first distance-decreasing action in list order at each step. `recoveryPath_spec` proves that the path reaches the goal in the recorded number of actions for each state in a checked table.
 
 See {ref "economy-sum-production-and-consumption-over-many-cycles"}[production over many cycles] to measure resource changes along a repeating route.
+
+# Share a sighting across a patrol
+%%%
+tag := "planning-patrol"
+%%%
+
+A wall blocks the rear guard's view of an intruder. The forward guard reports the intruder once. Both guards steer from the same snapshot, so neither reacts to a position reached during this tick.
+
+Import `Gamelib.AI.Perception`, `Gamelib.AI.Flock`.
+
+```lean
+namespace PlanningExamples.Patrol
+open Gamelib
+
+def patrol (front : Bool) : Flock.Member :=
+  ⟨⟨if front then 4 else 0,0,0⟩,⟨0,0,0⟩⟩
+def view (front : Bool) : Sight := ⟨(patrol front).position,⟨1,0,0⟩,8,1/2⟩
+def wall : Box3 := ⟨⟨2,-1,-1⟩,⟨2,1,1⟩⟩
+def intruder : Vec3 := ⟨6,1,0⟩
+def alerts := Sight.shared [view false,view true] [wall] id [intruder]
+#guard !(view false).sees [wall] intruder
+#guard alerts == [intruder]
+
+def regroup : Flock := ⟨5,1,1,0,2,1⟩
+def next := if alerts.isEmpty then [] else regroup.step [false,true] patrol
+#guard next.map (fun p => p.2.position.x) == [1,3]
+
+end PlanningExamples.Patrol
+```
+
+# Plan around a counterattack
+%%%
+tag := "planning-counterattack"
+%%%
+
+Holding the gate earns one point and ends the encounter. Charging earns three points but lets the opponent retaliate for a loss of four. The first turn alone favors charging. Looking two turns ahead favors holding.
+
+Import `Gamelib.Simulation.Policy`, `Gamelib.Core.Probability.Expectation`.
+
+```lean
+namespace PlanningExamples.Gate
+open Gamelib
+
+def gate : Gamelib.Process Nat Bool where
+  actions := [false,true]
+  step
+    | 0, false => some (.certain (2,1))
+    | 0, true => some (.certain (1,3))
+    | 1, retaliate => some (.certain (2,if retaliate then -4 else 0))
+    | _, _ => none
+
+def opening (depth : Nat) :=
+  (gate.minimax (· != 1) [0,1,2] depth).toOption.bind (·.get? 0)
+
+#guard opening 1 == some ⟨some true,3⟩
+#guard opening 2 == some ⟨some false,1⟩
+
+end PlanningExamples.Gate
+```

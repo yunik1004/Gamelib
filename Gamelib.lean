@@ -1,3 +1,5 @@
+import Gamelib.AI.Flock
+import Gamelib.AI.Perception
 import Gamelib.AI.Planning
 import Gamelib.AI.Routine
 import Gamelib.Core.Charge
@@ -64,6 +66,7 @@ import Gamelib.Interaction.Timing
 import Gamelib.Interaction.TimingAudit
 import Gamelib.Interaction.Heading
 import Gamelib.Interaction.HeldReplay
+import Gamelib.Interaction.Responsive
 import Gamelib.Interaction.Rest
 import Gamelib.Interaction.Review
 import Gamelib.Interaction.Rhythm
@@ -138,6 +141,9 @@ import Gamelib.Physics.Sweep
 import Gamelib.Physics.TickMotion
 import Gamelib.Physics.Trajectory
 import Gamelib.Presentation.Assembly
+import Gamelib.Presentation.ParticleMotion
+import Gamelib.Presentation.PoseBlend
+import Gamelib.Presentation.Surface
 import Gamelib.Presentation.Particles
 import Gamelib.Presentation.ParticleBudget
 import Gamelib.Presentation.ParticlePlayback
@@ -208,6 +214,9 @@ import Gamelib.Simulation.Combat.Feedback
 import Gamelib.Simulation.Combat.Sequence
 import Gamelib.Simulation.Equilibrium
 import Gamelib.Simulation.Exchange
+import Gamelib.Simulation.LagCompensation
+import Gamelib.Simulation.Matchmaking
+import Gamelib.Simulation.MetaDynamics
 import Gamelib.Simulation.Milestone
 import Gamelib.Simulation.Outbox
 import Gamelib.Simulation.Policy

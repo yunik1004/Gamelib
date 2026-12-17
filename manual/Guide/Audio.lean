@@ -2501,9 +2501,55 @@ def curtain : AudioBarrier :=
 end AudioExamples.Door
 ```
 
-{name Gamelib.SpatialAudio.through}`SpatialAudio.through` places the source and listener using the supplied root pose. It multiplies the {ref "audio-distance-gain"}[distance gain] by the transmission of each intersected world-space box. Each list entry contributes once, including duplicates. The model covers the direct path only. It omits reflections, diffraction and frequency filtering.
+{name Gamelib.SpatialAudio.through}`SpatialAudio.through` places the source and listener using the supplied root pose. It multiplies the {ref "audio-distance-gain"}[distance gain] by the transmission of each intersected world-space box. Each list entry contributes once, including duplicates. This calculation covers the direct path with one transmission per barrier.
 
 {name Gamelib.AudioBarrier.crossings}`AudioBarrier.crossings` reports fractions along the segment from source to listener in input order. {name Gamelib.Box3.clipSegment}`Box3.clipSegment` includes both endpoints and all faces. A planar curtain or a single grazing contact can therefore reduce the gain. Use the same length unit for integer box corners and rational source and listener positions.
+
+## Muffle frequency bands and time a reflected sound
+%%%
+tag := "audio-band-reflections"
+%%%
+
+A chime at coordinate 0 reaches the listener at 2 through a door at 1. The door passes half the bass and a quarter of the treble. A wall at 3 reflects half the incident gain back to the listener. Sound travels one unit per tick.
+
+Import `Gamelib.Presentation.SpatialAudio.Acoustics`.
+
+```lean
+namespace AudioExamples.Hall
+open Gamelib
+
+inductive Band where
+  | bass
+  | treble
+
+def room : Acoustics Band where
+  curve := {inner := 3, outer := 8}
+  travel := {speed := 1}
+  barriers band :=
+    let door : AudioBarrier := {bounds := ⟨⟨1,-1,-1⟩,⟨1,1,1⟩⟩, transmission := 1/2}
+    match band with
+    | .bass => [door]
+    | .treble => [{door with transmission := 1/4, range := by decide +kernel}]
+
+def chime : Vector3 := ⟨0,0,0⟩
+def listener : Vector3 := ⟨2,0,0⟩
+def wall : Vector3 := ⟨3,0,0⟩
+def timing (tap : SoundTap) := (tap.delay,tap.gain)
+
+#guard timing (room.direct .bass chime listener) == (2,1/2)
+#guard timing (room.direct .treble chime listener) == (2,1/4)
+
+def echo := room.reflected .bass chime wall listener (1/2)
+#guard echo.map timing == some (4,1/4)
+#guard (echo.bind fun tap => tap.reverb 3 (1/2) 2).map (List.map timing) ==
+  some [(7,1/8),(10,1/16)]
+#guard (echo.bind fun tap => tap.reverb 3 1 2).isNone
+end AudioExamples.Hall
+```
+
+{name Gamelib.Acoustics.direct}`Acoustics.direct` uses the barriers for the selected band. Supply the bounce point to {name Gamelib.Acoustics.reflected}`Acoustics.reflected`. Each leg applies its own distance gain and barrier losses and rounds travel up to whole ticks. Here only the outbound leg crosses the door.
+
+{name Gamelib.SoundTap.reverb}`SoundTap.reverb` returns the requested number of repeats after the echo. Delays count from the original emission. Spacing must be positive and feedback must be at least zero and less than one.
 
 ## Pan a sound as the listener turns
 %%%

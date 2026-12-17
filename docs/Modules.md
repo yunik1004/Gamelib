@@ -176,6 +176,8 @@ Append the linked name to the section name. For example, under **Time modules**,
 
 | Module | Features |
 |---|---|
+| [Flock](../Gamelib/AI/Flock.lean) | Steer a flock from one snapshot using separation, alignment, cohesion and per-axis speed limits |
+| [Perception](../Gamelib/AI/Perception.lean) | Check sight cones and segment occlusion, then share visible targets across observers |
 | [Planning](../Gamelib/AI/Planning.lean) | Behavior trees, utility scores, shadowed branches and unit-cost plans |
 | [Routine](../Gamelib/AI/Routine.lean) | Typed behavior memory, interruption, world replay and rejected action search |
 
@@ -444,6 +446,7 @@ Use `Gamelib.Core.FirstHit` for all first-hit calculations. `CompletionCost` imp
 | [Prompt](../Gamelib/Interaction/Prompt.lean) | Extract fresh presses and assign each input to at most one prompt |
 | [Rebinding](../Gamelib/Interaction/Rebinding.lean) | Shared controls, conflicts, missing actions, weighted key changes and minimum distinct key cost |
 | [Remap](../Gamelib/Interaction/Remap.lean) | Replay conversion with state-dependent bindings and transition costs |
+| [Responsive](../Gamelib/Interaction/Responsive.lean) | Select frames by viewport width and height and interpolate screen edges and opacity |
 | [Rest](../Gamelib/Interaction/Rest.lean) | Check closed rest intervals against raw events or a per-key index |
 | [Review](../Gamelib/Interaction/Review.lean) | Combine chart judgments, unused presses and per-key timing issues through the final input or chart deadline |
 | [Rhythm](../Gamelib/Interaction/Rhythm.lean) | All rhythm modules |
@@ -762,6 +765,7 @@ Each occurrence contributes its own weight. A zero weight contributes nothing. A
 | [ParticleBudget](../Gamelib/Presentation/ParticleBudget.lean) | Priority allocation of initial bursts with fixed streams and protected minimums |
 | [ParticlePlayback](../Gamelib/Presentation/ParticlePlayback.lean) | Sample weighted particle demand from looping markers with an optional emission cut |
 | [ParticleBounds](../Gamelib/Presentation/ParticleBounds.lean) | Live particle bounds for one emitter and periodic copies |
+| [ParticleMotion](../Gamelib/Presentation/ParticleMotion.lean) | Sample particle position, velocity, size, color and opacity by birth tick and ordinal |
 | [ParticlePeak](../Gamelib/Presentation/ParticlePeak.lean) | All-time peaks, earliest peaks in a window and interval bounds for looping effects |
 | [ParticleReport](../Gamelib/Presentation/ParticleReport.lean) | Copy limits, peak alignment, earliest overloads and per-emitter load before and after emission cutoffs |
 | [ParticleReport.Contributions](../Gamelib/Presentation/ParticleReport/Contributions.lean) | Trace live particles to marker and template indices at a tick, including survivors after a cutoff |
@@ -778,6 +782,7 @@ Each occurrence contributes its own weight. A zero weight contributes nothing. A
 | [Playback](../Gamelib/Presentation/Playback.lean) | Track changes, playback log audits and peak snapshots |
 | [RemoteView](../Gamelib/Presentation/RemoteView.lean) | Loading generations, live and cached results, offline fallback and duplicate callbacks |
 | [RGB](../Gamelib/Presentation/RGB.lean) | Byte colors, squared RGB distances, nearest swatches and relative luminance |
+| [PoseBlend](../Gamelib/Presentation/PoseBlend.lean) | Blend local bone transforms and solve two-link poses with exact rational coordinates |
 | [Representation](../Gamelib/Presentation/Representation.lean) | Assets, colors, visual rules, audio, animation and spatial requirements |
 | [Representation.Basic](../Gamelib/Presentation/Representation/Basic.lean) | Define assets, visual rules, audio clips and animation frames |
 | [Representation.Color](../Gamelib/Presentation/Representation/Color.lean) | Closest RGB satisfying all visual rules with identity, geometry and material fixed |
@@ -794,7 +799,8 @@ Each occurrence contributes its own weight. A zero weight contributes nothing. A
 | [Selection.Counts](../Gamelib/Presentation/Selection/Counts.lean) | Whole-assembly checks, rule audits with passing and failing witnesses, required counts and conflicting quotas |
 | [Selection.Preferences](../Gamelib/Presentation/Selection/Preferences.lean) | Slot preferences, named requests and minimum penalties for missed rules or quotas |
 | [Sequence](../Gamelib/Presentation/Sequence.lean) | Expansion and ordering of cues with relative timing |
-| [SpatialAudio](../Gamelib/Presentation/SpatialAudio.lean) | Mounted sources and listeners, distance gain, barriers, stereo panning, stationary and moving listener arrivals and gain windows |
+| [SpatialAudio](../Gamelib/Presentation/SpatialAudio.lean) | Mounted sources and listeners, distance gain, band-specific barriers, reflections, reverb, stereo panning, arrival times and gain windows |
+| [SpatialAudio.Acoustics](../Gamelib/Presentation/SpatialAudio/Acoustics.lean) | Apply barriers by frequency band, time a reflection through a supplied point and generate a finite reverb tail |
 | [SpatialAudio.Barrier](../Gamelib/Presentation/SpatialAudio/Barrier.lean) | Measure transmission across closed world-space boxes |
 | [SpatialAudio.Gain](../Gamelib/Presentation/SpatialAudio/Gain.lean) | Apply linear gain that falls with squared distance |
 | [SpatialAudio.Mounted](../Gamelib/Presentation/SpatialAudio/Mounted.lean) | Apply barriers, panning and sound travel to mounted sources and listeners |
@@ -805,6 +811,7 @@ Each occurrence contributes its own weight. A zero weight contributes nothing. A
 | [SpatialAudio.Window](../Gamelib/Presentation/SpatialAudio/Window.lean) | Locate playback ticks that meet a gain threshold |
 | [SlotRef](../Gamelib/Presentation/SlotRef.lean) | Bind a single asset ID to a channel and keep its catalog proof |
 | [SlotBatch](../Gamelib/Presentation/SlotBatch.lean) | Bind mixed-channel requests or report all invalid IDs, channels and original positions |
+| [Surface](../Gamelib/Presentation/Surface.lean) | Report material, texture and shader parameter mismatches by rule index |
 | [Template](../Gamelib/Presentation/Template.lean) | Inherited edits and parameter sampling. Reexports `SlotRef` for channel-specific references. |
 | [Wrapping](../Gamelib/Presentation/Wrapping.lean) | Minimum line counts, token preservation and shared box widths |
 
@@ -891,9 +898,12 @@ Use `Gamelib.Presentation.CuePool.Basic` for demand in a recorded timeline. Add 
 | [Exchange.Basic](../Gamelib/Simulation/Exchange/Basic.lean) | Pay exchange costs, replay transactions and calculate shortfalls and opening stock |
 | [Exchange.Batch](../Gamelib/Simulation/Exchange/Batch.lean) | Share a balance index across an ordered batch and report the first unpaid exchange |
 | [Exchange.Indexed](../Gamelib/Simulation/Exchange/Indexed.lean) | Debit and credit individual rows against a hash map of stock quantities |
+| [LagCompensation](../Gamelib/Simulation/LagCompensation.lean) | Check command sequence numbers and evaluate inputs against authoritative snapshots within a rewind limit |
+| [Matchmaking](../Gamelib/Simulation/Matchmaking.lean) | Choose the closest rating within both players’ waiting-time and latency limits |
+| [MetaDynamics](../Gamelib/Simulation/MetaDynamics.lean) | Track strategy frequencies as players copy opponents across rounds and balance patches |
 | [Milestone](../Gamelib/Simulation/Milestone.lean) | First rewards, re-entry and loss of access at action boundaries |
 | [Outbox](../Gamelib/Simulation/Outbox.lean) | FIFO requests, single and batch insertion by key, timeouts and acknowledgements for saved jobs |
-| [Policy](../Gamelib/Simulation/Policy.lean) | Finite-horizon optimization, clear rates and balance histories |
+| [Policy](../Gamelib/Simulation/Policy.lean) | Finite-horizon optimization and minimax with random outcomes, clear rates and balance histories |
 | [Policy.Value](../Gamelib/Simulation/Policy/Value.lean) | An optional action and its rational score |
 | [Reaction](../Gamelib/Simulation/Reaction.lean) | Ordered event delivery, exclusive writes and bounded cascades |
 | [ReceiptBook](../Gamelib/Simulation/ReceiptBook.lean) | First accepted results by key, ordered replies, retry handling and merge conflicts |

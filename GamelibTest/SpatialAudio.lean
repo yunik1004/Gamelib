@@ -255,4 +255,44 @@ private def checkMoving (x v : Rat) (cap : Nat) : Bool := Id.run do
 example : (coordinates.all fun x => [-3,-1,-1/2,0,1/2,1,3].all fun v =>
     (List.range 6).all (checkMoving x v)) = true := by native_decide
 
+private inductive Band where
+  | bass
+  | treble
+
+private def room : Acoustics Band :=
+  { curve, travel := pulse, barriers := fun
+    | .bass => [sheet]
+    | .treble => [{sheet with transmission := 1/5, range := by decide +kernel}] }
+
+private def mic : Vector3 := ⟨0,0,0⟩
+private def bounce : Vector3 := ⟨2,0,0⟩
+
+-- The sheet passes more bass. Neither band changes the propagation delay.
+#guard room.direct .bass mic bounce == ⟨2,5/12,by decide +kernel⟩
+#guard room.direct .treble mic bounce == ⟨2,1/8,by decide +kernel⟩
+#guard (room.direct .treble mic mic).gain == 1
+#guard (room.direct .bass mic ⟨3,0,0⟩).gain == 0
+#guard (room.direct .treble mic ⟨0,2,0⟩).gain == 5/8
+
+-- Both legs cross the sheet. Each retains 5/12 before the reflection loss.
+#guard room.reflected .bass mic bounce mic (1/2) == some ⟨4,25/288,by decide +kernel⟩
+-- A bounce on the sheet touches its closed boundary on both legs.
+#guard room.reflected .bass mic ⟨1,0,0⟩ mic (1/2) == some ⟨2,2/9,by decide +kernel⟩
+#guard room.reflected .treble mic bounce mic 1 == some ⟨4,1/64,by decide +kernel⟩
+#guard room.reflected .bass mic bounce mic 0 == some ⟨4,0,by decide⟩
+#guard (room.reflected .bass mic bounce mic (-1/4)).isNone
+#guard (room.reflected .bass mic bounce mic (5/4)).isNone
+#guard room.reflected .bass mic ⟨1/4,0,0⟩ mic 1 == some ⟨2,1,by decide⟩
+
+private def tailOf (spacing : Nat) (feedback : Rat) (count : Nat) :=
+  ((room.direct .treble mic bounce).reverb spacing feedback count).map
+    (List.map fun tap => (tap.delay,tap.gain))
+
+#guard tailOf 3 (1/2) 3 == some [(5,1/16),(8,1/32),(11,1/64)]
+#guard tailOf 2 0 2 == some [(4,0),(6,0)]
+#guard tailOf 1 (1/2) 0 == some []
+#guard tailOf 0 (1/2) 0 == none
+#guard tailOf 3 (-1/2) 1 == none
+#guard tailOf 3 1 1 == none
+
 end GamelibTest.SpatialAudio

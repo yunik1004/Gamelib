@@ -16,8 +16,12 @@ variable {S A : Type} [BEq S] [Hashable S] (p : Process S A)
 
 abbrev Values (S A : Type) [BEq S] [Hashable S] := Std.HashMap S (PolicyValue A)
 
-/-- Backward induction on a finite state space. Report the first missing positive-mass target. -/
-def optimize (states : List S) (horizon : Nat) (discount : Rat := 1) :
+/-- Finite-horizon expectiminimax for a turn-based zero-sum game. Rewards and
+terminal values use the maximizing player's perspective. At each state the
+controlling player chooses before chance resolves the outcome. Ties keep the
+first enabled action. At horizon zero or without a move, use the terminal value.
+A positive horizon reports the first missing positive-mass target. -/
+def minimax (maximize : S → Bool) (states : List S) (horizon : Nat) (discount : Rat := 1) :
     Except S (Values S A) := do
   let mut values : Values S A := ∅
   for s in states do values := values.insert s ⟨none,p.terminal s⟩
@@ -31,10 +35,18 @@ def optimize (states : List S) (horizon : Nat) (discount : Rat := 1) :
             if w > 0 && !values.contains t then throw t
           let v := outcomes.expectation fun (t,r) =>
             r + discount * (values.getD t ⟨none,0⟩).value
-          if best.all (·.value < v) then best := some ⟨some a,v⟩
+          if best.all (fun b => if maximize s then b.value < v else v < b.value) then best := some ⟨some a,v⟩
       next := next.insert s (best.getD ⟨none,p.terminal s⟩)
     values := next
   return values
+
+/-- Backward induction on a finite state space. Report the first missing positive-mass target. -/
+def optimize (states : List S) (horizon : Nat) (discount : Rat := 1) :
+    Except S (Values S A) :=
+  p.minimax (fun _ => true) states horizon discount
+
+theorem minimax_all_max (states : List S) (horizon : Nat) (discount : Rat) :
+    p.minimax (fun _ => true) states horizon discount = p.optimize states horizon discount := rfl
 
 end Process
 

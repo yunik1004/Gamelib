@@ -21,11 +21,13 @@ import Gamelib.Presentation.Hierarchy.Repair
 import Gamelib.Presentation.Markers
 import Gamelib.Presentation.Merge
 import Gamelib.Presentation.ParticleBudget
+import Gamelib.Presentation.ParticleMotion
 import Gamelib.Presentation.ParticlePeak
 import Gamelib.Presentation.ParticlePlayback
 import Gamelib.Presentation.ParticleReport
 import Gamelib.Presentation.Particles
 import Gamelib.Presentation.Placement
+import Gamelib.Presentation.PoseBlend
 import Gamelib.Presentation.ContentRepair.Colors
 import Gamelib.Presentation.Representation.ColorConflict
 import Gamelib.Presentation.Representation.ColorIssues
@@ -37,6 +39,7 @@ import Gamelib.Presentation.Selection.Basic
 import Gamelib.Presentation.Selection.Budgets
 import Gamelib.Presentation.Selection.Counts
 import Gamelib.Presentation.Selection.Preferences
+import Gamelib.Presentation.Surface
 import Gamelib.Simulation.StateAudit
 import Gamelib.Space.Rotation
 import Gamelib.Time.CycleIndices
@@ -298,6 +301,80 @@ when the records change. Rebuild the mount index when the loadout changes.
 ties a clean result to a resolved path, one matching record and passing checks.
 The caller reads the files and assigns revision IDs. These checks cannot verify the
 origin of the measurements or recognize a sword from its shape.
+
+## Check a sword strike from material to sparks
+%%%
+tag := "assets-sword-strike"
+%%%
+
+The sword uses a blue steel tint and a normal map stored as data.
+At tick 15 the hand reaches halfway between the guard and thrust poses.
+Use the grip position to solve the elbow bend. Start a spark two units
+beyond the grip along the blade.
+
+Import `Gamelib.Presentation.Surface`, `Gamelib.Presentation.PoseBlend`, `Gamelib.Presentation.ParticleMotion`.
+
+```lean
+namespace AssetsExamples.SwordStrike
+open Gamelib
+
+def steel : RGB := ⟨90,150,210⟩
+def normal : Surface.Texture String := {id := "blade-normal", encoding := .data}
+def sword : Visual String (Surface String String String) RGB :=
+  ⟨"longsword",⟨"metal",[("normal",normal)],
+    [("metallic",.scalar (4/5)),("roughness",.scalar (1/5))]⟩,steel⟩
+
+def style : List (Surface.Rule String String String) :=
+  [.shader "metal",.texture "normal" normal,.palette [steel],
+   .parameter "metallic" (.scalar (4/5)),.scalar "roughness" ⟨0,1/5,by decide +kernel⟩]
+
+#guard (Surface.issues style sword).isEmpty
+#guard Surface.issues style {sword with material.textures := []} == [(1,.texture "normal" [])]
+
+def strike : Animation.BlendTree String Nat :=
+  .mix (fun tick bone => if bone == "hand" then (tick : Rat) / 30 else 0)
+    (.leaf fun _ bone => if bone == "hand" then {position := ⟨4,0,0⟩} else {})
+    (.leaf fun _ _ => {position := ⟨8,0,0⟩})
+
+def grip := strike.sample 15 "hand"
+def arm : Animation.TwoBone := ⟨⟨0,0,0⟩,⟨5,0,0⟩,⟨10,0,0⟩⟩
+#guard (strike.sample 15 "foot").position == ⟨0,0,0⟩
+#guard arm.solve? grip.position ⟨0,1,0⟩ == some ⟨arm.root,⟨3,4,0⟩,⟨6,0,0⟩⟩
+#guard (arm.solve? ⟨11,0,0⟩ ⟨0,1,0⟩).isNone
+
+def sparks : Particle.Emitter String :=
+  {id := "steel", start := 15, lifetime := 3, burst := 1}
+def flight : Particle.Motion :=
+  {origin := grip.point ⟨2,0,0⟩, velocity := ⟨1,2,0⟩, acceleration := ⟨0,-1,0⟩}
+def glow : Animation.Clip Particle.Appearance :=
+  { first := ⟨2,⟨1,1,0⟩,1⟩
+    rest := [⟨2,⟨0,⟨1,0,0⟩,0⟩⟩]
+    duration := 3
+    positive := by decide
+    ordered := by simp
+    inside := by simp }
+
+def sparkAt := sparks.sample? flight glow.index 15 0
+#guard sparkAt 16 == some ⟨⟨9,3/2,0⟩,⟨1,1,0⟩,⟨1,⟨1,1/2,0⟩,1/2⟩⟩
+#guard (sparkAt 18).isNone
+end AssetsExamples.SwordStrike
+```
+
+{name Gamelib.Surface.issues}`Surface.issues` reports the missing normal map at rule
+index 1. Duplicate bindings also fail. The check uses the declared inputs and
+cannot verify the texture file or the rendered color.
+
+{name Gamelib.Animation.BlendTree.sample}`BlendTree.sample` takes a separate weight
+for each bone. Here both poses use the same world frame.
+{name Gamelib.Animation.TwoBone.solve?}`TwoBone.solve?` bends the elbow toward
+the pole above the shoulder. Both links have length five, so a grip eleven units
+away is out of reach. A reachable grip can also give `none` if the bend direction
+is ambiguous or the calculation needs an irrational square root.
+
+{name Gamelib.Particle.Emitter.sample?}`Emitter.sample?` selects birth tick 15 and
+ordinal 0. At tick 16 the spark has moved for one tick under constant acceleration.
+Size, linear RGB and opacity are halfway between the two keys. At tick 18
+the spark has expired.
 
 ## Check impact timing across animation, sound and visual effects
 %%%

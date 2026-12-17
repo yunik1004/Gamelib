@@ -372,6 +372,9 @@ tag := "tasks-routes-and-ai"
   * {ref "planning-find-a-reachable-goal"}[Separate a search cutoff from an unreachable goal]
   * {name}`System.findRoute`, {name}`System.checkRoute`, {name}`System.checkRouteBy`
 *
+  * {ref "systems-meta-patches"}[Track strategy adoption across patches]
+  * {name Gamelib.MetaDynamics.copyBetter}`MetaDynamics.copyBetter`, {name Gamelib.MetaDynamics.advance}`MetaDynamics.advance`, {name Gamelib.MetaDynamics.schedule}`MetaDynamics.schedule`, {name Gamelib.MetaDynamics.copyBetter_improves}`MetaDynamics.copyBetter_improves`
+*
   * {ref "modeling-choose-an-action-for-a-finite-horizon"}[Choose an action for a fixed number of turns]
   * {name}`Process.optimize`
 *
@@ -425,6 +428,12 @@ tag := "tasks-routes-and-ai"
 *
   * {ref "planning-detect-a-routine-that-keeps-running"}[Distinguish a running cycle from a search cutoff]
   * {name}`Routine.inspect`, {name}`Orbit.scan`
+*
+  * {ref "planning-patrol"}[Share a sighting and regroup a patrol]
+  * {name Gamelib.Sight.sees}`Sight.sees`, {name Gamelib.Sight.shared}`Sight.shared`, {name Gamelib.Flock.step}`Flock.step`
+*
+  * {ref "planning-counterattack"}[Plan around a counterattack]
+  * {name Gamelib.Process.minimax}`Process.minimax`
 *
   * {ref "planning-query-a-distant-tick"}[Query distant ticks on a repeating route]
   * {name}`Orbit.prepare`, {name}`Orbit.Table.get?`, {name}`Routine.timeline`
@@ -1373,6 +1382,9 @@ tag := "tasks-asset-edits-and-equipment"
   * {ref "assets-inspect-mounted-loadout"}[Check mounted revisions and compare the measured colors of a blade and its HUD icon]
   * {name Gamelib.AssetEvidence}`AssetEvidence`, {name Gamelib.Inspection.evidenceIssue?}`Inspection.evidenceIssue?`, {name Gamelib.Assembly.evidenceIssue?}`Assembly.evidenceIssue?`, {name Gamelib.AssetEvidence.index}`AssetEvidence.index`, {name Gamelib.Assembly.Index.evidenceIssue?}`Assembly.Index.evidenceIssue?`, {name Gamelib.Assembly.index_evidenceIssue?}`Assembly.index_evidenceIssue?`, {name Gamelib.Assembly.pairEvidenceIssue?}`Assembly.pairEvidenceIssue?`, {name Gamelib.Assembly.Index.pairEvidenceIssue?}`Assembly.Index.pairEvidenceIssue?`, {name Gamelib.Assembly.index_pairEvidenceIssue?}`Assembly.index_pairEvidenceIssue?`
 *
+  * {ref "assets-sword-strike"}[Check a sword material, reach the grip and sample sparks at the blade tip]
+  * {name Gamelib.Surface.issues}`Surface.issues`, {name Gamelib.Animation.BlendTree.sample}`Animation.BlendTree.sample`, {name Gamelib.Animation.TwoBone.solve?}`Animation.TwoBone.solve?`, {name Gamelib.Particle.Emitter.sample?}`Particle.Emitter.sample?`
+*
   * {ref "assets-check-impact-timing"}[Align impact sound with blade contact and the first spark, then diagnose conflicting windows]
   * {name Gamelib.MarkerFacts}`MarkerFacts`, {name Gamelib.MarkerFacts.time}`MarkerFacts.time`, {name Gamelib.MarkerFacts.lag}`MarkerFacts.lag`, {name Gamelib.MarkerFacts.lagWithin}`MarkerFacts.lagWithin`, {name Gamelib.Assembly.pairEvidenceIssue?}`Assembly.pairEvidenceIssue?`, {name Gamelib.MarkerFacts.targetTicks}`MarkerFacts.targetTicks`, {name Gamelib.MarkerFacts.targetTicks_spec}`MarkerFacts.targetTicks_spec`, {name Gamelib.MarkerFacts.closestTick}`MarkerFacts.closestTick`, {name Gamelib.MarkerFacts.closestTick_spec}`MarkerFacts.closestTick_spec`, {name Gamelib.MarkerFacts.lagWithin_iff_feasible}`MarkerFacts.lagWithin_iff_feasible`, {name Gamelib.MarkerFacts.constraintFor}`MarkerFacts.constraintFor`, {name Gamelib.MarkerFacts.commonTicks}`MarkerFacts.commonTicks`, {name Gamelib.MarkerFacts.commonTicks_spec}`MarkerFacts.commonTicks_spec`, {name Gamelib.MarkerFacts.closestCommonTick}`MarkerFacts.closestCommonTick`, {name Gamelib.MarkerFacts.closestCommonTick_spec}`MarkerFacts.closestCommonTick_spec`, {name Gamelib.MarkerFacts.placementConflict}`MarkerFacts.placementConflict`, {name Gamelib.MarkerFacts.placementConflict_spec}`MarkerFacts.placementConflict_spec`
 *
@@ -1808,6 +1820,9 @@ tag := "tasks-controls-and-focus"
 *
   * {ref "controls-sample-rectangular-controls-at-their-edges"}[Sample rectangular controls at their edges]
   * {name}`RegionPanel.pointerInputs`, {name}`RegionPanel.findPointerIssue`, {name}`Rect.samplePoints`, {name}`Rect.sampleCount`, {name}`Rect.sampleAxes`
+*
+  * {ref "layout-responsive"}[Move a toolbar at a viewport breakpoint]
+  * {name Gamelib.Breakpoint.select?}`Breakpoint.select?`, {name Gamelib.Breakpoint.place}`Breakpoint.place`, {name Gamelib.VisualState.transition}`VisualState.transition`
 *
   * {ref "layout-place-widgets-inside-a-safe-area"}[Place widgets and check screen margins]
   * {name}`Rect.inset`, {name}`FrameSpec.place`, {name}`FrameSpec.minimum`, {name}`Panel.outsideSafe`, {name}`Rect.intersection`, {name}`Panel.clip`, {name}`Panel.clip_hit`, {name}`Panel.trimToViewport`, {name}`Panel.trimToViewport_hit`
@@ -2425,6 +2440,9 @@ tag := "tasks-audio-channels-and-mixing"
   * {ref "audio-simulate-voice-stealing-on-an-audio-bus"}[Size a voice pool and identify the first dropped clip]
   * {name}`VoicePool.required`, {name}`VoicePool.firstLoss`, {name}`VoicePool.prepare`, {name}`VoicePool.frames`, {name}`VoicePool.indexTrace`, {name}`VoicePool.playbackIndex`
 *
+  * {ref "audio-band-reflections"}[Muffle frequency bands and time a reflected sound]
+  * {name Gamelib.Acoustics.direct}`Acoustics.direct`, {name Gamelib.Acoustics.reflected}`Acoustics.reflected`, {name Gamelib.SoundTap.reverb}`SoundTap.reverb`
+*
   * {ref "audio-barriers"}[Muffle a sound behind a door and inspect path crossings]
   * {name}`AudioBarrier`, {name}`AudioBarrier.crossings`, {name}`SpatialAudio.through`, {name}`Box3.clipSegment`
 *
@@ -2675,6 +2693,12 @@ tag := "tasks-feedback-timing-and-playback"
 *
   * {ref "systems-assign-each-cue-to-one-trigger"}[Assign one recorded output to one trigger]
   * {name}`CuePlan.assign`
+*
+  * {ref "systems-choose-opponent"}[Choose an opponent as rating limits widen]
+  * {name Gamelib.Matchmaking.eligible}`Matchmaking.eligible`, {name Gamelib.Matchmaking.choose}`Matchmaking.choose`, {name Gamelib.Matchmaking.choose_first}`Matchmaking.choose_first`
+*
+  * {ref "systems-rewind-shot"}[Judge a delayed shot against a past snapshot]
+  * {name Gamelib.LagCompensation.receive}`LagCompensation.receive`, {name Gamelib.LagCompensation.receive_ok_iff}`LagCompensation.receive_ok_iff`, {name Gamelib.LagCompensation.receive_stale}`LagCompensation.receive_stale`
 *
   * {ref "systems-check-match-result"}[Check a matchmaker's role assignment or prove a shortage]
   * {name}`Matching.checkResult`, {name}`Matching.checkResult_impossible`, {name}`Matching.solve`, {name}`Matching.solve_spec`, {name}`Matching.checkResult_solve`
