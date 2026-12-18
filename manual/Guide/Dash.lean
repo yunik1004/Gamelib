@@ -1,5 +1,7 @@
 import VersoManual
 import Gamelib.Simulation.ClockCues
+import Gamelib.Presentation.CuePlayback
+import Gamelib.Time.VoiceStealing.Grouped
 import Gamelib.Presentation.Feedback.Plan
 import Gamelib.Presentation.Feedback.Timing
 import Gamelib.Presentation.Feedback.Alignment
@@ -30,7 +32,7 @@ Each accepted input emits the number of charges spent.
 The player can spend both charges again at tick 3.
 An attempt at tick 2 fails.
 
-Import `Gamelib.Simulation.ClockCues`, `Gamelib.Presentation.Feedback.Plan`, `Gamelib.Presentation.Feedback.Timing`, `Gamelib.Presentation.Feedback.Alignment`, `Gamelib.Presentation.Feedback.FirstOffset`, `Gamelib.Presentation.Feedback.OffsetCount`, `Gamelib.Presentation.Feedback.Slack`.
+Import `Gamelib.Simulation.ClockCues`, `Gamelib.Presentation.Feedback.Plan`, `Gamelib.Presentation.Feedback.Timing`, `Gamelib.Presentation.Feedback.Alignment`, `Gamelib.Presentation.Feedback.FirstOffset`, `Gamelib.Presentation.Feedback.OffsetCount`, `Gamelib.Presentation.Feedback.Slack`, `Gamelib.Presentation.CuePlayback`, `Gamelib.Time.VoiceStealing.Grouped`.
 
 ```lean
 open Gamelib
@@ -262,3 +264,42 @@ The report lists the flash first (event 3) and the chime second (event 2), so th
 Widening by one tick permits offsets from −1 to 1. Keep the lower bound at zero if the flash must come first or tie.
 {name Gamelib.CuePlan.minimumOffsetSlack?}`minimumOffsetSlack?` returns `none` when no symmetric allowance can make the recording pass.
 Here, widening the bounds cannot supply the missing second chime.
+
+# Check whether the mixer played both chimes
+%%%
+tag := "dash-chime-playback"
+%%%
+
+Each chime lasts four ticks. The chime at tick 3 still occupies a voice when the second request arrives at tick 6. Protect the first chime and require at least one tick of playback per request.
+
+Continue in the same file.
+
+```lean
+abbrev Chime := CuePlayback.Request Nat String String
+
+def clips := CuePlayback.bookings "audio"
+  (fun _ => ⟨4,by decide⟩) together
+
+def mixer : VoicePool.Grouped Chime Unit :=
+  ⟨⟨1,fun _ _ => none⟩,fun _ => (),fun _ => 2⟩
+
+def chimeFrames (voices : Nat) :=
+  (mixer.withCapacity voices).frames
+    (VoicePool.prepare () clips)
+
+def missed (frames : List (VoicePool.Frame Chime)) :=
+  let out := CuePlayback.shortfalls clips frames
+    (fun _ => 1)
+  out.toOption.map (List.map fun (v,n) =>
+    (v.task.row,v.task.cue.cause,n))
+
+#guard returns.any fun ticks =>
+  (responses ticks).accepts 8 together
+#guard missed (chimeFrames 1) == some [(3,6,0)]
+#guard missed (chimeFrames 2) == some []
+#guard missed [] == none
+```
+
+{name Gamelib.CuePlayback.bookings}`CuePlayback.bookings` keeps the original row numbers. Row 3 in the mixed HUD and audio trace belongs to the return at tick 6. With one voice it plays for zero ticks.
+
+Pass recorded mixer frames to {name Gamelib.CuePlayback.shortfalls}`CuePlayback.shortfalls` in place of the simulated frames. An empty recording lacks the expected start frames and fails validation. The check covers playback duration. A muted bus can still produce silence.

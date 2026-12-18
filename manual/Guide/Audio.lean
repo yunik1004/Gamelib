@@ -5,6 +5,7 @@ import Gamelib.Core.Slider
 import Gamelib.Interaction.Feedback
 import Gamelib.Interaction.LightLayer
 import Gamelib.Interaction.Rhythm.Transition
+import Gamelib.Presentation.EchoSearch
 import Gamelib.Presentation.Feedback
 import Gamelib.Presentation.LoopMix
 import Gamelib.Presentation.LoopPlayback.Basic
@@ -12,6 +13,7 @@ import Gamelib.Presentation.LoopPlayback.Events
 import Gamelib.Presentation.LoopPlayback.History
 import Gamelib.Presentation.LoopPlayback.HistoryEvents
 import Gamelib.Presentation.Merge
+import Gamelib.Presentation.RoomAudio
 import Gamelib.Presentation.SpatialAudio
 import Gamelib.Time.Allocation
 import Gamelib.Time.Capacity
@@ -32,6 +34,8 @@ import Gamelib.Time.Schedule.Debounce.Bounded
 import Gamelib.Time.Schedule.Debounce.Stream
 import Gamelib.Time.Segments
 import Gamelib.Time.SnapshotLog
+import Gamelib.Time.UnitClock
+import Gamelib.Time.UnitPlayback
 import Gamelib.Time.TrackBookings
 import Gamelib.Time.TrackPeak
 import Gamelib.Time.TrackPeak.Phases
@@ -2550,6 +2554,128 @@ end AudioExamples.Hall
 {name Gamelib.Acoustics.direct}`Acoustics.direct` uses the barriers for the selected band. Supply the bounce point to {name Gamelib.Acoustics.reflected}`Acoustics.reflected`. Each leg applies its own distance gain and barrier losses and rounds travel up to whole ticks. Here only the outbound leg crosses the door.
 
 {name Gamelib.SoundTap.reverb}`SoundTap.reverb` returns the requested number of repeats after the echo. Delays count from the original emission. Spacing must be positive and feedback must be at least zero and less than one.
+
+## Place a video cue on an audio clock
+%%%
+tag := "audio-unit-clock"
+%%%
+
+The video runs at `30000/1001` frames per second. Playback starts 125 milliseconds earlier at 48,000 ticks per second. Video frame 5 falls exactly 8,008 ticks after the video begins. Frame 1 falls between ticks.
+
+Import `Gamelib.Time.UnitClock`.
+
+```lean
+namespace AudioExamples.Film
+open Gamelib Gamelib.UnitClock
+
+def video : UnitClock Frame := {rate := ⟨30000/1001⟩, origin := seconds ⟨125⟩}
+def audio : UnitClock Tick := {rate := ⟨48000⟩}
+def impact : Cue Nat String String := ⟨7,"fx","impact"⟩
+
+#guard video.convert? audio ⟨0⟩ == some ⟨6000⟩
+#guard video.cue? audio ⟨⟨1⟩,impact⟩ == none
+#guard video.cue? audio ⟨⟨5⟩,impact⟩ == some ⟨14008,impact⟩
+
+inductive Meter
+def speed : Rate Meter Second := ⟨6⟩
+#guard video.distance speed ⟨5⟩ == ⟨1001/1000⟩
+end AudioExamples.Film
+```
+
+{name Gamelib.UnitClock.convert?}`UnitClock.convert?` uses absolute timestamps. {name Gamelib.UnitClock.cue?}`UnitClock.cue?` keeps the original cause, channel and asset when the time fits the playback grid. For travel at six meters per second, {name Gamelib.UnitClock.distance}`UnitClock.distance` uses only the elapsed frame count. The initial offset adds no distance.
+
+## Convert a timeline and its velocity
+%%%
+tag := "audio-unit-playback"
+%%%
+
+At video frame 12, a bell rings and a cart engine cuts out. Both cues must land on tick 30 of a 60 Hz clock in that order.
+
+Import `Gamelib.Time.UnitPlayback`.
+
+```lean
+namespace AudioExamples.Cart
+open Gamelib Gamelib.UnitClock
+
+def frames : UnitClock Frame := {rate := ⟨24⟩}
+def ticks : UnitClock Tick := {rate := ⟨60⟩}
+def track : Timeline (Quantity Frame) String :=
+  [⟨⟨0⟩,"engine"⟩,⟨⟨12⟩,"bell"⟩,⟨⟨12⟩,"stop"⟩]
+#guard frames.playback? ticks ⟨12⟩ track ==
+  some (30,[⟨0,"engine"⟩,⟨30,"bell"⟩,⟨30,"stop"⟩])
+#guard frames.playback? ticks ⟨12⟩ track.reverse == none
+#guard frames.playback? ticks ⟨13⟩ track == none
+#guard frames.timelineIssue? ticks (track ++ [⟨⟨13⟩,"late"⟩]) == some ⟨3,⟨13⟩,⟨65/2⟩⟩
+
+inductive Meter
+def motion : Velocity3 Meter Second := ⟨⟨3⟩,⟨-1⟩,⟨0⟩⟩
+#guard (motion.perSample ticks).displacement ⟨30⟩ == ⟨⟨3/2,-1/2,0⟩⟩
+end AudioExamples.Cart
+```
+
+{name Gamelib.UnitClock.timelineIssue?}`UnitClock.timelineIssue?` locates the fourth event at frame 13. Its target position lies halfway between ticks 32 and 33.
+
+{name Gamelib.UnitClock.timeline?}`UnitClock.timeline?` converts each position and preserves input order. {name Gamelib.UnitClock.playback?}`UnitClock.playback?` also checks chronology and the inclusive stop. Frame 13 falls between ticks, so the final conversion fails even though all three events line up. {name Gamelib.Velocity3.perSample}`Velocity3.perSample` converts meters per second to meters per tick.
+
+## Trace two reflections across a doorway
+%%%
+tag := "audio-room-path"
+%%%
+
+The hall carries sound two units per tick. Beyond the doorway, the chamber carries it one unit per tick. The first bounce retains half the gain and the second retains a third. Keep all legs inside the full-gain radius.
+
+Import `Gamelib.Presentation.RoomAudio`.
+
+```lean
+namespace AudioExamples.Doorway
+open Gamelib
+
+def hall : Acoustics Unit := ⟨{inner := 4,outer := 5},{speed := 2},fun _ => []⟩
+def chamber := {hall with travel := {speed := 1}}
+def path : List (RoomAudio.Leg Unit) :=
+  [{room := hall,destination := ⟨3,0,0⟩,retention := 1/2},
+   {room := hall,destination := ⟨3,1,0⟩},
+   {room := chamber,destination := ⟨5,1,0⟩,retention := 1/3},
+   {room := chamber,destination := ⟨5,1,1⟩}]
+def received := (RoomAudio.path () ⟨0,0,0⟩ path).2
+#guard received.delay == 6 && received.gain == 1/6
+#guard RoomAudio.doppler? hall.travel (1/2) 1 == some 2
+#guard RoomAudio.doppler? hall.travel 2 0 == none
+end AudioExamples.Doorway
+```
+
+{name Gamelib.RoomAudio.path}`RoomAudio.path` rounds each travel time up before adding the four delays. The doorway contributes no extra loss. For a separate direct sound in the hall, {name Gamelib.RoomAudio.doppler?}`RoomAudio.doppler?` doubles the frequency when the source approaches at half a unit per tick and the listener approaches at one. Both radial speeds must stay below sound speed in magnitude.
+
+## Find the first echo between two walls
+%%%
+tag := "audio-echo-search"
+%%%
+
+Place parallel reflecting patches at X coordinates 0 and 4. Both single reflections arrive after seven ticks. The left wall wins because it comes first in the list.
+
+Import `Gamelib.Presentation.EchoSearch`.
+
+```lean
+namespace AudioExamples.Corridor
+open Gamelib RoomAudio
+
+def room : Acoustics Unit := ⟨{inner := 10,outer := 11},{speed := 1},fun _ => []⟩
+def left : Reflector :=
+  {point := ⟨0,0,0⟩,normal := {axis := ⟨1,0,0⟩},
+   bounds := ⟨⟨0,0,0⟩,⟨0,4,0⟩⟩,retention := 1/2}
+def right : Reflector :=
+  {point := ⟨4,0,0⟩,normal := {axis := ⟨-1,0,0⟩},
+   bounds := ⟨⟨4,0,0⟩,⟨4,4,0⟩⟩,retention := 1/3}
+def source : Vector3 := ⟨1,0,0⟩
+def ear : Vector3 := ⟨3,4,0⟩
+
+#guard (firstEcho? room () source ear [left,right] 2).map (·.points) == some [⟨0,1,0⟩]
+#guard (echoes room () source ear [left,right] 2).map (·.tap.delay) == [7,7,9,13]
+#guard (echo? room () source ear [left,right]).map (·.tap.gain) == some (1/6)
+end AudioExamples.Corridor
+```
+
+{name Gamelib.RoomAudio.echo?}`RoomAudio.echo?` mirrors the source through one proposed sequence and traces the reflection points back from the listener. {name Gamelib.RoomAudio.echoes}`RoomAudio.echoes` tries every sequence from one bounce up to the limit and discards silent paths. Search cost grows exponentially with the limit. Use small limits and nearby patches. Specify transmission barriers separately.
 
 ## Pan a sound as the listener turns
 %%%

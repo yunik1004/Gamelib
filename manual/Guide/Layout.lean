@@ -7,11 +7,14 @@ import Gamelib.Interaction.Layout
 import Gamelib.Interaction.Pagination
 import Gamelib.Interaction.Pointer.Aim
 import Gamelib.Interaction.Responsive
+import Gamelib.Interaction.ScreenFlow
 import Gamelib.Interaction.Scroll
 import Gamelib.Interaction.ScrollClear
 import Gamelib.Interaction.ScrollMotion
 import Gamelib.Interaction.ScrollReplay
 import Gamelib.Interaction.ScrollTuning
+import Gamelib.Presentation.SceneLighting
+import Gamelib.Presentation.Smoke
 
 open Verso.Genre Manual InlineLean
 
@@ -28,6 +31,7 @@ Use one coordinate system for each panel.
 
 - {ref "layout-place-widgets-inside-a-safe-area"}[Place widgets inside a safe area]
 - {ref "layout-responsive"}[Move a toolbar at a viewport breakpoint]
+- {ref "layout-screen-flow"}[Check a map after a swipe and a resize]
 - {ref "layout-pointer-aim"}[Measure click tolerance at a fixed point]
 - {ref "layout-check-proposed-slots"}[Check proposed notice slots]
 - {ref "layout-place-timed-notices-without-overlap"}[Place timed notices without overlap]
@@ -47,6 +51,11 @@ Use one coordinate system for each panel.
 - {ref "layout-set-a-scroll-speed-for-a-focus-deadline"}[Set a scroll speed for a focus deadline]
 - {ref "layout-replay-interrupted-scrolling"}[Replay interrupted scrolling]
 - {ref "layout-fit-one-scroll-speed-to-several-recordings"}[Fit one scroll speed to several recordings]
+
+*Scene previews*
+
+- {ref "layout-scene-lighting"}[Check a spotlight and a camera lens]
+- {ref "layout-smoke"}[Move smoke between rooms and steer sparks]
 
 # Place widgets inside a safe area
 %%%
@@ -181,6 +190,39 @@ end LayoutExamples.Toolbar
 {name Gamelib.Breakpoint.select?}`Breakpoint.select?` picks the first rule whose two minima fit. Put the fallback last. {name Gamelib.Breakpoint.place}`Breakpoint.place` returns `none` if the selected frame cannot fit. Pass the {ref "layout-place-widgets-inside-a-safe-area"}[inset rectangle] to account for protected edges.
 
 {name Gamelib.VisualState.transition}`VisualState.transition` keeps fractional edges so you can start another transition from any sample. A duration of zero displays the target immediately.
+
+# Check a map after a swipe and a resize
+%%%
+tag := "layout-screen-flow"
+%%%
+
+Open the map with a press, drag and release. Allow two to four ticks for the drag and up to one more for release. The map needs 270 pixels of width, even after it opens.
+
+Import `Gamelib.Interaction.ScreenFlow`.
+
+```lean
+namespace LayoutExamples.Map
+open Gamelib
+
+def swipe : CompoundGesture String :=
+  ⟨"down",[(⟨2,4,by decide⟩,"drag"),(⟨0,1,by decide⟩,"up")]⟩
+def view (width : Nat) : Rect := ⟨0,0,width,200⟩
+def menu : ScreenFlow String String String where
+  initial := "home"
+  viewport := view 300
+  routes s _ := if s == "home" then [(swipe,"map")] else []
+  check s r := if s == "map" then ScreenFlow.missingFrame?
+    [("legend",[{minWidth := 270,value := {}}])] r else none
+
+def showMap : ScreenFlow.Input String := .gesture [⟨0,"down"⟩,⟨2,"drag"⟩,⟨2,"up"⟩]
+#guard menu.firstIssue? [showMap,.resize (view 270)] == none
+#guard menu.firstIssue? [showMap,.resize (view 269)] ==
+  some (.after 1 (.resize (view 269)) ("map",view 269) "legend")
+#guard !swipe.accepts [⟨0,"down"⟩,⟨2,"drag"⟩,⟨1,"up"⟩]
+end LayoutExamples.Map
+```
+
+Supply one complete gesture at a time. {name Gamelib.CompoundGesture.accepts}`CompoundGesture.accepts` allows the release on the drag tick but rejects a backward timestamp. {name Gamelib.ScreenFlow.firstIssue?}`ScreenFlow.firstIssue?` checks the initial screen and each accepted input. The resize at index 1 leaves too little space for the legend.
 
 # Measure click tolerance at a fixed point
 %%%
@@ -747,3 +789,62 @@ When an optional move stops short, the search uses both ends of that trip to bou
 In the example, increasing the speed by one pixel per tick moves the list two pixels farther down but buys just one pixel of return travel until the list reaches the bottom. The search can skip the failing speeds between ten and 60.
 
 The search can still examine consecutive speeds if neither endpoint rules out a range. The sum of the content width and height bounds the search. At that speed every move with a positive tick allowance can reach its destination. Zero-tick inputs never move.
+
+# Check a spotlight and a camera lens
+%%%
+tag := "layout-scene-lighting"
+%%%
+
+Place a lamp at the camera origin facing positive Z. At five units, half the peak intensity reaches a sign. A closed panel between the light and the sign blocks the direct contribution.
+
+Import `Gamelib.Presentation.SceneLighting`.
+
+```lean
+namespace LayoutExamples.Preview
+open Gamelib
+
+def lamp : Spotlight :=
+  {position := ⟨0,0,0⟩,axis := {axis := ⟨0,0,1⟩},cutoff := 3/5,intensity := 4,radius := 5}
+def panel : Box3 := ⟨⟨-1,-1,3⟩,⟨1,1,3⟩⟩
+def sign : Vector3 := ⟨0,0,5⟩
+def lens : RenderLens :=
+  {focal := 2,aperture := 1,focus := 5,near := 2,far := 12,exposure := 1/2}
+
+#guard lamp.sample [] sign == 2
+#guard lamp.sample [panel] sign == 0
+#guard lens.expose (Spotlight.illumination [lamp] (1/8) [panel] sign) == 1/16
+#guard lens.project? sign == some (0,0)
+#guard lens.project? ⟨0,0,1⟩ == none
+#guard lens.blur? 5 == some 0
+#guard lens.blur? 10 == some (1/3)
+end LayoutExamples.Preview
+```
+
+{name Gamelib.Spotlight.sample}`Spotlight.sample` measures direct light before material shading. Under shadow only the ambient term remains. {name Gamelib.RenderLens.project?}`RenderLens.project?` clips depth and returns coordinates on a virtual image plane. {name Gamelib.RenderLens.blur?}`RenderLens.blur?` gives the diameter of the blur circle in the lens length unit.
+
+# Move smoke between rooms and steer sparks
+%%%
+tag := "layout-smoke"
+%%%
+
+Two sparks each emit one unit of smoke. A vent moves half the smoke into the next room. In the source room one unit remains, so each spark picks up half the wind velocity before the particles attract one another.
+
+Import `Gamelib.Presentation.Smoke`.
+
+```lean
+namespace LayoutExamples.Vent
+open Gamelib Smoke
+
+def sparks : List (Particle.Body Nat) :=
+  [⟨0,{},2⟩,⟨1,{origin := ⟨2,0,0⟩},2⟩]
+def vent : Link Nat := ⟨0,1,{advection := 1/2,diffusion := 0}⟩
+def cells := step ∅ [vent] (fun _ => 0) (fun _ => ⟨4,0,0⟩)
+  (fun _ => {value := 1}) sparks (1/2) ([] : List (Nat × Box3)) (fun _ _ => [])
+
+#guard cells.1[1]? == some {value := 1}
+#guard cells.2.map (·.motion.velocity.x) == [3,1]
+#guard cells.2.map (·.motion.origin.x) == [3,3]
+end LayoutExamples.Vent
+```
+
+{name Gamelib.Smoke.Flux.conserve}`Flux.conserve` proves that one transfer preserves the sum of the two masses. {name Gamelib.Smoke.transport}`Smoke.transport` runs links in list order. Smoke entering a room can leave through a later link in the same tick. For {name Gamelib.Smoke.step}`Smoke.step`, supply the wind field and a function that assigns each starting position to a cell. Here both particles start in cell 0.

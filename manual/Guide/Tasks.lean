@@ -33,6 +33,15 @@ tag := "tasks-rules-and-verification"
   * {ref "modeling-bind-runtime-slots"}[Bind runtime asset IDs to their channels and locate the first rejected request]
   * {name}`Catalog.bindSlot`, {name}`Catalog.bindSlots`, {name}`Catalog.bindSlots_ok_iff`, {name}`Catalog.bindSlots_error_iff`, {name}`Catalog.bindSlots_error_at`
 *
+  * {ref "verification-rule-suite"}[Check a shared model with reusable rules and named failures]
+  * {name Gamelib.RuleSuite.on}`RuleSuite.on`, {name Gamelib.RuleSuite.combine}`RuleSuite.combine`, {name Gamelib.RuleSuite.audit}`RuleSuite.audit`, {name Gamelib.RuleSuite.guardCases}`RuleSuite.guardCases`, {name Gamelib.RuleSuite.repairs}`RuleSuite.repairs`
+*
+  * {ref "verification-trace-design"}[Find rules affected by changes to Lean declarations]
+  * {name Gamelib.DesignDoc.capture}`DesignDoc.capture`, {name Gamelib.DesignDoc.attach}`DesignDoc.attach`, {name Gamelib.RuleSuite.affected}`RuleSuite.affected`
+*
+  * {ref "modeling-design-review"}[Check a balance change and its dependent rules]
+  * {name Gamelib.DesignDoc.requirement}`DesignDoc.requirement`, {name Gamelib.DesignDoc.checked}`DesignDoc.checked`, {name Gamelib.DesignDoc.coverage}`DesignDoc.coverage`, {name Gamelib.DesignDoc.issues}`DesignDoc.issues`, {name Gamelib.DesignDoc.repairs}`DesignDoc.repairs`, {name Gamelib.DesignDoc.impact}`DesignDoc.impact`, {name Gamelib.DesignDoc.diff}`DesignDoc.diff`
+*
   * {ref "modeling-give-content-a-checked-type"}[Derive a reward template with typed asset references]
   * {name}`Catalog`, {name}`Template.derive`, {name}`Template.sample`
 *
@@ -366,11 +375,38 @@ tag := "tasks-routes-and-ai"
   * {ref "planning-nearest-exit"}[Find the nearest exit and replay the route]
   * {name}`Network.route`, {name}`Network.follow`, {name}`Network.route_sound`, {name}`Network.route_le`, {name}`Network.route_length_eq_distance`, {name}`Network.route_minimal`, {name}`Network.route_none_iff`, {name}`Network.follow_walk`
 *
+  * {ref "verification-ballistic-landing"}[Find the first moving platform under a jump]
+  * {name Gamelib.Motion.Flight.first?}`Motion.Flight.first?`, {name Gamelib.Motion.Flight.crossing?}`Motion.Flight.crossing?`, {name Gamelib.Motion.LandingTime.before}`Motion.LandingTime.before`, {name Gamelib.Motion.LandingTime.bounds?}`Motion.LandingTime.bounds?`
+*
+  * {ref "verification-itinerary"}[Check every route through shared exits]
+  * {name Gamelib.Network.itinerary?}`Network.itinerary?`, {name Gamelib.Network.itinerary?_spec}`Network.itinerary?_spec`
+*
   * {ref "planning-blocked-route"}[Reroute after a door closes]
   * {name}`Network.BlockedEdge`, {name}`Network.followChecked`, {name}`Network.followChecked_ok_iff`, {name}`Network.followChecked_error_iff`, {name}`Network.follow_append`, {name}`Network.follow_replace`, {name}`Network.route`
 *
   * {ref "planning-find-a-reachable-goal"}[Separate a search cutoff from an unreachable goal]
   * {name}`System.findRoute`, {name}`System.checkRoute`, {name}`System.checkRouteBy`
+*
+  * {ref "systems-all-allocations"}[Check every opening strategy allocation]
+  * {name Gamelib.Population.allSettleBy}`Population.allSettleBy`, {name Gamelib.Population.allSettleBy_spec}`Population.allSettleBy_spec`
+*
+  * {ref "systems-nonlinear-market"}[Distinguish nonlinear decay, cycles and rising prices]
+  * {name Gamelib.MarketDynamics.converge}`MarketDynamics.converge`, {name Gamelib.MarketDynamics.diverge}`MarketDynamics.diverge`, {name Gamelib.MarketDynamics.classify}`MarketDynamics.classify`, {name Gamelib.MarketDynamics.oscillates}`MarketDynamics.oscillates`
+*
+  * {ref "systems-market-convergence"}[Bound the time for prices and balances to settle]
+  * {name Gamelib.LinearMarket.contracts}`LinearMarket.contracts`, {name Gamelib.LinearMarket.decay}`LinearMarket.decay`, {name Gamelib.LinearMarket.horizon}`LinearMarket.horizon`, {name Gamelib.LinearMarket.converge}`LinearMarket.converge`
+*
+  * {ref "systems-strategy-population"}[Forecast multiple strategies and certify a fixed point]
+  * {name Gamelib.Population.counts}`Population.counts`, {name Gamelib.Population.updateCounts}`Population.updateCounts`, {name Gamelib.Population.forecastCounts}`Population.forecastCounts`, {name Gamelib.Population.forecast_equilibrium}`Population.forecast_equilibrium`
+*
+  * {ref "systems-population"}[Forecast adoption with a finite population]
+  * {name Gamelib.Population.step}`Population.step`, {name Gamelib.Population.forecast}`Population.forecast`, {name Gamelib.Population.step_error}`Population.step_error`
+*
+  * {ref "systems-currency-network"}[Bound an entire currency network]
+  * {name Gamelib.CurrencyNetwork.stable}`CurrencyNetwork.stable`, {name Gamelib.CurrencyNetwork.advance_within}`CurrencyNetwork.advance_within`
+*
+  * {ref "systems-coupled-economy"}[Check a shared cap across two currencies]
+  * {name Gamelib.EconomyStability.stable}`EconomyStability.stable`, {name Gamelib.EconomyStability.advance_within}`EconomyStability.advance_within`
 *
   * {ref "systems-meta-patches"}[Track strategy adoption across patches]
   * {name Gamelib.MetaDynamics.copyBetter}`MetaDynamics.copyBetter`, {name Gamelib.MetaDynamics.advance}`MetaDynamics.advance`, {name Gamelib.MetaDynamics.schedule}`MetaDynamics.schedule`, {name Gamelib.MetaDynamics.copyBetter_improves}`MetaDynamics.copyBetter_improves`
@@ -431,6 +467,18 @@ tag := "tasks-routes-and-ai"
 *
   * {ref "planning-contact-window"}[Bracket a collision between ticks]
   * {name Gamelib.Quadratic.contactWindow}`Quadratic.contactWindow`, {name Gamelib.Quadratic.contactWindow_spec}`Quadratic.contactWindow_spec`, {name Gamelib.Quadratic.contactWindow_none_iff}`Quadratic.contactWindow_none_iff`
+*
+  * {ref "systems-team-learning"}[Update a noisy observation and optimize team decisions]
+  * {name Gamelib.TeamLearning.posterior}`TeamLearning.posterior`, {name Gamelib.TeamLearning.bestPlan?}`TeamLearning.bestPlan?`, {name Gamelib.TeamLearning.Bandit.choose?}`TeamLearning.Bandit.choose?`
+*
+  * {ref "systems-team-belief"}[Choose a team plan under partial observation]
+  * {name Gamelib.Belief.observe}`Belief.observe`, {name Gamelib.Belief.share}`Belief.share`, {name Gamelib.Belief.predict}`Belief.predict`, {name Gamelib.Belief.secure?}`Belief.secure?`
+*
+  * {ref "planning-resume-exploration"}[Resume a breadth-first search under a state budget]
+  * {name Gamelib.System.beginExploreBy}`System.beginExploreBy`, {name Gamelib.System.Exploration.resume}`System.Exploration.resume`, {name Gamelib.System.Exploration.route_sound}`System.Exploration.route_sound`
+*
+  * {ref "planning-unit-dynamics"}[Advance typed bodies and animation clocks]
+  * {name Gamelib.Motion.UnitBody.advanceSamples}`Motion.UnitBody.advanceSamples`, {name Gamelib.UnitClock.convertSpan?}`UnitClock.convertSpan?`, {name Gamelib.Animation.BlendMachine.Cursor.advanceFrames?}`Animation.BlendMachine.Cursor.advanceFrames?`
 *
   * {ref "planning-patrol"}[Share a sighting and regroup a patrol]
   * {name Gamelib.Sight.sees}`Sight.sees`, {name Gamelib.Sight.shared}`Sight.shared`, {name Gamelib.Flock.step}`Flock.step`
@@ -966,6 +1014,9 @@ tag := "tasks-economy-and-strategy"
   * {ref "finite-estimate-progression-and-audit-generated-content"}[Solve for a stationary distribution or check a proposed one]
   * {name}`Chain.stationary`, {name}`Chain.invariantLaw`, {name}`Chain.stationary_sound`
 *
+  * {ref "verification-markov-power"}[Compute an exact probability at a distant tick]
+  * {name Gamelib.Chain.power}`Chain.power`, {name Gamelib.Chain.power_expectation}`Chain.power_expectation`, {name Gamelib.Chain.withinFast}`Chain.withinFast`, {name Gamelib.Chain.withinFast_eq}`Chain.withinFast_eq`
+*
   * {ref "finite-separate-successful-runs-from-abandoned-attempts"}[Find why a deadline table rejects the state list]
   * {name}`Chain.support_valid_iff`, {name}`Chain.byStep_eq_none_iff`
 *
@@ -1386,10 +1437,31 @@ tag := "tasks-asset-edits-and-equipment"
   * {name Gamelib.AssetEvidence}`AssetEvidence`, {name Gamelib.Inspection.evidenceIssue?}`Inspection.evidenceIssue?`, {name Gamelib.Assembly.evidenceIssue?}`Assembly.evidenceIssue?`, {name Gamelib.AssetEvidence.index}`AssetEvidence.index`, {name Gamelib.Assembly.Index.evidenceIssue?}`Assembly.Index.evidenceIssue?`, {name Gamelib.Assembly.index_evidenceIssue?}`Assembly.index_evidenceIssue?`, {name Gamelib.Assembly.pairEvidenceIssue?}`Assembly.pairEvidenceIssue?`, {name Gamelib.Assembly.Index.pairEvidenceIssue?}`Assembly.Index.pairEvidenceIssue?`, {name Gamelib.Assembly.index_pairEvidenceIssue?}`Assembly.index_pairEvidenceIssue?`
 *
   * {ref "assets-radical-joint"}[Keep an irrational elbow position or bound the error]
-  * {name Gamelib.Animation.TwoBone.solveRadical?}`Animation.TwoBone.solveRadical?`, {name Gamelib.Animation.TwoBone.solveApprox?}`Animation.TwoBone.solveApprox?`, {name Gamelib.Radical.sqrtBounds?}`Radical.sqrtBounds?`
+  * {name Gamelib.Animation.TwoBone.solveRadical?}`Animation.TwoBone.solveRadical?`, {name Gamelib.Animation.TwoBone.solveApprox?}`Animation.TwoBone.solveApprox?`, {name Gamelib.Radical.sqrtBounds?}`Radical.sqrtBounds?`, {name Gamelib.Animation.TwoBone.Bend.world}`Animation.TwoBone.Bend.world`, {name Gamelib.Animation.TwoBone.Bend.bounds?}`Animation.TwoBone.Bend.bounds?`
 *
   * {ref "assets-unit-direction"}[Check a spotlight cone without rounding directions]
   * {name Gamelib.UnitDirection.ofVector}`UnitDirection.ofVector`, {name Gamelib.UnitDirection.cosine}`UnitDirection.cosine`, {name Gamelib.RootRatio.atLeast}`RootRatio.atLeast`, {name Gamelib.RootRatio.bounds?}`RootRatio.bounds?`
+*
+  * {ref "planning-free-ik"}[Reach a target without intermediate pins]
+  * {name Gamelib.Animation.FreeIK.solve?}`Animation.FreeIK.solve?`, {name Gamelib.Animation.FreeIK.Step.bounds?}`Animation.FreeIK.Step.bounds?`
+*
+  * {ref "planning-guided-ik"}[Pin a five-link arm at three points]
+  * {name Gamelib.Animation.GuidedIK.Span}`Animation.GuidedIK.Span`, {name Gamelib.Animation.GuidedIK.solve?}`Animation.GuidedIK.solve?`
+*
+  * {ref "assets-solve-and-blend"}[Solve a chain and blend animation states]
+  * {name Gamelib.Animation.MotionChain.autoSolve?}`Animation.MotionChain.autoSolve?`, {name Gamelib.Animation.BlendMachine.trigger}`Animation.BlendMachine.trigger`, {name Gamelib.Animation.BlendMachine.sample}`Animation.BlendMachine.sample`
+*
+  * {ref "assets-coupled-hinge"}[Constrain a hinged rotor]
+  * {name Gamelib.Motion.TensorBody}`Motion.TensorBody`, {name Gamelib.Motion.InverseTensor}`Motion.InverseTensor`, {name Gamelib.Motion.AxisJoint.solve?}`Motion.AxisJoint.solve?`, {name Gamelib.Motion.AxisJoint.solve?_spec}`Motion.AxisJoint.solve?_spec`
+*
+  * {ref "planning-orbit-contact"}[Bracket a rotating sphere’s first contact]
+  * {name Gamelib.Motion.OrbitContact.first?}`Motion.OrbitContact.first?`, {name Gamelib.Motion.OrbitContact.clearThrough}`Motion.OrbitContact.clearThrough`
+*
+  * {ref "assets-moving-contact"}[Search for rotating contacts and solve body constraints]
+  * {name Gamelib.Motion.RotationSearch.search}`Motion.RotationSearch.search`, {name Gamelib.Motion.DynamicBody.advance}`Motion.DynamicBody.advance`, {name Gamelib.Motion.Pin.solve?}`Motion.Pin.solve?`
+*
+  * {ref "assets-deform-and-collide"}[Deform a vertex, check joint limits and spawn particles at contact]
+  * {name Gamelib.Skinning.deform?}`Skinning.deform?`, {name Gamelib.Surface.Relation.accepts}`Surface.Relation.accepts`, {name Gamelib.Animation.MotionChain.solve?}`Animation.MotionChain.solve?`, {name Gamelib.Animation.MotionChain.rootDelta}`Animation.MotionChain.rootDelta`, {name Gamelib.Motion.contactsAt}`Motion.contactsAt`, {name Gamelib.Motion.Link.accepts}`Motion.Link.accepts`, {name Gamelib.Particle.Body.step}`Particle.Body.step`
 *
   * {ref "assets-sword-strike"}[Check a sword material, reach the grip and sample sparks at the blade tip]
   * {name Gamelib.Surface.issues}`Surface.issues`, {name Gamelib.Animation.BlendTree.sample}`Animation.BlendTree.sample`, {name Gamelib.Animation.TwoBone.solve?}`Animation.TwoBone.solve?`, {name Gamelib.Particle.Emitter.sample?}`Particle.Emitter.sample?`
@@ -1830,6 +1902,21 @@ tag := "tasks-controls-and-focus"
   * {ref "controls-sample-rectangular-controls-at-their-edges"}[Sample rectangular controls at their edges]
   * {name}`RegionPanel.pointerInputs`, {name}`RegionPanel.findPointerIssue`, {name}`Rect.samplePoints`, {name}`Rect.sampleCount`, {name}`Rect.sampleAxes`
 *
+  * {ref "layout-scene-lighting"}[Check illumination, shadows, focus and exposure]
+  * {name Gamelib.Spotlight.sample}`Spotlight.sample`, {name Gamelib.RenderLens.project?}`RenderLens.project?`, {name Gamelib.RenderLens.blur?}`RenderLens.blur?`, {name Gamelib.RenderLens.expose}`RenderLens.expose`
+*
+  * {ref "assets-voxel-flow"}[Move dye through a sealed volume]
+  * {name Gamelib.FluidVolume.project?}`FluidVolume.project?`, {name Gamelib.FluidVolume.step?}`FluidVolume.step?`, {name Gamelib.FluidVolume.step?_spec}`FluidVolume.step?_spec`, {name Gamelib.FluidVolume.total}`FluidVolume.total`
+*
+  * {ref "assets-advect-dye"}[Advect dye through a periodic grid]
+  * {name Gamelib.FluidGrid.step?}`FluidGrid.step?`, {name Gamelib.FluidGrid.project?}`FluidGrid.project?`, {name Gamelib.FluidGrid.step?_spec}`FluidGrid.step?_spec`, {name Gamelib.FluidGrid.total}`FluidGrid.total`
+*
+  * {ref "layout-smoke"}[Transport smoke and couple it to particles]
+  * {name Gamelib.Smoke.Flux.transfer}`Smoke.Flux.transfer`, {name Gamelib.Smoke.transport}`Smoke.transport`, {name Gamelib.Smoke.step}`Smoke.step`
+*
+  * {ref "layout-screen-flow"}[Follow compound gestures and resize the active screen]
+  * {name Gamelib.CompoundGesture.accepts}`CompoundGesture.accepts`, {name Gamelib.ScreenFlow.system}`ScreenFlow.system`, {name Gamelib.ScreenFlow.firstIssue?}`ScreenFlow.firstIssue?`
+*
   * {ref "layout-responsive"}[Move a toolbar at a viewport breakpoint]
   * {name Gamelib.Breakpoint.select?}`Breakpoint.select?`, {name Gamelib.Breakpoint.place}`Breakpoint.place`, {name Gamelib.VisualState.transition}`VisualState.transition`
 *
@@ -2078,6 +2165,9 @@ tag := "tasks-text-and-accessibility"
 *
   * {ref "systems-isolate-conflicting-palette-requirements"}[Separate palette conflicts from uncertain comparisons]
   * {name}`Palette.diagnose`
+*
+  * {ref "verification-dialogue-knowledge"}[Find a line that reveals an unknown fact]
+  * {name Gamelib.Dialogue.Script.auditKnowledge}`Dialogue.Script.auditKnowledge`, {name Gamelib.Dialogue.Script.auditKnowledgeIndexed}`Dialogue.Script.auditKnowledgeIndexed`, {name Gamelib.Dialogue.Script.conflict?}`Dialogue.Script.conflict?`, {name Gamelib.Dialogue.Script.auditKnowledge_spec}`Dialogue.Script.auditKnowledge_spec`
 *
   * {ref "text-check-branching-dialogue"}[Write conditional dialogue and find a shortest path to a broken menu]
   * {name}`Dialogue.Script.choices`, {name}`Dialogue.Script.audit`
@@ -2449,6 +2539,18 @@ tag := "tasks-audio-channels-and-mixing"
   * {ref "audio-simulate-voice-stealing-on-an-audio-bus"}[Size a voice pool and identify the first dropped clip]
   * {name}`VoicePool.required`, {name}`VoicePool.firstLoss`, {name}`VoicePool.prepare`, {name}`VoicePool.frames`, {name}`VoicePool.indexTrace`, {name}`VoicePool.playbackIndex`
 *
+  * {ref "audio-echo-search"}[Search finite surfaces for reflected sound paths]
+  * {name Gamelib.RoomAudio.echo?}`RoomAudio.echo?`, {name Gamelib.RoomAudio.echoes}`RoomAudio.echoes`, {name Gamelib.RoomAudio.firstEcho?}`RoomAudio.firstEcho?`
+*
+  * {ref "audio-room-path"}[Trace reflections through rooms and check pitch shifts]
+  * {name Gamelib.RoomAudio.path}`RoomAudio.path`, {name Gamelib.RoomAudio.doppler?}`RoomAudio.doppler?`
+*
+  * {ref "audio-unit-playback"}[Convert playback timelines and apply typed velocities]
+  * {name Gamelib.UnitClock.timeline?}`UnitClock.timeline?`, {name Gamelib.UnitClock.playback?}`UnitClock.playback?`, {name Gamelib.Velocity3.perSample}`Velocity3.perSample`, {name Gamelib.Velocity3.displacement}`Velocity3.displacement`, {name Gamelib.UnitClock.timelineIssue?}`UnitClock.timelineIssue?`
+*
+  * {ref "audio-unit-clock"}[Convert frame times to playback ticks with distinct units]
+  * {name Gamelib.UnitClock.convert?}`UnitClock.convert?`, {name Gamelib.UnitClock.cue?}`UnitClock.cue?`, {name Gamelib.UnitClock.distance}`UnitClock.distance`
+*
   * {ref "audio-band-reflections"}[Muffle frequency bands and time a reflected sound]
   * {name Gamelib.Acoustics.direct}`Acoustics.direct`, {name Gamelib.Acoustics.reflected}`Acoustics.reflected`, {name Gamelib.SoundTap.reverb}`SoundTap.reverb`
 *
@@ -2688,6 +2790,9 @@ tag := "tasks-feedback-timing-and-playback"
   * {ref "dash-check-recharge-sounds"}[Distinguish a missing recharge sound from a late one]
   * {name}`CuePlan.issues`, {name}`CueRule.timing?`, {name}`CueRule.timings`, {name}`CueRule.count_timings_onTime`
 *
+  * {ref "dash-chime-playback"}[Check how long each requested chime actually plays]
+  * {name Gamelib.CuePlayback.bookings}`CuePlayback.bookings`, {name Gamelib.CuePlayback.shortfalls}`CuePlayback.shortfalls`
+*
   * {ref "dash-align-recharge-sounds"}[Count timing violations by rule pair or by offset without listing every pair]
   * {name}`CueRule.lagIssueCount`, {name}`CueRule.lagIssueCount_eq`, {name}`CuePlan.offsetIssueCounts`, {name}`CuePlan.offsetIssueCount`, {name}`CuePlan.offsetIssueCount_eq`, {name}`CuePlan.acceptsWithOffsets_iff_count`
 *
@@ -2702,6 +2807,15 @@ tag := "tasks-feedback-timing-and-playback"
 *
   * {ref "systems-assign-each-cue-to-one-trigger"}[Assign one recorded output to one trigger]
   * {name}`CuePlan.assign`
+*
+  * {ref "systems-restore-snapshot"}[Restore a race after permanent input loss]
+  * {name Gamelib.System.Prediction.Live.restore}`System.Prediction.Live.restore`, {name Gamelib.System.Prediction.Live.restore_covers}`System.Prediction.Live.restore_covers`
+*
+  * {ref "systems-recover-prediction"}[Recover missing inputs and prove prediction convergence]
+  * {name Gamelib.System.Prediction.missingTicks}`System.Prediction.missingTicks`, {name Gamelib.System.Prediction.converge}`System.Prediction.converge`
+*
+  * {ref "systems-stream-recovery"}[Resume an ordered stream after loss or expiry]
+  * {name Gamelib.StreamRecovery.receive}`StreamRecovery.receive`, {name Gamelib.StreamRecovery.timeout?}`StreamRecovery.timeout?`, {name Gamelib.StreamRecovery.reconnect}`StreamRecovery.reconnect`
 *
   * {ref "systems-choose-opponent"}[Choose an opponent as rating limits widen]
   * {name Gamelib.Matchmaking.eligible}`Matchmaking.eligible`, {name Gamelib.Matchmaking.choose}`Matchmaking.choose`, {name Gamelib.Matchmaking.choose_first}`Matchmaking.choose_first`

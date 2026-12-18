@@ -8,6 +8,10 @@ import Gamelib.AI.Routine
 import Gamelib.Logic.Decision
 import Gamelib.Logic.Ranking
 import Gamelib.Physics.ContactTime
+import Gamelib.Physics.UnitDynamics
+import Gamelib.Presentation.GuidedIK
+import Gamelib.Presentation.FreeIK
+import Gamelib.Physics.OrbitContact
 import Gamelib.Simulation.Bulletin
 import Gamelib.Simulation.Claims
 import Gamelib.Space.Navigation
@@ -28,6 +32,7 @@ import Gamelib.Verification.LoopRoute
 import Gamelib.Verification.Observation.Availability
 import Gamelib.Verification.Orbit.Basic
 import Gamelib.Verification.Reachability
+import Gamelib.Verification.Reachability.Resume
 import Gamelib.Verification.Recovery
 import Gamelib.Verification.StateSet
 import Gamelib.Verification.Tradeoffs
@@ -327,6 +332,41 @@ Here `native_decide` trusts Lean's compiled evaluation for the concrete search r
 
 Stateless `Behavior` trees restart at the root each tick. A sequence stops on failure or a running action. A selector stops on success or a running action. Utility scores skip disabled choices and favor the first maximum. Check `shadowed` and `invalidActions` over the states you want to cover.
 
+## Pause a room search between batches
+%%%
+tag := "planning-resume-exploration"
+%%%
+
+Room 0 lists exits to 2 and 1 in that order. Both rooms lead to 3, so the route through 2 wins. Stop after expanding two rooms, then finish the queue on the next update.
+
+Import `Gamelib.Verification.Reachability.Resume`.
+
+```lean
+namespace PlanningExamples.RoomBatches
+open Gamelib
+
+def rooms : Gamelib.System Nat Nat Unit := ⟨0,fun _ dest => some ⟨dest,[]⟩⟩
+def exits : Nat → List Nat
+  | 0 => [2,1]
+  | 1 | 2 => [0,3]
+  | _ => []
+
+def start := rooms.beginExploreBy exits
+def paused := start.resume 2
+#guard paused.discovered == #[0,2,1,3]
+#guard paused.expanded == 2 && paused.pending == 2
+#guard paused.route 3 == some [2,3]
+#guard !paused.complete && (paused.resume 2).complete
+
+example (n : Nat) : start.resume (2+n) = paused.resume n :=
+  start.resume_add 2 n
+end PlanningExamples.RoomBatches
+```
+
+The budget counts states. Expanding one state tries its entire action list, even if it has thousands of exits. A missing route while the queue is nonempty leaves the destination undecided.
+
+Keep the latest cursor returned by {name Gamelib.System.Exploration.resume}`resume` to reuse the queue and visited table. {name Gamelib.System.Exploration.resume_preserves}`resume_preserves` proves that later batches append discoveries and retain existing routes. {name Gamelib.System.Exploration.route_sound}`route_sound` proves that a reported route follows the supplied menus and reaches the destination.
+
 # Stop a dash before a wall
 %%%
 tag := "planning-grid-dash"
@@ -356,6 +396,43 @@ end PlanningExamples.GridDash
 Read the result as the final top-left cell and the distance traveled. Starting against the wall gives a distance of zero. Starting across the wall gives `none` because the actor already overlaps it. In row 0 the actor reaches the map edge.
 
 {name Gamelib.FloorPlan.dash_spec}`dash_spec` proves that every distance up to the returned length works and every longer distance through the request fails. {name Gamelib.FloorPlan.dash_full_iff}`dash_full_iff` relates a full dash to `advance`. The existing {ref "modeling-test-a-doorway-with-different-footprints"}[route search] still requires each move to cover its full distance.
+
+# Time a push and a crossfade in clip frames
+%%%
+tag := "planning-unit-dynamics"
+%%%
+
+A 24 fps clip starts 125 milliseconds into a 60 Hz simulation. Its first frame falls between simulation ticks. For a duration, {name Gamelib.UnitClock.convertSpan?}`convertSpan?` ignores both clock origins. Twelve frames last exactly 30 ticks.
+
+Import `Gamelib.Physics.UnitDynamics`.
+
+```lean
+namespace PlanningExamples.TimedPush
+open Gamelib Gamelib.Motion Gamelib.UnitClock
+
+inductive Meter
+inductive Kilogram
+def clip : UnitClock Frame := {rate := ⟨24⟩, origin := seconds ⟨125⟩}
+def sim : UnitClock Tick := {rate := ⟨60⟩}
+#guard clip.convert? sim ⟨0⟩ == none
+#guard clip.convertSpan? sim ⟨12⟩ == some ⟨30⟩
+
+def crate : UnitBody Meter Kilogram := {inverseMass := ⟨1/2⟩}
+def push : Quantity (UnitBody.Force Meter Kilogram) Vector3 := ⟨⟨8,0,0⟩⟩
+def moved := crate.advanceSamples clip ⟨12⟩ push crate.position
+#guard moved.velocity.x.value == 2
+#guard moved.position.value.x == 1
+
+def fade := Animation.Transition.fromFrames? clip sim "slide" (fun _ : Unit => true)
+#guard (fade ⟨2⟩ ⟨4⟩).map (fun r => (r.minimumAge,r.duration)) == some (5,10)
+#guard (fade ⟨2⟩ ⟨1⟩).isNone
+
+end PlanningExamples.TimedPush
+```
+
+{name Gamelib.Motion.UnitBody.advanceSamples}`advanceSamples` takes one semi-implicit step. The eight-newton push accelerates the two-kilogram crate to two meters per second. The integrator uses that final velocity for the full half second. Splitting the push into 30 steps changes the displacement.
+
+{name Gamelib.Animation.Transition.fromFrames?}`fromFrames?` requires a whole tick count for both the minimum age and the fade. A one-frame fade lasts five halves of a tick, so the conversion fails.
 
 # Choose actions at each state
 %%%
@@ -2359,3 +2436,80 @@ end PlanningExamples.Crate
 With a deadline of two ticks, twelve refinements give a window at most `1/2048` tick wide. The squared endpoints above put √2 inside that window.
 
 {name}`Gamelib.Quadratic.contactWindow_spec` quantifies over rational times. It guarantees a nonpositive gap at the upper endpoint and positive gaps at all nonnegative rational times before the lower endpoint. For a nonnegative deadline, {name}`Gamelib.Quadratic.contactWindow_none_iff` rules out contact at any rational time through that deadline. A negative deadline also returns `none`.
+
+# Pin a five-link arm at three points
+%%%
+tag := "planning-guided-ik"
+%%%
+
+A crane has two folding sections joined by a rigid spacer. Pin the first section at (2, 0, 0), the spacer at (2, 0, 1) and the hook at (4, 0, 1). Each {name}`Gamelib.Animation.GuidedIK.Span.pair` takes its link lengths from a straight reference pose. The poles put the two free joints on opposite sides of the arm.
+
+Import `Gamelib.Presentation.GuidedIK`.
+
+```lean
+namespace PlanningExamples.Crane
+open Gamelib Gamelib.Animation Gamelib.Animation.GuidedIK
+
+def base : Vector3 := ⟨0,0,0⟩
+def straight (n : Rat) : TwoBone := ⟨base,⟨n,0,0⟩,⟨2*n,0,0⟩⟩
+def crane (spacerSq : Rat) : List Span :=
+  [.pair ⟨2,0,0⟩ (straight 2) ⟨0,1,0⟩,
+   .single ⟨2,0,1⟩ spacerSq,
+   .pair ⟨4,0,1⟩ (straight 3) ⟨2,-1,1⟩]
+
+def heights (joints : List (Option Joint)) :=
+  joints.map fun joint => joint.map fun j => (j.box.y.first,j.box.y.last)
+#guard (solve? 100 base (crane 1)).map heights ==
+  some [some (173/100,174/100),none,some (-283/100,-282/100)]
+#guard (solve? 100 base (crane 4)).isNone
+end PlanningExamples.Crane
+```
+
+{name}`Gamelib.Animation.GuidedIK.solve?` encloses the two joint heights √3 and −√8 separately. The middle row is empty because {name}`Gamelib.Animation.GuidedIK.Span.single` has no free joint. Changing the spacer’s squared length to four makes its pins incompatible, so the whole solve fails.
+
+# Reach a target without intermediate pins
+%%%
+tag := "planning-free-ik"
+%%%
+
+A three-link arm can fold back to its base if all three links have length one. Replace the middle link with a six-unit beam and the tip stays at least four units from the base. Give {name}`Gamelib.Animation.FreeIK.solve?` the link lengths in order and the target distance. The initial axis points toward the target.
+
+Import `Gamelib.Presentation.FreeIK`.
+
+```lean
+namespace PlanningExamples.FoldingArm
+open Gamelib.Animation.FreeIK
+
+#guard (solve? [1,1,1] 0).any fun p =>
+  p.error == 0 && p.steps == [⟨1,0⟩,⟨1/2,3/4⟩,⟨1,0⟩]
+#guard (solve? [1,6,1] 2).any fun p => p.reach == 4 && p.error == 2
+#guard (solve? [1,6,1] 9).any fun p => p.reach == 8 && p.error == 1
+#guard (solve? [1,-1,1] 2).isNone
+end PlanningExamples.FoldingArm
+```
+
+Each {name}`Gamelib.Animation.FreeIK.Step` stores the forward offset and the square of the transverse offset. For the middle step of the folded arm the transverse offset is √3/2. Use {name}`Gamelib.Animation.FreeIK.Step.bounds?` for a rational enclosure. Reorient the local frame toward the selected tip after each link. The nearest-tip guarantee assumes free joints with no obstacles or angle limits.
+
+# Bracket a rotating sphere’s first contact
+%%%
+tag := "planning-orbit-contact"
+%%%
+
+A sphere center moves on a circle of radius five. Set the half-angle tangent to time squared. The center passes through (3,4,0) only at √(1/2) of the frame. Use zero contact distance to test this single instant.
+
+Import `Gamelib.Physics.OrbitContact`.
+
+```lean
+namespace PlanningExamples.Orbit
+open Gamelib.Motion
+
+def pass : OrbitContact :=
+  {arm := 5, target := ⟨3,4,0⟩, distance := 0, power := 1}
+
+#guard pass.first? 10 == some (724/1024,725/1024)
+#guard pass.clearThrough (724/1024) && !pass.clearThrough (725/1024)
+#guard {pass with target := ⟨3,4,1⟩}.first? 10 == none
+end PlanningExamples.Orbit
+```
+
+{name}`Gamelib.Motion.OrbitContact.clearThrough` checks the entire prefix of the frame. The upper endpoint returned by {name}`Gamelib.Motion.OrbitContact.first?` can lie after separation. For spheres with positive radii, use their sum as the contact distance. The second center stays fixed in the orbit frame.

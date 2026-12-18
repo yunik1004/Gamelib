@@ -124,6 +124,18 @@ Use [GamelibProofs.InverseKinematics](../proofs/GamelibProofs/InverseKinematics.
 
 Import [GamelibProofs.TwoBone](../proofs/GamelibProofs/TwoBone.lean) to connect executable poses to real geometry. `solveRadical?_real` interprets the symbolic joint using the principal real square root. `Gamelib.Radical.sqrtBounds?_real` bounds the root and the width of the returned interval.
 
+[GamelibProofs.LandingTime](../proofs/GamelibProofs/LandingTime.lean) verifies exact comparisons between radical times, descending crossings and earliest selection among accepted platforms.
+
+[GamelibProofs.OrbitContact](../proofs/GamelibProofs/OrbitContact.lean) checks the executable earliest-contact bracket for an orbiting sphere and a fixed sphere. The tangent of the half-angle must be a constant times a positive integer power of time.
+
+[GamelibProofs.FreeIK](../proofs/GamelibProofs/FreeIK.lean) verifies the real pose and minimum endpoint error for freely jointed links. Supply lengths and target distance in a target-aligned frame. Use the pinned solver for intermediate anchors.
+
+[GamelibProofs.RealMotion](../proofs/GamelibProofs/RealMotion.lean) gives proof-only selectors for the first contact of continuous sphere trajectories over a frame and for a minimum-error real chain pose under closed constraints. Both use classical choice. Use `RotationSearch` for a bounded executable search. It can return an unresolved interval and does not promise the first contact.
+
+[GamelibProofs.GuidedIK](../proofs/GamelibProofs/GuidedIK.lean) verifies the link lengths and coordinate bounds of a successful pinned chain. The caller supplies rational pins. Each two-link span can have its own irrational joint.
+
+[GamelibProofs.BendBounds](../proofs/GamelibProofs/BendBounds.lean) proves that the computed box encloses the exact real joint and that a rigid transform preserves the squared distance to its anchor.
+
 [GamelibProofs.UnitDirection](../proofs/GamelibProofs/UnitDirection.lean) proves that `RootRatio.atLeast` agrees with the real comparison for either sign and that the real value lies within the computed bounds.
 
 [GamelibProofs.ContactTime](../proofs/GamelibProofs/ContactTime.lean) proves that a quadratic gap starting above zero reaches zero in the returned window. The gap stays positive at every earlier nonnegative real time. If the search returns `none`, the gap stays positive throughout the search interval.
@@ -186,6 +198,8 @@ Append the linked name to the section name. For example, under **Time modules**,
 
 | Module | Features |
 |---|---|
+| [Belief](../Gamelib/AI/Belief.lean) | Combine teammates’ observations, predict hidden moves and choose a joint plan that handles all listed rival replies |
+| [TeamLearning](../Gamelib/AI/TeamLearning.lean) | Update a shared belief from noisy reports, optimize legal joint plans and learn from observed team rewards |
 | [Flock](../Gamelib/AI/Flock.lean) | Steer a flock from one snapshot using separation, alignment, cohesion and per-axis speed limits |
 | [Perception](../Gamelib/AI/Perception.lean) | Check sight cones and segment occlusion, then share visible targets across observers |
 | [Planning](../Gamelib/AI/Planning.lean) | Behavior trees, utility scores, shadowed branches and unit-cost plans |
@@ -466,6 +480,7 @@ Use `Gamelib.Core.FirstHit` for all first-hit calculations. `CompletionCost` imp
 | [Rhythm.Resources](../Gamelib/Interaction/Rhythm/Resources.lean) | Shared capacity and waiting time for musical cuts |
 | [Rhythm.Tempo](../Gamelib/Interaction/Rhythm/Tempo.lean) | Tempo changes, fractional BPM, signed origins and beat grids |
 | [Rhythm.Transition](../Gamelib/Interaction/Rhythm/Transition.lean) | Scene preparation and cut timing across tempo changes |
+| [ScreenFlow](../Gamelib/Interaction/ScreenFlow.lean) | Replay timed gestures and viewport changes, then locate the first rejected input or missing widget |
 | [Scroll](../Gamelib/Interaction/Scroll.lean) | Minimum scroll distances, frame trimming, retained focus order and pointer coordinates |
 | [ScrollClear](../Gamelib/Interaction/ScrollClear.lean) | Minimum scroll distance for multiple targets and fixed overlays |
 | [ScrollMotion](../Gamelib/Interaction/ScrollMotion.lean) | Bounded scroll paths, earliest arrival and minimum speed for a focus deadline |
@@ -570,6 +585,8 @@ For press scoring alone, import `Gamelib.Interaction.Prompt`. For single-key res
 | [Basic](../Gamelib/Logic/Basic.lean) | Property rules, source and target counts, and checks on every linked node |
 | [Contract](../Gamelib/Logic/Contract.lean) | Checks on states before and after a transition, event checks and first-failure reports |
 | [Decision](../Gamelib/Logic/Decision.lean) | Ordered decision tables with checks for gaps, overlaps and unused rows |
+| [DesignDoc](../Gamelib/Logic/DesignDoc.lean) | Attach proofs, sample results and dependencies to design rows and recheck candidate repairs |
+| [RuleSuite](../Gamelib/Logic/RuleSuite.lean) | Combine checks across subsystems, report case and rule keys, and select candidates that pass the suite |
 | [Leaderboard](../Gamelib/Logic/Leaderboard.lean) | Per-player minima or maxima, competition ranks, inclusive rank ranges, batch updates, personal lookup and pages around tied players |
 | [Leaderboard.Basic](../Gamelib/Logic/Leaderboard/Basic.lean) | Personal bests, ranks for sorted scores, tie ordering and direct views |
 | [Leaderboard.Index](../Gamelib/Logic/Leaderboard/Index.lean) | Player lookup, neighboring rows, pagination and batch updates |
@@ -601,6 +618,14 @@ Each occurrence contributes its own weight. A zero weight contributes nothing. A
 
 | Module | Features |
 |---|---|
+| [BodyConstraints](../Gamelib/Physics/BodyConstraints.lean) | Sample rigid motion, list touching sphere pairs at a chosen fraction and check distances between local anchors |
+| [BodyDynamics](../Gamelib/Physics/BodyDynamics.lean) | Apply impulses and forces with isotropic inertia and check pinned anchors after a bounded number of passes |
+| [UnitDynamics](../Gamelib/Physics/UnitDynamics.lean) | Apply typed forces and impulses over elapsed clock samples and convert animation durations to exact ticks |
+| [TensorDynamics](../Gamelib/Physics/TensorDynamics.lean) | Apply body-frame inverse inertia and solve coupled linear and angular velocity constraints. Singular systems can fail |
+| [BallisticLanding](../Gamelib/Physics/BallisticLanding.lean) | Compare exact descending crossings of moving platforms. Split motion at reversals and pass the segments in tie order |
+| [OrbitContact](../Gamelib/Physics/OrbitContact.lean) | Bracket first contact with a stationary sphere along a fixed-axis orbit with a power-law half-angle tangent |
+| [RotationSearch](../Gamelib/Physics/RotationSearch.lean) | Search rotating sphere sweeps for a contact witness, certified separation or an unresolved interval |
+| [RotationSearch.Bounds](../Gamelib/Physics/RotationSearch/Bounds.lean) | Bound a moving point on a quaternion arc using rational intervals |
 | [Capsule](../Gamelib/Physics/Capsule.lean) | Closest-axis direction and continuous contact for translating 3D capsules |
 | [ContactTime](../Gamelib/Physics/ContactTime.lean) | Bracket the first nonpositive quadratic gap at sub-tick precision |
 | [Contact](../Gamelib/Physics/Contact.lean) | 2D box normals, overlap depth and axial separation |
@@ -660,6 +685,8 @@ Each occurrence contributes its own weight. A zero weight contributes nothing. A
 | [Attribution.Ownership](../Gamelib/Presentation/Attribution/Ownership.lean) | Build owner rows and compare occurrence times for two rules |
 | [Attribution.Search](../Gamelib/Presentation/Attribution/Search.lean) | Find, classify and price explanations and list feasible IDs at each position |
 | [Attribution.Slack](../Gamelib/Presentation/Attribution/Slack.lean) | Minimum worst-case timing changes under early and late limits |
+| [BendBounds](../Gamelib/Presentation/BendBounds.lean) | Transform a symbolic bend into world space and bound each joint coordinate at a chosen precision |
+| [BlendMachine](../Gamelib/Presentation/BlendMachine.lean) | Select animation transitions in order and advance the source and destination clocks during a blend |
 | [CaptionAlpha](../Gamelib/Presentation/CaptionAlpha.lean) | Convert 8-bit coverage to ordered patches, prove strip order and recover exact pixel values |
 | [CaptionDucking](../Gamelib/Presentation/CaptionDucking.lean) | First missing caption per voice across fades, interruptions and ducking intervals |
 | [CaptionFade](../Gamelib/Presentation/CaptionFade.lean) | Readable ticks, fade shortfalls and scheduling with uncut ramps |
@@ -705,6 +732,7 @@ Each occurrence contributes its own weight. A zero weight contributes nothing. A
 | [ContentRepair.Waivers](../Gamelib/Presentation/ContentRepair/Waivers.lean) | Audit scoped exceptions and classify them as active, satisfied or stale |
 | [ContentRepair.WithWaivers](../Gamelib/Presentation/ContentRepair/WithWaivers.lean) | Repair shared payloads under explicit exceptions and verify the resulting assembly |
 | [CueIndex](../Gamelib/Presentation/CueIndex.lean) | Reusable asset and occurrence indexes for live and closed cue checks |
+| [CuePlayback](../Gamelib/Presentation/CuePlayback.lean) | Match one channel’s cue requests to voice snapshots and report playback shortfalls by recording row |
 | [Feedback](../Gamelib/Presentation/Feedback.lean) | Asset channels, closed cue recordings, counts and delays, audio loops, animation pulses and display budgets |
 | [Feedback.Alignment](../Gamelib/Presentation/Feedback/Alignment.lean) | Check a closed recording against relative timing limits and identify invalid offsets and offending pairs |
 | [Feedback.Animation](../Gamelib/Presentation/Feedback/Animation.lean) | Check key order, frame count and duration and count transitions into visible poses |
@@ -749,6 +777,18 @@ Each occurrence contributes its own weight. A zero weight contributes nothing. A
 | [Hierarchy.Rebuild](../Gamelib/Presentation/Hierarchy/Rebuild.lean) | Find a minimum-cost replacement for one layout or choose among layouts |
 | [Hierarchy.Repair](../Gamelib/Presentation/Hierarchy/Repair.lean) | Minimize preference penalties across layouts before pricing edits or other costs |
 | [Lifecycle](../Gamelib/Presentation/Lifecycle.lean) | Playback, reusable catalog indexes, one-shot channel gaps, transition contracts, first differing commands and mounted appearance |
+| [MotionChain](../Gamelib/Presentation/MotionChain.lean) | Compute a chain’s tip, test swing limits and select the first supplied pose within the tip error budget |
+| [FreeIK](../Gamelib/Presentation/FreeIK.lean) | Compute optimal reach and exact local turns for freely jointed chains in a target-aligned frame |
+| [GuidedIK](../Gamelib/Presentation/GuidedIK.lean) | Solve pinned spans with independent symbolic bends and rational coordinate bounds |
+| [ChainIK](../Gamelib/Presentation/ChainIK.lean) | Refine a joint chain from tip to root and check the squared error against a tolerance |
+| [ParticleInteraction](../Gamelib/Presentation/ParticleInteraction.lean) | Compute peer forces in linear time per tick and spawn particles at swept box contacts |
+| [RoomAudio](../Gamelib/Presentation/RoomAudio.lean) | Accumulate delay and gain along a supplied route through rooms and compute radial Doppler shifts |
+| [EchoSearch](../Gamelib/Presentation/EchoSearch.lean) | Search reflection orders up to a bounce limit and select the earliest echo |
+| [SceneLighting](../Gamelib/Presentation/SceneLighting.lean) | Check spotlight occlusion, perspective projection, focus blur and exposure |
+| [FluidVolume](../Gamelib/Presentation/FluidVolume.lean) | Project and advect fixed-point velocity and dye in a sealed voxel grid with solid cells |
+| [FluidGrid](../Gamelib/Presentation/FluidGrid.lean) | Advect velocity and dye on a periodic 2D grid, apply viscosity and project to zero divergence. Reject unstable steps |
+| [Smoke](../Gamelib/Presentation/Smoke.lean) | Transport smoke between connected cells in link order and apply wind to moving particles |
+| [Skinning](../Gamelib/Presentation/Skinning.lean) | Blend bone influences after inverse bind transforms and compare surface properties across parts |
 | [TimerCue](../Gamelib/Presentation/TimerCue.lean) | Countdown threshold crossings, starting cues and simultaneous event order |
 | [Timer](../Gamelib/Presentation/Timer.lean) | Elapsed and remaining time, countdown changes across pauses and character counts |
 | [ProbabilityText](../Gamelib/Presentation/ProbabilityText.lean) | Reward label audits and exact character limits for fractions in translated text |
@@ -893,6 +933,13 @@ Use `Gamelib.Presentation.CuePool.Basic` for demand in a recorded timeline. Add 
 | [Clock](../Gamelib/Simulation/Clock.lean) | Silent state changes, countdowns, pause modes and pairs of clocks |
 | [ClockCues](../Gamelib/Simulation/ClockCues.lean) | Countdown, serial and parallel recharge, and bounded resource signals with composable forecasts |
 | [Checked](../Gamelib/Simulation/Checked.lean) | Typed refusals, conditional mode changes and replay policies |
+| [EconomyStability](../Gamelib/Simulation/EconomyStability.lean) | Check whether simultaneous conversions and minting preserve a shared value cap for all nonnegative portfolios |
+| [CurrencyNetwork](../Gamelib/Simulation/CurrencyNetwork.lean) | Certify a shared cap over any finite list of currencies with fixed conversion rates and new issues |
+| [Population](../Gamelib/Simulation/Population.lean) | Round a two-strategy forecast to whole players and reuse cycles within a transition budget |
+| [StrategyConvergence](../Gamelib/Simulation/StrategyConvergence.lean) | Check whether every allocation on a finite roster reaches a fixed point within a round limit |
+| [MarketDynamics](../Gamelib/Simulation/MarketDynamics.lean) | Bound convergence by tolerance-specific progress, certify drift or detect an exact cycle |
+| [MarketConvergence](../Gamelib/Simulation/MarketConvergence.lean) | Certify geometric convergence of a joint affine price and balance update to a supplied fixed point |
+| [StrategyPopulation](../Gamelib/Simulation/StrategyPopulation.lean) | Round cumulative strategy shares to whole players, reuse cycles and certify fixed points of the rounded model |
 | [Recording.Basic](../Gamelib/Simulation/Recording/Basic.lean) | Timed inputs, state queries, indexed seeks and forks, and first failure positions |
 | [ReadyCheck](../Gamelib/Simulation/ReadyCheck.lean) | Collect or withdraw votes and advance when every roster member agrees and is available |
 | [ReadyCheck.Sequenced](../Gamelib/Simulation/ReadyCheck/Sequenced.lean) | Require increasing serials per player and reset them when a new round starts |
@@ -936,6 +983,7 @@ Use `Gamelib.Presentation.CuePool.Basic` for demand in a recorded timeline. Add 
 | [Prediction.Live.Basic](../Gamelib/Simulation/Prediction/Live/Basic.lean) | Resume from a supplied checkpoint or discard the confirmed part of a prediction |
 | [Prediction.Live.Confirm](../Gamelib/Simulation/Prediction/Live/Confirm.lean) | Release new events and drop the corresponding inputs and signals |
 | [Prediction.Live.Update](../Gamelib/Simulation/Prediction/Live/Update.lean) | Append or correct pending inputs and report failures at absolute ticks |
+| [Prediction.Recovery](../Gamelib/Simulation/Prediction/Recovery.lean) | List lost ticks and prove replay convergence after complete, consistent retransmission |
 | [Prediction.Stream](../Gamelib/Simulation/Prediction/Stream.lean) | Prove that splitting confirmations or appending future inputs first preserves event delivery |
 | [Prediction](../Gamelib/Simulation/Prediction.lean) | Apply one correction or a batch of edits and replay once from the confirmed checkpoint |
 | [SlotCraft](../Gamelib/Simulation/SlotCraft.lean) | Exact search for legal layouts after crafting, with protected cells and failure diagnostics |
@@ -950,6 +998,8 @@ Use `Gamelib.Presentation.CuePool.Basic` for demand in a recorded timeline. Add 
 | [StandingIndex.Checked](../Gamelib/Simulation/StandingIndex/Checked.lean) | Load hashable cause histories with `loadIndexed?` or report the first invalid row with `loadChecked` |
 | [StockAttempt](../Gamelib/Simulation/StockAttempt.lean) | Success probabilities, minimum opening stock and grants with fixed refunds, final balances and ticket replay with outcome-specific payouts |
 | [Strategy](../Gamelib/Simulation/Strategy.lean) | Nash checks, pure equilibria, interior mixtures and private observations |
+| [Prediction.Snapshot](../Gamelib/Simulation/Prediction/Snapshot.lean) | Replace a lost prefix with an authoritative state and replay later provisional inputs. Earlier signals are discarded |
+| [StreamRecovery](../Gamelib/Simulation/StreamRecovery.lean) | Reject future packets, retire missing serials after a timeout and filter retries after reconnect |
 | [Submission](../Gamelib/Simulation/Submission.lean) | Validate simultaneous orders and collect one choice per participant in roster order |
 | [Workflow](../Gamelib/Simulation/Workflow.lean) | Route selection, retry limits, atomic batches and effects on part of the state |
 
@@ -983,6 +1033,7 @@ Import `Gamelib.Simulation.Dynamics` for all system operations and the shared ch
 | [Crossing.Leg](../Gamelib/Space/Crossing/Leg.lean) | Compute absolute gate crossing times between two position samples |
 | [Crossing.Path](../Gamelib/Space/Crossing/Path.lean) | Check sample times and collect gate crossings along a piecewise linear path |
 | [Crossing](../Gamelib/Space/Crossing.lean) | Order triggers by crossing fraction and priority, preserving ties before a strict cutoff |
+| [Itinerary](../Gamelib/Space/Itinerary.lean) | Verify every combination of listed routes by checking each branch to its shared exit |
 | [CameraRoute](../Gamelib/Space/CameraRoute.lean) | Selected shots, full grids and shortest camera paths with pan, zoom and visibility constraints |
 | [CameraRoute.Check](../Gamelib/Space/CameraRoute/Check.lean) | Check a single camera leg or an authored path against motion limits and occlusion |
 | [CameraShake](../Gamelib/Space/CameraShake.lean) | First visibility failure over a shake schedule and player settings that disable or restore motion |
@@ -1103,11 +1154,13 @@ Import one or more groups to choose the rules available to `simp only [game_simp
 
 | Module | Features |
 |---|---|
-| [Tactic](../Gamelib/Tactic.lean) | All simplification groups |
+| [Tactic](../Gamelib/Tactic.lean) | All simplification groups, rule checks and design dependency tracing |
 | [Attr](../Gamelib/Tactic/Attr.lean) | Register the empty `game_simps` set |
 | [Core](../Gamelib/Tactic/Core.lean) | Inventory limits, validation, rate composition and budget solvency |
+| [DesignTrace](../Gamelib/Tactic/DesignTrace.lean) | Capture dependencies of project declarations, compare revisions and select affected rules |
 | [Logic](../Gamelib/Tactic/Logic.lean) | Graph acceptance, design requirements and rulebook audits |
 | [Presentation](../Gamelib/Tactic/Presentation.lean) | Template edits, cue plan issues and assembly mounts |
+| [RuleSuite](../Gamelib/Tactic/RuleSuite.lean) | Use `game_verify` for proofs and `guardCases` to report a failing case and rule during elaboration |
 | [Simulation](../Gamelib/Tactic/Simulation.lean) | Session reconnection and equilibrium conditions |
 | [Space](../Gamelib/Tactic/Space.lean) | Coordinate round trips and rectangle placement |
 | [Time](../Gamelib/Tactic/Time.lean) | Clock resumption and capacity overloads |
@@ -1286,6 +1339,8 @@ Import one or more groups to choose the rules available to `simp only [game_simp
 | [Transition.Plan](../Gamelib/Time/Transition/Plan.lean) | Request timing, cut timing and minimum wait for uncertain preparation times |
 | [Transition.Timing](../Gamelib/Time/Transition/Timing.lean) | Check a proposed plan against lead times, cycles and waiting limits |
 | [TrialClock](../Gamelib/Time/TrialClock.lean) | Wall timestamps, overlapping pauses, rewind detection, finish times and snapshot checks against replay |
+| [UnitClock](../Gamelib/Time/UnitClock.lean) | Convert tagged positions across clocks without rounding and compute distance from elapsed units |
+| [UnitPlayback](../Gamelib/Time/UnitPlayback.lean) | Convert timelines between tagged clocks, locate off-grid events, validate order and stop time, and apply three-axis velocities |
 | [VoiceLimits](../Gamelib/Time/VoiceLimits.lean) | Build capacity checks from priority and replacement policies and diagnose conflicts |
 | [VoiceLimits.Basic](../Gamelib/Time/VoiceLimits/Basic.lean) | Combine capacity checks, find safe sizes and select the smallest size consistent with recordings |
 | [VoiceLimits.Conflict](../Gamelib/Time/VoiceLimits/Conflict.lean) | Isolate a conflict in the first failing prefix and find all single-check repairs |
@@ -1477,6 +1532,8 @@ Use `Gamelib.Time.Capacity` for all capacity checks or `Gamelib.Time.Capacity.Pe
 | [CueWindow.Timing.Earliest](../Gamelib/Verification/CueWindow/Timing/Earliest.lean) | Minimize elapsed ticks to failure with an optional input budget |
 | [CueWindow.Timing.Frontier](../Gamelib/Verification/CueWindow/Timing/Frontier.lean) | Compare elapsed time and input count across failing paths |
 | [CueWindow.Timing.Replay](../Gamelib/Verification/CueWindow/Timing/Replay.lean) | Locate the first failure in a supplied recording and measure elapsed ticks |
+| [DesignDiff](../Gamelib/Verification/DesignDiff.lean) | Compare design revisions by key, flag broken references and trace dependent rows by distance |
+| [DialogueKnowledge](../Gamelib/Verification/DialogueKnowledge.lean) | Find a shortest path to a knowledge conflict in a line or visible reply, with optional indexing for wide menus |
 | [Dialogue](../Gamelib/Verification/Dialogue.lean) | Shortest paths to empty menus, ambiguous replies and missing inputs |
 | [DialogueEndings](../Gamelib/Verification/DialogueEndings.lean) | Ending reachability, repeatable choices and shortest and longest conversations |
 | [DialogueReward](../Gamelib/Verification/DialogueReward.lean) | Inspect a recorded path or search for the shortest path to a missed or repeated reward or a broken menu |
@@ -1529,6 +1586,7 @@ Use `Gamelib.Time.Capacity` for all capacity checks or `Gamelib.Time.Capacity.Pe
 | [Markov.Basic](../Gamelib/Verification/Markov/Basic.lean) | Check a proposed stationary law, inspect positive-weight edges or freeze terminal states |
 | [Markov.Deadline](../Gamelib/Verification/Markov/Deadline.lean) | Compute cumulative hit probabilities, prove bounds and recover first-hit probabilities and mean elapsed steps |
 | [Markov.Passage](../Gamelib/Verification/Markov/Passage.lean) | Solve for first-hit probabilities, passage times and competing terminal outcomes |
+| [Markov.Power](../Gamelib/Verification/Markov/Power.lean) | Compute exact transition distributions and first-hit probabilities by repeated squaring |
 | [Markov.Stationary](../Gamelib/Verification/Markov/Stationary.lean) | Solve for a unique stationary law and check the balance equations |
 | [Matching](../Gamelib/Verification/Matching.lean) | Count bounds, pair constraints, minimum-cost assignments and proofs of infeasibility |
 | [Matching.Basic](../Gamelib/Verification/Matching/Basic.lean) | Check eligible owners, counts, pair constraints and certificates of infeasibility |
@@ -1592,6 +1650,7 @@ Use `Gamelib.Time.Capacity` for all capacity checks or `Gamelib.Time.Capacity.Pe
 | [Reachability.Permitted](../Gamelib/Verification/Reachability/Permitted.lean) | Per-state input menus, fixed lists and coverage of reachable steps. Re-exported by Reachability.Path |
 | [Reachability.Peak](../Gamelib/Verification/Reachability/Peak.lean) | Find a shortest path to the maximum score with fixed or state-dependent inputs |
 | [Reachability.Result](../Gamelib/Verification/Reachability/Result.lean) | Read route outcomes, extract diagnostics and state path guarantees |
+| [Reachability.Resume](../Gamelib/Verification/Reachability/Resume.lean) | Resume breadth-first search after a budget of state expansions and recover a path to a discovered state |
 | [Reachability.Search](../Gamelib/Verification/Reachability/Search.lean) | Check shortest routes and exclusions for fixed or state-dependent inputs |
 | [RecipeCost](../Gamelib/Verification/RecipeCost.lean) | Sequential recipe costs, inclusive budgets and global cost bounds |
 | [Recovery](../Gamelib/Verification/Recovery.lean) | All five recovery modules |
@@ -1922,7 +1981,7 @@ Use `FirstHit.runUntil` to retain elapsed steps and the state at first success o
 
 For a goal that can disappear, use `FirstHit.reached_project` to compare a full state with a summary. Both states must identify success. Their transitions need to agree on the summary only before success. See the [first key example](../manual/Guide/Finite.lean). Compiled `expectedSteps` and `minimumDeadline` stop scanning when the ordered distribution of pending states and success weight repeats. A constant visit rate alone cannot rule out a later success.
 
-Import `Gamelib.Verification.Markov` for all four chain modules. It now imports `Model.CTL` through `Markov.Passage`. Add `Gamelib.Verification.Model` if you also use system certificates or repeating traces. `Gamelib.Tactic.Verification` imports `Markov.Basic` for the invariant law and `Model.Basic`, `Model.CTL` and `Model.Lasso` for the model rules. Import the chain solvers or `Model.System` separately when using them with `game_simps`.
+Import `Gamelib.Verification.Markov` for all five chain modules. Use `Markov.Power` to compute transition distributions and inclusive first-hit probabilities by repeated squaring. Exact denominators can grow with the horizon. The full `Markov` module imports `Model.CTL` through `Markov.Passage`. Add `Gamelib.Verification.Model` if you also use system certificates or repeating traces. `Gamelib.Tactic.Verification` imports `Markov.Basic` for the invariant law and `Model.Basic`, `Model.CTL` and `Model.Lasso` for the model rules. Import the chain solvers or `Model.System` separately when using them with `game_simps`.
 
 Use `FirstHit.Streak.RewardPolicy` when inventory changes the ordinary or guaranteed table. The miss limit stays fixed. `RewardPolicy.chance_one` bounds the draws needed for a hit count. Use `RewardPolicy.preserves` for collection rules such as receiving a particular item at most once.
 

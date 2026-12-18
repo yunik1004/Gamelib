@@ -1,4 +1,5 @@
 import VersoManual
+import Gamelib.Verification.DesignDiff
 import Gamelib.Core.ConditionalModifier
 import Gamelib.Core.Modifier.Endpoints
 import Gamelib.Core.Modifier.Tuning
@@ -87,6 +88,50 @@ tag := "modeling"
 %%%
 tag := "modeling-model-rules-and-check-assumptions"
 %%%
+
+## Check a balance change and its dependent rules
+%%%
+tag := "modeling-design-review"
+%%%
+
+A heavy strike now costs nine stamina instead of eight. The training bar holds 24, so the third strike fails. The veteran bar holds 30. Compare both revisions and keep the wrist clearance rule open until a pose is available.
+
+Import `Gamelib.Verification.DesignDiff`.
+
+```lean
+namespace ModelingExamples.Strike
+open Gamelib Gamelib.DesignDoc
+
+def reserve (cost : Nat) : Requirement Nat :=
+  ⟨"A strike cannot spend more stamina than is available",fun n => min cost n ≤ n⟩
+
+def enough : Check (Nat × Nat) :=
+  ⟨"A full bar pays for three strikes",fun (cost,bar) => 3 * cost ≤ bar⟩
+
+def proposal (cost : Nat) : List (Row String) := [
+  { key := "cost", label := "Heavy strike", content := .parameter cost "stamina" },
+  { key := "blade", label := "Steel blade", content := .asset "v2" },
+  requirement "reserve" (reserve cost) (.proof "Nat.min_le_right" (Nat.min_le_right cost)) ["cost"],
+  checked "combo" enough "Training / veteran" [(cost,24),(cost,30)] ["cost"],
+  checked "budget" ⟨"Strike has a positive cost",fun n : Nat => 0 < n⟩
+    "Current cost" [cost] ["cost"],
+  requirement "pose" (⟨"Wrist clearance reaches two units",fun d : Nat => 2 ≤ d⟩ :
+    Requirement Nat) .pending ["combo","blade"]]
+
+def draft := proposal 9
+#guard coverage draft == ⟨1,1,1,1⟩
+#guard issues draft == [.failed "combo" "Training / veteran" [0]]
+#guard repairs [enough] [("reduce cost",(8,24)),("unchanged",(9,24))] ==
+  [("reduce cost",(8,24))]
+#guard (diff (proposal 8) draft).toOption.any fun report =>
+  report.edits.map (·.key) == ["cost","combo"] && report.affected.contains ("pose",1)
+
+end ModelingExamples.Strike
+```
+
+{name Gamelib.DesignDoc.requirement}`DesignDoc.requirement` ties a proof to the declared predicate. {name Gamelib.DesignDoc.checked}`DesignDoc.checked` runs the check on the listed inputs. A failed index starts at zero. An empty sample counts as unchecked. {name Gamelib.DesignDoc.repairs}`DesignDoc.repairs` keeps the supplied candidates that pass every listed check.
+
+{name Gamelib.DesignDoc.diff}`DesignDoc.diff` compares snapshots by key. Give each changed implementation a new `revision` when the change leaves the displayed results unchanged. {name Gamelib.DesignDoc.impact}`DesignDoc.impact` follows declared dependencies. Here a change to the combo calls for reviewing the pose, even though its status remains unchecked.
 
 ## Give content a checked type
 %%%

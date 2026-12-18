@@ -1,4 +1,10 @@
 import VersoManual
+import Gamelib.Physics.BallisticLanding
+import Gamelib.Space.Itinerary
+import Gamelib.Tactic.DesignTrace
+import Gamelib.Tactic.RuleSuite
+import Gamelib.Verification.DialogueKnowledge
+import Gamelib.Verification.Markov.Power
 import Gamelib.Core.CheckTable
 import Gamelib.Core.Foundation.Checks
 import Gamelib.Logic.BandImpact
@@ -1968,3 +1974,189 @@ end VerificationExamples.DistinguishSampledHistoriesFromExhaustiveChecks
 ```
 
 The first sample omits the only failing history. Spending two units is impossible, so it contributes neither a violation nor a witness. An audit passes only if at least one sampled history is possible and every possible sampled history satisfies every check. To conclude `Rulebook.Valid`, supply evidence that the sample includes every possible history for this design.
+
+# Check several systems with one rule suite
+%%%
+tag := "verification-rule-suite"
+%%%
+
+A shop has a stock limit and a separate limit on the displayed price. Use {name Gamelib.RuleSuite.on}`RuleSuite.on` to apply each subsystem's checks to a view of the shared model. {name Gamelib.RuleSuite.combine}`RuleSuite.combine` keeps the checks in order.
+
+Import `Gamelib.Tactic.RuleSuite`.
+
+```lean
+namespace VerificationExamples.Shop
+open Gamelib
+
+def stock : RuleSuite String Nat :=
+  ⟨[("stock",⟨"reserve one item",fun n => n ≥ 1⟩)]⟩
+def price : RuleSuite String Nat :=
+  ⟨[("price",⟨"at most five coins",fun n => n ≤ 5⟩)]⟩
+def shop : RuleSuite String (Nat × Nat) :=
+  (stock.on Prod.fst).combine (price.on Prod.snd)
+
+example (n : Nat) (h : n < 5) : shop.valid (1,n+1) := by
+  game_verify [shop,stock,price]
+
+run_cmd shop.guardCases [("opening",1,5),("sale",2,3)]
+#guard shop.audit [("empty",0,7)] ==
+  [("empty","stock","reserve one item"),("empty","price","at most five coins")]
+#guard shop.repairs [("restock",2,7),("both",2,5)] == [("both",2,5)]
+
+end VerificationExamples.Shop
+```
+
+{name Gamelib.RuleSuite.guardCases}`RuleSuite.guardCases` rejects an empty suite or sample and reports the first failed case during elaboration. {name Gamelib.RuleSuite.audit}`RuleSuite.audit` lists every failure. The proof above covers every natural price of the form `n+1` with `n < 5` and stock one.
+
+# Trace the impact of an implementation change
+%%%
+tag := "verification-trace-design"
+%%%
+
+Changing the base cost also affects eligibility. {name Gamelib.DesignDoc.capture}`DesignDoc.capture` follows references in elaborated types and available bodies within the listed namespaces. {name Gamelib.DesignDoc.attach}`DesignDoc.attach` joins these references to evidence rows by fully qualified name.
+
+Import `Gamelib.Tactic.DesignTrace`, `Gamelib.Tactic.RuleSuite`.
+
+```lean
+namespace TraceWorkshop
+def base : Nat := 4
+def cost := base * 2
+def allowed (n : Nat) := decide (n ≥ cost)
+end TraceWorkshop
+
+open Lean Gamelib.DesignDoc
+
+run_cmd do
+  let result := capture (← getEnv) [`TraceWorkshop] [``TraceWorkshop.allowed]
+  let .ok current := result | throwError "Could not trace eligibility"
+  let old := current.map fun s =>
+    if s.key == "TraceWorkshop.base" then {s with revision := "earlier"} else s
+  let .ok delta := diff (attach old) (attach current) | throwError "Invalid links"
+  let rules : Gamelib.RuleSuite String Nat :=
+    ⟨[("TraceWorkshop.allowed",⟨"need eight coins",TraceWorkshop.allowed⟩)]⟩
+  (rules.affected delta).guardCases [("exact",8)]
+  unless delta.affected.contains ("TraceWorkshop.allowed",2) do
+    throwError "Missing the dependent rule"
+```
+
+The example simulates an earlier fingerprint. To compare builds, save the source list with `Lean.toJson` and read it with `Lean.fromJson?`. Keep the toolchain and scopes fixed. A fingerprint can collide. Dependencies on files, runtime inputs and declarations outside the chosen scopes need explicit links. Use {name Gamelib.RuleSuite.affected}`RuleSuite.affected` for targeted checks and run the full suite before relying on the result.
+
+# Catch a character revealing an unknown fact
+%%%
+tag := "verification-dialogue-knowledge"
+%%%
+
+Two routes reach the same line. Only the first teaches the scout a secret. Include memory in the script state so the search can distinguish the two visits.
+
+Import `Gamelib.Verification.DialogueKnowledge`.
+
+```lean
+namespace VerificationExamples.Scout
+open Gamelib Gamelib.Dialogue
+
+def story : Script Nat Bool Bool String String Unit Unit where
+  start := 0
+  initial := false
+  page
+    | 0 => .menu "Scout" "route" [
+        ⟨true,"inspect",1,[Effect.update fun _ => true]⟩,⟨false,"skip",1,[]⟩,
+        ⟨false,"secret",1,[Effect.require fun _ => false]⟩]
+    | 1 => .line "Scout" "secret" 0
+    | _ => .ending "Scout" "unused" ()
+
+def memory : Knowledge Bool String String Nat where
+  knows s _ _ := s
+  requires _ k := if k == "secret" then [(1,true)] else []
+
+#guard story.conflict? memory (0,false) == none
+#guard story.conflict? memory (1,true) == none
+#guard story.conflict? memory (1,false) == some ⟨"Scout","secret",1,true⟩
+#guard story.auditKnowledge memory 0 == .cutoff
+#guard story.auditKnowledge memory 1 == .found [.choose false]
+#guard story.auditKnowledgeIndexed memory 1 == .found [.choose false]
+end VerificationExamples.Scout
+```
+
+{name Gamelib.Dialogue.Script.auditKnowledge}`Script.auditKnowledge` checks each line and its visible choices. {name Gamelib.Dialogue.Script.auditKnowledge_spec}`Script.auditKnowledge_spec` proves that a reported path is shortest. A cutoff only excludes conflicts through the given depth.
+
+For menus with many choices, use {name Gamelib.Dialogue.Script.auditKnowledgeIndexed}`Script.auditKnowledgeIndexed` with hashable action keys. It groups visible replies by key. Two visible replies with the same key still block that action. {name Gamelib.Dialogue.Script.auditKnowledgeIndexed_eq}`Script.auditKnowledgeIndexed_eq` proves that both searches return the same result, including which path wins a tie.
+
+# Compute a distant probability
+%%%
+tag := "verification-markov-power"
+%%%
+
+A gate alternates between closed and open. It opens on the first tick but is closed on every even tick. Use {name Gamelib.Chain.power}`Chain.power` for the state at a given tick and {name Gamelib.Chain.withinFast}`Chain.withinFast` for a first visit by that tick.
+
+Import `Gamelib.Verification.Markov.Power`.
+
+```lean
+namespace VerificationExamples.Gate
+open Gamelib
+
+def gate : Chain Bool := ⟨[true,false],fun x => .certain (!x)⟩
+def horizon := 10^12
+#guard ((gate.power horizon).run false).probability id == 0
+#guard gate.withinFast id horizon false == 1
+
+example (n : Nat) : gate.withinFast id n false = gate.within id n false :=
+  gate.withinFast_eq id n false
+end VerificationExamples.Gate
+```
+
+List all states to share the intermediate transition distributions. Repeated squaring takes one level per binary digit. The cost of each level depends on the number of states and the size of exact weights.
+
+# Check every route through shared exits
+%%%
+tag := "verification-itinerary"
+%%%
+
+A shortcut skips the stairs. Both paths reach the same door before the last room. Check the two paths separately and reuse the last room.
+
+Import `Gamelib.Space.Itinerary`.
+
+```lean
+namespace VerificationExamples.Itinerary
+open Gamelib
+
+def rooms : Network Nat := ⟨fun n => [n+1,n+2]⟩
+def stages : List (Network.Stage Nat) :=
+  [⟨2,[[2],[1,2]]⟩,⟨4,[[4],[3,4]]⟩]
+
+#guard rooms.itinerary? 0 stages == some 4
+#guard rooms.itinerary? 0 [⟨2,[[2],[1]]⟩] == none
+
+example (path : List Nat) (selected : Network.Selection stages path) :
+    rooms.follow 0 path = some 4 :=
+  (rooms.itinerary?_spec (entry := 0) (finish := 4) (stages := stages)
+    (by decide)).2 path selected
+end VerificationExamples.Itinerary
+```
+
+{name Gamelib.Network.itinerary?}`Network.itinerary?` rejects a stage without alternatives. {name Gamelib.Network.itinerary?_spec}`Network.itinerary?_spec` covers every combination of listed paths. If the door requires a key, include key ownership in the node. A room number alone only checks connectivity.
+
+# Find the first moving platform under a jump
+%%%
+tag := "verification-ballistic-landing"
+%%%
+
+A foot launches from the origin at horizontal speed one and vertical speed four. Gravity reduces vertical speed by two per second. A lift rises at one unit per second and tracks the foot horizontally.
+
+Import `Gamelib.Physics.BallisticLanding`.
+
+```lean
+namespace VerificationExamples.Lift
+open Gamelib.Motion
+
+def jump : Flight := ⟨0,0,1,4,2,1/2⟩
+def floorTop : MovingTop := {x := 4,y := 0,halfWidth := 1/2,stop := 4}
+def lift := {floorTop with x := 0,vx := 1,vy := 1}
+def first := jump.first? [("floor",floorTop),("lift",lift)]
+
+#guard first.map Prod.fst == some "lift"
+#guard (first.bind fun hit => hit.2.bounds? 100) == some (3,3)
+#guard (jump.crossing? {lift with stop := 2}).isNone
+end VerificationExamples.Lift
+```
+
+{name Gamelib.Motion.Flight.first?}`Flight.first?` compares exact crossing times and keeps the first listed surface on a tie. Use {name Gamelib.Motion.LandingTime.bounds?}`LandingTime.bounds?` to display the result. A foot must descend relative to the world and the surface. Touching only the edge does not count. Split a reversing lift at each turn and express every segment’s position relative to launch time.
